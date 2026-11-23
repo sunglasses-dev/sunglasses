@@ -170,8 +170,8 @@ def test_not_inspected_rows_stay_out_of_every_count_and_the_score(home):
 
     page = reporter.generate_report(DATE, as_html=True)
     assert '<div class="impact-num">2</div>' in page
-    # 1 clean of the 3 scans that were read whole = 33%
-    assert '<div class="score-num">33%</div>' in page
+    # 5 of the 6 scans were read whole or stopped; only the one that passed unread is not
+    assert '<div class="score-num">83%</div>' in page
     assert len([r for r in HTML_ROW.findall(page) if r[0] == " ni-row"]) == 3
 
 
@@ -190,11 +190,64 @@ def test_a_time_limit_row_without_finding_ids_is_read_by_the_name_the_limit_give
     assert "scan_time_limit" not in text and LIMIT_NAME not in text.split("Attack log:")[1].split("Not fully")[0]
 
 
-def test_a_log_of_only_unread_scans_has_no_protection_score(home):
+def test_a_day_whose_one_scan_passed_unread_scores_zero(home):
     write_log(home, [row("allow", False, 0, end="time_limit")])
     page = reporter.generate_report(DATE, as_html=True)
-    assert '<div class="score-num">n/a</div>' in page
-    assert '<div class="score-num">100%' not in page
+    assert '<div class="score-num">0%</div>' in page
+    assert "#ff4444" in page
+
+
+def test_a_scan_that_was_stopped_unread_is_protection(home):
+    """The score asks whether anything went by, not whether every scan finished."""
+    write_log(home, [row("block", False, "limit", end="time_limit"),
+                     row("quarantine", False, 0, end="not_read_whole")])
+    page = reporter.generate_report(DATE, as_html=True)
+    assert '<div class="score-num">100%</div>' in page
+    assert "#00ff88" in page
+    # they are still listed as not fully inspected: the score is not the inspection claim
+    assert "Not fully inspected: 2" in reporter.generate_report(DATE)
+
+
+def test_an_attack_that_was_found_does_not_lower_the_score(home):
+    write_log(home, [row("block", True, 1), row("allow", True, 0)])
+    page = reporter.generate_report(DATE, as_html=True)
+    assert '<div class="score-num">100%</div>' in page
+
+
+def test_the_ring_names_what_the_score_counts(home):
+    write_log(home, [row("allow", True, 0)])
+    page = reporter.generate_report(DATE, as_html=True)
+    assert '<div class="score-label">Protection Score</div>\n    <div class="score-sub">scans read whole or stopped</div>' in page
+
+
+def test_a_log_with_no_lines_prints_no_report_and_so_no_score(home):
+    write_log(home, [])
+    assert reporter.generate_report(DATE, as_html=True) == f"No scan data for {DATE}."
+
+
+@pytest.mark.parametrize("decision", DECISIONS)
+@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize("findings", [0, 1, "limit"])
+def test_the_score_is_the_share_read_whole_or_stopped(home, decision, complete, findings):
+    """Every row shape, beside the number worked out from the rule itself."""
+    rows = [row(decision, complete, findings), row("allow", True, 0)]
+    write_log(home, rows)
+    page = reporter.generate_report(DATE, as_html=True)
+    lowers = [e for e in rows
+              if reporter._row_kind(e) == "not_inspected" and e["decision"] not in ("block", "quarantine")]
+    expected = round(((len(rows) - len(lowers)) / len(rows)) * 100)
+    assert f'<div class="score-num">{expected}%</div>' in page
+    colour = "#00ff88" if expected >= 90 else "#ffcc00" if expected >= 70 else "#ff4444"
+    assert f"stroke:{colour}" in page
+    assert f"stroke-dasharray:{expected * 4.4} 440" in page
+
+
+def test_the_text_report_states_no_score_of_its_own(home):
+    """The two reports never disagree: the text report carries the counts and no percentage."""
+    write_log(home, [row("allow", False, 0, end="time_limit"), row("allow", True, 0)])
+    text = reporter.generate_report(DATE)
+    assert "%" not in text
+    assert '<div class="score-num">50%</div>' in reporter.generate_report(DATE, as_html=True)
 
 
 def test_log_lines_without_the_fields_read_by_what_they_hold(home):
