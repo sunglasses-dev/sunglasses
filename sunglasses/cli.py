@@ -4761,6 +4761,7 @@ def cmd_doctor(args, _run=None):
         print(f"  {GREEN}Self-test PASSED{RESET} {DIM}{st['deadline']}{RESET}")
         if not any(row["state"] == _doc.WRAPPED for row in rendered["inventory"]):
             print(f"    {DIM}self-test passed; no route to verify{RESET}")
+            print(f"    {DIM}The scanner needs no wrapped server. Run sunglasses scan <file> on any file.{RESET}")
     else:
         klass = st["failure_class"] or "FAILED"
         print(f"  {RED}Self-test {klass}{RESET} {DIM}{st['deadline']}{RESET}")

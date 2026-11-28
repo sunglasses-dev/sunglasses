@@ -135,6 +135,24 @@ def test_doctor_on_a_fresh_install_runs_the_self_test_and_says_there_is_no_route
     assert out.index("self-test passed; no route to verify") < out.index("ROUTE_UNVERIFIED")
 
 
+def test_doctor_on_a_fresh_install_says_the_scanner_needs_no_wrapped_server(tmp_path):
+    # the scanner runs with nothing wired
+    proc = _run(tmp_path, ["doctor"])
+    assert proc.returncode == 3, (proc.stdout, proc.stderr)
+    out = proc.stdout
+    line = "The scanner needs no wrapped server. Run sunglasses scan <file> on any file."
+    assert out.count(line) == 1, out
+    assert out.index("self-test passed; no route to verify") < out.index(line) < out.index("No server entries found.")
+    # the same install scans a file with nothing wired
+    f = tmp_path / "a.txt"
+    f.write_text("hello, quarterly numbers attached\n")
+    scan = _run(tmp_path, ["scan", str(f)])
+    assert scan.returncode == 0, (scan.stdout, scan.stderr)
+    # and a text: the README sentence names both
+    text_scan = _run(tmp_path, ["scan", "--text", "hello, quarterly numbers attached"])
+    assert text_scan.returncode == 0, (text_scan.stdout, text_scan.stderr)
+
+
 def test_doctor_with_no_servers_names_the_next_step_and_exits_three(tmp_path):
     # A cold user saw "No server entries found." and nothing to do next.
     proc = _run(tmp_path, ["doctor"])
