@@ -5956,6 +5956,11 @@ class SunglassesEngine:
         bytes_scanned stay the raw scan's; a view the scan limit cut makes the result
         incomplete (extraction_complete False, with a warning). The raw object is copied, not edited.
         """
+        # The view is another text than the page parts the page's two lists were built from (`_page_rules`, `_page_keywords`), so it
+        # is scanned with those lists put aside and they are put back after: a rule or keyword only the view holds is read.
+        lists = (getattr(_SCAN_LOCAL, "page_rules", None), getattr(_SCAN_LOCAL, "page_keywords", None))
+        _SCAN_LOCAL.page_rules = None
+        _SCAN_LOCAL.page_keywords = None
         try:
             extra = self._scan_in_context(view, channel) if only is None else self._scan_in_context(view, channel, only)
         except Exception:
@@ -5966,6 +5971,8 @@ class SunglassesEngine:
             merged.extraction_warnings = list(raw.extraction_warnings) + [
                 "a UTF-7 run was found and its decoded text could not be scanned"]
             return merged
+        finally:
+            _SCAN_LOCAL.page_rules, _SCAN_LOCAL.page_keywords = lists
         merged = copy.copy(raw)
         seen = {f["id"] for f in raw.findings}
         merged.findings = list(raw.findings) + [
