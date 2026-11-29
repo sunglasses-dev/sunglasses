@@ -5,6 +5,12 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.31] — 2026-11-29
+
+### Security
+
+- On the `web_content` channel, 0.6.29 and 0.6.30 skip some rules when they read text that a part of a page holds in an encoded form. Such a page can pass, or get a lower answer, where 0.6.28 blocks it. This release reads that text with every pattern and keyword that reads it outside a page. A page that 0.6.29 or 0.6.30 passes can be blocked in this release. Upgrade from 0.6.29 and 0.6.30.
+
 ## [0.6.30] — 2026-11-28
 
 ### Security
