@@ -325,18 +325,28 @@ def generate_report(date: Optional[str] = None, as_html: bool = False) -> str:
     return "\n".join(lines)
 
 
+# A decision that stopped the input. An input that was allowed arrived, redacted or not.
+_STOP_DECISIONS = frozenset(("block", "quarantine"))
+
+
+def _protection_score(total, not_inspected):
+    """The share of the day's scans, in whole percent, that were read whole or stopped.
+
+    An input that passed without being read whole is the only row the score counts against: it is the
+    only one where something could have gone by unseen. A scan that was stopped is protection whether or
+    not it was read to the end, and an attack that was found is the report's own subject, not a fault.
+    """
+    passed_unread = sum(1 for entry in not_inspected if entry.get("decision") not in _STOP_DECISIONS)
+    return 100 if total <= 0 else round(((total - passed_unread) / total) * 100)
+
+
 def _generate_html_report(date, total, blocked, quarantined, clean,
                            redacted, category_counts, avg_latency, threats, not_inspected=()):
     """Generate a cybersecurity-themed HTML report."""
-    # Protection score: of the scans that were read whole, the share that were clean. A scan that did
-    # not finish is neither clean nor a threat, so it is not in the score; with none read whole there is none.
-    read_whole = total - len(not_inspected)
-    protection_score = round((clean / read_whole) * 100) if read_whole > 0 else None
+    protection_score = _protection_score(total, not_inspected)
     threat_count = blocked + quarantined
-    score_shown = f"{protection_score}%" if protection_score is not None else "n/a"
-    score_for_color = protection_score if protection_score is not None else 0
-    score_color = ("#00ff88" if score_for_color >= 90 else "#ffcc00" if score_for_color >= 70 else "#ff4444") \
-        if protection_score is not None else "#889"
+    score_shown = f"{protection_score}%"
+    score_color = "#00ff88" if protection_score >= 90 else "#ffcc00" if protection_score >= 70 else "#ff4444"
 
     # Threat log rows
     threat_rows = ""
@@ -404,10 +414,11 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
   .score-ring svg {{ transform:rotate(-90deg); }}
   .score-ring .bg {{ fill:none; stroke:#111; stroke-width:8; }}
   .score-ring .fg {{ fill:none; stroke:{score_color}; stroke-width:8; stroke-linecap:round;
-    stroke-dasharray:{(protection_score or 0) * 4.4} 440; transition:stroke-dasharray 1s; }}
+    stroke-dasharray:{protection_score * 4.4} 440; transition:stroke-dasharray 1s; }}
   .score-num {{ position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
     font-size:42px; font-weight:800; color:{score_color}; font-family:-apple-system,sans-serif; }}
   .score-label {{ font-size:12px; color:#556; letter-spacing:2px; text-transform:uppercase; }}
+  .score-sub {{ font-size:11px; color:#556; margin-top:4px; }}
 
   /* Stat grid */
   .stats {{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:32px 0; }}
@@ -490,6 +501,7 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
       <div class="score-num">{score_shown}</div>
     </div>
     <div class="score-label">Protection Score</div>
+    <div class="score-sub">scans read whole or stopped</div>
   </div>
 
   <div class="stats">
