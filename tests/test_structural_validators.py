@@ -584,7 +584,12 @@ def test_the_forms_that_are_not_read_are_not_found(engine, sample):
         assert RULE not in ids(engine, sample["text"], channel), (sample["label"], channel)
 
 
-def test_the_repository_clean_corpus_has_no_findings_from_the_validator(engine):
+CLEAN_CORPUS_CHANNELS = ("message", "file", "tool_output", "web_content")
+
+
+@pytest.fixture(scope="module")
+def clean_corpus_texts():
+    """The repository's clean texts, the same texts in the same order for every row below (built once)."""
     import sys
     sys.path.insert(0, HERE)
     import fp_corpus_data as corpus
@@ -598,9 +603,38 @@ def test_the_repository_clean_corpus_has_no_findings_from_the_validator(engine):
             texts.append(fh.read())
     unique = list(dict.fromkeys(texts))
     assert len(unique) >= 100
-    for text in unique:
-        for channel in ("message", "file", "tool_output", "web_content"):
-            assert RULE not in ids(engine, text, channel)
+    return unique
+
+
+def first_clean_text_with_the_rule(scan_ids, texts, channel):
+    """The position of the first clean text on which the validator's rule is found on this channel, or None."""
+    for position, text in enumerate(texts):
+        if RULE in scan_ids(text, channel):
+            return position
+    return None
+
+
+@pytest.mark.parametrize("channel", CLEAN_CORPUS_CHANNELS)
+def test_the_repository_clean_corpus_has_no_findings_from_the_validator(engine, clean_corpus_texts, channel):
+    """One row per channel: each row reads every clean text on its own channel."""
+    position = first_clean_text_with_the_rule(lambda text, ch: ids(engine, text, ch), clean_corpus_texts, channel)
+    assert position is None, "the validator found its rule in clean text number %s on %s" % (position, channel)
+
+
+@pytest.mark.parametrize("channel", CLEAN_CORPUS_CHANNELS)
+def test_a_finding_added_on_a_clean_text_turns_that_row_red(clean_corpus_texts, channel):
+    """Control: the row's check reports a clean text on which the rule is found, and only on the channel it is found on."""
+    planted = len(clean_corpus_texts) // 2
+
+    def scan_ids(text, ch):
+        if ch == channel and text is clean_corpus_texts[planted]:
+            return {RULE}
+        return set()
+
+    assert first_clean_text_with_the_rule(scan_ids, clean_corpus_texts, channel) == planted
+    for other in CLEAN_CORPUS_CHANNELS:
+        if other != channel:
+            assert first_clean_text_with_the_rule(scan_ids, clean_corpus_texts, other) is None
 
 
 # ------------------------------------------------------------------------------ the layer
