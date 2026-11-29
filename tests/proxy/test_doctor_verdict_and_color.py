@@ -100,6 +100,13 @@ def test_text_and_json_carry_the_same_verdict_for_a_wrapped_route(wrapped, tmp_p
         f"{row['result']!r}\n{text}")
 
 
+def test_the_no_wrapped_server_line_is_only_said_when_no_route_is_wrapped(wrapped, tmp_path):
+    """The fresh install line prints only while no route is wrapped."""
+    text = _cli(["doctor", "--config", str(wrapped)], tmp_path).stdout
+    assert "WRAPPED" in text, text
+    assert "The scanner needs no wrapped server" not in text, text
+
+
 def test_a_route_nothing_launched_is_not_run_and_never_fail(wrapped, tmp_path):
     """TRUTH half. RED-FIRST on 5316b572: JSON `FAIL`, text prints no verdict."""
     text = _cli(["doctor", "--config", str(wrapped)], tmp_path).stdout
