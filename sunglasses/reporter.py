@@ -268,7 +268,7 @@ def generate_report(date: Optional[str] = None, as_html: bool = False) -> str:
     if as_html:
         return _generate_html_report(date, total, blocked, quarantined, clean,
                                       redacted, category_counts, avg_latency, threats,
-                                      not_inspected)
+                                      not_inspected, entries)
 
     # Terminal report
     lines = []
@@ -329,21 +329,33 @@ def generate_report(date: Optional[str] = None, as_html: bool = False) -> str:
 _STOP_DECISIONS = frozenset(("block", "quarantine"))
 
 
-def _protection_score(total, not_inspected):
+def _passed_unread(e: dict) -> bool:
+    """Whether the row is an input that passed without being read whole: its decision is not a stop,
+    and its own log line says it was not read whole or the row is sorted as not inspected. A line that
+    carries no completeness field is read by its kind."""
+    if e.get("decision") in _STOP_DECISIONS:
+        return False
+    if e.get("inspection_complete") is False:
+        return True
+    return _row_kind(e) == KIND_NOT_INSPECTED
+
+
+def _protection_score(total, entries):
     """The share of the day's scans, in whole percent, that were read whole or stopped.
 
     An input that passed without being read whole is the only row the score counts against: it is the
     only one where something could have gone by unseen. A scan that was stopped is protection whether or
-    not it was read to the end, and an attack that was found is the report's own subject, not a fault.
+    not it was read to the end, and an attack that was found is the report's own subject, not a fault,
+    unless it passed without being read whole.
     """
-    passed_unread = sum(1 for entry in not_inspected if entry.get("decision") not in _STOP_DECISIONS)
+    passed_unread = sum(1 for entry in entries if _passed_unread(entry))
     return 100 if total <= 0 else round(((total - passed_unread) / total) * 100)
 
 
 def _generate_html_report(date, total, blocked, quarantined, clean,
-                           redacted, category_counts, avg_latency, threats, not_inspected=()):
+                           redacted, category_counts, avg_latency, threats, not_inspected=(), entries=()):
     """Generate a cybersecurity-themed HTML report."""
-    protection_score = _protection_score(total, not_inspected)
+    protection_score = _protection_score(total, entries)
     threat_count = blocked + quarantined
     score_shown = f"{protection_score}%"
     score_color = "#00ff88" if protection_score >= 90 else "#ffcc00" if protection_score >= 70 else "#ff4444"

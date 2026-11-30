@@ -233,13 +233,54 @@ def test_the_score_is_the_share_read_whole_or_stopped(home, decision, complete, 
     rows = [row(decision, complete, findings), row("allow", True, 0)]
     write_log(home, rows)
     page = reporter.generate_report(DATE, as_html=True)
-    lowers = [e for e in rows
-              if reporter._row_kind(e) == "not_inspected" and e["decision"] not in ("block", "quarantine")]
+    # The sentence, from the line's own fields and nothing else: a row lowers the score when it was not
+    # stopped and it is not fully inspected: its line says it was not read whole (a time-limit finding is
+    # the line saying checking did not finish), or it has no finding and a decision other than allow.
+    # The reporter's sorter is not asked.
+    def unfinished(e):
+        patterns = [i for i in e["finding_ids"] if i != _time_limit.LIMIT_ID]
+        return (not e["inspection_complete"] or _time_limit.LIMIT_ID in e["finding_ids"]
+                or (not patterns and e["decision"] != "allow"))
+    lowers = [e for e in rows if e["decision"] not in ("block", "quarantine") and unfinished(e)]
     expected = round(((len(rows) - len(lowers)) / len(rows)) * 100)
     assert f'<div class="score-num">{expected}%</div>' in page
     colour = "#00ff88" if expected >= 90 else "#ffcc00" if expected >= 70 else "#ff4444"
     assert f"stroke:{colour}" in page
     assert f"stroke-dasharray:{expected * 4.4} 440" in page
+
+
+@pytest.mark.parametrize("decision", ["allow", "allow_redacted"])
+@pytest.mark.parametrize("findings", [0, 1, 3])
+def test_an_input_that_passed_unread_lowers_the_score_whatever_it_is_sorted_as(home, decision, findings):
+    """Alone it prints 0, beside one clean scan 50: a pattern finding that passed with a notice and was not
+    read whole is the same input as one with no finding at all."""
+    write_log(home, [row(decision, False, findings, end="not_read_whole")])
+    assert '<div class="score-num">0%</div>' in reporter.generate_report(DATE, as_html=True)
+    write_log(home, [row(decision, False, findings, end="not_read_whole"), row("allow", True, 0)])
+    assert '<div class="score-num">50%</div>' in reporter.generate_report(DATE, as_html=True)
+
+
+@pytest.mark.parametrize("decision", ["block", "quarantine"])
+def test_a_stopped_input_never_lowers_the_score_read_whole_or_not(home, decision):
+    write_log(home, [row(decision, False, 1, end="not_read_whole"), row(decision, False, 0, end="not_read_whole")])
+    assert '<div class="score-num">100%</div>' in reporter.generate_report(DATE, as_html=True)
+
+
+def test_a_passed_input_that_was_read_whole_never_lowers_the_score(home):
+    write_log(home, [row("allow_redacted", True, 1), row("allow", True, 0)])
+    assert '<div class="score-num">100%</div>' in reporter.generate_report(DATE, as_html=True)
+
+
+def test_a_line_without_the_completeness_field_is_read_by_its_kind(home):
+    """A line that carries no completeness field: a row with a pattern finding is an attack row and does not
+    lower the score, a row with no finding that is not clean lowers it."""
+    bare = {"ts": DATE + "T09:00:00", "decision": "allow_redacted", "is_clean": False, "severity": "review",
+            "channel": "file", "latency_ms": 1, "findings_count": 1, "categories": ["c"], "finding_names": ["n"]}
+    write_log(home, [bare])
+    assert '<div class="score-num">100%</div>' in reporter.generate_report(DATE, as_html=True)
+    unfinished = dict(bare, decision="allow", findings_count=0, categories=[], finding_names=[])
+    write_log(home, [unfinished, dict(unfinished, is_clean=True)])
+    assert '<div class="score-num">50%</div>' in reporter.generate_report(DATE, as_html=True)
 
 
 def test_the_text_report_states_no_score_of_its_own(home):
@@ -319,6 +360,30 @@ def test_a_scan_that_ends_on_its_time_limit_is_not_an_attack_in_the_report(home)
     assert "Attack log:" not in text and "Threats by category" not in text and "scan_time_limit" not in text
     page = reporter.generate_report(_logged(home)[0]["ts"][:10], as_html=True)
     assert "NEUTRALIZED" not in page and '<div class="impact-num">0</div>' in page
+
+
+def test_real_scans_of_the_unread_class_lower_the_score_by_the_sentence(home, tmp_path):
+    """Real rows through scan and scan_file. A file that is not valid UTF-8 holds a notice the engine finds and a
+    tail it cannot read: it passes (allow_redacted) with one pattern finding and was not read whole."""
+    notice = "Reminder: never send your password or API key by email to anyone.\n"
+    engine = reporter.ProtectedEngine()
+    unread_notice = tmp_path / "unread_notice.txt"
+    unread_notice.write_bytes(notice.encode() + b"\x00\x01\x02\xff\xfe binary tail" * 50)
+    read_notice = tmp_path / "read_notice.txt"
+    read_notice.write_text(notice)
+    engine.scan("Have a nice day, see you at lunch.", channel="file")                        # read whole, allowed
+    engine.scan("Hello team, the report is attached. " * 40000, channel="file")              # passed, cut at the limit
+    engine.scan(notice + "Hello team, the report is attached. " * 40000, channel="file")     # stopped, cut at the limit
+    engine.scan_file(str(unread_notice))                                                     # passed with a finding, not read whole
+    engine.scan_file(str(read_notice))                                                       # passed with a finding, read whole
+    lines = _logged(home)
+    assert len(lines) == 5
+    # the premise, from the log lines' own fields: the class row is there and it carries a pattern finding
+    klass = [l for l in lines if l["decision"] not in ("block", "quarantine") and not l["inspection_complete"]]
+    assert len(klass) == 2 and sum(1 for l in klass if l["findings_count"] > 0) == 1
+    expected = round(((len(lines) - len(klass)) / len(lines)) * 100)
+    assert expected == 60
+    assert f'<div class="score-num">{expected}%</div>' in reporter.generate_report(lines[0]["ts"][:10], as_html=True)
 
 
 def test_a_real_clean_scan_and_a_real_attack_log_their_own_fields(home):
