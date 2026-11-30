@@ -5,6 +5,18 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.32] — 2026-12-01
+
+### Security
+
+- On the `web_content` channel, one check reads a page as written. In 0.6.31 it does not read text that the page holds as a `UTF-7` run, so a page that carries a sentence in that form can pass, or get a lower answer, where the same page with the sentence in plain text is reported. This release reads the page with its `UTF-7` runs decoded with that check too. A page that 0.6.31 passes can be reported in this release. When the decoded page is longer than the scan limit, the result says the page was not read whole, where 0.6.31 can say it was read whole.
+
+### Changed
+
+- `sunglasses doctor` prints one more line in its text output after a self test that passes on an install with no wrapped server. The line says the scanner needs no wrapped server and names `sunglasses scan <file>` for any file. The exit code of that run stays `3`, and the README says what a `3` on a fresh install means.
+
+- The protection score on the HTML daily report is the share of the day's scans that were read whole or stopped. A scan that passed without being read whole lowers it. In 0.6.31 every scan that found a pattern lowers the score, stopped or not, and a scan that found no pattern and was not read whole is left out of it. The ring prints what it counts under its label.
+
 ## [0.6.31] — 2026-11-29
 
 ### Security
