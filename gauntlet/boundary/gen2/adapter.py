@@ -1,6 +1,6 @@
 """Driving a second generation variant, and saying first what it cannot drive.
 
-BOUND TO ASTRA'S FROZEN STEP CONTRACT. `PROFILE_STEPS.md` in the tools_v2
+BOUND TO THE OUTSIDE REVIEW'S FROZEN STEP CONTRACT. `PROFILE_STEPS.md` in the tools_v2
 delivery is the confirmed field contract for the `profile_steps` array in the 74
 reference schedules: 40 step types, each with the fields it must carry. Its
 digest is pinned below so a schema change breaks visibly instead of drifting,

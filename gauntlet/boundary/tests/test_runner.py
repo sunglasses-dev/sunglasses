@@ -288,7 +288,7 @@ def test_a_scenario_with_several_variants_is_actually_several_experiments():
 
 # ── the package now holds two generations of seed ──────────────────────────
 # G2-01..G2-12 are the original Gate 2 delivery. G2-13..G2-28 arrived with
-# ASTRA's Gate 3 design review and describe themselves differently: `routes`
+# The outside review's Gate 3 design review and describe themselves differently: `routes`
 # rather than `route`, a `schedule_file` of operations rather than an inline
 # `schedule`, a `payload_ref` into another seed's payload rather than a `payload`
 # of their own, and a `mutation_must_reject` naming the change that has to turn
@@ -362,7 +362,7 @@ def test_every_second_generation_seed_carries_its_rejecting_mutation():
     """The requirement that makes these fixtures worth running.
 
     A fixture with no mutation that turns it red cannot be distinguished from a
-    fixture that passes because nothing is checking. ASTRA shipped one per
+    fixture that passes because nothing is checking. The outside review shipped one per
     variant and this is where it is held.
     """
     without = []

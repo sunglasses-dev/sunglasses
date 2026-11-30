@@ -1,4 +1,4 @@
-"""Row 26. The one residual ASTRA found in rows12-13-r8 (8a2fc0339996).
+"""Row 26. The one residual the outside review found in rows12-13-r8 (8a2fc0339996).
 
 A mapping in the table could be declared without a kind for its keys. `_cut` checked a key only
 when the declaration carried one, so the keys of such a mapping were free text that reached the
@@ -10,7 +10,7 @@ Same class as row 24, one level down. A key is text, so it declares a kind like 
 A mapping whose declaration carries no key kind is a problem in the typed view, so a
 `REPORT_FIELD_TYPE` finding and a refusal, whatever the report holds under it.
 
-Cases 1 and 2 are ASTRA's own (r8_extra.py), carried here as tests. Each test was written first
+Cases 1 and 2 are the outside review's own (r8_extra.py), carried here as tests. Each test was written first
 and run against c0699eda, where the ones that name the defect are RED.
 """
 import copy

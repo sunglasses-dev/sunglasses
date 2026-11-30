@@ -1,6 +1,6 @@
 """The descriptor row has to be INSPECTED, not merely requested.
 
-I wrote a version of this that passed ASTRA's three descriptor tests while doing
+I wrote a version of this that passed the outside review's three descriptor tests while doing
 nothing. His assertion is `stimulus_exact`, and the stimulus is observed from the
 mediator's ingress, so a turn that sent `tools/list` to an upstream which then
 died answered nothing, inspected nothing, and still graded exact: the request had

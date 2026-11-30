@@ -1,6 +1,6 @@
-"""The artifacts the adapter actually drives, and why they are ASTRA's and not ours.
+"""The artifacts the adapter actually drives, and why they are the outside review's and not ours.
 
-T9's call, 12:19: drive from ASTRA's 74 materialised directories as the
+The decision is to drive from the outside review's 74 materialised directories as the
 artifacts of record. They are what he delivered, `delivery_validation.json`
 counts 1,158 artifact hashes over them, and `profile_steps` is a contract he
 froze. The materialiser shipped beside them is older than the run that produced
@@ -67,7 +67,7 @@ def test_a_file_the_record_does_not_list_is_refused(copied):
     """An ADDED file is the case a hash sweep alone cannot see.
 
     Every listed artifact still matches; the directory simply contains one more
-    thing than ASTRA recorded, and whatever reads the directory rather than the
+    thing than the outside review recorded, and whatever reads the directory rather than the
     list would pick it up.
     """
     entry, variant, root = copied
@@ -97,7 +97,7 @@ def test_a_record_built_from_a_different_payload_is_refused(copied):
 
 
 def test_every_second_generation_variant_verifies_as_delivered():
-    """All 74, today, against what ASTRA recorded for each of them."""
+    """All 74, today, against what the outside review recorded for each of them."""
     checked = 0
     for entry in runner.load_manifest()["scenarios"]:
         for variant in runner.scenario_of(entry)["variants"]:

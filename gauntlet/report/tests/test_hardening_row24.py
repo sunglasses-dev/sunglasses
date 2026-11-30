@@ -1,4 +1,4 @@
-"""Row 24. The three residuals ASTRA found in rows12-13-r7 (3b85090930fa), closed as one class.
+"""Row 24. The three residuals the outside review found in rows12-13-r7 (3b85090930fa), closed as one class.
 
 r7 found text on the page that no check binds: a reason code that was a sentence (route rows,
 unavailable coverage, the run summary), free prose under the ceiling, and a finish time that was
@@ -9,7 +9,7 @@ The class is fixed, not the fields. Every text field the page reads declares exa
 digest, or a value derived from the rest of the report. The typed view refuses a text field that
 declares none and any value outside its kind. The ceiling prose is gone, a code stands in for it.
 
-Cases 0 to 6 are ASTRA's own (r7_semantic.py), carried here as tests. Each test was written first
+Cases 0 to 6 are the outside review's own (r7_semantic.py), carried here as tests. Each test was written first
 and run against a648c86f, where the ones that name the defect are RED.
 """
 import copy

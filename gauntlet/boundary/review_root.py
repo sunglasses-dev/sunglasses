@@ -1,4 +1,4 @@
-"""Where ASTRA's delivered review material lives: ONE key, read in ONE place.
+"""Where the outside review's delivered review material lives: ONE key, read in ONE place.
 
 T9 ruling 2026-09-23 (a). Five modules hardcoded a Desktop path, so the producer
 could only run on one Mac, and a clean checkout either crashed on a home

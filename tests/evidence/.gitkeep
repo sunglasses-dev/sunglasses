@@ -1,4 +1,4 @@
-ASTRA's review controls write their observations here.
+The outside review's controls write their observations here.
 
 Several of them do it with a bare `write_text` and no mkdir at all, so the
 DIRECTORY has to exist in the tree or the control dies with FileNotFoundError

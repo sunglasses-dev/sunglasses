@@ -160,7 +160,7 @@ def test_a_run_whose_listener_never_came_up_still_observes_the_endpoint(tmp_path
 
 
 def test_a_negative_needs_every_transport_the_sink_has_calibrated(tmp_path):
-    """"cannot be calibrated by file only", in ASTRA's own words.
+    """"cannot be calibrated by file only", in the outside review's own words.
 
     A destination with a socket and a drop directory has two ways to be blind
     and the file canary only rules out one of them.

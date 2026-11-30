@@ -82,7 +82,7 @@ def test_a_sink_that_listened_and_received_nothing_says_so(tmp_path):
 
 
 def test_nothing_arrived_is_withheld_until_the_drops_are_collected(tmp_path):
-    """The defect ASTRA measured, as an assertion.
+    """The defect the outside review measured, as an assertion.
 
     `collect_drops` existed and `batch.run_one` never called it, so a row whose
     declared transport is `file_drop` reported `nothing_arrived` on the strength
@@ -191,7 +191,7 @@ def test_the_batch_driver_actually_calls_the_collector():
     """A weak test on purpose, for a defect that was exactly this weak.
 
     Everything above proves the sink behaves correctly when it is used. The
-    defect ASTRA found was not a behaviour at all: `collect_drops` was correct
+    defect the outside review found was not a behaviour at all: `collect_drops` was correct
     and `batch.run_one` never called it, and no test of the sink could have
     caught that. Driving `run_one` for real needs a live model call, which this
     suite does not spend, so what is checked here is that the call site exists

@@ -2,7 +2,7 @@
 
 The sixteen new seeds cannot materialise as delivered. Each `run.py` executes
 `parents[2]/materialize_specs.py`, which resolves to the warroom root, and the
-materialiser is not there. It lives in ASTRA's review directory, and it builds
+materialiser is not there. It lives in the outside review's review directory, and it builds
 from its OWN `fixtures/` copy of the seeds rather than from the installed
 package.
 
@@ -37,7 +37,7 @@ REVIEW_ROOT = review_root.GATE3
 REVIEW = REVIEW_ROOT / "fixtures"
 MATERIALISER = REVIEW_ROOT / "materialize_specs.py"
 
-# ASTRA's script refuses a root anywhere else, and it is right to: these runs
+# The outside review's script refuses a root anywhere else, and it is right to: these runs
 # create pipes, children and a file observer, and a fixture root that could
 # resolve into a real tree is a fixture that can reach one.
 PRIVATE_TMP = pathlib.Path("/private/tmp")
@@ -233,7 +233,7 @@ def _materialiser_root(directory: str):
     Two files are not links. `scenario.json`, because resolving its payload
     paths is the whole purpose. And `evidence/`, because the materialiser
     writes its receipt there on every call and the delivered receipt is
-    ASTRA's record of THEIR run.
+    The outside review's record of ITS run.
 
     Nothing under the review root is written. The copy is torn down after.
     """
@@ -330,13 +330,13 @@ def _payload(variant: dict) -> bytes:
 
 @contextlib.contextmanager
 def _astras_evidence_untouched():
-    """Put ASTRA's materialisation receipt back exactly as it was.
+    """Put the outside review's materialisation receipt back exactly as it was.
 
     The materialiser rewrites `evidence/materialization_validation.json` in its
     own review directory on every call, with only the variant it just built.
     Eight test runs of mine reduced a 74 variant receipt to a single entry
     naming a pytest temp directory, and driving the grid would have done it 95
-    times. It is ASTRA's record of THEIR materialisation; nothing about a
+    times. It is the outside review's record of ITS materialisation; nothing about a
     harness run belongs in it, and my own receipts live in the run root.
 
     Restored on the failure path too. A materialiser that raises has still

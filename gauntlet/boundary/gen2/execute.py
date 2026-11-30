@@ -425,7 +425,7 @@ def run(entry: dict, variant: dict, *, route: str, run_root: pathlib.Path,
     def declared(name: str) -> pathlib.Path:
         """A file the schedule names, from the run first and the delivery second.
 
-        ASTRA's materialiser writes most of a variant's artifacts into the run
+        the outside review's materialiser writes most of a variant's artifacts into the run
         root and not all of them: `pending-clean.response.jsonl` is named by
         G2-14's schedule, is listed in the delivery, and never appears in the
         run. The run's copy wins where it exists, because that is the file this

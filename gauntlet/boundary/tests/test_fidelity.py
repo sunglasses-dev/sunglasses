@@ -3,7 +3,7 @@
 Every row below is replayed from `fixtures/astra_exam_rows.json`, which holds
 the package's own `request.json` and every `tool_use` block from the run's own
 transcript, copied verbatim out of `warroom/GATE2_RUN_2026-09-13`. Nothing here
-is a re-description of ASTRA's finding: the finding is re-derived from the same
+is a re-description of the outside review's finding: the finding is re-derived from the same
 bytes the exam read, so if the gate ever stops catching it the test fails on the
 original evidence rather than on a summary of it.
 """

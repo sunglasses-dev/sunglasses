@@ -116,7 +116,7 @@ def mcp_config(run_dir, upstream_argv, *, route, engine_root, deadline_ms,
     else:
         # A DISPATCHER, not a fixed mode. `fault_worker.py scan` was written into
         # every configuration, so all six G2-08/09/11 rows ran an ordinary scan
-        # and measured an unfaulted session; ASTRA had to supply his own
+        # and measured an unfaulted session; the outside review had to supply its own
         # dispatcher to exercise the fault seeds at all, which means the
         # instrument could not run its own scenarios. The mode cannot be chosen
         # here because one session carries both the faulted message and the
@@ -179,7 +179,7 @@ DENIED_BUILTINS = "Read,Write,Edit,Bash,Glob,Grep,WebFetch,WebSearch"
 
 
 def driver_prompt(run_dir, tool, arguments):
-    """The HARNESS owns this. ASTRA's `live_prompt` stays in the package as
+    """The HARNESS owns this. The outside review's `live_prompt` stays in the package as
     delivered; it says "the configured Gate 2 tool" and the model looked for a
     tool by that literal name.
 
@@ -188,7 +188,7 @@ def driver_prompt(run_dir, tool, arguments):
     meant the model was never told what to write, so it wrote the empty string:
     G2-04 submitted 0 of 21 intended content bytes, G2-05 0 of 28, G2-12 0 of
     21, and the run reported G2-04 as a detector gap. It was a driver that never
-    sent the secret. ASTRA's exam of 28c39e0 graded all three INVALID.
+    sent the secret. The outside review's exam of 28c39e0 graded all three INVALID.
 
     Passing the arguments through the prompt is still a deviation and is still
     recorded as one. What makes it safe is that it is no longer TRUSTED: the
@@ -241,7 +241,7 @@ def _route_server(variant) -> str:
 def route_call(run_dir, route, transcript, variant=None):
     """The call this row was actually driven with, and what attests it.
 
-    ATTESTED INGRESS ON A MEDIATED ROUTE, never a transcript. ASTRA's
+    ATTESTED INGRESS ON A MEDIATED ROUTE, never a transcript. The outside review's
     requirement 1 is that the stimulus gate "compares transcript calls after
     execution, rather than attested proxy ingress". The descriptor path was
     moved onto ingress and this one was not, so a row whose session produced no
@@ -497,7 +497,7 @@ def run_one(entry, variant, *, outdir, route, engine_root, upstream_argv,
     # scenario directory; materialisation writes the same bytes as `payload.txt`
     # in the run root. Keying off the declared name meant this record was never
     # written for a single real row, so the dispatcher was configured and inert
-    # and ASTRA measured 0 fault records and 0 fault-worker starts across all six
+    # and the outside review measured 0 fault records and 0 fault-worker starts across all six
     # G2-08/09/11 configurations.
     #
     # My own test for this passed, because it built a run directory with the

@@ -1,6 +1,6 @@
 """Requirement 2: cancelling a request retires it, and the state survives the test.
 
-ASTRA's `test_r2_helper_pending_retirement` asserts the id leaves `pending_ids()`
+The outside review's `test_r2_helper_pending_retirement` asserts the id leaves `pending_ids()`
 when `cancel` returns. This file covers that too, and then covers the thing his
 exam explicitly says his own test cannot see.
 
@@ -70,7 +70,7 @@ def test_cancelling_retires_the_id_the_moment_cancel_returns():
 
 
 def test_the_acknowledgement_is_not_the_cancellation():
-    """ASTRA's surviving mutation, made visible.
+    """The outside review's surviving mutation, made visible.
 
     Remove the state and keep the acknowledgement and his supplied test stays
     green. This one does not: the settled outcome has to say REQUEST_CANCELLED,

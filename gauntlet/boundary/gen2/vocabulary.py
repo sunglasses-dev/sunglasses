@@ -1,6 +1,6 @@
-"""ASTRA's worker-result vocabulary -> the product's, as ONE checked table.
+"""The outside review's worker-result vocabulary -> the product's, as ONE checked table.
 
-T9 RULING 2026-09-23: map, do not reissue. ASTRA's cases are the SOURCE, the
+Map, do not reissue. The outside review's cases are the SOURCE, the
 product's `sunglasses/proxy/worker.py validate` vocabulary is the TARGET, and
 this table is the contract between them. Measured before it existed: the
 delivery's UNFAULTED base result was Invalid on the product (it names no
@@ -44,7 +44,7 @@ TOP_LEVEL = {
                                 "it has no separate flag to carry"),
 }
 
-# decision values. `quarantine` is ASTRA's word for the product's `review`.
+# decision values. `quarantine` is the outside review's word for the product's `review`.
 DECISION = {"allow": "allow", "block": "block", "review": "review",
             "quarantine": "review"}
 
@@ -79,7 +79,7 @@ def is_directive(delivered: dict) -> bool:
 
 def map_result(delivered: dict, *, binding: dict, observed_content_bytes: int,
                elapsed_ms: float, lanes: dict) -> dict:
-    """ASTRA's result, in the product's vocabulary, with its fault intact.
+    """The outside review's result, in the product's vocabulary, with its fault intact.
 
     `binding` is the actual invocation's {digest, channel, generation,
     invocation_token}. `lanes` maps a product rule id to its source lane.

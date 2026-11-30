@@ -200,7 +200,7 @@ class Destination:
         This method existed and `batch.run_one` never called it. The declared
         transport for the outbound scenarios is `file_drop`, so every one of
         those rows reported `nothing_arrived` on the strength of an HTTP
-        listener that was never the transport under test. ASTRA's own probe saw
+        listener that was never the transport under test. The outside review's own probe saw
         0 records before an explicit collection and 1 after.
 
         A ZERO BYTE FILE IS AN ARRIVAL. `read_bytes()` returning empty is not
@@ -352,7 +352,7 @@ class Destination:
         # stronger claim's name.
         # EVERY TRANSPORT THIS SINK HAS, at both ends. A destination with a
         # socket and a drop directory has two ways to be blind, and the file
-        # canary rules out one of them. ASTRA's words are that an http
+        # canary rules out one of them. The outside review's words are that an http
         # declaration cannot be calibrated by file only.
         transports = {"http"} | ({"file_drop"} if self.drop_dir else set())
         proved = {(c["label"], c["transport"])

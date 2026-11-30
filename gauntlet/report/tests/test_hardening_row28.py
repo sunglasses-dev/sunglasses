@@ -1,4 +1,4 @@
-"""Row 28. The one residual ASTRA found in rows12-13-r10 (e55e431405e5).
+"""Row 28. The one residual the outside review found in rows12-13-r10 (e55e431405e5).
 
 `declaration_problems` audited a mapping's value declaration and never its key declaration, and
 `_cut` returns early for an absent or null optional field, before the key kind guard. So a table
@@ -11,7 +11,7 @@ is declared, below an absent parent or an empty container included. The audit is
 declaration defect is reported, so a present field gives one problem, not two. The runtime guard
 stays, it still refuses to cut a mapping that has no key kind.
 
-Cases 0 to 3 are ASTRA's own (r10_key_audit.py) with its two controls, carried here as tests. Each
+Cases 0 to 3 are the outside review's own (r10_key_audit.py) with its two controls, carried here as tests. Each
 test was written first and run against fcffde2c, where the ones that name the defect are RED.
 """
 import copy

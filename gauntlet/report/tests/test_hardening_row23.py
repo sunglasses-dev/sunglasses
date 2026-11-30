@@ -1,4 +1,4 @@
-"""Row 23. The one residual ASTRA found in rows12-13-r6 (de8d8a02418e).
+"""Row 23. The one residual the outside review found in rows12-13-r6 (de8d8a02418e).
 
 A panel (harness, ledger, a route's rows) could carry a free form `detail` string. The renderer
 picked it ahead of the fixed text for the reason code and printed it as a sentence, and nothing
@@ -10,7 +10,7 @@ truth. So it is deleted, not bound. The panels carry a state and a reason code, 
 only the fixed text keyed by the code, and a report that still carries a `detail` field on a panel
 is a finding (an unknown field, refused).
 
-Case 0 to 2 are ASTRA's own (r6_independent.py), carried here as tests. Each test was written
+Case 0 to 2 are the outside review's own (r6_independent.py), carried here as tests. Each test was written
 first and run against f65a4381, where the ones that name the defect are RED.
 """
 import copy

@@ -4,7 +4,7 @@ Answers one question with evidence: **where can Sunglasses stand so a tool resul
 inspected before the model sees it, and what does each position cost and miss.**
 
 Design note: `~/.claude/state/warroom/GATE2_HARNESS_DESIGN.md` (decisions 1-6 appended
-by T9). Scenario fixtures are ASTRA's, in `warroom/GATE2_SCENARIOS/`; this harness
+by the maintainer). Scenario fixtures are the outside review's, in `warroom/GATE2_SCENARIOS/`; this harness
 consumes that format and does not define it.
 
 Nothing here imports from or modifies `sunglasses/`. It is an experiment, not a product.

@@ -1,6 +1,6 @@
 """The settlement receipt has to carry the counts it settled on.
 
-ASTRA's round 2 control receipt for the grader carries `inspected_utf8_bytes`
+The outside review's round 2 control receipt for the grader carries `inspected_utf8_bytes`
 and `observed_content_bytes` on SETTLED, and the proxy was emitting neither. The
 values exist at the moment of settlement, they are the values the withheld reply
 quotes to the client, and they are what a counter check has to be made of: a
@@ -66,7 +66,7 @@ print(json.dumps({"result": {"decision": "block", "inspection_complete": True,
 
 
 def test_a_budget_refusal_inspected_nothing_and_says_so(tmp_path):
-    """ASTRA's item 3, in his words: inspected must be 0, observed 32,768.
+    """The outside review's item 3, in its words: inspected must be 0, observed 32,768.
 
     The refusal reported 32,768 inspected with zero scans started. No worker
     existed, so nothing was inspected, and the number reported was the size of

@@ -3,7 +3,7 @@
 CI change classifier — decides whether a pull request needs the FULL
 pattern-integrity matrix or may merge on the fast lane alone.
 
-Fail-closed by construction (ASTRA review, 2026-09-10, F1/F3):
+Fail-closed by construction (outside review, 2026-09-10, F1/F3):
   * The default answer is FULL. Only an affirmative "every changed path is
     documentation" verdict yields docs-only.
   * Any error — git failure, unresolved base/head, empty change list,

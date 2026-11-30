@@ -205,7 +205,7 @@ def test_every_drivable_variant_runs_on_the_control_route(run_root):
     assert all(r["terminal"] == r["expected"] and r["as_declared"] for r in ran), ran
     assert all(r["client_bytes"] > 0 for r in ran), ran
     # 27 is measured, by the same sweep that corrected 297 to 340 in the step
-    # contract. It was 19 before the four assertion ops. If ASTRA's delivery
+    # contract. It was 19 before the four assertion ops. If the outside review's delivery
     # changes this changes with it, loudly.
     assert len(ran) == 29, [r["id"] for r in ran]
 

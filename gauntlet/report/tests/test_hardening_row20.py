@@ -1,4 +1,4 @@
-"""Row 20. The one residual ASTRA found in rows12-13-r5 (a9d6f887825a).
+"""Row 20. The one residual the outside review found in rows12-13-r5 (a9d6f887825a).
 
 A refusal report's freshness value was checked non empty only, and the page embedded it as JSON
 inside the script element with no encoding for that place. A crafted value closed the script
@@ -10,7 +10,7 @@ place it lands (`render._text`, `render._attr`, `render._data`), a test reads th
 tree to hold that, and a sweep puts a hostile string into every string the report holds. The
 freshness value is also held to the same parse rule an executed report is held to.
 
-Case 0 and its honest positive control are ASTRA's own (extra_checks.py case 0 and
+Case 0 and its honest positive control are the outside review's own (extra_checks.py case 0 and
 extra_negative_control.py), carried here as tests. Each test was written first and run against
 ee8fb98a, where the ones that name the defect are RED.
 """
@@ -84,7 +84,7 @@ def shape(page):
 
 
 def case_zero(report):
-    """ASTRA's case 0. The value closes the element the text sits in, then states the examiner's
+    """The outside review's case 0. The value closes the element the text sits in, then states the examiner's
     sentence inside a fresh element of the same kind, so it reads as a separate assertion."""
     probe = copy.deepcopy(report)
     probe["freshness"]["measured_at"] = "R20_MARKER"

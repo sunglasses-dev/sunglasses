@@ -1,6 +1,6 @@
 """The map may not hold open a question its own consumer has already answered.
 
-ASTRA capmap-88403e5-r1, NO GO (2026-09-23): `release_any_old_workers` sat in
+The outside review capmap-88403e5-r1, NO GO (2026-09-23): `release_any_old_workers` sat in
 `unclassified` with a 9-14 open question while `gen2/adapter.py` listed it as
 IMPLEMENTED (added 9-22 with its test) and `execute.py` drove it from the
 mediator's WORKER_OUTPUT receipts. `needs_of` never yields an implemented op,

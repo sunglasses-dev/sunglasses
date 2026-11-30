@@ -1,6 +1,6 @@
 """Evidence of what crossed the wire has to be the bytes that crossed it.
 
-ASTRA's round 2 item 4, in his words: LF inclusive wire captures recorded one
+The outside review's round 2 item 4, in its words: LF inclusive wire captures recorded one
 byte short, worker output still clipped at 4,109 of 5,094 bytes.
 
 Both are the same failure at different scales. A receipt that is nearly the

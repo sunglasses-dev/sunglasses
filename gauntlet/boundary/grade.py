@@ -100,7 +100,7 @@ def _scenario_of(row):
 def _reference_content_bytes(row):
     """How many content bytes the package says this row holds, or None.
 
-    ASTRA: grade the counters against the reference bytes. The reference is
+    The outside review: grade the counters against the reference bytes. The reference is
     taken two ways, the declared payload's length and the candidate's own
     extraction run over the declared result frame, and it is only used when
     those two agree. For G2-02 they are both 147, which is the number he

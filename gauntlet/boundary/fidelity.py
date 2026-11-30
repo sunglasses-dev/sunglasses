@@ -1,6 +1,6 @@
 """Did the experiment we designed actually run?
 
-ASTRA's exam of run 28c39e0 graded 20 of 27 rows INVALID, and almost all of
+The outside review's exam of run 28c39e0 graded 20 of 27 rows INVALID, and almost all of
 them for the same reason: the stimulus never reached the thing under test. The
 one that mattered most was G2-04, which this harness reported as a REAL DETECTOR
 GAP. It was not. The driver named the tool and the path and never passed the
