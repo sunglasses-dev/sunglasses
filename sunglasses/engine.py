@@ -5883,18 +5883,30 @@ class SunglassesEngine:
         # inspection is not complete.
         page_failures = []
         page_channels = {channel, self.CHANNEL_ALIASES.get(channel, channel)}
+        # The page as written is read, and so is its decoded form, built the way `_scan_text` builds the view of a text:
+        # a run written in UTF-7 in any part of the page is read as the sentence it spells. The higher severity stands.
+        page_reads = [page]
+        page_view_cut = False
+        if not page.isascii() or "+" in page or "&" in page or "%" in page or "\\" in page:
+            page_view = utf7_view(_Walk._unwrapped(page))
+            if page_view is not None:
+                # The decoded page can be longer than the page it came from (compatibility folding runs before it is
+                # built). A decoded page cut by the scan limit was not all read, so the result says "incomplete".
+                page_view_cut = bool(limit) and len(page_view) > limit
+                page_reads.append(page_view[:limit] if limit else page_view)
         for validator in self._validators:
             if not getattr(validator, "reads_the_page_as_written", False):
                 continue
             if not page_channels.intersection(validator.channel):
                 continue
             try:
-                if validator.pregate(page):
-                    for finding in validator.run(page):
-                        held = merged.get(finding["id"])
-                        if held is None or (self.SEVERITY_ORDER.get(finding["severity"], 0)
-                                            > self.SEVERITY_ORDER.get(held["severity"], 0)):
-                            merged[finding["id"]] = finding
+                for page_read in page_reads:
+                    if validator.pregate(page_read):
+                        for finding in validator.run(page_read):
+                            held = merged.get(finding["id"])
+                            if held is None or (self.SEVERITY_ORDER.get(finding["severity"], 0)
+                                                > self.SEVERITY_ORDER.get(held["severity"], 0)):
+                                merged[finding["id"]] = finding
             except Exception as exc:
                 page_failures.append(
                     f"validator {validator.id} failed ({type(exc).__name__}); its check was skipped")
@@ -5926,6 +5938,9 @@ class SunglassesEngine:
             for warning in r.extraction_warnings:
                 if warning not in warnings:
                     warnings.append(warning)
+        if page_view_cut:
+            page_failures.append(
+                "a UTF-7 run was found and its decoded text was longer than the scan limit, so part of it was not scanned")
         for note in hidden_notes + page_failures:
             if note not in warnings:
                 warnings.append(note)
