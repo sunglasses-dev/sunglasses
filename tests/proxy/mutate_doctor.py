@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""Prove each control red by the defect it exists to catch. Round 2.
+"""Prove each control red by the defect it exists to catch.
 
-Round 1 shipped 11/11 and then failed 24 of 48 independent property controls.
-The reason is written here rather than in a commit nobody re-reads: those
-mutations were chosen by reading the implementation, so each one asked whether
-the code did what it already did. This battery is rebuilt from the CONTRACT
-rows and from every control the reviewer's review found failing, so a row can fail.
+The mutations are chosen from the CONTRACT rows and from independent property
+controls, not by reading the implementation: a mutation chosen by reading the
+implementation asks whether the code does what it already does, and a row built
+that way cannot fail.
 
 Two standing rules this file enforces on itself:
 
-  An anchor is a claim about the source and goes stale like any other. Round 1
-  published 11/11 from a run taken before `resolve_artifact()` existed, and on
-  the pushed head one anchor matched twice and proved nothing. Anchor
-  uniqueness is asserted when this file is generated AND checked again here at
-  run time, and an ambiguous anchor is a SURVIVOR, never a skip.
+  An anchor is a claim about the source and goes stale like any other. An
+  anchor that matches twice proves nothing, so anchor uniqueness is asserted
+  when this file is generated AND checked again here at run time, and an
+  ambiguous anchor is a SURVIVOR, never a skip.
 
   A kill count on a red baseline is not a kill count, and bytecode is disabled,
-  because a cached .pyc ran the previous mutant on 2026-09-14 and produced
-  false kills.
+  because a cached .pyc can run the previous mutant and produce false kills.
 
     python3 tests/proxy/mutate_install.py
 """
@@ -32,20 +29,19 @@ import sys
 
 # THE TREE THIS MUTATES IS A PRIVATE COPY, and that is the whole of this block.
 #
-# Until 2026-09-19 the harness rewrote `sunglasses/proxy/doctor.py` IN PLACE. Two things
-# followed, and both were paid for on the same night:
+# Rewriting `sunglasses/proxy/doctor.py` IN PLACE has two consequences:
 #
 #   * a kill STRANDS A MUTANT. Interrupt the run between the write and the
 #     restore -- a platform budget cut, a Ctrl-C, an OOM -- and the working tree
 #     keeps a mutated product. The next battery then refuses with BASELINE IS
 #     RED, and that is the LUCKY case; the unlucky one is a reader that trusts
 #     the file.
-#   * it rewrites a tree OTHER PROCESSES READ. A reviewer working in the same
-#     directory saw a mutated product mid-review and its round was void.
+#   * it rewrites a tree OTHER PROCESSES READ, so a reader in the same
+#     directory sees a mutated product mid-run.
 #
 # So: copy the tree once, mutate the copy, point pytest at the copy. The real
 # source is opened for reading and never for writing, and `_assert_source_untouched`
-# proves that rather than asserting it in a comment.
+# asserts that rather than leaving it to a comment.
 SOURCE_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE_TARGET = SOURCE_ROOT / "sunglasses/proxy/doctor.py"
 
@@ -103,7 +99,7 @@ SUITE = ("tests/proxy/test_doctor_reconciled.py tests/proxy/test_doctor_selftest
 
 # (id, the defect, old source, mutated source, the control that must fail)
 MUTATIONS = [
-    # ── Round 2. The reviewer's three blockers, one mutation per fix ─────────────
+    # ── Mutations for three controls, one mutation each ────────────────────────
     ('R2-ABSENCE', 'a source we cannot read is reported absent instead of named',
      '        except OSError:\n            unreadable.append(str(path))\n            continue',
      '        except OSError:\n            continue',

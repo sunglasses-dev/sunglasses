@@ -1,7 +1,7 @@
 """Contract rows R4/R5/R6 — the install transaction over an MCP config file.
 
-Contract: GATE3_CONTRACT_v5_2026-09-13.md, rows R4, R5, R6, plus
-the two rules a reviewer adopted from the 2026-09-15 design note: install REFUSES when
+Contract rows R4, R5, R6, plus
+the two rules from the design note: install REFUSES when
 it cannot resolve the artifact it is about to wire, and every assertion re-reads
 bytes from disk rather than the object we serialised.
 
@@ -108,14 +108,8 @@ def test_install_preserves_the_file_mode(cfg, home, artifact):
 
 
 def test_install_never_wraps_the_wrapper(cfg, home, artifact):
-    """C2. The second install must not re-wrap.
-
-    Round 1 asserted this as a silent no-op that still returned success, and
-    review's C2-REPEAT showed that is the wrong contract: a user who asks twice
-    was told it worked twice. The property that matters is unchanged (never wrap
-    the wrapper) but the outcome is an explicit refusal, so the assertion moved
-    with it. The old wording encoded the defect it was meant to prevent.
-    """
+    """C2. The second install does not re-wrap; it refuses explicitly instead of
+    returning success, and the wrapper is not wrapped."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     once = read(cfg)
 
@@ -361,13 +355,8 @@ def test_resolve_artifact_on_the_real_package_matches_what_is_shipped(tmp_path):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 2. Every control the reviewer's review found failing on 0c184de, landed here.
-#
-# These were red on round 1 and the red was reproduced before the rewrite, not
-# assumed: 24 of 48 independent property controls failed, and each test below
-# corresponds to one of them. Round 1's own 16 mutations all passed, which is
-# the lesson: mutations chosen from the implementation ask whether the code does
-# what it already does. These ask what the contract requires.
+# Property controls. Each test below states what the contract requires, not
+# what the implementation already does.
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _wrapped(cfg, home, artifact, name="github"):
@@ -378,8 +367,8 @@ def _wrapped(cfg, home, artifact, name="github"):
 # ---------------------------------------------------- C2-REPEAT / C2-DRIFT
 
 def test_a_second_install_refuses_instead_of_reporting_success(cfg, home, artifact):
-    """C2-REPEAT. Round 1 made a matching wrapper a silent no-op and then
-    printed a fresh success, so a user asking twice was told it worked twice."""
+    """C2-REPEAT. A second install over a matching wrapper refuses and does not
+    print a success."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     before = read(cfg)
     with pytest.raises(inst.ConfigConflict):
@@ -388,10 +377,9 @@ def test_a_second_install_refuses_instead_of_reporting_success(cfg, home, artifa
 
 
 def test_a_wrapper_with_a_changed_digest_is_never_wrapped_again(cfg, home, artifact):
-    """C2-DRIFT. Round 1 only skipped re-wrapping when the wrapper VERIFIED, so
-    rebuilding the artifact made install nest a second wrapper and overwrite the
-    retained original. R4 says never wrap the wrapper, not never wrap a wrapper
-    we happen to recognise."""
+    """C2-DRIFT. Rebuilding the artifact does not make install nest a second
+    wrapper or overwrite the retained original. R4 applies to a wrapper whether
+    or not it is recognised."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     before = read(cfg)
     rec = json.loads((home / "proxy" / "installs" / "github.json").read_text())
@@ -399,9 +387,8 @@ def test_a_wrapper_with_a_changed_digest_is_never_wrapped_again(cfg, home, artif
 
     artifact.write_text("# rebuilt\n", encoding="utf-8")
     # Remove the completed record so the OUTSTANDING-RECORD refusal cannot fire
-    # and the any-marker check is the only gate left. Round 3 added that record
-    # check and it began answering this test, which would have left the marker
-    # check uncovered — the same "a different check fires first" shape as C6a.
+    # and the any-marker check is the only gate left. Otherwise a different
+    # check fires first and the marker check stays uncovered.
     (home / "proxy" / "installs" / "github.json").unlink()
 
     with pytest.raises(inst.ConfigConflict):
@@ -425,21 +412,18 @@ def test_a_byte_identical_artifact_elsewhere_is_never_wrapped_again(cfg, home, a
 # --------------------------------------------------------------- R5-RETAINED
 
 def test_uninstall_refuses_retained_bytes_that_do_not_match_the_record(cfg, home, artifact):
-    """R5-RETAINED, the worst defect in round 1 and reachable from the public
-    CLI with no proxy involved. `file_sha_before` was recorded and never read,
-    so altering the retained file made uninstall copy corrupted bytes into the
-    user's config and report byte-exact success."""
+    """R5-RETAINED. Reached from the public CLI with no proxy involved.
+    `file_sha_before` is read at uninstall: an altered retained file is refused
+    and its bytes are not copied into the user's config."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     installed = read(cfg)
     rec = json.loads((home / "proxy" / "installs" / "github.json").read_text())
     pathlib.Path(rec["original_bytes_path"]).write_bytes(b'{"corrupted":true}')
 
-    # ROUND 10 TRIED TO SOFTEN THIS AND MEASURED THAT IT MUST NOT. An
-    # entry-only fallback for every unusable retained copy looks like the
+    # An entry-only fallback for every unusable retained copy looks like the
     # no-stranded-wrapper invariant and is not: it changes R5 behaviour that
-    # five of the reviewer's own rows pin, and they went red the moment it was
-    # tried. A record whose retained copy is corrupt is a record about a
-    # transaction we can no longer describe. The fallback exists only for a
+    # several rows pin. A record whose retained copy is corrupt is a record about
+    # a transaction we cannot describe. The fallback exists only for a
     # record promoted from a standby whose bytes had already failed, where the
     # bytes were never that record's to begin with and refusing would strand a
     # wrapper; that case is pinned separately.
@@ -449,7 +433,8 @@ def test_uninstall_refuses_retained_bytes_that_do_not_match_the_record(cfg, home
 
 
 def test_uninstall_refuses_when_the_retained_bytes_are_gone(cfg, home, artifact):
-    """R5-MISSING. Round 1 let this escape as an uncaught file error."""
+    """R5-MISSING. A missing retained file is a typed refusal, not an uncaught
+    file error."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     installed = read(cfg)
     rec = json.loads((home / "proxy" / "installs" / "github.json").read_text())
@@ -464,9 +449,9 @@ def test_uninstall_refuses_when_the_retained_bytes_are_gone(cfg, home, artifact)
 
 @pytest.mark.parametrize("corrupt", ["truncated", "missing_field", "wrong_type"])
 def test_uninstall_refuses_a_record_it_cannot_read(cfg, home, artifact, corrupt):
-    """R5-RECORD. Each of these crashed round 1 with an uncaught error rather
-    than a typed refusal. A record we cannot read is a record whose retained
-    original we cannot trust."""
+    """R5-RECORD. Each of these record faults is a typed refusal, not an
+    uncaught error. A record we cannot read is a record whose retained original
+    we cannot trust."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     installed = read(cfg)
     rec_path = home / "proxy" / "installs" / "github.json"
@@ -508,9 +493,9 @@ def test_the_same_name_in_a_second_config_does_not_steal_the_first_record(cfg, h
 # ------------------------------------------------------------- R5-INVERSE
 
 def test_uninstall_removes_an_entry_that_install_created(cfg, home, artifact):
-    """R5-INVERSE. When install created a previously absent server, round 1's
-    entry-only inverse put the ORIGINAL entry back, leaving behind a direct
-    entry that had never existed. The inverse of creating is removing."""
+    """R5-INVERSE. When install created a server that was absent, the inverse
+    removes the entry and leaves no direct entry behind. The inverse of creating
+    is removing."""
     inst.install(cfg, "added", artifact=artifact, home=home, argv=["new-command"])
     d = json.loads(read(cfg).decode("utf-8"))
     d["later"] = 123                      # an unrelated edit, so not byte-exact
@@ -531,15 +516,15 @@ def test_uninstall_removes_an_entry_that_install_created(cfg, home, artifact):
     b'null',
     b'{"mcpServers":{"github":null}}',
     b'{"mcpServers":{"github":{"args":1}}}',
-    # A VALID command with bad args. Without this the args check is never
-    # exercised: every other payload fails the command check first, so deleting
-    # the args validation survived the battery. Same shape as round 1's C6a.
+    # A VALID command with bad args. Every other payload fails the command check
+    # first, so this is the row that exercises the args check: deleting the args
+    # validation turns it red.
     b'{"mcpServers":{"github":{"command":"npx","args":1}}}',
     b'{"mcpServers":{"github":{"command":"npx","args":["ok",7]}}}',
 ])
 def test_install_refuses_an_invalid_shape_without_mutating(tmp_path, home, artifact, payload):
-    """R4-SHAPE. Valid JSON, invalid document or entry. Round 1 raised uncaught
-    errors on all four and the CLI exited 1 instead of refusing."""
+    """R4-SHAPE. Valid JSON that is an invalid document or entry, in all four
+    shapes, is refused with a typed error."""
     p = tmp_path / ".mcp.json"
     p.write_bytes(payload)
     with pytest.raises(inst.ConfigIOError):
@@ -549,8 +534,8 @@ def test_install_refuses_an_invalid_shape_without_mutating(tmp_path, home, artif
 
 def test_install_refuses_duplicate_json_keys_rather_than_dropping_data(tmp_path, home, artifact):
     """R4-DUPKEY. `json.loads` resolves a duplicate key silently by keeping the
-    last one, so round 1 rewrote the file and deleted an entry the user can
-    still see in their own config. Ambiguous input is refused."""
+    last one, so a config with a duplicate key is refused and no entry the user
+    can see in their own config is deleted. Ambiguous input is refused."""
     p = tmp_path / ".mcp.json"
     p.write_bytes(b'{"mcpServers":{"github":{"command":"x"},'
                   b'"keep":{"command":"first"},"keep":{"command":"second"}}}')
@@ -564,10 +549,9 @@ def test_install_refuses_duplicate_json_keys_rather_than_dropping_data(tmp_path,
 
 @pytest.mark.parametrize("change", ["command", "argv", "removed_artifact"])
 def test_wrapped_requires_the_entry_to_actually_launch_the_artifact(cfg, home, artifact, change):
-    """C6-ROUTE. Round 1 checked the marker's path and digest and never checked
-    that the entry executes them, so a correct marker beside any command at all
-    still classified WRAPPED. Both comparisons existed; neither was tied to what
-    would run."""
+    """C6-ROUTE. Classification checks that the entry executes the marker's path
+    and digest. A correct marker beside any other command does not classify
+    WRAPPED."""
     entry = _wrapped(cfg, home, artifact)
     if change == "command":
         entry["command"] = "/bin/echo"
@@ -639,9 +623,8 @@ def test_uninstall_still_restores_a_wrapper_written_in_the_old_form(cfg, home, a
 # --------------------------------------------------------------- R4-OPTIONS
 
 def test_wrapping_preserves_the_entrys_execution_options(cfg, home, artifact):
-    """R4-OPTIONS. Round 1 rebuilt the entry from command and args alone, so a
-    server's env and cwd were silently dropped and it would have started in the
-    wrong directory without its variables."""
+    """R4-OPTIONS. The rebuilt entry keeps the server's env and cwd, so it
+    starts in the right directory with its variables."""
     d = json.loads(read(cfg).decode("utf-8"))
     d["mcpServers"]["github"]["env"] = {"TOKEN_NAME": "fixture"}
     d["mcpServers"]["github"]["cwd"] = str(cfg.parent)
@@ -659,8 +642,8 @@ def test_wrapping_preserves_the_entrys_execution_options(cfg, home, artifact):
 
 @pytest.mark.parametrize("target_name", ["stat", "mkstemp"])
 def test_every_transaction_io_fault_is_one_typed_refusal(cfg, home, artifact, monkeypatch, target_name):
-    """C4-IO. Round 1 normalised faults inside `_atomic_write`'s write phase and
-    let the stat and the mkstemp escape, so the CLI exited 1 on a catchable
+    """C4-IO. Faults in `_atomic_write`'s stat and mkstemp are normalised the
+    same way as faults in its write phase, so the CLI reports a catchable
     operational error."""
     before = read(cfg)
 
@@ -681,10 +664,9 @@ def test_every_transaction_io_fault_is_one_typed_refusal(cfg, home, artifact, mo
 
 
 def test_a_failed_record_write_restores_the_target(cfg, home, artifact, monkeypatch):
-    """C4-RECORD. Round 1 replaced the target and THEN wrote the record, so a
-    failure there left a wrapped config with no record, and the follow-up
-    uninstall refused because no record existed. Replace and record are one
-    recoverable transaction."""
+    """C4-RECORD. Replace and record are one recoverable transaction: a failure
+    writing the record leaves no wrapped config without a record, and the
+    follow-up uninstall does not refuse for want of one."""
     before = read(cfg)
     # INSTRUMENT: the completed record is now published by rename, so the fault
     # is injected at the publication rather than at `Path.write_text`. The
@@ -748,14 +730,8 @@ def test_a_marker_naming_a_different_artifact_than_it_launches_is_unverified(cfg
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 3. The ten controls the reviewer's review of 6be355d found failing.
-#
-# Round 2 passed all 48 of round 1's controls and its own 28-row battery, and
-# still failed ten NEW ones. Same lesson one level up: a battery generated from
-# the corrections you already made cannot find the corrections you did not.
-# These are red against 6be355d, verified before the fix, and the rule they
-# share is R-177-R3's: the pending record is a recovery JOURNAL that install and
-# uninstall both consume — recover or refuse, never strand.
+# The pending record is a recovery JOURNAL that install and uninstall both
+# consume: recover or refuse, never strand.
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _paths(home, name="github"):
@@ -766,13 +742,13 @@ def _paths(home, name="github"):
 # ─────────────────────────────────────────────── C6-COMMAND-BINDING
 
 def test_a_marker_cannot_vouch_for_a_command_that_runs_nothing(cfg, home, artifact):
-    """C6-COMMAND-BINDING, the worst of the ten.
+    """C6-COMMAND-BINDING.
 
     Setting BOTH the entry's command and the marker's command to `/usr/bin/true`
-    made them agree, and round 2 only checked that they agreed. `/usr/bin/true`
-    exits 0 and runs nothing, so a route that could never mediate anything
-    classified WRAPPED. The marker is untrusted data in a file anything can
-    edit; it cannot be its own witness.
+    makes them agree, and agreement is not enough: `/usr/bin/true` exits 0 and
+    runs nothing, so a route that mediates nothing is not classified WRAPPED.
+    The marker is untrusted data in a file anything can edit; it is not its own
+    witness.
     """
     inst.install(cfg, "github", artifact=artifact, home=home)
     entry = servers(cfg)["github"]
@@ -786,10 +762,10 @@ def test_a_marker_cannot_vouch_for_a_command_that_runs_nothing(cfg, home, artifa
 # ──────────────────────────────────── R4-IDENTITY-BEFORE-DIGEST
 
 def test_install_refuses_while_a_completed_record_is_outstanding(cfg, home, artifact):
-    """R4-IDENTITY-BEFORE-DIGEST. The config was edited back to unwrapped and
-    installed again: same path, different identity. Round 2 overwrote the record
-    and the retained bytes, destroying the only route back to what the first
-    install had captured."""
+    """R4-IDENTITY-BEFORE-DIGEST. The config is edited back to unwrapped and
+    installed again: same path, different identity. The record and the retained
+    bytes are not overwritten, so the route back to what the first install
+    captured is kept."""
     original = read(cfg)
     inst.install(cfg, "github", artifact=artifact, home=home)
     rec_path, _, bytes_path = _paths(home)
@@ -810,9 +786,9 @@ def test_install_refuses_while_a_completed_record_is_outstanding(cfg, home, arti
 # ──────────────────────────────────────── the journal, both directions
 
 def test_uninstall_recovers_a_transaction_that_crashed_after_the_replace(cfg, home, artifact):
-    """C4-REPLACE-CRASH-RECOVERY. The replace committed and the process died
-    before the record completed. Round 2 said "no recorded install" and left the
-    user's config wrapped with nothing claiming to own it."""
+    """C4-REPLACE-CRASH-RECOVERY. The replace commits and the process dies
+    before the record completes. Recovery finds the interrupted install, so the
+    user's config is not left wrapped with nothing claiming to own it."""
     before = read(cfg)
     inst.install(cfg, "github", artifact=artifact, home=home)
     rec_path, pending_path, bytes_path = _paths(home)
@@ -867,8 +843,7 @@ def test_install_refuses_a_journal_that_captured_a_different_version(cfg, home, 
     pending_path.write_text(json.dumps(rec), encoding="utf-8")
     rec_path.unlink()
     # Unwrapped, so the already-wrapped refusal CANNOT fire and the journal
-    # comparison is the only thing left that can refuse. Round 2 passed this
-    # test through the marker check while ignoring the journal entirely.
+    # comparison is the only thing left that can refuse.
     cfg.write_bytes(before)
     with pytest.raises(inst.ConfigConflict):
         inst.install(cfg, "github", artifact=artifact, home=home)
@@ -902,9 +877,9 @@ def test_a_half_written_journal_is_removed_not_left_behind(cfg, home, artifact, 
 
 
 def test_a_failed_rollback_keeps_the_only_way_back(cfg, home, artifact, monkeypatch):
-    """C4-ROLLBACK-DURABILITY. The completion failed AND the rollback failed, so
+    """C4-ROLLBACK-DURABILITY. The completion fails AND the rollback fails, so
     the target is still wrapped and the retained bytes are the only route to the
-    user's original. Round 2 deleted them, stranding it permanently."""
+    user's original. The retained bytes are kept."""
     before = read(cfg)
     # INSTRUMENT, and the count had to go. Publishing the record by rename adds
     # an `os.replace`, so "the second replace" stopped meaning the rollback and
@@ -979,8 +954,8 @@ def test_uninstall_validates_a_record_as_strictly_as_a_config(cfg, home, artifac
 
 def test_install_refuses_a_config_with_nan(tmp_path, home, artifact):
     """R4-JSON-NONFINITE. `NaN` is Python's extension, not JSON. `json.loads`
-    accepts it by default, so round 2 parsed it and would have round-tripped a
-    file no other JSON reader can use."""
+    accepts it by default, so the parser here rejects it rather than
+    round-tripping a file no other JSON reader can use."""
     p = tmp_path / ".mcp.json"
     p.write_text('{"mcpServers":{"github":{"command":"npx"}},"extra":NaN}',
                  encoding="utf-8")
@@ -999,13 +974,10 @@ def test_install_refuses_a_config_nested_past_the_parser(tmp_path, home, artifac
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 4. A reviewer's second-reader findings on 8b16d96, each proven red on that head
-# before the repair (F1-UNINSTALL, F1-JOURNAL, F1-SYMLINK, F2-SHIM).
-#
-# F1 is one defect reachable through two callers, so there is a control per
-# caller rather than one control and an assumption. The digest check that was
-# already there vouches for the BYTES; a record supplies both the path and the
-# digest, so it was proving itself.
+# Records supply both a path and a digest. F1 is one defect reachable through two
+# callers, so there is a control per caller rather than one control and an
+# assumption. The digest check vouches for the BYTES; a record supplies both the
+# path and the digest, so a record would otherwise prove itself.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -1087,12 +1059,12 @@ def test_uninstall_refuses_when_the_canonical_retained_path_is_a_symlink(
 
 def test_a_command_that_merely_names_a_python_is_unverified_not_wrapped(
         cfg, home, artifact, tmp_path):
-    """F2-SHIM. Round 3 asked whether the basename started with "python", which
-    is a resemblance. A shim by that name that exits 0 and runs nothing was
-    WRAPPED, so a route was reported protected while the artifact never ran.
+    """F2-SHIM. A basename that starts with "python" is a resemblance, not an
+    identity. A shim by that name that exits 0 and runs nothing is not WRAPPED,
+    so a route is not reported protected while the artifact never runs.
 
-    UNVERIFIED is the right answer and not DIRECT: the marker IS present, we
-    simply cannot vouch for what executes."""
+    UNVERIFIED is the answer and not DIRECT: the marker IS present, we simply
+    cannot vouch for what executes."""
     shim = tmp_path / "bin" / "python-shim"
     shim.parent.mkdir(parents=True, exist_ok=True)
     shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -1120,10 +1092,8 @@ def test_a_command_that_merely_names_a_python_is_unverified_not_wrapped(
 
 def test_every_mutation_anchor_is_still_present_in_install_py():
     """The instrument, not the product. A mutation whose anchor text has
-    drifted does not fail loudly, it fails to APPLY, and the harness then
-    reports a kill count for mutants that were never introduced. Round 4 moved
-    the `_recover_from_journal` call and its JOURNAL-RECOVER anchor went stale
-    in the same edit, which is exactly how the count would have lied."""
+    drifted does not fail loudly, it fails to APPLY, and the harness would then
+    report a kill count for mutants that were never introduced."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "_mutate_install", pathlib.Path(__file__).resolve().parent / "mutate_install.py")
@@ -1133,11 +1103,10 @@ def test_every_mutation_anchor_is_still_present_in_install_py():
     source = pathlib.Path(inst.__file__).read_text(encoding="utf-8")
     counts = {row[0]: source.count(row[2]) for row in mod.MUTATIONS}
     missing = sorted(k for k, v in counts.items() if v == 0)
-    # UNIQUENESS, not presence. Round 5 is why this assertion changed: the F1
-    # never-strand repair created a SECOND identical `if pending_path.exists()`
-    # call site, so JOURNAL-RECOVER's anchor matched twice, the harness could
-    # not place the mutant unambiguously and reported it as a SURVIVOR. The
-    # presence-only version of this test passed while that was true, which
+    # UNIQUENESS, not presence. The never-strand repair creates a SECOND
+    # identical `if pending_path.exists()` call site, so JOURNAL-RECOVER's anchor
+    # matches twice, the harness cannot place the mutant unambiguously and reports
+    # it as a SURVIVOR. A presence-only assertion passes while that is true, which
     # makes presence the weaker claim and this the honest one.
     duplicated = sorted(k for k, v in counts.items() if v > 1)
     assert not missing, f"mutation anchors no longer in install.py: {missing}"
@@ -1147,10 +1116,8 @@ def test_every_mutation_anchor_is_still_present_in_install_py():
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 5. The reviewer's four round-4 families, each reproduced here so the
-# protection lives in the repo and not only in a reviewer's temp directory.
-# Every one of these was RED on da5f6eb; the reviewer's own controls were the
-# source, not my reading of my own diff.
+# Families of recovery failure, each pinned here so the protection lives in the
+# repo and not only in a temp directory.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -1297,12 +1264,10 @@ def test_uninstall_refuses_a_record_whose_entry_existed_is_not_a_bool(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 6. The reviewer's two deterministic recovery RACES. Both were pre-existing on
-# da5f6eb, neither was a regression of round 5, and both are closed at the
-# moment of the mutation rather than before it -- because a caller's view of
-# the directory is already stale by the time the unlink or the rename happens.
-# The controls below pin the two mechanisms directly, without a subprocess, so
-# they fail for one reason each.
+# Two deterministic recovery RACES, closed at the moment of the mutation rather
+# than before it, because a caller's view of the directory is already stale by
+# the time the unlink or the rename happens. The controls below pin the two
+# mechanisms directly, without a subprocess, so they fail for one reason each.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -1383,27 +1348,21 @@ def test_the_expectation_does_not_outlive_its_scope(tmp_path):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 7. The reviewer's four round-6 interleavings. Two of his rows go green here
-# exactly as written; the other two cannot, and the reason is measured rather
-# than asserted: both put a racing install INSIDE our critical section and
-# require it to SUCCEED there, so any mutual exclusion is a circular wait
-# (pids in the PR body) and any ownership taken by rename stops firing the
-# `Path.unlink` his barrier is keyed on. The stimulus survives in the two rows
-# below; only the racer's shape changes.
+# Racing installs. A racing install INSIDE our critical section cannot be
+# required to SUCCEED there: any mutual exclusion is a circular wait, and any
+# ownership taken by rename stops firing the `Path.unlink` the barrier is keyed
+# on. The stimulus survives in the two rows below; only the racer's shape differs.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 def test_discard_takes_the_retained_bytes_before_it_asks_about_them(
         cfg, home, artifact, monkeypatch):
-    """R7-OWNER-CHECK-UNLINK. Round 6 asked whether a record claimed the
-    retained original and then unlinked it, and a second install completed
-    between the two: it published its own retained original at that very name
-    and the unlink removed THAT one, leaving a wrapped config whose only way
-    back had just been deleted by somebody else's cleanup.
-
-    Moving the question closer to the unlink cannot fix it, because a question
-    and an unlink are two operations on a NAME. Taking the bytes first makes
-    the second operation act on an inode we already hold."""
+    """R7-OWNER-CHECK-UNLINK. Asking whether a record claims the retained
+    original and then unlinking it is two operations on a NAME: a second install
+    completing between the two publishes its own retained original at that very
+    name, and the unlink removes THAT one, leaving a wrapped config whose only
+    way back was deleted by somebody else's cleanup. Taking the bytes first
+    makes the second operation act on an inode we already hold."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     rec_path, pending_path, retained = _paths(home)
     pending_path.write_text(read(rec_path).decode("utf-8"), encoding="utf-8")
@@ -1503,22 +1462,20 @@ def test_an_install_cancelled_while_it_writes_does_not_report_success(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 8. The reviewer's three compositions, each one an instance of a single
-# invariant: a wrapped config must never be left without a usable inverse.
-# His own rows are the acceptance; these pin the three mechanisms directly so
-# each fails for one reason.
+# Three compositions, each one an instance of a single invariant: a wrapped
+# config must never be left without a usable inverse. These pin the three
+# mechanisms directly so each fails for one reason.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 def test_a_writer_that_read_before_the_lock_re_derives_under_it(
         cfg, home, artifact, monkeypatch, tmp_path):
-    """R8-WAITING-WRITER. Round 7 locked the compare and the rename. A writer
-    that had read the whole config BEFORE waiting for that lock still published
-    a whole-file rendering built from what it read, so while it waited a
-    recovery could restore another server and remove that server's record,
-    journal and retained original, and the waiter would resurrect the wrapper
-    it had seen with nothing left to undo it. Locking a write says nothing
-    about the read it was derived from."""
+    """R8-WAITING-WRITER. A writer that read the whole config BEFORE waiting for
+    the lock does not publish a whole-file rendering built from what it read:
+    while it waited, a recovery could restore another server and remove that
+    server's record, journal and retained original, and the waiter would
+    otherwise resurrect the wrapper it had seen with nothing left to undo it.
+    Locking a write says nothing about the read it was derived from."""
     doc = json.loads(read(cfg))
     doc["mcpServers"]["other"] = {"command": "other", "args": []}
     cfg.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
@@ -1660,10 +1617,10 @@ def test_a_leftover_is_not_reclaimed_on_the_strength_of_its_name(
     assert inst._reclaim_taken(home, "github") is False
     assert not retained.exists()
 
-    # A note, but the held bytes do not hash to what it says was taken. Round 9
-    # makes this a TYPED refusal rather than a quiet False: a note is recovery
-    # material, and material that fails its own check is a thing to say out
-    # loud, not to step over and fail later for a different reason.
+    # A note, but the held bytes do not hash to what it says was taken. This is a
+    # TYPED refusal rather than a quiet False: a note is recovery material, and
+    # material that fails its own check is said out loud, not stepped over to
+    # fail later for a different reason.
     (records / "github.taking").write_text(json.dumps(
         {"canonical": retained.name, "held": impostor.name,
          "owner": "1-a", "sha256": inst._digest_bytes(claimed)}), encoding="utf-8")
@@ -1672,8 +1629,8 @@ def test_a_leftover_is_not_reclaimed_on_the_strength_of_its_name(
     assert "does not hash" in str(e.value)
     assert not retained.exists(), "bytes that failed their digest were restored"
 
-    # And the shapes that reached `.get` as an AttributeError through the
-    # public uninstall before round 9.
+    # And the shapes that would reach `.get` as an AttributeError through the
+    # public uninstall.
     for body in ("[]", "null", '"a string"'):
         (records / "github.taking").write_text(body, encoding="utf-8")
         with pytest.raises(inst.ConfigConflict):
@@ -1681,21 +1638,18 @@ def test_a_leftover_is_not_reclaimed_on_the_strength_of_its_name(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 9. The three compositions from round 8's review, all of them in the
-# recovery paths round 8 added. The shape of the mistake was the same each
-# time: a plan that only exists once something goes wrong is a plan that has
-# never been run.
+# Recovery paths. A plan that only exists once something goes wrong is a plan
+# that has never been run, so each recovery composition below runs it.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 def test_the_inverse_is_on_disk_before_the_wrapper_it_undoes(
         cfg, home, artifact, monkeypatch):
-    """R9-INVERSE-FIRST. Round 8 rebuilt the inverse from bytes held in memory
-    once it noticed it had been cancelled, and a rebuild that has to WRITE can
-    fail: failing the retained write, or the record write, left a wrapper with
-    nothing behind it either way. A second copy now goes down BEFORE the
-    wrapper is published, under a name a competing cleanup does not take, so
-    the rebuild is two renames of files that already exist."""
+    """R9-INVERSE-FIRST. A second copy goes down BEFORE the wrapper is
+    published, under a name a competing cleanup does not take, so rebuilding the
+    inverse is two renames of files that already exist. A rebuild that has to
+    WRITE can fail: failing the retained write, or the record write, would leave
+    a wrapper with nothing behind it."""
     seen = []
     real_replace = inst.os.replace
 
@@ -1807,10 +1761,10 @@ def test_a_second_cleanup_does_not_remove_the_first_cleanups_note(
 
 def test_a_take_whose_note_cannot_be_written_does_not_happen(
         cfg, home, artifact, monkeypatch):
-    """R9-NOTE-FIRST. Round 8 swallowed the note-write error and took the bytes
-    anyway, which is the worst of both: they are moved, and nothing records
-    where. A take that cannot be recovered from does not happen, so the bytes
-    stay at the name the public path already knows."""
+    """R9-NOTE-FIRST. A failure writing the note does not take the bytes anyway:
+    bytes that are moved with nothing recording where are the worst of both. A
+    take that cannot be recovered from does not happen, so the bytes stay at the
+    name the public path already knows."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     _, _, retained = _paths(home)
     claimed = read(retained)
@@ -1860,11 +1814,10 @@ def test_a_new_owners_note_survives_an_older_cleanups_forget(
     monkeypatch.setattr(pathlib.Path, "rename", real_rename)
     mine = json.loads(note.read_text())["held"]
 
-    # A NEW owner publishes its note in the window between the older cleanup
-    # READING the note and acting on what it read. The injection is keyed on
-    # the read, which both builds do, rather than on the removal, which round 9
-    # did by path and round 10 does by rename: a row keyed on the removal can
-    # only be red on one of them.
+    # A second owner publishes its note in the window between the cleanup READING
+    # the note and acting on what it read. The injection is keyed on the read,
+    # which every build does, rather than on the removal, which can be by path or
+    # by rename: a row keyed on the removal can only be red on one of them.
     newly_held = records / "github.original.discarding-999-new"
     newly_held.write_bytes(b'{"the new owner": "its own bytes"}')
     new_note = json.dumps(
@@ -1915,12 +1868,12 @@ def test_a_new_owners_note_survives_an_older_cleanups_forget(
 
 def test_a_standby_left_by_an_ended_publisher_is_discovered(
         cfg, home, artifact, monkeypatch):
-    """R10-DISCOVERABLE. Round 9 put the inverse on disk before the wrapper,
-    which was right, and then made it reachable ONLY through the promotion
-    inside the transaction that wrote it. A process that ended between
-    publishing and promoting left a perfectly good inverse that no public path
-    would look at. Two fallible renames may stay only because every state
-    between them is discoverable from the outside."""
+    """R10-DISCOVERABLE. The inverse goes on disk before the wrapper, and it is
+    reachable from outside, not ONLY through the promotion inside the
+    transaction that wrote it. A process that ends between publishing and
+    promoting leaves an inverse a public path looks at. Two fallible renames are
+    allowed only because every state between them is discoverable from the
+    outside."""
     original = read(cfg)
     real_write = inst._atomic_write
     ended = []
@@ -2048,14 +2001,12 @@ def test_a_put_back_loses_to_a_new_owner_of_the_name(
     assert published, "the put-back window was never reached"
     assert json.loads(read(note))["held"] == "the-new-owners", (
         "the put-back overwrote a note published while it held the old one")
-    # ROUND 12 CORRECTS WHAT THIS ROW USED TO ASSERT. It used to require the
-    # private note to be gone, which is the defect the reviewer found: EEXIST
-    # says somebody holds a NAME, not that the bytes the old note points at
+    # EEXIST says somebody holds a NAME, not that the bytes the held note points at
     # have been dealt with. A delayed claimant can win the freed name having
-    # moved nothing. The old note stays, under a name reclaim scans, until its
+    # moved nothing. The held note stays, under a name reclaim scans, until its
     # bytes are answered for.
-    # `github.taking*`, not `*`: round 15 puts a lock file beside each kept
-    # alias and `*.forgetting-*` matches that too. This row means the NOTE.
+    # `github.taking*`, not `*`: each kept alias has a lock file beside it and
+    # `*.forgetting-*` matches that too. This row means the NOTE.
     kept = list(records.glob("github.taking*.forgetting-*"))
     assert kept, "a note was discarded on a name contest, answering for nothing"
     assert json.loads(read(kept[0]))["held"] == "somebody-elses"
@@ -2094,35 +2045,30 @@ def test_a_private_note_is_dropped_once_its_bytes_are_answered_for(
     monkeypatch.setattr(inst, "_read_regular_bytes", real_read_text)
 
     assert published
-    # ROUND 13 CORRECTS THIS ROW AGAIN, and the reason is the reviewer's
-    # mutual-discard finding. "The bytes are answered for" is not a fact a
-    # forget can act on when another cleanup may be concluding the same thing
-    # about the same bytes at the same moment -- both then delete and the held
-    # file is named by nothing. A note we did not author is never ours to
-    # remove, whatever its bytes look like; leftovers are the sweep's job.
-    # `github.taking*`, not `*`: round 15 puts a lock file beside each kept
-    # alias and `*.forgetting-*` matches that too. This row means the NOTE.
+    # "The bytes are answered for" is not a fact a forget can act on when another
+    # cleanup may be concluding the same thing about the same bytes at the same
+    # moment -- both then delete and the held file is named by nothing. A note we
+    # did not author is not ours to remove, whatever its bytes look like;
+    # leftovers are the sweep's job.
+    # `github.taking*`, not `*`: each kept alias has a lock file beside it and
+    # `*.forgetting-*` matches that too. This row means the NOTE.
     kept = list(records.glob("github.taking*.forgetting-*"))
     assert kept, "a note this cleanup did not author was deleted"
 
 
 def test_contested_forgets_keep_every_held_file_named(
         cfg, home, artifact, monkeypatch):
-    """R13-BOUNDED (ruling R-177-R13, item 4). THE COUNTING CONTROL.
+    """R13-BOUNDED. THE COUNTING CONTROL.
 
-    Round 13 stopped a forget from deleting a note it did not author, and the
-    row above now asserts a note is KEPT where round 12 asserted it was
-    dropped. That is a repair only if the kept notes are bounded AND each one
-    is still doing a job. A rule that never deletes is a leak with a good
+    A forget does not delete a note it did not author, and the row above asserts
+    a note is KEPT. That is a repair only if the kept notes are bounded AND each
+    one is still doing a job. A rule that never deletes is a leak with a good
     reason; a rule that quietly overwrites is worse, because the count stays
     flat and looks like a bound.
 
-    Round 12's private name was `.forgetting-<pid>-<id(note):x}`, and `id()` is
-    an address that CPython hands out again. Twenty-four contested forgets in
-    one process produced twenty-four identical private names, so each rename
-    silently replaced the last: one leftover, twenty-three held files named by
-    nothing and unrecoverable. The first count this control ever printed was
-    `[1, 1, 1, ... 1]` -- a flat series that was a total loss, not a bound.
+    A flat count can be a total loss rather than a bound: contested forgets in
+    one process that produced identical private names would each silently
+    replace the last, and the series would read `[1, 1, 1, ... 1]`.
 
     So this counts EVIDENCE, not files. Retention is bounded when the note set
     never exceeds the held files it answers for, and no held file is ever left
@@ -2185,14 +2131,11 @@ def test_contested_forgets_keep_every_held_file_named(
     # THE BOUND. One note per outstanding held file, never one per forget:
     # retention is proportional to the evidence still owed and not to how many
     # times a forget was contested. The series is reported on failure because
-    # its SHAPE is the finding -- flat meant loss, rising by one per held file
-    # is the bound.
+    # its SHAPE is the finding: rising by one per held file is the bound.
     # COUNTED PRECISELY, and the owner files counted separately rather than
-    # globbed away. Round 15 puts a lock file beside each kept alias, so the
-    # first glob here (`*.forgetting-*`) started matching two files per alias
-    # and read as 48 notes for 24 held files. That was this control's arithmetic
-    # and not the product's retention -- but narrowing the glob and saying
-    # nothing would hide a real per-alias cost, so both are bounded.
+    # globbed away: each kept alias has a lock file beside it, so `*.forgetting-*`
+    # matches two files per alias. Narrowing the glob and saying nothing would
+    # hide a real per-alias cost, so both are bounded.
     kept = list(records.glob("github.taking*.forgetting-*"))
     owners = list(records.glob("github.forgetlock.forgetting-*.owner"))
     assert len(kept) <= len(held_files), (
@@ -2235,19 +2178,13 @@ inst._forget_take(note, "an-older-take")
 
 def test_a_killed_forget_does_not_leave_an_alias_per_death(
         cfg, home, artifact, tmp_path):
-    """R14-A-CRASH-IS-NOT-A-QUANTITY (ruling R-177-R14, the reviewer round 13
-    `test_R13_PROCESS_DEATH_AFTER_LINK_NOTE_BOUND`).
+    """R14-A-CRASH-IS-NOT-A-QUANTITY.
 
-    Round 13's counting control drove contested forgets that RETURNED, and the
-    bound it proved -- one note per outstanding held file -- was true for every
-    sequence it could reach. The reviewer drove the one it could not: a forget
-    links its note back and is killed before it unlinks the private alias it
-    was holding. Eight deaths, eight aliases, ONE held file. Not bytes, hard
-    links to one inode, and every one of them a name the scan has to read.
-    Retention grew with the crash count instead of with the evidence owed.
-
-    The row is here and not only in the reviewer's file because a property no
-    suite of ours drives is a property we find out about from somebody else.
+    A forget links its note back and is killed before it unlinks the private
+    alias it was holding. Eight deaths leave eight aliases to ONE held file: not
+    bytes, hard links to one inode, and every one of them a name the scan has to
+    read. Retention follows the evidence owed, not the crash count, and the
+    bound is one note per outstanding held file.
     """
     inst.install(cfg, "github", artifact=artifact, home=home)
     _, _, retained = _paths(home)
@@ -2335,14 +2272,12 @@ inst._forget_take(note, "an-older-take")
 
 def test_a_dead_owners_pid_answering_alive_does_not_keep_its_alias(
         cfg, home, artifact, tmp_path):
-    """R15-OWNERSHIP-IS-AN-INCARNATION-NOT-A-PID (the reviewer round 14,
-    `test_R14_LIVE_REUSED_PID_PROCESS_DEATH_AFTER_LINK_NOTE_BOUND[distinct]`).
+    """R15-OWNERSHIP-IS-AN-INCARNATION-NOT-A-PID.
 
-    Round 14 decided an alias was collectable by asking the operating system
-    whether its owner's pid was alive. The reviewer answered yes for every dead
-    owner -- which is what pid reuse looks like from inside the collector -- and
-    all eight aliases were kept again. **A liveness answer for another pid is
-    not proof that the current occupant wrote the alias.** A pid names a slot.
+    An alias is not decided collectable by asking the operating system whether
+    its owner's pid is alive: pid reuse answers ALIVE for every dead owner.
+    **A liveness answer for another pid is not proof that the current occupant
+    wrote the alias.** A pid names a slot.
 
     A lock names the incarnation: the kernel holds it for exactly as long as the
     process that took it lives, and hands it to no successor. So this row kills
@@ -2407,20 +2342,15 @@ inst._forget_take(pathlib.Path(sys.argv[1]), "an-older-take")
 
 def test_a_death_before_the_owner_lock_leaves_no_alias_at_all(
         cfg, home, artifact, tmp_path):
-    """R16-THE-OWNER-EXISTS-FIRST (ruling R-177-R16 (a), the reviewer round 15
-    `test_R15_PRELOCK_DEATH_ALIAS_BOUND`).
-
-    Round 15 took the owner lock AFTER the rename that publishes the alias, and
-    that leaves an ordinary crash window -- no reused pid, no swapped inode,
-    nothing exotic. Die in between and there is an alias with no owner file,
-    which the conservative missing-owner rule can never prove dead. Eight
-    deaths, eight aliases: the bound broken by a process ending at the wrong
-    instant.
+    """R16-THE-OWNER-EXISTS-FIRST.
 
     Order is the repair, not another rule. The owner file is created and locked
-    FIRST, so an alias cannot exist without its owner having existed. A death
-    at that boundary therefore leaves NO alias, the note is still at its public
-    name, and any owner file left behind is swept as an orphan.
+    FIRST, so an alias cannot exist without its owner having existed. Taking the
+    owner lock after the rename that publishes the alias leaves an ordinary
+    crash window -- no reused pid, no swapped inode, nothing exotic -- with an
+    alias and no owner file, which the conservative missing-owner rule does not
+    prove dead. A death at the boundary here leaves NO alias, the note is still
+    at its public name, and any owner file left behind is swept as an orphan.
     """
     inst.install(cfg, "github", artifact=artifact, home=home)
     _, _, retained = _paths(home)
@@ -2556,15 +2486,12 @@ def test_recovery_sweeps_the_lock_files_a_run_of_deaths_leaves(
         cfg, home, artifact, tmp_path):
     """R17-A-COLLECTOR-NOBODY-CALLS-BOUNDS-NOTHING.
 
-    Round 16 turned a retained alias into a stray lock file, which is only an
-    improvement if something removes it. The orphan sweep had ONE caller, the
-    contested branch of a forget, so a run of deaths with nothing completing
-    between them never reached it: eight deaths left eight lock files. That is
-    the round-14 finding wearing a different file type.
-
-    The first version of this row called the sweep directly and passed, which
-    proved only that the sweep works when something calls it. It drives the
-    path a machine that has been crashing actually takes instead -- recovery.
+    A retained alias is a stray lock file, which is only an improvement if
+    something removes it. The orphan sweep is called from the contested branch
+    of a forget, so a run of deaths with nothing completing between them does
+    not reach it that way. This row drives the path a machine that has been
+    crashing actually takes -- recovery -- and not the sweep directly, which
+    proves only that the sweep works when something calls it.
     """
     inst.install(cfg, "github", artifact=artifact, home=home)
     _, _, retained = _paths(home)
@@ -2729,15 +2656,14 @@ def test_the_sweep_cannot_take_a_lock_file_whose_alias_is_about_to_appear(
 
 def test_a_retention_carries_its_reason_and_a_substituted_predicate_still_runs(
         cfg, home, artifact, monkeypatch):
-    """R19a. A retain the record cannot see contradicts the ruling that asked
-    for the record, even when the retain itself is safe: a reader who finds an
-    empty report beside a plainly retained file will call it a claim mismatch.
+    """R19a. A retain the record cannot see is a claim mismatch even when the
+    retain itself is safe: a reader who finds an empty report beside a plainly
+    retained file will call it one.
 
-    AND the report must not break what it reports on. The reviewer's controls
-    SUBSTITUTE the predicate with a one-argument function and then drive a
-    collection; passing it a keyword raises TypeError, and three of his rows
-    went red the moment the report was first added. So the keyword goes only to
-    our own predicate, decided by identity rather than by catching the error.
+    AND the report must not break what it reports on. Controls SUBSTITUTE the
+    predicate with a one-argument function and then drive a collection; passing
+    it a keyword raises TypeError. So the keyword goes only to our own
+    predicate, decided by identity rather than by catching the error.
     """
     inst.install(cfg, "github", artifact=artifact, home=home)
     _, _, retained_path = _paths(home)
@@ -2755,7 +2681,7 @@ def test_a_retention_carries_its_reason_and_a_substituted_predicate_still_runs(
     assert reported and any("not provable" in r for r in reported), (
         "the retention was not reported with its reason: %r" % (reported,))
 
-    # A ONE-ARGUMENT substitute, exactly as the reviewer's rows install it.
+    # A ONE-ARGUMENT substitute.
     calls = []
 
     def one_argument_predicate(path):
@@ -2770,10 +2696,10 @@ def test_a_retention_carries_its_reason_and_a_substituted_predicate_still_runs(
 
 def test_a_forged_marker_does_not_license_an_entry_only_restore(
         cfg, home, artifact):
-    """R11-NO-FIELD-DECIDES. Round 10 let a record carry a field that meant
-    "you may restore entry-only without bytes", so editing that field into an
-    ordinary record and corrupting the retained copy turned a refusal into a
-    silent lossy restore. A record is not a capability."""
+    """R11-NO-FIELD-DECIDES. A record carries no field that means "you may
+    restore entry-only without bytes": editing such a field into an ordinary
+    record and corrupting the retained copy gives a refusal, not a silent lossy
+    restore. A record is not a capability."""
     inst.install(cfg, "github", artifact=artifact, home=home)
     rec_path, _, retained = _paths(home)
     installed = read(cfg)
@@ -2794,10 +2720,10 @@ def test_a_forged_marker_does_not_license_an_entry_only_restore(
 
 def test_the_standby_that_describes_the_live_file_is_the_one_adopted(
         cfg, home, artifact, monkeypatch):
-    """R11-ADOPT-THE-CURRENT-ONE. More than one standby can be on disk, and
-    round 10 took the first by name order, which is the oldest. A standby is
-    the inverse of a PARTICULAR published wrapper, so the one to adopt is the
-    one whose record describes the file that is actually there."""
+    """R11-ADOPT-THE-CURRENT-ONE. More than one standby can be on disk, and the
+    first by name order is the oldest. A standby is the inverse of a PARTICULAR
+    published wrapper, so the one to adopt is the one whose record describes the
+    file that is actually there."""
     original = read(cfg)
     real_write = inst._atomic_write
     ended = []

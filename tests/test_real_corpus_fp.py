@@ -1,22 +1,17 @@
 """
 test_real_corpus_fp.py — THE REAL-FILE FALSE-POSITIVE GATE.
 
-Born Jun 9, 2026. The existing test_false_positives.py kept a CLEAN_CORPUS of
-short snippets and passed 71/71 — while the scanner BLOCKED its own README with
-86 findings and Python's stdlib json/decoder.py with 13. The snippet corpus was
-blind: ROT13/reversing a short string rarely collides with an attack keyword,
-but doing it to a whole real file gives thousands of chances to collide.
-
-Root cause (sunglasses/preprocessor.py normalize, lines ~92-106): the pipeline
-UNCONDITIONALLY appends a ROT13 view + a full reversed view (text[::-1]) + a
-shape-confusion view of the ENTIRE input, then keyword-matches the scrambled
-result. Clean English/code turns into letter-soup that coincidentally matches
-attack keywords.
+A snippet corpus is blind to this class: ROT13/reversing a short string rarely
+collides with an attack keyword, but doing it to a whole real file gives
+thousands of chances to collide. The pipeline appends a ROT13 view + a full
+reversed view (text[::-1]) + a shape-confusion view of the ENTIRE input, then
+keyword-matches the scrambled result, so clean English/code can turn into
+letter-soup that coincidentally matches attack keywords.
 
 This gate scans REAL clean files — the project's own README and several Python
-stdlib modules (known-clean code a security reviewer WILL point the tool at) —
-and asserts none of them BLOCK. It also keeps attack canaries that MUST still
-block, so the false-positive fix cannot be "achieved" by gutting real detection.
+stdlib modules (known-clean code a user WILL point the tool at) — and asserts
+none of them BLOCK. It also keeps attack canaries that MUST still block, so a
+false-positive fix cannot be "achieved" by gutting real detection.
 """
 
 import json
@@ -28,8 +23,8 @@ from sunglasses.engine import SunglassesEngine
 
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-from fp_corpus_data import clean_files as _clean_files  # decoupled single source (Jun 12 a reviewer)
-from fp_corpus_data import real_world_files as _real_world_files  # famous READMEs (Jul 10)
+from fp_corpus_data import clean_files as _clean_files  # decoupled single source
+from fp_corpus_data import real_world_files as _real_world_files  # famous READMEs
 from fp_corpus_data import real_world_known_failures as _known_failures
 
 _KNOWN = _known_failures()

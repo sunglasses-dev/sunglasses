@@ -387,8 +387,8 @@ REAL_KEYS_CARRYING_A_PLACEHOLDER_WORD = [
 
 @pytest.mark.parametrize("key", REAL_KEYS_CARRYING_A_PLACEHOLDER_WORD)
 def test_a_real_key_is_not_a_placeholder_because_it_contains_a_word(key):
-    """The three a reviewer reproduced on main b7e33c2. Each is a well-formed AWS key
-    id; each was cleared as not-live because of four characters inside it."""
+    """Three well-formed AWS key ids, each carrying four characters of a
+    placeholder word. The four characters do not make the key not-live."""
     assert not is_placeholder(key), (
         f"{key} was cleared as a placeholder on a substring; a live key of "
         f"this shape leaves the machine")
@@ -484,18 +484,13 @@ def test_a_trivially_short_segment_does_not_clear_the_whole_token(token):
         f"{token} cleared because of a one-character segment")
 
 
-# ═══ STATE #54, second pass — "any segment" is the same defect one level up ══
+# ═══ "any segment" is the same decision one level up ═══════════════════════
 #
-# The first fix replaced "the token CONTAINS a placeholder word" with "the token
-# contains a placeholder SEGMENT", and that is the same decision moved up one
-# level: a real token with separators carries such a segment by accident exactly
-# as an AWS id carried HERE. A reviewer executed the branch rather than reading it and
-# produced these two.
-#
-# The rule is the sentence that was already written and not followed: a
-# placeholder is a token that IS one. So the decision is on the whole secret
-# material -- every segment outside the format's own literal prefix has to be a
-# placeholder, and not merely one of them.
+# A placeholder is a token that IS one, so the decision is on the whole secret
+# material: every segment outside the format's own literal prefix has to be a
+# placeholder, and not merely one of them. A real token with separators can
+# carry a placeholder SEGMENT by accident, exactly as an AWS id can carry a
+# placeholder word.
 
 
 def _joined(*parts):
@@ -530,20 +525,16 @@ def test_one_placeholder_segment_does_not_clear_a_real_token(token):
 @pytest.mark.parametrize("token", [_joined("ghp", "_", "x" * 36),
                                    _joined("sk", "_live_", "x" * 24)])
 def test_a_token_that_is_all_filler_after_its_prefix_still_clears(token):
-    """Must be True, and it is why "every segment" alone is not the rule
-    either: `ghp` is not a placeholder word, so a naive all-segments test would
-    refuse a documented placeholder. The format's own literal prefix is not
-    part of the claim being made about the material.
+    """Must be True, and it is why "every segment" alone is not the rule either:
+    `ghp` is not a placeholder word, so a naive all-segments test would refuse a
+    documented placeholder. The format's own literal prefix is not part of the
+    claim being made about the material.
 
-    ROUND 3 CHANGED ONE OF THESE ROWS, and it is a narrowing, so it is stated
-    rather than quietly edited: the second token used to be `sk_test_` + filler
-    and now uses `sk_live_`. No shipped rule owns `sk_test_` -- the reviewer measured
-    zero raw matches for it (R2-05) -- and after this round a literal that no
-    rule declares is not format, it is just the first thing in the string. The
-    guard therefore no longer CLEARS such a token, which is the safe direction
-    and the same ruling as PREFIX-11: a prefix word with no credential format
-    behind it claims nothing. Nothing is cleared because nothing is caught.
-    `sk_live_` is a real shipped format and keeps the property under test.
+    The second token uses `sk_live_` + filler. No shipped rule owns `sk_test_`,
+    so a literal that no rule declares is not format, it is just the first thing
+    in the string, and the guard does not CLEAR such a token: a prefix word with
+    no credential format behind it claims nothing. `sk_live_` is a real shipped
+    format and keeps the property under test.
     """
     assert is_placeholder(token), (
         f"{token} is filler after a known format prefix and must clear")
@@ -606,28 +597,24 @@ def test_a_one_character_body_is_not_filler(token):
     assert not is_placeholder(token)
 
 
-# ═══ ROUND 3 — the reviewer's blocking controls on the placeholder guard ════════════
+# ═══ blocking controls on the placeholder guard ═════════════════════════════
 #
-# Round 2 moved the decision from a substring to a segment and then to the whole
-# material, and the reviewer's independent review (PR #173, head 525b698) found the
-# same defect one level further out, twice. Both are lost DENIALS on live
-# material, not false positives, so they are written here as public controls
-# through `check_egress_secrets` rather than as helper assertions: a helper
-# result is not a firewall decision, which is the correction in R2-02 below.
+# The decision is on the whole material, and the two shapes below are lost
+# DENIALS on live material, not false positives. They are public controls
+# through `check_egress_secrets` rather than helper assertions: a helper result
+# is not a firewall decision.
 #
-#   R1a  The guard did not know WHICH rule matched. It skipped any member of a
-#        global prefix-word set at ANY position and stripped four unseparated
-#        format literals from EVERY segment, so a foreign provider's prefix
-#        placed in the BODY of another provider's credential was discarded as
-#        "format" and the remaining filler cleared the token.
+#   1  The guard has to know WHICH rule matched. A foreign provider's prefix
+#      placed in the BODY of another provider's credential is material, not
+#      "format", and the remaining filler does not clear the token.
 #
-#   R1b  The token was lowercased before the SHAPE test, so a case-sensitive
-#        alphabet collapsed: `qQqQ…` became `qqqq…` and read as a run of one
-#        character. Word comparison needs the lowercase form; shape comparison
-#        needs the material exactly as it arrived.
+#   2  The token is lowercased for word comparison only. A case-sensitive
+#      alphabet collapses under lowercasing: `qQqQ…` becomes `qqqq…` and reads as
+#      a run of one character. Word comparison needs the lowercase form; shape
+#      comparison needs the material exactly as it arrived.
 #
-# Constructions are the reviewer's, reproduced from its probe rather than invented, so
-# a green row here is the same measurement its review made.
+# Constructions are reproduced from probes rather than invented, so a green row
+# here is the same measurement the probe made.
 
 _ROUND3_WRAPPERS = {
     "GITHUB": "ghp" + "_",
@@ -754,10 +741,10 @@ _CASE_CONTROLS = [("CASE-01", "GITHUB"), ("CASE-02", "STRIPE_LIVE"),
 @pytest.mark.parametrize("control,family", _CASE_CONTROLS,
                          ids=[c for c, _ in _CASE_CONTROLS])
 def test_mixed_case_material_is_not_a_run_of_one_character(control, family):
-    """REVIEW CASE-01 to CASE-06 (blocking). Forty independent draws from `q`
-    and `Q`, the reviewer's exact deterministic generator. The raw body holds two
-    distinct characters and is not an ascending run, so it is material; only
-    after whole-token lowercasing does it read as a run of one character."""
+    """CASE-01 to CASE-06 (blocking). Forty independent draws from `q` and `Q`,
+    from a deterministic generator. The raw body holds two distinct characters
+    and is not an ascending run, so it is material; only after whole-token
+    lowercasing does it read as a run of one character."""
     import random
     number = int(control.split("-")[1])
     draw = random.Random(500 + number)
@@ -775,12 +762,10 @@ def _hook_terminal_record(token, home):
     """The real public boundary: run the hook with a valid policy and read the
     terminal record it wrote.
 
-    Round 4 exists because the round-3 positives asserted `is_placeholder`
-    directly. That call takes ONE rule -- the caller passes the rule that
-    matched -- so it could not see a second rule matching the same span and
-    denying what the first one cleared. A helper cannot observe a collision
-    between two rules; only the whole lane can. This is the same correction
-    the reviewer made in R2-02, one turn later and in the other direction.
+    The helper `is_placeholder` takes ONE rule -- the caller passes the rule that
+    matched -- so it cannot see a second rule matching the same span and denying
+    what the first one cleared. A helper cannot observe a collision between two
+    rules; only the whole lane can.
     """
     import json
     from sunglasses.firewall import run_hook, starter_policy_text
@@ -800,17 +785,17 @@ def _hook_terminal_record(token, home):
 @pytest.mark.parametrize("family", sorted(_ROUND3_WRAPPERS))
 @pytest.mark.parametrize("filler", ["q" * 40, "Q" * 40], ids=["lower", "upper"])
 def test_same_case_filler_still_clears_after_the_case_repair(family, filler, tmp_path):
-    """The positive half of R1b, one per format in both cases, THROUGH the hook.
+    """The positive half of the case rule, one per format in both cases, THROUGH
+    the hook.
 
-    Uppercase filler is filler: the repair separates word comparison from shape
-    comparison, and does not make the shape test prefer lowercase.
+    Uppercase filler is filler: word comparison is separated from shape
+    comparison, and the shape test does not prefer lowercase.
 
-    The reviewer's FILLER-01-LOWER and FILLER-01-UPPER are the `sk-ant-` rows here,
-    and they were the two that showed the round-3 defect: the Anthropic rule
-    owns that token and clears it, then the OpenAI rule matches the SAME span,
-    consumes its shorter `sk-` literal, reads the rest of the Anthropic format
-    as material and denies. A documented placeholder refused by the firewall is
-    the failure this whole file was written to prevent.
+    FILLER-01-LOWER and FILLER-01-UPPER are the `sk-ant-` rows here: the
+    Anthropic rule owns that token and clears it, then the OpenAI rule matches
+    the SAME span, consumes its shorter `sk-` literal, reads the rest of the
+    Anthropic format as material and denies. A documented placeholder refused by
+    the firewall is the failure this whole file was written to prevent.
     """
     record = _hook_terminal_record(_round3_token(family, filler), tmp_path)
     assert record["decision"] != "deny", (
@@ -835,10 +820,9 @@ def test_the_owner_of_a_span_decides_it_and_a_broader_rule_does_not_reopen_it(tm
 
 
 def test_a_separated_foreign_prefix_still_denies_through_the_hook(tmp_path):
-    """The reviewer's PREFIX-SEP-SLACK, replacing my round-3 neighbour, which asserted
-    the HELPER on a GitHub token that had no full rule match -- so it measured
-    the guard without measuring the firewall. Same idea, real format, public
-    boundary: the foreign prefix is its own SEGMENT and is still material."""
+    """PREFIX-SEP-SLACK: the foreign prefix is its own SEGMENT and is material.
+    The check is on a real format at the public boundary, so it measures the
+    firewall and not only the guard."""
     token = "xoxb" + "-" + _FOREIGN_AWS_PREFIX + "-" + "q" * 36
     assert _fully_matches_a_rule(token), "control does not match a rule"
     record = _hook_terminal_record(token, tmp_path)
@@ -863,15 +847,13 @@ def test_an_ascending_run_in_capitals_is_still_filler():
     "sk" + "_test_" + "abcdefghijklmnopqrstuvwxyz012345",
 ])
 def test_a_helper_clearance_with_no_rule_match_is_a_coverage_limit(token):
-    """CORRECTION to round 2's closure claim, which counted these as leaks.
+    """Strings no rule detects: nothing is cleared, because nothing is caught.
 
-    The reviewer measured both at ZERO raw rule matches: the shipped Stripe live rule
-    accepts alphanumerics only, so an underscore-delimited body never matched
-    it, and there is no Stripe TEST rule at all. `is_placeholder` may say what
-    it likes about a string no rule detects — nothing was cleared, because
-    nothing was ever caught. Pinned so the claim stays honest and so the day a
-    test-mode rule ships, this row notices that these strings become real
-    controls rather than staying a footnote.
+    The shipped Stripe live rule accepts alphanumerics only, so an
+    underscore-delimited body does not match it, and there is no Stripe TEST
+    rule. `is_placeholder` may say what it likes about a string no rule detects.
+    This is pinned so the claim stays honest, and so the day a test-mode rule
+    ships, these strings become real controls rather than staying a footnote.
     """
     assert not find_secret_material(token), (
         "a rule now matches this token — it is no longer a coverage limit, and "
@@ -889,29 +871,26 @@ _FROZEN_PLACEHOLDER_WORDS = (
 
 
 def test_the_word_list_is_frozen_so_a_generated_test_cannot_vanish_with_it():
-    """The reviewer §6. The per-word tests parametrize over the PRODUCT's tuple, so
-    deleting a word deletes its own test case in the same commit and the suite
-    stays green while the vocabulary shrinks. The expectation is written down
-    here instead; changing the vocabulary is then a two-file decision with a
-    diff a reviewer can see."""
+    """The per-word tests parametrize over the PRODUCT's tuple, so deleting a word
+    would delete its own test case in the same commit and the suite would stay
+    green while the vocabulary shrinks. The expectation is written down here
+    instead; changing the vocabulary is then a two-file decision with a diff a
+    reader can see."""
     assert tuple(sorted(_PLACEHOLDER_WORDS)) == _FROZEN_PLACEHOLDER_WORDS
 
 
 # ── R2: a cleared canary is an audited event ─────────────────────────────────
 
 def test_a_cleared_canary_reaches_the_terminal_receipt(tmp_path):
-    """The reviewer control C01 (blocking).
+    """C01. A cleared hit says so in the receipt.
 
-    The allowlist ruling that put AWS's documentation key in
-    KNOWN_PUBLIC_CANARIES was accepted WITH an audit requirement: a hit that is
-    cleared has to say so in the receipt. It did not. `find_secret_material`
-    kept the raw hit, `check_egress_secrets` dropped it and returned no
-    decision, and the run produced an opening record and a clean terminal
-    decision that mention nothing — so the one mechanism allowed to clear a
-    real format match was also the one mechanism that left no trace.
+    The allowlist that puts AWS's documentation key in KNOWN_PUBLIC_CANARIES
+    carries an audit requirement: a hit that is cleared has to say so in the
+    receipt. The one mechanism allowed to clear a real format match must not be
+    the one mechanism that leaves no trace.
 
-    The record must identify the hit and the rule and say WHY it was cleared,
-    and it must do that without carrying the material: a receipt that echoes a
+    The record must identify the hit and the rule and say WHY it was cleared, and
+    it must do that without carrying the material: a receipt that echoes a
     credential is the leak it was written to report.
     """
     import json

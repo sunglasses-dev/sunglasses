@@ -1,23 +1,22 @@
 """The install records live under the SAME root as captures and approvals.
 
-#204 was three state roots that disagreed and nothing saying so: `approve`
-defaulted to the current directory, the proxy wrote its captures under
-`state_root()`, and the flow was not broken but UNREACHABLE. That PR fixed
-`approve`. It deliberately left the other half of the disagreement alone, and
-this is that half:
+Three state roots could disagree with nothing saying so: `approve` defaulted to
+the current directory, the proxy wrote its captures under `state_root()`, and
+the flow was UNREACHABLE. `approve` takes its store as an argument. This file
+pins the other half of the disagreement:
 
     install  ->  $SUNGLASSES_HOME/proxy/installs   (an environment variable)
     proxy    ->  ~/.sunglasses/proxy               (an argument, never a variable)
 
-The ruling (a reviewer, 2026-09-20) is that the approval store stays an ARGUMENT, and
-install does not gain a `--state-root`: a path chosen at config-write time is
-the same hole one layer up. So the disagreement resolves on install's side --
-its records and locks move under `serve.state_root()`, and `SUNGLASSES_HOME`
-governs scanner state (receipts, policy, pins) and nothing in the proxy lane.
+The approval store stays an ARGUMENT, and install does not gain a
+`--state-root`: a path chosen at config-write time is the same hole one layer
+up. So the disagreement resolves on install's side -- its records and locks live
+under `serve.state_root()`, and `SUNGLASSES_HOME` governs scanner state
+(receipts, policy, pins) and nothing in the proxy lane.
 
-`cmd_install` is where the two roots met in one function: it printed
-`state_root() / 'captures'` to tell the user where the snapshot would land,
-while writing its own record somewhere else entirely.
+`cmd_install` is where the two roots meet in one function: it prints
+`state_root() / 'captures'` to tell the user where the snapshot lands, and its
+own record has to land under the same root.
 """
 import json
 import os
@@ -47,11 +46,10 @@ RAW_CONFIG = (
 def sg(*args, cwd, home, scanner_home):
     """Run the real CLI with BOTH roots isolated and pointed at DIFFERENT trees.
 
-    Isolating only one of them is how the last one of these went wrong: with
-    `SUNGLASSES_HOME` set and `HOME` left alone, a proxy run wrote five captures
-    into a real user's `~/.sunglasses` while the test read an empty sandbox and
-    called it proof. Two homes, two directories, and each assertion names which
-    one it means.
+    Isolating only one of them leaves the other pointing at a real user's
+    `~/.sunglasses`: with `SUNGLASSES_HOME` set and `HOME` left alone, a proxy
+    run would write its captures there while the test read an empty sandbox.
+    Two homes, two directories, and each assertion names which one it means.
     """
     env = dict(os.environ, HOME=str(home), SUNGLASSES_HOME=str(scanner_home),
                PYTHONPATH=REPO, PYTHONDONTWRITEBYTECODE="1")
@@ -146,8 +144,7 @@ def test_the_root_follows_state_root_when_state_root_moves(monkeypatch,
                                                           tmp_path):
     """EQUALITY IS NOT DERIVATION, and the row below only proves equality.
 
-    The reviewer made this exact point reviewing the first version of this file: two
-    paths that match today also match if the second one is a hardcoded literal
+    Two paths that match also match if the second one is a hardcoded literal
     that happens to agree, and the row cannot tell those apart. So this one
     MOVES `state_root()` to a sentinel and requires the record paths to follow
     it. A hardcoded root does not follow, which is the whole difference.
@@ -221,13 +218,13 @@ def test_the_environment_cannot_move_the_approval_store(monkeypatch, tmp_path):
 
 def test_the_readme_already_named_this_path_and_the_code_disagreed(monkeypatch,
                                                                    tmp_path):
-    """The shipped documentation was right the whole time.
+    """The shipped documentation names the path install writes.
 
-    README names `~/.sunglasses/proxy/installs/` and mentions `SUNGLASSES_HOME`
-    nowhere, so for any user who had that variable set the sentence was simply
-    false and nothing compared the two. This pins the claim to the product in
-    both directions: the path README prints is the path install writes, and it
-    moves only with `HOME`.
+    README names `~/.sunglasses/proxy/installs/` and does not mention
+    `SUNGLASSES_HOME`, so for a user with that variable set the sentence is true
+    only if install ignores it. This pins the claim to the product in both
+    directions: the path README prints is the path install writes, and it moves
+    only with `HOME`.
     """
     claimed = "~/.sunglasses/proxy/installs/"
     readme = (pathlib.Path(REPO) / "README.md").read_text(encoding="utf-8")

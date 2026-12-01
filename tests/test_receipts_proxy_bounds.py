@@ -1,19 +1,17 @@
-"""test_receipts_proxy_bounds.py — a proxy row fits its line by construction
-(#172, a reviewer ruling 41 part 1).
+"""test_receipts_proxy_bounds.py — a proxy row fits its line by construction.
 
-rule_ids come from matches on attacker input. When a row over the wire's
-bounds was refused, the proxy kept the failure and refused every later row, so
-a document with enough matches switched the audit off for the rest of the
-session: an off switch the attacker writes. The ruling replaces that with a
-counted cut. The row keeps the first 256 rule ids in stable order and says how
-many it left out. Every other variable-length field has its own bound and a
-truncation marker. The 16 KiB line check stays as an invariant, and if it ever
-fires at runtime it is our serializer's bug: a receipt failure, sticky, and
-named.
+rule_ids come from matches on attacker input. A row over the wire's bounds must
+not be refused with the failure kept: refusing every later row would let a
+document with enough matches switch the audit off for the rest of the session,
+an off switch the attacker writes. Instead the cut is counted. The row keeps the
+first 256 rule ids in stable order and says how many it left out. Every other
+variable-length field has its own bound and a truncation marker. The 16 KiB line
+check stays as an invariant, and if it fires at runtime it is our serializer's
+bug: a receipt failure, sticky, and named.
 
-The three controls are the ruling's own: 300 matches, a 20 KiB hostile server
-name, and a forced overflow. The construction test feeds every permitted field
-at its worst and requires the row to be written.
+The three controls: 300 matches, a 20 KiB hostile server name, and a forced
+overflow. The construction test feeds every permitted field at its worst and
+requires the row to be written.
 """
 import pytest
 
@@ -94,9 +92,9 @@ def test_the_control_256_matches_are_kept_whole_with_no_count(home):
 
 
 def test_256_real_ids_are_all_kept(home):
-    """A reviewer ruling 43 part 1. Real catalog ids are at most 21 characters, and
-    256 of them fit the 6 KiB budget whole: the budget never cuts a real scan
-    short of the count bound."""
+    """Real catalog ids are at most 21 characters, and 256 of them fit the 6 KiB
+    budget whole: the budget does not cut a real scan short of the count
+    bound."""
     ids = [f"GLS-PROMPTINJ-XY-{n:04d}" for n in range(256)]
     assert {len(i) for i in ids} == {21}
     log = _log()

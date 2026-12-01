@@ -1,13 +1,12 @@
-"""Lab finding A3, round 4: what the container reads still left unread, and what they cost.
+"""Container reads: what they leave unread, and what they cost.
 
-Six shapes sit here, each one a text that failed on the previous head and passes now, next
-to a control that has to keep its old result.
+Six shapes sit here, each one a text paired with a control that keeps its result.
 
 1. A nested PDF behind a long run of blanks is a PDF for the reader, so it is reported as a
    file that was not inspected. A text file that only mentions a PDF stays text.
-2. A stream that is inflated and then rejected for its size was free. Every inflation now
-   spends from the document budget, and none starts once the budget is spent.
-3. A string or array value was free. Its bytes (encoded, with the separators) are charged.
+2. A stream that is inflated and then rejected for its size spends from the document budget:
+   every inflation spends, and none starts once the budget is spent.
+3. A string or array value is charged: its bytes (encoded, with the separators).
 4. The guard on compressed object streams stands before the first read, so a widget that
    only the annotation check reaches does not force a large inflation.
 5. A file specification with more than one embedded stream reads each distinct stream.

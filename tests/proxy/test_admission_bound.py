@@ -1,22 +1,13 @@
 """Contract row R6, the admission bound, as its own subject.
 
-The contract table says `in-flight held messages + pending forwarded requests
-(outstanding correlations) / queued bytes | 8 / 16 MiB | S3 OVERLOADED on the
-NEW item per T6.R7; held items never dropped`. `bounds.check_admission` has
-implemented both halves since it was written and NOTHING ASKED IT: the pump
-admitted a ninth correlation and a request behind a full write queue, so the
-row was a table entry rather than a bound.
-
-These rows arrived in the result-direction PR because that is where the work
-happened. The reviewer's RD09 measured the change there and read it as a regression --
-the base admits nine, the candidate admits eight -- which is the base being
-unbounded rather than the candidate being wrong. A reviewer ruled it out of that PR and
-into this one, where the contract row is the subject and can be reviewed as
-one, and where "the body equals the delta" is true by construction.
+The contract table bounds in-flight held messages plus pending forwarded
+requests (outstanding correlations), and queued bytes, at 8 and 16 MiB; the
+refusal is S3 OVERLOADED per T6.R7, and held items are not dropped.
+`bounds.check_admission` implements both halves, and the pump asks it, so a
+ninth correlation is refused: the row is a bound rather than a table entry.
 
 The queued-byte half of the same row is NOT here: it reads `queued_bytes`, an
-attribute the write queue owns, which arrives with #168. It is named in the PR
-body as owed rather than quietly dropped.
+attribute the write queue owns.
 """
 import json
 import threading
@@ -95,12 +86,10 @@ def test_an_upstream_correlation_does_not_consume_the_client_cap():
                                      origin="client")
 
 
-# ── round 2, R-179-R2 ───────────────────────────────────────────────────────
+# ── the bound ───────────────────────────────────────────────────────────────
 #
-# The reviewer's independent probe found four ways past the round-1 bound and one
-# reading of the row I had narrowed without saying so. These rows are the
-# corrections, and each one is written from the control that caught it rather
-# than from the code that failed.
+# These rows are written from the control that exercises each way past the
+# bound, not from the code under test.
 
 def _fill(session, n=bounds.OUTSTANDING, origin="client"):
     return all(session.admit_request(i, method="ping", origin=origin)
@@ -111,10 +100,10 @@ def test_an_item_being_answered_is_still_outstanding():
     """AR05. The window between `_pending` and retirement is not a rare race.
 
     A response leaves `_pending` and sits in `_settling` while the handoff to
-    the client completes. Round 1 counted `_pending` alone, so during EVERY
-    response the session would admit a ninth correlation -- the client is still
-    waiting for that answer and its id is still ours. The probe held the
-    handoff open with the existing barrier and got nine.
+    the client completes. Counting `_pending` alone would admit a ninth
+    correlation during EVERY response -- the client is still waiting for that
+    answer and its id is still ours. The control holds the handoff open with
+    the existing barrier and the ninth is refused.
     """
     session = pump.Session()
     assert _fill(session)
@@ -144,20 +133,19 @@ def test_an_item_being_answered_is_still_outstanding():
 def test_two_admissions_at_the_boundary_cannot_both_win(monkeypatch):
     """AR06. The check and the insert are one step, or the cap is advisory.
 
-    Round 1 read the occupancy outside the lock: two admissions both read seven
-    and both inserted, giving nine pending against a cap of eight -- no fault
+    Reading the occupancy outside the lock lets two admissions both read seven
+    and both insert, giving nine pending against a cap of eight -- no fault
     injection, just two threads.
 
-    TWO NOTES ON THE CONTROL, because the first two attempts were both worse
-    than the bug.
+    TWO NOTES ON THE CONTROL.
 
-    The reviewer's probe held both threads INSIDE `check_admission` on a barrier. That
-    is only reachable while the check sits outside the lock, so against the fix
-    the barrier can never fill and the probe dies with BrokenBarrierError --
-    the instrument breaking, not the property failing.
+    Holding both threads INSIDE `check_admission` on a barrier is only reachable
+    while the check sits outside the lock, so against the fix the barrier does
+    not fill and the probe dies with BrokenBarrierError -- the instrument
+    breaking, not the property failing.
 
     Racing four bare threads is the opposite failure: it PASSES against the
-    broken head, because the unlocked window is a few bytecodes wide and the
+    broken code, because the unlocked window is a few bytecodes wide and the
     GIL closes it nearly every time. A control that cannot fail against the
     defect it names is not evidence.
 
@@ -199,10 +187,11 @@ def test_two_admissions_at_the_boundary_cannot_both_win(monkeypatch):
 def test_a_refused_item_gets_a_terminal_settlement_not_just_a_false():
     """AR07. A boolean is not a receipt.
 
-    Round 1 emitted ADMISSION_REFUSED and returned False, and nothing said the
-    item had ENDED. T6.R7 names the refusal S3 `OVERLOADED`; a terminal
-    settlement carrying exactly that is what makes the refusal gradeable
-    against the row, and what stops the caller inventing a reason.
+    The refusal emits ADMISSION_REFUSED and returns False, and a terminal
+    settlement says the item has ENDED. T6.R7 names the refusal S3
+    `OVERLOADED`; a terminal settlement carrying exactly that is what makes the
+    refusal gradeable against the row, and what stops the caller inventing a
+    reason.
     """
     session = pump.Session()
     assert _fill(session)
@@ -216,13 +205,12 @@ def test_a_refused_item_gets_a_terminal_settlement_not_just_a_false():
 def test_the_refusal_names_its_own_cause_to_the_caller():
     """AR07, the half that reaches the user.
 
-    `route.py` answered every non-closing refusal with UNINSPECTED_METHOD, so a
-    bound breach told a well-behaved client that its method could not be
-    inspected. The session now says why.
+    `route.py` answers a bound breach with its cause, not UNINSPECTED_METHOD,
+    so a well-behaved client is not told its method could not be inspected. The
+    session says why.
 
-    R-179-R4: it says it TO THE CALLER, into a place that caller owns. Round 2
-    and round 3 both put the cause in a table keyed by the id, and an id is
-    shared by every attempt that ever uses it.
+    It says it TO THE CALLER, into a place that caller owns: a table keyed by
+    the id is shared by every attempt that ever uses it.
     """
     session = pump.Session()
     assert _fill(session)
@@ -243,10 +231,10 @@ def test_the_refusal_names_its_own_cause_to_the_caller():
 def test_a_duplicate_id_at_capacity_is_malformed_not_overloaded():
     """DP01. Malformed before resource.
 
-    At capacity, round 1 refused a duplicate id as OVERLOADED: the client broke
-    T6.R6 and was told the server was busy, the session stayed open, and both
-    ends went on disagreeing about what that id names. Protocol validation
-    decides first; only a well-formed request can be too many.
+    At capacity, a duplicate id is not refused as OVERLOADED: the client broke
+    T6.R6, and telling it the server is busy leaves both ends disagreeing about
+    what that id names. Protocol validation decides first; only a well-formed
+    request can be too many.
     """
     session = pump.Session()
     assert _fill(session)
@@ -261,10 +249,10 @@ def test_the_upstream_origin_has_a_bound_of_its_own():
     The row names outstanding correlations with no origin qualifier. Read
     literally -- one shared count of eight -- an upstream request permanently
     costs the client a slot, which is what the two rows above this block
-    refuse. Read as round 1 read it, upstream was UNBOUNDED, which is worse: a
-    server could open correlations for ever. Each origin is bounded separately
-    at the same figure, so neither can spend the other's window and neither is
-    free. The contract copy carries this as contract row R6 origin scope note (v5.2).
+    refuse. Left unbounded, a server could open correlations for ever. Each
+    origin is bounded separately at the same figure, so neither can spend the
+    other's window and neither is free. The contract copy carries this as the
+    contract row R6 origin scope note.
     """
     session = pump.Session()
     assert _fill(session, bounds.OUTSTANDING, origin="upstream")
@@ -315,22 +303,18 @@ def test_the_client_is_told_overloaded_and_not_uninspected_method():
         "the bound breach still reaches the client as an inspection refusal")
 
 
-# ── round 3, R-179-R3 ───────────────────────────────────────────────────────
+# ── the state of one attempt is not stored against the identity ─────────────
 #
-# The reviewer drove round 2 through the real Route twice and found two defects in the
-# round-2 repair itself. Both come from the same mistake in different clothes:
-# state that belongs to ONE ATTEMPT was stored against the identity, where a
-# later attempt could read it or a paused earlier one could overwrite it.
+# State that belongs to ONE ATTEMPT and is stored against the identity can be
+# read by a later attempt or overwritten by a paused older one. These rows
+# drive the real Route.
 
 def test_a_second_refusal_reports_its_own_reason_not_the_previous_one():
     """XE02. The refusal a caller is holding is the one it gets told about.
 
-    Round 2 kept the cause keyed by identity and cleared it only on success. So
-    an id refused OVERLOADED, then refused again by T2.R16 for an unknown
-    method, still answered the client OVERLOADED -- the route asked why, and
-    was told why the PREVIOUS attempt failed. On main that same sequence is
-    green, because main has nothing to remember; the regression arrived WITH
-    the repair, which is the kind this file exists to catch.
+    An id refused OVERLOADED, then refused again by T2.R16 for an unknown
+    method, answers the client with the second cause: the route asks why and is
+    told why THIS attempt failed, not the previous one.
     """
     session = pump.Session()
     assert _fill(session)
@@ -345,27 +329,27 @@ def test_a_second_refusal_reports_its_own_reason_not_the_previous_one():
     assert second[0].cause.reason == "UNINSPECTED_METHOD", (
         f"the second attempt was reported as {second[0].cause.reason}, which is why "
         f"the first one failed")
-    # R-179-R4, the half round 3 could not express: the FIRST attempt's answer
-    # is untouched by the second. With a shared table the earlier caller read
-    # the later caller's reason (XE03_OVERLAP), and it could only be caught by
-    # holding both answers at once -- which is what these two lists do.
+    # The FIRST attempt's answer is untouched by the second. With a shared table
+    # the first caller would read the later caller's reason (XE03_OVERLAP), and
+    # it can only be caught by holding both answers at once -- which is what
+    # these two lists do.
     assert first[0].cause.reason == "OVERLOADED", (
         f"the first attempt's cause became {first[0].cause.reason} when a second "
         f"attempt on the same id was refused")
 
 
 def test_a_paused_refusal_cannot_rename_a_later_admission():
-    """XR03. A generation, once handed out, is never taken back.
+    """XR03. A generation, once handed out, is not taken back.
 
-    Round 2 reserved the refused attempt's generation in a SECOND critical
-    section inside `_refuse_overloaded`, after the section that took the
-    decision had been released. Pause a refusal between the two, let an
+    Reserving the refused attempt's generation in a SECOND critical section
+    inside `_refuse_overloaded`, after the section that took the decision has
+    been released, leaves a gap: pause a refusal between the two, let an
     ordinary admission of the same id complete in the gap, and the refusal's
-    bump renamed the live item's key: the core still owed an entry the pump no
-    longer had, and the reader raised.
+    bump renames the live item's key -- the core still owes an entry the pump no
+    longer has, and the reader raises.
 
-    The reviewer drove it through two real `Route.client_frame` calls. Driven here at
-    the pump, which is the layer that owns the generation.
+    Driven through two real `Route.client_frame` calls, and here at the pump,
+    which is the layer that owns the generation.
     """
     session = pump.Session()
     assert _fill(session)
@@ -421,13 +405,13 @@ def test_a_paused_refusal_cannot_rename_a_later_admission():
 
 
 def test_the_refusal_receipt_carries_no_prose():
-    """My own audit finding, ruled in as R-179-R3(3).
+    """Event detail is a closed vocabulary.
 
-    Round 2 emitted `detail="8 correlations already outstanding"` into the
-    event stream. `Cause.as_receipt` excludes `detail` BY NAME and says why --
-    the frame receipt leaked peer material through exactly that field twice --
-    and an emit that adds it back defeats the allowlist from the other side.
-    WHICH BOUND broke is a fixed vocabulary and is what a reader needs.
+    The emit does not carry `detail="8 correlations already outstanding"` into
+    the event stream. `Cause.as_receipt` excludes `detail` BY NAME and says why
+    -- the frame receipt leaked peer material through exactly that field twice
+    -- and an emit that adds it back defeats the allowlist from the other side.
+    WHICH BOUND broke is a closed vocabulary and is what a reader needs.
     """
     session = pump.Session()
     assert _fill(session)
@@ -440,24 +424,20 @@ def test_the_refusal_receipt_carries_no_prose():
 
 
 def test_an_earlier_refusal_cannot_retire_a_later_live_request(tmp_path):
-    """XR03_OWNER. The row round 3 passed for the wrong reason.
+    """XR03_OWNER. A refused attempt touches nothing of the live one.
 
     Two attempts on id 99: the first is refused at the cap and parked
     mid-report, a slot frees, the second is ADMITTED and forwarded upstream.
     When the first resumes it must touch nothing of the second's.
 
-    Round 3 reserved the generation correctly and still failed this, because
-    the ROUTE side was keyed by the id alone: the refused attempt's
-    `_withhold` called `settle_from(CLIENT, 99, ...)` and retired the live
-    request as UNINSPECTED_METHOD. The live item ended neither owed nor
-    answerable -- pending 0, owed 0.
+    The ROUTE side is keyed by more than the id alone: a refused attempt's
+    `_withhold` that called `settle_from(CLIENT, 99, ...)` would retire the live
+    request as UNINSPECTED_METHOD, leaving the live item neither owed nor
+    answerable. Here the live item stays owed and answerable.
 
-    The reviewer's older XR03_ROUTE row read that as a PASS, because its predicate is
-    "no orphan AND a terminal exists", and settling the live item early
-    satisfies both. That row is RETIRED rather than repaired (a reviewer, R-179-R4):
-    its predicate can only be met by the defect this one names. Measured, same
-    row, same file: round 3 `orphaned_live=False, pending 7 = owed 7`; round 4
-    `pending 8 = owed 8` with the item still answerable.
+    A predicate of "no orphan AND a terminal exists" is not used for this:
+    settling the live item early satisfies both, so that predicate can only be
+    met by the defect this row names.
     """
     from sunglasses.proxy import receipts
     from sunglasses.proxy.route import Route
@@ -511,12 +491,12 @@ def test_an_earlier_refusal_cannot_retire_a_later_live_request(tmp_path):
     assert session.deliver_response(origin="upstream", request_id=99) is not None
 
 
-# ── round 5, R-179-R5 · the attempt token, end to end ───────────────────────
+# ── the attempt token, end to end ───────────────────────────────────────────
 
 def test_every_refusal_reserves_a_generation(tmp_path):
-    """R4_UNKNOWN_TOKEN. Round 4 reserved for the bound refusal and not for the
-    unknown-method one, so that refusal reached the route with no attempt
-    identity at all -- a structural hole, not a wrong answer."""
+    """R4_UNKNOWN_TOKEN. The reservation is made for the unknown-method refusal
+    as well as for the bound refusal, so that refusal reaches the route with an
+    attempt identity."""
     session = pump.Session()
     identity = pump.key("client", 99)
     seen = []
@@ -532,22 +512,20 @@ def test_every_refusal_reserves_a_generation(tmp_path):
 
 
 def test_an_older_withheld_attempt_cannot_settle_a_newer_generations_debt(tmp_path):
-    """R-179-R5, the reachable form of R4_WITHHOLD_OWNER.
+    """The reachable form of R4_WITHHOLD_OWNER.
 
-    The reviewer reached this property through a step ruling (3) now refuses -- a
-    response to a request that was withheld and never forwarded -- so his row
-    is retired as "setup step refused by (3)" and this is the reachable
-    variant: an older attempt withheld with its writer paused before the
+    A response to a request that was withheld and never forwarded is refused, so
+    the setup is: an older attempt withheld with its writer paused before the
     trailing settlement, a NEW attempt admitted and forwarded on the same id,
     then the older writer resumes.
 
-    Two things were wrong when this was first measured, and both were the same
-    mistake at different levels. `settle_from` recomputed the CURRENT
-    generation, so the older settlement popped the newer entry. And the
-    attempt was parked on `self`, so the second `client_frame` overwrote it and
-    the older call, resuming, claimed the NEWER attempt's item -- the newer
-    request lost its debt and the older kept it. The token is a LOCAL that
-    travels as a parameter now, which is what "end to end" means.
+    Two things matter, and both are the same mistake at different levels.
+    `settle_from` uses the generation of the attempt, not the CURRENT
+    generation, so the older settlement does not pop the newer entry. And the
+    attempt is not parked on `self`, so a second `client_frame` does not
+    overwrite it and the older call, resuming, does not claim the NEWER
+    attempt's item. The token is a LOCAL that travels as a parameter, which is
+    what "end to end" means.
     """
     from sunglasses.proxy import receipts
     from sunglasses.proxy.route import Route
@@ -601,15 +579,15 @@ def test_an_older_withheld_attempt_cannot_settle_a_newer_generations_debt(tmp_pa
 
 
 def test_a_response_to_a_request_that_was_never_forwarded_is_refused(tmp_path):
-    """R-179-R5/(3). A withheld request never reaches upstream, so a response
-    carrying its id is unsolicited by construction.
+    """A withheld request never reaches upstream, so a response carrying its id
+    is unsolicited by construction.
 
-    THE WINDOW IS THE ROW. Round 4 left the item in `_pending` until the
-    withhold's TRAILING settlement, which runs after the client frame is
-    written -- so a response arriving in between was ACCEPTED for a request
-    upstream had never seen, and the reviewer built R4_WITHHOLD_OWNER on that step.
-    Outside the window the old head refuses it too, so a row that does not
-    pause the writer passes on the defect. This one pauses it.
+    THE WINDOW IS THE ROW. The item leaves `_pending` at the claim for the local
+    answer, before the frame is written, and not at the withhold's TRAILING
+    settlement; a response arriving between the two is refused for a request
+    upstream never saw. Outside the window the response is refused anyway, so a
+    row that does not pause the writer passes without testing this. This one
+    pauses it.
     """
     from sunglasses.proxy import receipts
     from sunglasses.proxy.route import Route
@@ -713,15 +691,14 @@ def test_a_cancellation_settles_the_generation_it_observed():
     assert live in session._core.owed()
 
 
-# ── round 6 · what a refusal is allowed to touch ────────────────────────────
+# ── what a refusal is allowed to touch ──────────────────────────────────────
 
 def _route_for(session, tmp_path, *, client_write=None, upstream_write=None):
-    """The real Route over a real log, with approvals that always hold.
+    """The real Route over a real log, with approvals that hold.
 
-    Every round-6 row drives ordinary frames through this rather than calling
-    the pump directly: four of the reviewer's seven are reachable only through the
-    route, and a row that pokes the pump would measure a composition no client
-    can actually produce.
+    These rows drive ordinary frames through this rather than calling the pump
+    directly: they are reachable only through the route, and a row that pokes
+    the pump would measure a composition no client can actually produce.
     """
     from sunglasses.proxy import receipts
     from sunglasses.proxy.route import Route
@@ -818,15 +795,14 @@ def test_a_paused_owner_keeps_the_claim_on_its_own_item(tmp_path):
 
 
 def test_a_locally_claimed_answer_still_counts_against_the_bound(tmp_path):
-    """R5_LOCAL_CAP, and a REGRESSION of the bound this PR exists to add.
+    """R5_LOCAL_CAP. The bound counts attempts claimed for a local answer.
 
     Claiming an attempt for a local answer takes it out of `_pending` before
     the frame is written, which is what makes a later upstream response
-    unsolicited (round 5's own fix). It also took it out of the count: eight
-    refused attempts parked at their writers counted ZERO, and a ninth request
-    was admitted with nine debts owed. Round 4 refused that ninth in the same
-    window, so this is the bound going backwards, not a pre-existing gap --
-    and contract row R6 names in-flight held messages explicitly.
+    unsolicited. It stays in the count: eight refused attempts parked at their
+    writers count as eight, and a ninth request is refused rather than admitted
+    with nine debts owed. Contract row R6 names in-flight held messages
+    explicitly.
     """
     entered, release, failures = threading.Condition(), threading.Event(), []
     arrived = [0]
@@ -891,17 +867,13 @@ def test_a_claimed_answer_does_not_make_upstream_solicited(tmp_path):
 def test_a_teardown_racing_the_settlement_never_raises_at_a_client(tmp_path):
     """R5_WITHHOLD_CLOSE, in its reachable form.
 
-    Round 5 added an already-settled guard as `settled_as` and then `settle`:
-    two acquisitions of the core's lock with a legitimate `_close` able to land
-    between them, so the teardown settled the token and the settle that
-    followed raised `Settled` out of `Route.client_frame` -- an exception
-    reaching a client where a receipt belongs. ADJACENT LINES ARE NOT
-    ATOMICITY, the same sentence as #168's round 5, one module over.
-
-    The reviewer's row pauses `settled_as`, which the fix DELETES from this path, so
-    his barrier can no longer fill: superseded, not satisfied, and measured as
-    zero calls rather than asserted. This drives the same race on the seam that
-    replaced it.
+    An already-settled guard that takes the core's lock twice (`settled_as`,
+    then `settle`) lets a legitimate `_close` land between them, so the
+    teardown settles the token and the settle that follows raises `Settled` out
+    of `Route.client_frame` -- an exception reaching a client where a receipt
+    belongs. ADJACENT LINES ARE NOT ATOMICITY. Decision and action are one call
+    under the core's lock, so this drives the race on the seam that does the
+    settling.
     """
     session = pump.Session()
     entered, release, failures = threading.Event(), threading.Event(), []
@@ -910,20 +882,18 @@ def test_a_teardown_racing_the_settlement_never_raises_at_a_client(tmp_path):
     # has to pause wherever the implementation ACTUALLY decides, not wherever
     # this file guesses it does.
     #
-    # On the old head the window is AFTER `settled_as` has answered "not
-    # settled" and before `settle` acts on that answer, so that seam pauses on
-    # the way out. On the fixed head there is no between -- decision and action
-    # are one call under the core's lock -- so the closest reachable drive is a
+    # Where the decision and the action are two calls, the window is AFTER
+    # `settled_as` has answered "not settled" and before `settle` acts on that
+    # answer, so that seam pauses on the way out. Where they are one call under
+    # the core's lock there is no between, so the closest reachable drive is a
     # teardown completing immediately BEFORE the call, and that seam pauses on
     # the way in.
     #
-    # Two earlier shapes of this row were measured and thrown away. Wrapping
-    # `settle_or_report` alone was an AttributeError on `d72dc43`: a red that
-    # says only "this method is new", which is the API-shape red the reviewer counted
-    # three of last round. Then CHOOSING the seam by what the core offers made
-    # the P04 mutant -- which leaves `settle_or_report` defined and stops
-    # calling it -- fail on "the settlement was never reached", a kill scored
-    # from a barrier that never filled rather than from behaviour.
+    # Wrapping `settle_or_report` alone is an AttributeError where it does not
+    # exist, a red that says only "this method is absent". Choosing the seam by
+    # what the core offers makes a mutant that leaves `settle_or_report` defined
+    # and stops calling it fail on "the settlement was never reached", a kill
+    # scored from a barrier that did not fill rather than from behaviour.
     fired = []
 
     def arm(name, before):
@@ -1014,12 +984,11 @@ def test_a_stale_token_cancels_nothing(tmp_path):
 
 
 def test_an_attempt_cannot_be_edited_after_it_is_issued():
-    """R5_IMMUTABLE_ATTEMPT. The docstring claimed it since round 5.
+    """R5_IMMUTABLE_ATTEMPT. The attempt carrier is immutable, not only the
+    tuple the property returns.
 
-    Only the TUPLE the property returns was immutable. The carrier was not, so
-    `attempt.generation += 1` changed the token every later reader would be
-    handed -- an id-only key with extra steps, which is the defect this lane
-    has spent five rounds on.
+    `attempt.generation += 1` would change the token every later reader is
+    handed -- an id-only key with extra steps.
     """
     session = pump.Session()
     issued = []
@@ -1077,7 +1046,7 @@ def test_a_close_while_an_answer_is_claimed_still_pays_that_debt(tmp_path):
         "the close retained no refusal for the item being answered")
 
 
-# ── round 7 · a record is keyed on what it retires ──────────────────────────
+# ── a record is keyed on what it retires ────────────────────────────────────
 
 def _claim_two_generations(session, request_id=7):
     """Two live locally-claimed generations of ONE id, the reviewed way.
@@ -1258,7 +1227,7 @@ def test_a_close_racing_a_local_writer_leaves_one_wire_answer(tmp_path):
         f"one request, {len(drained)} drained + {len(written)} written")
 
 
-# ── round 8 · the complete-token rule, everywhere it applies ────────────────
+# ── the complete-token rule, everywhere it applies ──────────────────────────
 
 def _admit(session, request_id, origin="client", method="ping"):
     issued = []
@@ -1273,12 +1242,12 @@ def _admit(session, request_id, origin="client", method="ping"):
     ("upstream", "the same id from the other origin"),
 ])
 def test_settle_from_refuses_a_token_for_another_item(tmp_path, other, label):
-    """R7_SETTLE_FROM_*. The rule `cancel` learned in round 7, one API short.
+    """R7_SETTLE_FROM_*. The rule `cancel` follows, applied to `settle_from`.
 
-    `settle_from` compared `token[-1]` alone, so a REAL token for another item
-    passed: the pending entry named by `request_id` was popped and the TOKEN's
-    item was settled. Two items damaged by one call, and neither of them the
-    one the caller asked about.
+    `settle_from` compares the whole token and not `token[-1]` alone: a REAL
+    token for another item would otherwise pass, the pending entry named by
+    `request_id` would be popped and the TOKEN's item settled -- two items
+    damaged by one call, and neither of them the one the caller asked about.
     """
     session = pump.Session()
     first = _admit(session, 1)
@@ -1321,17 +1290,16 @@ def test_a_refused_wrong_token_leaves_the_first_item_answerable(tmp_path):
 
 
 def test_every_token_entry_point_validates_the_whole_token():
-    """THE SHAPE OF THIS MISS, pinned so the next sibling cannot ship.
+    """THE SHAPE OF THIS CLASS, pinned so the next sibling does not ship.
 
-    Round 7 fixed `cancel` and left `settle_from`, because I fixed the instance
-    the reviewer drove instead of the class. The class is stateable: a method
-    that takes a token AND a separate identity can be told two different things
-    and must check they agree. A method that derives its identity FROM the
-    token -- `claim_for_local_answer`, `settle_attempt`, `take_delivery` --
-    cannot disagree with itself and needs no such check.
+    The class is stateable: a method that takes a token AND a separate identity
+    can be told two different things and must check they agree. A method that
+    derives its identity FROM the token -- `claim_for_local_answer`,
+    `settle_attempt`, `take_delivery` -- cannot disagree with itself and needs
+    no such check.
 
     So this row reads the source and holds every method of the first kind to
-    the rule, and it will fail on the next one added without it.
+    the rule, and it fails on the next one added without it.
     """
     import ast
     import inspect

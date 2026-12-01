@@ -1,28 +1,26 @@
-"""Crossing spans: review's R5-1 on #173 round 5.
+"""Crossing spans: matched intervals from different rules CROSS.
 
-The ownership sweep assumed the matched intervals NEST -- that a container
-always sorts before what it contains and can be popped once something reaches
-farther right. Intervals from different rules CROSS. An Anthropic match
-[0,49), a JWT match [10,91) that crosses it, and an AWS match [29,49) inside
-the Anthropic one: the JWT's farther-right end evicted the Anthropic entry, so
-when the AWS match arrived its owner was gone and the receipt named AWS where
-ANTHROPIC belonged.
+The ownership sweep must not assume the matched intervals NEST -- that a
+container always sorts before what it contains and can be popped once something
+reaches farther right. An Anthropic match [0,49), a JWT match [10,91) that
+crosses it, and an AWS match [29,49) inside the Anthropic one: the JWT's
+farther-right end must not evict the Anthropic entry, so that when the AWS match
+arrives its owner is still there and the receipt names ANTHROPIC, not AWS.
 
-Every one of these still DENIED. What broke is the promise that the sweep and
-the quadratic scan it replaced decide identically -- eight of these
-twenty-four shapes reported a different rule in the receipt, and a receipt that
-names the wrong rule is what somebody reads when they ask which format leaked.
+Every one of these DENIES. What is asserted is that the sweep and the quadratic
+scan decide identically: all twenty-four shapes report the same rule in the
+receipt, because a receipt that names the wrong rule is what somebody reads when
+they ask which format leaked.
 
-The fixtures are the reviewer's own, byte for byte, but they are stored BASE64 and
-decoded here. Two of them carry Stripe-shaped bodies and GitHub's push
-protection refused the branch, which is the correct answer: a product whose
-whole job is noticing credential-shaped strings should not commit any. The
-recorded sha256 of each decoded fixture is asserted, so the encoding cannot
-drift from what the reviewer measured.
+The fixtures are stored BASE64 and decoded here. Two of them carry Stripe-shaped
+bodies and a push protection scan refuses credential-shaped strings, which is
+the correct answer: a product whose whole job is noticing credential-shaped
+strings should not commit any. The recorded sha256 of each decoded fixture is
+asserted, so the encoding cannot drift from the bytes.
 
-The expectations were MEASURED against the round-4 implementation -- the slow
-one that was correct -- and all 24 agree with it, which is the equivalence
-being asserted rather than the sweep agreeing with itself.
+The expectations are the decisions of the quadratic scan, and all 24 agree with
+it, which is the equivalence being asserted rather than the sweep agreeing with
+itself.
 """
 import base64
 import hashlib
@@ -39,15 +37,15 @@ _ENCODED = json.loads(
 
 
 def fixture(name):
-    """Decode one fixture and prove it is the one the reviewer measured."""
+    """Decode one fixture and prove it is the recorded one."""
     entry = _ENCODED[name]
     raw = base64.b64decode(entry["b64"])
     assert hashlib.sha256(raw).hexdigest() == entry["sha256"], (
         f"{name} does not match the digest recorded from ASTRA's fixture")
     return raw.decode()
 
-# Measured on the repaired head and verified identical to round 4 (e727ee0)
-# for all 24, by running both through run_hook and comparing terminal records.
+# Each expectation is the quadratic scan's terminal record, compared through
+# run_hook for all 24.
 EXPECTED_TERMINAL_RULE = {
     "CROSS-ANTHROPIC-ANTHROPIC": "GLS-FW-SEC-ANTHROPIC",
     "CROSS-ANTHROPIC-AWS": "GLS-FW-SEC-ANTHROPIC",
@@ -103,7 +101,7 @@ def test_a_crossing_span_does_not_evict_a_containing_owner(name, tmp_path):
 @pytest.mark.parametrize("name,rule", [("CROSS-ANTHROPIC-AWS", "GLS-FW-SEC-ANTHROPIC"),
                                        ("CROSS-OPENAI-ANTHROPIC", "GLS-FW-SEC-OPENAI")])
 def test_the_two_blocking_shapes_by_name(name, rule, tmp_path):
-    """The reviewer's two named controls, spelled out separately from the table so a
+    """The two named controls, spelled out separately from the table so a
     future edit to the table cannot quietly drop them."""
     record = _terminal(fixture(name), tmp_path)
     assert (record["decision"], record["rule_id"]) == ("deny", rule), record

@@ -1,20 +1,16 @@
 """test_receipts_proxy_control_chars.py — a peer's control character or lone
-surrogate does not switch the audit off (#172, the off switch left after a reviewer
-ruling 41, flagged to a reviewer as R43 item 2).
+surrogate does not switch the audit off.
 
 The wire refuses a string holding a control character or a lone surrogate:
 there is no one canonical byte form for it. The proxy writes strings a peer
 chose (a server's name, the methods it advertises, a reason it gave), so a
-peer that puts `\\x00`, `\\n` or a lone `\\udc80` in one got its row refused,
-and the proxy kept the refusal and refused every later row. A reviewer ruling 43 part
-2: a receipt is never refused for what the peer sent. A control character
-becomes its JSON escape as text (`\\u0000`), so a newline can never split a
-record in two; a lone surrogate becomes U+FFFD; `sanitized` counts the
-replacements per field, and the rest of the row is kept.
+peer that puts `\\x00`, `\\n` or a lone `\\udc80` in one must not get its row
+refused and every later row after it. A receipt is not refused for what the
+peer sent: a control character becomes its JSON escape as text (`\\u0000`), so
+a newline does not split a record in two; a lone surrogate becomes U+FFFD;
+`sanitized` counts the replacements per field, and the rest of the row is kept.
 
-Red first. On the head before the fix the row is refused and the next receipt
-stops as RECEIPT_IO_ERROR; each assertion below says which of the two it saw.
-The other side, a forced serializer overflow still stopping sticky, is
+The other side, a forced serializer overflow stopping sticky, is
 test_receipts_proxy_bounds.py.
 """
 import pytest

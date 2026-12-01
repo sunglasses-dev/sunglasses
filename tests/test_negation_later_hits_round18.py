@@ -206,7 +206,7 @@ PRODUCERS = {
     "decode_url_encoding": _percent,      # active index
     "decode_hex_escapes": _hexescape,     # active index
     "decode_shadow_ascii": _tags,         # active index (tag characters are escapes)
-    "decode_base64_segments": lambda s: _b64(s + "yw " + TAIL),   # stops: round 19
+    "decode_base64_segments": lambda s: _b64(s + "yw " + TAIL),   # the walk stops here
 }
 
 

@@ -1,29 +1,16 @@
 """The v0.5.6 acceptance SPACE, as data.
 
-Rounds 1 and 2 of this repair fixed the surfaces a reviewer happened to sample,
-and round 2's review found the same defect in the next five samples. So round 3
-stopped sampling and enumerated the space instead.
+The space is enumerated: every surface crossed with every input state, and each
+cell is asserted.
 
-ROUND 4 rewrites this module after the reviewer's third review, which accepted the table
-as regression data and rejected it as a completeness argument. Three things were
-wrong, and all three are the same mistake in different clothes -- a DECLARATION
-was standing in for an ASSERTION:
+Surfaces include `engine.scan`, `engine.scan_file`, `scanner.scan_text`, the five
+extractor `scan_*` convenience functions, the three retained helpers, positional
+CLI input, the console-script leg and the real stdio MCP transport. States
+include a non-regular input (FIFO), a byte stream that does not decode, deep
+truncation, deep parser failure, repo unreadability and empty content. Each N/A
+reason says what KIND of claim it is.
 
-  1. Missing surfaces. `engine.scan`, `engine.scan_file`, `scanner.scan_text`, the
-     five extractor `scan_*` convenience functions, the three retained helpers,
-     positional CLI input, the console-script leg and the real stdio MCP transport
-     all produce results and had no rows. Two of them (`scan_image`, `scan_audio`)
-     turned out to be carrying live false-clean bugs, which is exactly what a
-     surface with no row buys you.
-  2. N/A used as a coverage argument. Five reasons claimed a state was IMPOSSIBLE
-     when it was merely untested (deep truncation, deep parser failure, repo
-     unreadability). The reviewer produced runtime counterexamples for three and a source
-     mechanism for two. Those five are now asserted. The N/A that survive are
-     narrower, and each says what KIND of claim it is.
-  3. States that existed and were not enumerated: a non-regular input (FIFO), a
-     byte stream that does not decode, and empty content.
-
-The vocabulary is now explicit, because "N/A" was doing four different jobs:
+The vocabulary of a cell:
 
   * an OUTCOME string      -- the cell is asserted, and this is what must happen.
   * ``Alias(state, why)``  -- the cell is asserted, and its INPUT is the same
@@ -34,16 +21,16 @@ The vocabulary is now explicit, because "N/A" was doing four different jobs:
                               interface, not about our test inventory.
   * ``EQUIVALENCE``        -- a separate map. A wrapper surface must produce the
                               SAME document as the surface it wraps; the test runs
-                              BOTH and compares. Naming an equivalence is not
-                              claiming one, so it is proven by execution.
+                              BOTH and compares. An equivalence is proven by
+                              execution.
 
 It is imported by two things and written by hand once:
   * ``tests/test_v056_matrix.py`` -- one generated test per cell;
   * ``tools/gen_v056_matrix_table.py`` -- the published case table.
-Both read THIS file, so the table cannot drift from what the tests assert. What
-the table CANNOT do is prove the tests assert anything, which is why the test
-module now carries mutation cases: for every outcome, a response with its coverage
-evidence stripped must make the cell assertion FAIL.
+Both read THIS file, so the table tracks what the tests assert. The table does
+not prove the tests assert anything, which is why the test module carries
+mutation cases: for every outcome, a response with its coverage evidence
+stripped must make the cell assertion FAIL.
 
 OUTCOME vocabulary (the assertions live in the test module):
 
@@ -53,9 +40,8 @@ OUTCOME vocabulary (the assertions live in the test module):
   incomplete         exit 3 · threat_found F · inspection_complete F · is_clean F
   operational        exit 2 · one error document · MCP isError true · no verdict
 
-`threat_incomplete` is the cell this release exists for: a finding and a
-coverage failure are independent facts, and the code used to let the first one
-manufacture the second.
+`threat_incomplete` is the cell where a finding and a coverage failure are
+independent facts.
 """
 
 # --- outcomes -------------------------------------------------------------
@@ -84,22 +70,14 @@ OUTCOMES = {
 }
 
 
-# What KIND of claim an N/A reason is. Declared, never inferred: the round-3
-# reasons the reviewer rejected all read like impossibility claims and were really "we
-# did not test this", and no amount of reading the prose separates those two --
-# only saying which one you are making does. Anything not on this list is not a
-# reason, it is a shrug.
+# What KIND of claim an N/A reason is. Declared, never inferred: a reason that
+# reads like an impossibility claim may mean "we did not test this", and reading
+# the prose does not separate those two -- only saying which one is being made
+# does. Anything not on this list is not a reason, it is a shrug.
 NA_CLAIMS = {
     # a property of THIS SURFACE'S API, checkable against the signature/source
     "interface": "the surface's own interface makes the state unreachable",
-    # NOTE round 5: `format` and `storage` used to live here. Both were retired
-    # when their only two cells became asserted -- the QR 2,953-byte capacity
-    # argument (true of ONE symbol, not of the surface) and the git-cannot-store-
-    # a-FIFO argument (true of git, and silent about symlinks). Deleting them
-    # rather than leaving them empty is this module's own rule: an unused kind is
-    # a slot the next unexamined reason gets quietly filed under.
-    # true of THIS MACHINE, not of the software. The reviewer accepted the ARG_MAX
-    # reason only on these terms, so the limit travels with the cell.
+    # true of THIS MACHINE, not of the software, so the limit travels with the cell.
     "host": "true of this host's limits, not of the software",
 }
 
@@ -107,15 +85,15 @@ NA_CLAIMS = {
 class NotApplicable:
     """This state cannot be constructed on this surface, and here is why.
 
-    ``claim`` names what KIND of argument the reason is, because "N/A" was being
-    used for four different arguments and a reviewer could not tell which one was
-    being made. ``why`` then has to substantiate that kind: an ``interface`` claim
-    points at this surface's signature or source, a ``format`` claim at the format
-    spec, a ``host`` claim says HOST-SCOPED out loud.
+    ``claim`` names what KIND of argument the reason is, because "N/A" can stand
+    for four different arguments. ``why`` then has to substantiate that kind: an
+    ``interface`` claim points at this surface's signature or source, a
+    ``format`` claim at the format spec, a ``host`` claim says HOST-SCOPED out
+    loud.
 
-    The reviewer rejected five round-3 reasons for claiming a state was IMPOSSIBLE when it
-    was merely untested. Those five are asserted cells now, and this field exists so
-    the same slippage cannot be smuggled back in as confident prose.
+    A state that is merely untested is not IMPOSSIBLE and is an asserted cell,
+    and this field exists so that slippage cannot be smuggled in as confident
+    prose.
     """
 
     kind = "N/A"
@@ -138,9 +116,9 @@ class NotApplicable:
 class Alias:
     """Asserted, but its input is the same input another state already describes.
 
-    The reviewer: "Aliased string partial-finding states can be represented by
-    `truncated_finding`, but should be labeled aliases rather than nonexistent
-    states." So the cell RUNS -- the alias target's input is fed to this surface
+    Aliased string partial-finding states can be represented by
+    `truncated_finding`, but are labeled aliases rather than nonexistent
+    states. So the cell RUNS -- the alias target's input is fed to this surface
     and the outcome asserted -- and the label keeps it from being counted as an
     independent piece of evidence.
     """
@@ -167,16 +145,14 @@ STATES = [
     ("missing_dependency","missing decoder", "readable media, no decoder installed"),
     ("truncated_finding", "truncated + finding", "over the 1 MiB cap, finding in the read part"),
     ("corrupt_parser_fail","corrupt (parser fails)", "readable bytes whose format parser gives up"),
-    # --- round 4 ---
     ("nonregular",        "not a regular file", "FIFO/socket/device/directory at the input path"),
     ("undecodable",       "bytes do not decode", "a byte stream that is not valid UTF-8"),
     ("empty",             "empty", "a VALID input of this format that legitimately "
                                    "carries no content (0-byte text file, blank image, "
                                    "silent audio) -- read in full, nothing there"),
-    # --- round 5: the three mechanisms the reviewer's NO-GO #4 found, as their own
-    # states. Each one is a way to lose a COMPONENT of a file while the file as a
-    # whole still parses -- which is why none of the previous states caught them:
-    # nothing failed, something was simply never looked at.
+    # --- three mechanisms that lose a COMPONENT of a file while the file as a
+    # whole still parses, each its own state: nothing fails, something is simply
+    # never looked at.
     ("later_component",   "finding in a later component",
                           "a multi-frame GIF/TIFF or multi-page document whose "
                           "finding lives after the first component"),
@@ -224,9 +200,8 @@ SURFACES = [
     ("lib_conv_video",      "lib", "`extractors.video.scan_video()`", ("dict",)),
     # library -- the normalizer boundary itself
     ("lib_normalize",       "lib", "`result.normalize()`",          ("dict",)),
-    # The reviewer: the exported fold is exercised only through its wrappers. It is the
-    # single place child coverage is combined, so "covered indirectly" is exactly
-    # the argument round 4 stopped accepting for everything else.
+    # The exported fold is the single place child coverage is combined, so it is
+    # exercised directly and not only through its wrappers.
     ("lib_aggregate",       "lib", "`result.aggregate()`",          ("dict",)),
     # MCP
     ("mcp_scan_text",       "mcp", "MCP `scan_text`",               ("mcp",)),
@@ -243,8 +218,7 @@ MATRIX = {}
 NOTES = {}
 
 # A wrapper surface must produce the same document as what it wraps. The test runs
-# BOTH and compares the canonical axes -- an equivalence that is claimed rather
-# than executed is the thing the reviewer refused to sign.
+# BOTH and compares the canonical axes; an equivalence is proven by execution.
 EQUIVALENCE = {}
 
 
@@ -254,7 +228,7 @@ def _row(surface, cells):
 
 
 # =========================================================================
-# reasons, written once and shared, so a reviewer checks each claim once
+# reasons, written once and shared, so each claim is checked once
 # =========================================================================
 
 _NO_PATH = "this surface's input parameter is a string of content; no path is " \
@@ -323,22 +297,14 @@ def _file_surface(extra=None):
         "nonregular": "operational",
         "undecodable": "incomplete",               # bytes that do not decode are unread
         "empty": "clean",                          # 0 of 0 bytes read IS complete
-        # round 5. A router reaches the image extractor, so all three mechanisms
-        # are live on any surface that takes a path.
+        # A router reaches the image extractor, so all three mechanisms are live
+        # on any surface that takes a path.
         "later_component": "threat",               # frame 2 fires; every frame inspected
         "byte_metadata": "threat",                 # XPComment decodes and fires
-        # ROUND 6 -- review H4 REJECTED this N/A, and he was right. The claim was
-        # "no external converter process runs on this path". Image routing shells
-        # out to TESSERACT, on every surface that takes a path. An exit-7 stub
-        # first on PATH reaches the CLI, real MCP and seven library surfaces, and
-        # the product answers correctly: the OCR component is lost and NAMED while
-        # the EXIF component still fires. So the cell is asserted, not excused.
-        #
-        # The lesson is about the N/A itself, not this cell. A wrong "impossible"
-        # publishes a reason to stop looking, and it survived a whole review round
-        # because a grid full of confident N/As reads like coverage. An N/A has to
-        # name the mechanism it denies; this one denied a subprocess the code
-        # plainly spawns.
+        # Image routing shells out to TESSERACT on the surfaces that take a path.
+        # An exit-7 stub first on PATH reaches the CLI, real MCP and seven library
+        # surfaces, and the product answers correctly: the OCR component is lost
+        # and NAMED while the EXIF component still fires. So the cell is asserted.
         "converter_failed": "threat_incomplete",
     }
     base.update(extra or {})
@@ -352,8 +318,8 @@ def _file_surface(extra=None):
 _row("cli_file", _file_surface())
 
 # `scan <path>` -- the positional leg, which auto-promotes an existing path to a
-# file scan. The reviewer listed it as a missing surface; it is a wrapper, so it is
-# asserted AND compared against `--file` on the same input.
+# file scan. It is a wrapper, so it is asserted AND compared against `--file` on
+# the same input.
 _row("cli_positional", _file_surface({
     "missing": "operational",   # path-shaped and absent -> usage error, not a scan
 }))
@@ -399,11 +365,8 @@ _row("cli_repo", {
     "missing_dependency": "incomplete",        # a media file in the tree
     "truncated_finding": "incomplete",
     "corrupt_parser_fail": "incomplete",
-    # The reviewer: the storage argument overlooks SYMLINK RESOLUTION. Git cannot store a
-    # FIFO, which is true and was the whole reason -- but it stores a symlink
-    # happily, and a committed symlink whose target is a FIFO survives a clone and
-    # puts a non-regular file in the walker's path. The reason was right about git
-    # and wrong about the state. The product already answers correctly.
+    # git stores a symlink whose target is a FIFO, and that puts a non-regular
+    # file in the walker's path. The product answers correctly.
     "nonregular": "incomplete",
     "undecodable": "incomplete",               # a committed non-UTF-8 file
     "empty": "clean",                          # a committed empty file
@@ -580,10 +543,8 @@ _row("lib_scan_deep", {
 # library -- the three retained helpers
 #
 # `scan_fast` routes everything through extractors.dispatch, so nothing in the
-# package calls these. They are still public methods on the public scanner class,
-# the brief retains them as supported API, and the reviewer cited their repair as release
-# evidence -- which is exactly why they get rows. `_scan_image_fast` was carrying
-# a live false clean (F2) that no CLI path could have exposed.
+# package calls these. They are public methods on the public scanner class and
+# retained as supported API, so they get rows.
 # =========================================================================
 
 _HELPER_WRONG_TYPE = NotApplicable(
@@ -601,8 +562,8 @@ _row("lib_helper_image", {
     "truncated_finding": "threat_incomplete",
     "corrupt_parser_fail": "incomplete",       # PNG header, not a PNG
     "nonregular": "operational",
-    # review G2 split: the OUTER format decodes fine here -- what does not is the
-    # EMBEDDED text inside it, which round 5 made a real, reachable state.
+    # The OUTER format decodes here; what does not decode is the EMBEDDED text
+    # inside it.
     "undecodable": "threat_incomplete",
     "empty": "clean",                          # a valid blank image: decoded, no text
     "later_component": "threat",               # review G1: frame 2 carries it
@@ -641,9 +602,8 @@ _row("lib_helper_pdf", {
 _row("lib_helper_text", _file_surface({
     "missing_dependency": _HELPER_WRONG_TYPE,
     "corrupt_parser_fail": _HELPER_WRONG_TYPE,
-    # The reviewer: reachable with an ordinary file over the DEFAULT cap -- truncation is
-    # a way to lose coverage that needs no extractor at all, so calling it
-    # "wrong type for this helper" was answering a different question.
+    # Reachable with an ordinary file over the DEFAULT cap: truncation loses
+    # coverage with no extractor involved.
     "incomplete_clean": "incomplete",
     "incomplete_finding": Alias(
         "truncated_finding",
@@ -666,10 +626,9 @@ _row("lib_helper_text", _file_surface({
 # =========================================================================
 # library -- the five public extractor convenience functions
 #
-# The reviewer: "distinct aggregates cannot inherit coverage by name." Before round 4
-# each of these built its OWN per-source dictionary and dropped the child's
-# truncation and extraction failures; they are now the same `result.aggregate()`
-# call, so they get rows AND an equivalence assertion against the shared path.
+# Distinct aggregates do not inherit coverage by name. Each of these ends in the
+# same `result.aggregate()` call, so each gets rows AND an equivalence assertion
+# against the shared path.
 # =========================================================================
 
 _CONV_NO_ROUTER = NotApplicable(
@@ -695,7 +654,7 @@ def _conv_row(name, extra=None):
         # produced nothing, which is a complete inspection of an empty document.
         # Contrast `corrupt_parser_fail`, where the decoder could not run at all.
         "empty": "clean",
-        # round 5 defaults; each convenience row overrides what its format can host
+        # defaults for the convenience rows; each row overrides what its format can host
         "later_component": NotApplicable(
         "this surface handles a single-component input only; there is no second "
         "frame, page or track for it to omit",
@@ -714,7 +673,7 @@ def _conv_row(name, extra=None):
 
 _conv_row("lib_conv_image", {
     # Both image mechanisms are this surface's, and its `undecodable` is the
-    # EMBEDDED-text one the reviewer asked us to split out from outer-format failure.
+    # EMBEDDED-text one, separate from outer-format failure.
     "later_component": "threat",
     "byte_metadata": "threat",
     "undecodable": "threat_incomplete",
@@ -731,13 +690,10 @@ _conv_row("lib_conv_pdf", {
     # about the fixtures, not about the parser.
     "byte_metadata": "threat",
 })
-# ROUND 6 (review H4): audio has its OWN converter. `_extract_metadata` runs
-# ffprobe and CHECKS its return code, so "no external converter process runs"
-# was wrong here for a second, independent reason -- and the round-5 note below
-# claiming video was "the only surface" that shells out was wrong three times
-# over. The cell runs on the same transcription seam the other audio states use
-# (this environment has no Whisper, exactly as the reviewer's did); the real ffprobe
-# mechanism is asserted directly in `test_h4_audio_metadata_has_its_own_...`.
+# Audio has its OWN converter. `_extract_metadata` runs ffprobe and CHECKS its
+# return code. The cell runs on the same transcription seam the other audio
+# states use (this environment has no Whisper); the real ffprobe mechanism is
+# asserted directly in `test_h4_audio_metadata_has_its_own_...`.
 _conv_row("lib_conv_audio", {
     "converter_failed": "incomplete",
 })
@@ -749,26 +705,18 @@ _conv_row("lib_conv_video", {
     "later_component": "threat",
 })
 
-# QR is the one convenience function with exactly ONE content source, and that
-# changes which states can exist on it. Round 3 would have written these as N/A
-# with the reason "not tested"; each of these is a claim about the surface.
+# QR is the convenience function whose source is one image, which changes which
+# states can exist on it; each of these is a claim about the surface.
 _conv_row("lib_conv_qr", {
     # An image can carry several symbols, so a later one IS a later component --
     # which is the same fact that killed my one-source reason above.
     "later_component": "threat",
     "incomplete_clean": "incomplete",
-    # My round-4 reason said "exactly one content source". That was simply WRONG:
-    # an image can carry SEVERAL symbols, and the reviewer's mixed fixture decodes two --
-    # so one symbol can fire while another is lost, which is the state itself. I
-    # inferred the premise from the extractor's shape instead of decoding an image
-    # with two symbols in it, which is the move this whole review keeps punishing.
+    # An image can carry SEVERAL symbols, and a mixed fixture decodes two, so
+    # one symbol can fire while another is lost.
     "incomplete_finding": "threat_incomplete",
-    # The 2,953-byte figure is right about ONE SYMBOL and was wrong as a statement
-    # about the surface: a caller-configured cap truncates decoded QR text at any
-    # size. Kept as a scoped remark rather than an N/A -- at the DEFAULT 1 MiB cap
-    # it still holds for THIS function, and that is what it is allowed to say.
-    # (Round 6: the "symbols concatenate" half belonged to `scan_fast`, not here.
-    # See the note below.)
+    # A caller-configured cap truncates decoded QR text at any size; at the
+    # DEFAULT 1 MiB cap a single symbol fits.
     "truncated_finding": "threat_incomplete",
 })
 
@@ -877,19 +825,10 @@ NOTES[("mcp_scan_text", "empty")] = (
 _row("mcp_scan_file_false", _file_surface())
 _row("mcp_scan_file_true", _file_surface())
 
-# The real transport. In-process handler tests cannot catch a framing, encoding or
-# serialization bug between the handler and the client, and review's F3 (a FIFO
-# stalling the server before it answered) was only visible over the wire.
-# The reviewer sent all twelve states over real JSON-RPC and got replies. The round-4
-# reason ("the stdio leg exists to prove the TRANSPORT carries the document")
-# described the coverage we had CHOSEN, not an impossibility -- and his sentence
-# for it is the one to keep: "the product's replies need not be wrong for this
-# claim kind to be wrong." A surface that answers a state has that state.
-#
-# So the wire row is now a full row. It is also the row most worth having: the
-# in-process handler tests cannot see a framing, encoding or serialization bug
-# between the handler and the client, and F3 (a FIFO stalling the server before
-# it answered) was only ever visible out here.
+# The real transport. In-process handler tests do not exercise a framing,
+# encoding or serialization bug between the handler and the client, so all
+# twelve states also run over real JSON-RPC. A surface that answers a state has
+# that state.
 _row("mcp_stdio", _file_surface())
 
 

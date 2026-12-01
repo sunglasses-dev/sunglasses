@@ -53,21 +53,19 @@ def pytest_report_header(config):
             "contain origin/main is not evidence about what CI will run"]
 
 
-# The reviewer's artifact controls (tests/proxy/test_artifact_review.py) read their
-# payload specimens out of the review layout, `tests/stack/tests/...`, so that
-# path is a symlink back to this suite's own file. Collecting it twice is an
+# The artifact controls (tests/proxy/test_artifact_review.py) read their payload
+# specimens out of the review layout, `tests/stack/tests/...`, so that path is a
+# symlink back to this suite's own file. Collecting it twice is an
 # import-file-mismatch, and the controls are vendored unchanged, so the
 # directory is skipped here rather than the control being edited.
 # `stack/` is that, and `source/` is the same shape: the review layout resolves
-# this suite's sources at the paths the reviewer's controls were written against.
+# this suite's sources at the paths the controls were written against.
 #
-# Both are TRACKED, as per-FILE symlinks rather than a directory symlink. That
-# matters twice. A directory symlink pointing back at its own parent is a cycle
-# for anything that walks the tree; and leaving them untracked is the defect
-# that made #164's CI produce 67 red rows carrying no product signal, because a
-# path that exists only in one worktree exists nowhere that matters.
-# `test_controls_v6.py` loads through `source/` and would fail all seventeen of
-# its rows in CI without them.
+# Both are TRACKED, as per-FILE symlinks rather than a directory symlink. A
+# directory symlink pointing back at its own parent is a cycle for anything that
+# walks the tree, and an untracked link exists in one worktree and nowhere else,
+# so a clean checkout would fail the rows that load through `source/`
+# (`test_controls_v6.py` loads through it).
 #
 # The glob stays, because the targets are collected under their real names and
 # collecting them again through here is an import-file-mismatch.
@@ -100,9 +98,9 @@ if _ROOT not in _os.environ.get("PYTHONPATH", "").split(_os.pathsep):
 # tests/test_suite_home_isolation.py is the control.
 #
 # The proxy's state root is not a variable at all: it is ~/.sunglasses/proxy,
-# from $HOME (serve.state_root), and `receipts` names every run log there
-# (a reviewer ruling 60). So $HOME is the test's own too. PYTHONUSERBASE keeps a
-# dependency installed with `pip --user` importable under the new $HOME.
+# from $HOME (serve.state_root), and `receipts` names every run log there. So
+# $HOME is the test's own too. PYTHONUSERBASE keeps a dependency installed with
+# `pip --user` importable under the test's $HOME.
 import pytest as _pytest
 import site as _site
 

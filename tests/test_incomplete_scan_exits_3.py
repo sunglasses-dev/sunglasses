@@ -1,10 +1,10 @@
 """
-C1122 / G6 -- an incomplete scan is never reported as clean, and it exits 3.
+An incomplete scan is not reported as clean, and it exits 3.
 
 The README lead says: "When the scanner cannot read part of an input, it says so and
-exits 3; an incomplete scan is never reported as clean." This file pins every way the
-code can set ``inspection_complete`` to false on the ``scan --file`` path, so those words
-stay true. Each case drives the real command and asserts three things at once:
+exits 3." This file pins every way the code can set ``inspection_complete`` to false
+on the ``scan --file`` path, so those words stay true. Each case drives the real
+command and asserts three things at once:
 
   * the exit code is 3 (not 0, not 1, not 2),
   * the JSON says ``inspection_complete: false`` and ``is_clean: false``,
@@ -14,7 +14,7 @@ The scope is one ``scan --file`` result. A finding outranks incompleteness (exit
 is a different contract and is pinned elsewhere. The hook, the proxy and the MCP server have
 their own contracts and are not covered here.
 
-Reasons covered (scanner main 4955e0f2):
+Reasons covered:
   1 opaque container (zip, gzip, tar)            4 bytes that do not decode as UTF-8
   2 audio or video without --deep                5 PDF: no text layer, partly unread, failed
   3 input past the scan cap (MAX_SCAN_BYTES)     6 image: no OCR or QR extra, decoder failed

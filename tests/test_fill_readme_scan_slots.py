@@ -1,10 +1,10 @@
-"""The README's measured figures are slots; the fill step writes them from stats/current.json (C963, C976).
+"""The README's measured figures are slots; the fill step writes them from stats/current.json.
 
-Ruling (T9, 2026-11-09 08:29): no hand-typed figure in the scan table, its provenance sentence, the
+The rule: no hand-typed figure in the scan table, its provenance sentence, the
 WARN-lane bullet or the Cost line. The committed README carries `@@NAME@@` slots,
 `tools/fill_readme_scan_slots.py` fills them at the cut, and a slot left over is unshippable.
 
-These tests must pass on the README both before the fill (slots) and after it (the file that
+These tests pass on the README both before the fill (slots) and after it (the file that
 ships), so they run the tool on in-test templates and in-test stats and only assert the shape of
 the real README. The `hook_speed` block is built in the test: the committed stats file only gets
 it from the hook-speed generator at the cut.

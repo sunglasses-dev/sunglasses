@@ -33,12 +33,10 @@ def test_RC02_reader_close_with_buffered_line_retains_refusal():
  assert len(out)==1
  assert json.loads(out[0])['error']['data']['reason_code']=='MALFORMED_UPSTREAM'
 
-# R-RC03-1 (a reviewer, 2026-09-14 10:00). This control asserted the refusal data by
-# EQUALITY against two members, which contradicts T410 and T4.R7's ten. The
-# ruling is that the ten win, and RC03 is SPLIT IN PLACE rather than edited
-# away: the substantive assertions below are unchanged and live, the equality
-# becomes a strict xfail tripwire, and a positive control per row asserts the
-# ten members AND their values. Both measurements are in README.md.
+# RC03. The equality of the refusal data against two members is a strict xfail
+# tripwire, because T410 and T4.R7 hold ten. The substantive assertions below
+# are live, and a positive control per row asserts the ten members AND their
+# values. Both measurements are in README.md.
 
 @pytest.mark.parametrize('reason,rule',[('SCAN_EXCEPTION','S3'),('REQUEST_CANCELLED','S6'),('DESCRIPTOR_CHANGED','S4')])
 def test_RC03_refusal_preserves_per_item_first_cause(reason,rule):

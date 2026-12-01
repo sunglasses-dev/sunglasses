@@ -2,11 +2,9 @@ import ast,contextlib,inspect,json,os,signal,subprocess,sys,threading,time
 from pathlib import Path
 import pytest
 from sunglasses.proxy import pump
-# Moved from scripts/ to tests/proxy/ at the #168 rebase (a reviewer ruling): every
-# other vendored control lives here, and archive-suite and CI collect this
-# directory. parents[2] keeps R at the REPOSITORY ROOT, which is what it was
-# in scripts/ -- a relocation must not quietly move where a control reads its
-# fixtures or writes its evidence.
+# Lives in tests/proxy/ with every other vendored control, which archive-suite
+# and CI collect. parents[2] keeps R at the REPOSITORY ROOT, where this control
+# reads its fixtures and writes its evidence.
 R=Path(__file__).resolve().parents[2]
 def wire(x):return json.dumps(x,separators=(',',':')).encode()+b'\n'
 def request(i,method='tools/call'):return wire({'jsonrpc':'2.0','id':i,'method':method,'params':{}})

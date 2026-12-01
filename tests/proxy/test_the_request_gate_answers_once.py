@@ -1,18 +1,18 @@
-"""R106.3 rows for the request side's handoff gate.
+"""Rows for the request side's handoff gate.
 
-The R104 file proves the gate exists: a cancel recorded and answered before
-the release stops the call. These rows pin what the gate must NOT do, because
-a gate that withholds is also a gate that can drop.
+A cancel recorded and answered before the release stops the call. These rows
+pin what the gate must NOT do, because a gate that withholds is also a gate
+that can drop.
 
 * The receipt of a withheld request authorises no release. The id settles
   once, as `_cancel` wrote it, and no RELEASE_AUTHORIZED row names it.
-* A late cancel for an EARLIER generation of the id does not withhold a later
+* A late cancel for a previous generation of the id does not withhold a later
   request on that id. The gate answers nobody, so withholding a request that
-  `_cancel` never answered would leave the client waiting for ever (R66).
-* R111.3 (B, which replaced ruling A). An invalidation accepted while a
-  call is scanned withholds it with one DESCRIPTOR_CHANGED answer. One
-  accepted before the call was admitted does not, and a cancel in the
-  same window keeps its own answer and adds no second.
+  `_cancel` did not answer would leave the client waiting (R66).
+* An invalidation accepted while a call is scanned withholds it with one
+  DESCRIPTOR_CHANGED answer. One accepted before the call was admitted does
+  not, and a cancel in the same window keeps its own answer and adds no
+  second.
 * A cancel accepted AFTER the gate decided is a cancel of a forwarded call:
   the call reaches the server once and the client is answered once.
 """

@@ -1,19 +1,18 @@
-"""The reviewer receipts172-0ca8338 r4, and a reviewer ruling 62. Something in the way ABOVE a
-directory is not an absent directory.
+"""Something in the way ABOVE a directory is not an absent directory.
 
-Ruling 57 drew "there" at the directory entry, and `_fs.listing` read every
-path with no entry as absent, a missing parent included. So a SUNGLASSES_HOME
-that was a regular file (or a dangling symlink, or a symlink to a file) made
-`receipts/` under it absent: `receipts --verify` said NO_LOG and exited 3, the
-exit of a healthy chain with a limit. On the write side the same answer made an
-opted in home read as "not opted in", and the proxy then wrote an unsigned
-log, with no message, under its own state root (a reviewer's C13w table).
+`_fs.listing` must not read every path with no entry as absent, a missing parent
+included. A SUNGLASSES_HOME that is a regular file (or a dangling symlink, or a
+symlink to a file) makes `receipts/` under it unreachable: `receipts --verify`
+must not say NO_LOG and exit 3, the exit of a healthy chain with a limit. On the
+write side the same answer would make an opted in home read as "not opted in",
+and the proxy would then write an unsigned log, with no message, under its own
+state root.
 
-R62: a path is absent only when its nearest existing ancestor is a directory
-that can be listed. A file, a dangling symlink, a symlink to a file or an
-unlistable directory above it raises Unlistable naming that ancestor, on the
-write side and the verify side. Every row here runs the real entry point, or
-the public function the entry point calls, and proves its stimulus first.
+A path is absent only when its nearest existing ancestor is a directory that can
+be listed. A file, a dangling symlink, a symlink to a file or an unlistable
+directory above it raises Unlistable naming that ancestor, on the write side and
+the verify side. Every row here runs the real entry point, or the public
+function the entry point calls, and proves its stimulus first.
 """
 import json
 import os
@@ -135,7 +134,7 @@ def _layout(tmp_path, obstruct, kind, where, opted):
     """The home, and the ancestor standing in the way. `where` = home: the
     SUNGLASSES_HOME path itself; receipts: home/receipts, above the hook chain.
     An opted in home whose path is then taken by the obstruction is the
-    sequence the r4 verdict names: signing was on, and the home was replaced."""
+    sequence under test: signing was on, and the home was replaced."""
     home = tmp_path / "sunglasses-home"
     if opted:
         _opted_home(home)
@@ -256,9 +255,9 @@ def test_a_denied_call_stays_denied_under_an_obstruction(tmp_path, obstruct, kin
 @pytest.mark.parametrize("opted", [True, False], ids=["opted", "never"])
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_proxy_log_refuses_to_open_unsigned(tmp_path, obstruct, kind, opted):
-    """A reviewer's C13w rows: an opted in home replaced by a file, a dangling link or
-    a link to a file gave the proxy rc 0 and an unsigned <run>.jsonl under its
-    state root, with no chain and no message. It stops, naming the cause."""
+    """An opted in home replaced by a file, a dangling link or a link to a file
+    stops the proxy: with no chain it would write an unsigned <run>.jsonl under
+    its state root and no message. It stops, naming the cause."""
     _skip_meaningless(kind, "home", opted)
     home, blocked = _layout(tmp_path, obstruct, kind, "home", opted)
     root = tmp_path / "state"

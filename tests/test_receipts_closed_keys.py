@@ -1,17 +1,16 @@
-"""test_receipts_closed_keys.py — the keys of a signed row are OURS (#172, a reviewer
-ruling 44).
+"""test_receipts_closed_keys.py — the keys of a signed row are OURS.
 
-R43 escaped a control character in a peer's string. Applied to an object's
+A control character in a peer's string is escaped. Applied to an object's
 KEYS, that escape can make two keys one: `"a\\x00"` escapes to the six
 characters `a\\u0000`, which is exactly the key `"a\\\\u0000"`, and the row
-keeps one of them with nothing saying the other existed. Ruling 44 closes the
-class rather than the collision. No peer object is ever spliced into a row as
+would keep one of them with nothing saying the other existed. The class is
+closed, not the collision. No peer object is spliced into a row as
 an object: it is written as ONE string, its canonical JSON (or that string's
 digest when over the field's budget). And the verifier holds a CLOSED key set
 for every record kind, so a row carrying a key outside it is a red verdict,
-`UNKNOWN_FIELD`, never a quiet overwrite.
+`UNKNOWN_FIELD`, and not a quiet overwrite.
 
-Three parts, as ruled. (1) The colliding object ends as one string with both
+Three parts. (1) The colliding object ends as one string with both
 keys visible, and the row verifies. (2) A hand-written row with a key outside
 the schema fails as UNKNOWN_FIELD. (3) No writer site splices a caller's or a
 peer's mapping into a row; the reader of that is checked against a planted

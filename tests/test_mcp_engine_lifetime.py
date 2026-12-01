@@ -124,11 +124,11 @@ def _verdict(text):
 
 
 def test_the_shared_engine_answers_the_same_in_either_order():
-    """A reviewer's statelessness shape, applied to the tool paths.
+    """The statelessness shape, applied to the tool paths.
 
-    Identical findings is evidence; the REORDERED rerun is the proof we can
-    afford. One engine serves every call, so no call may change what a later
-    call sees -- in either direction.
+    Equal findings are evidence; the REORDERED rerun is the stronger proof. One
+    engine serves every call, and the row asserts that a call does not change
+    what a later call sees, in either direction.
     """
     docs = [ATTACK, INNOCENT, ATTACK, INNOCENT]
 

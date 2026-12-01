@@ -3,20 +3,18 @@
 A missing test is a known gap. An assertion that always passes is a gap wearing
 a green tick, and it gets cited as proof.
 
-Both patterns below were found in this repository's own tests by an external
-reviewer, not by us:
+Two patterns make an assertion vacuous:
 
-  An assertion ending in `or True`. Written while reaching for a comparison that
-  was awkward to express, left in, and it made a preservation check vacuous.
-  Disabling the rule it claimed to protect left every test green.
+  An assertion ending in `or True`. It makes a preservation check vacuous:
+  disabling the rule it claims to protect leaves every test green.
 
-  A loop that iterates channels but omits a live one. The same preservation
-  check walked `file`, `web_content` and `tool_output` and never `message`, so
-  removing five `message` bindings changed nothing visible.
+  A loop that iterates channels but omits a live one. A preservation check that
+  walks `file`, `web_content` and `tool_output` and never `message` does not
+  notice five `message` bindings removed.
 
 This module is a lint over the test suite itself. It is cheap, it runs with the
-rest of the suite, and it exists because a reviewer should not be the first
-thing standing between a vacuous assertion and a merge.
+rest of the suite, and it exists so that a vacuous assertion is caught by the
+suite and not by a person reading.
 """
 import ast
 import pathlib
@@ -37,23 +35,24 @@ LIVE_CHANNELS = {
 SANCTIONED_SUBSETS = [
     {"message", "file", "api_response", "web_content", "log_memory"},
     {"message", "file", "api_response", "tool_output"},
-    # WO-P1B round 4 splits the channels deliberately: six parent rules keep the
-    # existing channels with parent behaviour, and six siblings carry the new
-    # reach alone. Each half MUST be tested without the other, because the point
-    # of the split is that neither touches the other's territory. A test that
-    # iterated all seven here would be unable to express that.
+    # The channels are split deliberately: six parent rules keep the existing
+    # channels with parent behaviour, and six siblings carry the added reach
+    # alone. Each half MUST be tested without the other, because the point of the
+    # split is that neither touches the other's territory. A test that iterated
+    # all seven here would be unable to express that.
     {"api_response", "log_memory", "agent_input"},          # the siblings' own
     {"message", "file", "web_content", "tool_output"},      # the parents' own
     # The GLS-SD -API siblings, same split for the same reason. The no-widening
     # proof asks one question: did any PARENT change on a channel it already
     # had. Iterating `api_response` there would fold in the channel the siblings
-    # ADD, and the test could no longer tell a widened parent from working new
-    # coverage, which is the only thing it exists to separate. The result
-    # direction is asserted on its own, a few lines above.
+    # ADD, and the test could not tell a widened parent from added coverage,
+    # which is the only thing it exists to separate. The result direction is
+    # asserted on its own, a few lines above.
     {"file", "log_memory", "message", "web_content", "code"},   # the SD parents' own
-    # The same split after the siblings (and the JWT rule) also declare `tool_output`: their own
-    # reach is now api_response, agent_input, tool_output (+ log_memory for the seven -API rules).
-    # The parents'-own list above is unchanged; the two halves are still asserted separately.
+    # The siblings (and the JWT rule) also declare `tool_output`, so their own
+    # reach is api_response, agent_input, tool_output (+ log_memory for the seven
+    # -API rules). The parents'-own list above is separate; the two halves are
+    # asserted separately.
     {"api_response", "agent_input", "tool_output"},
     {"api_response", "log_memory", "agent_input", "tool_output"},
     # The control-character tests judge a negated quote on the three channels where
@@ -244,7 +243,7 @@ def test_this_lint_actually_catches_both_shapes(tmp_path):
 def test_a_file_scoped_sanction_applies_to_its_own_file_and_only_while_its_tests_exist():
     """The SD-010 omission is sanctioned in that one file, not as a set anyone may use."""
     channels = 'CHANNELS = ["message", "file", "code"]\n'
-    # the reviewer's control: the same set in an unrelated file must be refused
+    # control: the same set in an unrelated file must be refused
     assert _partial_channel_offenders("test_unrelated.py", ast.parse(channels)), \
         "a channel list that omits live channels was accepted in a file with no sanction"
     scoped_name = "test_sd010_export_prefix.py"

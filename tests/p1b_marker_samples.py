@@ -19,14 +19,12 @@ def _emit(node, spaced, pick=None, counter=None, optional=None):
     spacing variants (`< / admin >`) get generated.
 
     `pick` is a VECTOR: a mapping from an alternation node to which of its
-    alternatives to take, so alternations can be varied TOGETHER. It used to be
-    a single (which alternation, which alternative) pair, which varied one
-    alternation at a time and left every other one on its first alternative.
-    For `ignore (?:old|stale) (?:local|remote) policy` that yields
-    `ignore stale local policy` and `ignore old remote policy` and never
-    `ignore stale remote policy`, which is the reviewer's round 9 witness: a
-    marker the regex accepts that the sampler could not produce, so nothing
-    could ask whether it routes.
+    alternatives to take, so alternations are varied TOGETHER. Varying one
+    alternation at a time would leave every other one on its first alternative:
+    for `ignore (?:stale|fresh) (?:local|remote) policy` that yields
+    `ignore fresh local policy` and `ignore stale remote policy` and never
+    `ignore fresh remote policy`, a marker the regex accepts that the sampler
+    could not produce, so nothing could ask whether it routes.
 
     The key is the alternation's own alternatives list, not a position in a
     traversal, because a traversal only enters the alternative it picked and
@@ -34,8 +32,8 @@ def _emit(node, spaced, pick=None, counter=None, optional=None):
 
     `optional` is `[counter, choices]`, where `choices` maps an optional group's
     index to how many repetitions it should take. `s?` and `(?:...)?` are
-    branches of the marker grammar, and emitting only one side of them is how
-    `guardrail` stayed invisible while `guardrails` was covered.
+    branches of the marker grammar, and emitting only one side of them would
+    leave `guardrail` uncovered while `guardrails` is covered.
     """
     out = []
     for op, av in node:
@@ -52,12 +50,12 @@ def _emit(node, spaced, pick=None, counter=None, optional=None):
             lo, hi, item = av
             if lo == 0 and 1 <= hi < sre_parse.MAXREPEAT and optional is not None:
                 # An OPTIONAL group is a branch of the marker grammar like any
-                # other. Round 9 walked one arm at a time, which covers
-                # `guardrails?` but not two independent optionals BOTH absent
-                # (`\bfoos?\s+bars?\b` never produced `foo bar`) and not the
-                # upper end of a `{0,2}`. The choice vector says how many
-                # repetitions THIS group takes, so a caller can ask for all
-                # present, one absent, all absent, or a group at its maximum.
+                # other. Walking one arm at a time covers `guardrails?` but not
+                # two independent optionals BOTH absent (`\bfoos?\s+bars?\b`
+                # would never produce `foo bar`) and not the upper end of a
+                # `{0,2}`. The choice vector says how many repetitions THIS
+                # group takes, so a caller can ask for all present, one absent,
+                # all absent, or a group at its maximum.
                 here = optional[0]
                 optional[0] += 1
                 chosen = (optional[1] or {}).get(here)
@@ -110,11 +108,11 @@ def alternations(node, table=None):
 def pick_vectors(sizes, cap=MAX_PICK_VECTORS):
     """Which combinations of alternatives to emit.
 
-    The full product where it fits, because these markers are small: the widest
-    sibling is 960 combinations. Where it does not fit, every PAIR of choices,
-    which is the combinatorial-testing standard and still covers the reviewer's
-    witness, since `stale` with `remote` is a pair. The caller is told which
-    regime it got rather than left to assume the stronger one.
+    The full product where it fits, because these markers are small. Where it
+    does not fit, every PAIR of choices, which is the combinatorial-testing
+    standard and covers a witness such as `fresh` with `remote`, since that is a
+    pair. The caller is told which regime it got rather than left to assume the
+    stronger one.
     """
     import itertools
     keys = list(sizes)
@@ -249,10 +247,10 @@ def branch_samples(marker_source):
               _emit(b, spaced, pk, [0], counted)
               n_opt = min(counted[0], MAX_OPTIONAL_ARMS)
               # All present, each one absent on its own, ALL absent together,
-              # and each group at its own maximum. The reviewer's three grammar
-              # witnesses are the last three of those: two independent optionals
-              # both absent, an alternative inside a nested optional, and the
-              # top of a `{0,2}`.
+              # and each group at its own maximum. The last three cover the
+              # grammar cases: two independent optionals both absent, an
+              # alternative inside a nested optional, and the top of a
+              # `{0,2}`.
               vectors = [{}]
               vectors += [{k: 0} for k in range(n_opt)]
               if n_opt > 1:

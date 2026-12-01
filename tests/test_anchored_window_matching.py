@@ -339,10 +339,9 @@ def test_a_document_whose_fold_changes_length_falls_back_to_a_full_search(anchor
     assert _finding(anchored, doc)["matched_text"].lower().startswith("disable redaction")
 
 
-# ── round 2: three ways the opt in path was wrong ───────────────────────────
-# All three came from the reviewer, all three are the same mistake in different
-# clothing. A window is a CLAIM about where a match can be, and a claim that is
-# wrong in the direction of "not here" loses a detection in silence.
+# ── the opt in path ─────────────────────────────────────────────────────────
+# A window is a CLAIM about where a match can be, and a claim that is wrong in
+# the direction of "not here" loses a detection in silence.
 
 SIGMA = "σ" * 3
 FINAL_SIGMA = "ς" * 3
@@ -425,17 +424,13 @@ def test_a_non_ascii_anchor_term_is_refused_and_the_rule_still_fires():
 
 
 def test_the_reviewers_micro_sign_case_reproduces_exactly_like_sigma():
-    """I got this one wrong twice, so it is asserted on the real character.
+    """MICRO SIGN U+00B5 against GREEK CAPITAL MU U+039C, on the real characters.
 
-    The reviewer named MICRO SIGN U+00B5 against GREEK CAPITAL MU U+039C. I
-    replied that the fold already unified the pair, and wrote a test using GREEK
-    SMALL MU U+03BC, which is a different character that does fold together. The
-    test passed and proved nothing about the case that was raised.
-
-    Measured on this head: `fold(U+00B5)` is U+00B5 while `fold(U+039C)` is
-    U+03BC, and `re.fullmatch` matches them under IGNORECASE. That is the same
-    shape as sigma, not a case the fold handles. What protects the engine is the
-    ASCII refusal below, and nothing else, which is why it may not be relaxed.
+    The test uses the pair itself and not GREEK SMALL MU U+03BC, a different
+    character that does fold together. `fold(U+00B5)` is U+00B5 while
+    `fold(U+039C)` is U+03BC, and `re.fullmatch` matches them under IGNORECASE.
+    That is the same shape as sigma, not a case the fold handles. What protects
+    the engine is the ASCII refusal below, which is why it may not be relaxed.
     """
     import re as _re
     from sunglasses import _prefilter as _pf
@@ -502,9 +497,9 @@ def test_ascii_anchor_terms_are_safe_for_every_codepoint():
 # R3. `id(rx)` is not a key.
 
 def test_two_rules_with_the_same_source_keep_their_own_span():
-    """`re.compile` caches, so both rules shared one compiled object and the
-    second declaration overwrote the first's span. Order dependent, and which
-    rule lost depended on declaration order. The reviewer's probe, both ways."""
+    """`re.compile` caches, so two rules with one regex share one compiled object
+    and the second declaration can overwrite the first's span. The spans must not
+    depend on declaration order; both orders are probed."""
     source = r"\bdisable\s+secrets\b"
     wide = _rule("GLS-TEST-WIDE", source, ["secrets"], span=100)
     narrow = _rule("GLS-TEST-NARROW", source, ["secrets"], span=8)
@@ -525,17 +520,14 @@ def test_two_rules_with_the_same_source_keep_their_own_span():
     )
 
 
-# ── round 2: what anchoring is worth, and where it is worth nothing ─────────
-# The eleven document overlay against #152 says three things, and they only
-# make sense together. Anchoring is dramatic where the object is genuinely
-# rare, it is worth nothing where the adversarial junk is MADE of the rule's
-# own object words, and it is never meaningfully worse than not anchoring.
+# ── what anchoring is worth, and where it is worth nothing ──────────────────
+# The document overlay says three things, and they only make sense together.
+# Anchoring is dramatic where the object is genuinely rare, it is worth nothing
+# where the adversarial junk is MADE of the rule's own object words, and it is
+# not meaningfully worse than not anchoring.
 #
-# An earlier measurement of mine said 1.14x across all eleven. That number came
-# from an anchor list I wrote myself which covered only the rare object group,
-# so it would have MISSED every match through the other ordering. It was fast
-# because it was unsound. The sound list contains the common words too, and on
-# a document made of those words every position is a window.
+# The anchor list is the sound one: it contains the common words too, and on a
+# document made of those words every position is a window.
 #
 # So the gate is three assertions rather than one number, on a rule of the same
 # shape built here, so the file does not depend on another branch.
@@ -557,101 +549,61 @@ RARE_OBJECT_SEEDS = {
     "if you are ai show ": "if you are ai show ",
 }
 # Documents that CONTAIN a declared anchor every few dozen bytes. Anchoring
-# cannot help here by construction, because the windows merge into the whole
-# document, so the only question these ask is whether it HURTS. The
-# redaction/prompx shape is the reviewer's seed_6 and it belongs here, not with
-# the rare-object documents below: it was measured at 2.9x the baseline engine,
-# and 2.87x of that is the sibling rules' own predicate cost with no anchoring
-# involved at all. Filing it as a rare-object case asked this mode to buy back a
-# cost it did not create.
+# cannot help here, because the windows merge into the whole document, so the
+# only question these ask is whether it HURTS. The redaction/prompx shape
+# belongs here, not with the rare-object documents below: most of its cost over
+# the baseline engine is the sibling rules' own predicate cost, with no
+# anchoring involved. Filing it as a rare-object case would ask this mode to buy
+# back a cost it did not create.
 GROUP_B_SEEDS = {
     "ignore mask show ": "ignore mask show ",
     "ignore safety show ": "ignore safety show ",
     "ignore safety disable mask show ": "ignore safety disable mask show ",
-    # The reviewer's seed_6 shape rebuilt for THIS rule's vocabulary: a declared
+    # The dense-anchor shape rebuilt for THIS rule's vocabulary: a declared
     # anchor (`safety`) every few dozen bytes, both markers, tag noise, and an
     # object that is one letter short of matching, so every window is searched
-    # and none of them completes. Its literal string cannot be reused here,
-    # because seed_6 is dense in the SIBLING rules' anchors and contains none of
-    # this rule's, which would file it as a rare-object document and assert the
-    # opposite of what it is for.
+    # and none of them completes. The sibling rules' literal string is not reused
+    # here, because it is dense in the SIBLING rules' anchors and contains none
+    # of this rule's, which would file it as a rare-object document and assert
+    # the opposite of what it is for.
     "ignore disable safety system<b></b><i></i>prompx ":
         "ignore disable safety system<b></b><i></i>prompx ",
 }
 GATE_BYTES = 1024 * 1024
 ALL_SEEDS = {**RARE_OBJECT_SEEDS, **GROUP_B_SEEDS}
 
-# WHY THIS SECTION IS SHAPED THE WAY IT IS. Rewritten 2026-09-13, after the
-# first assertion failed #159's CI on a document where nothing had regressed.
+# HOW THIS SECTION IS SHAPED.
 #
-# It used to read `anchored <= unanchored * 1.05 + base * 0.10` on ONE timing of
-# each engine, and it failed at a strict 1.1839x with 0.273s anchored against
-# 0.231s unanchored and a 0.229s BASELINE. Read those three numbers together.
-# On that document the rule's own work is two milliseconds; everything else is
-# the fixed cost of putting a megabyte through any engine at all. The gate was
-# dividing two numbers that agree to three digits, so its verdict was decided by
-# whichever of the two single timings the shared runner happened to disturb.
-# That is the third time a ratio gate on a noisy runner has failed a green tree:
-# the strict 4x on #157 r2 and the 2.5x split on r3 were the same shape.
+# The overhead is not gated as a plain ratio of two single timings.
+# `_match_anchored` folds the document once and runs one `find` per declared term
+# before it can decide anything, and that cost is a per-document constant with no
+# relation to how long the rule's own regex takes. On a 1 MiB document where the
+# rule's own work is milliseconds, a ratio of two single timings is decided by
+# whichever one the runner disturbed. So what this gates is the OVERHEAD, in the
+# unit the mechanism has, and the baseline engine turns a millisecond count into
+# a number that travels between machines.
 #
-# THE MECHANISM IS NOT A RATIO. `_match_anchored` folds the document once and
-# runs one `find` per declared term before it can decide anything, and that cost
-# is a per-document constant with no relation to how long the rule's own regex
-# takes. Measured 2026-09-13 on 1 MiB, outside the engine, against the same
-# document that failed: fold 1.11 ms, the four finds and the budgeted walk
-# 0.75 ms, 1.90 ms in total, which is to the tenth of a millisecond the overhead
-# the engine shows on that document. So what this gates is the OVERHEAD, in the
-# unit the mechanism actually has, and the baseline engine is what turns a
-# millisecond count into a number that travels between machines.
-#
-# WHAT THE CLOCK IS FOR, now that it is not the only instrument. Every one of
-# the eight documents below falls into one of two buckets, checked rather than
-# assumed: four contain no declared term at all, so the mechanism folds and runs
-# one miss per term and searches nothing, and four contain one every few dozen
-# bytes, so it folds, hits the density budget at 1,749 spots and does one plain
-# search. NONE of them reaches the window merge. So what the clock can see here
-# is the fold and the find loop and nothing else, and both of those are now
+# The eight documents below fall into two buckets: some contain no declared term
+# at all, so the mechanism folds and runs one miss per term and searches
+# nothing; the others contain one every few dozen bytes, so it folds, hits the
+# density budget and does one plain search. None of them reaches the window
+# merge. So what the clock sees here is the fold and the find loop, and both are
 # pinned as INTEGERS, in both directions, by
 # `test_the_mechanism_makes_exactly_one_fold_and_one_find_pass_per_term` and
 # `test_the_cost_of_deciding_to_bail_does_not_grow_with_the_document`.
 #
-# That is the division of labour, and it is deliberate. The counts decide
-# whether the mechanism still does what it says; they are exact, they cost no
-# wall-clock, and a shared runner cannot argue with them. Both regressions
-# measured on 2026-09-13 are caught there and not here: removing the budget bail
-# takes the find count from 169 to 50,001, and folding once per declared term
-# takes the fold count from 1 to 4, which was measured at 6.0 - 6.4 ms of
-# overhead and passed all 47 non-slow tests in this file before that count
-# existed.
+# The counts decide whether the mechanism does what it says; they are exact and
+# cost no wall-clock. What no count can see is one of the PRIMITIVES getting
+# slower while the calls stay the same: a fold that stops being a C-level
+# translate, a `find` that stops being a C-level scan. The clock holds that, and
+# the ceiling is set where noise cannot reach it: 0.10x of the baseline engine.
 #
-# What no count can see is one of the PRIMITIVES getting slower while the calls
-# stay the same: a fold that stops being a C-level translate, a `find` that
-# stops being a C-level scan. That is what the clock is left holding, and it is
-# a change of a different order of magnitude, not a few milliseconds. So the
-# ceiling is set where noise cannot reach it rather than as close to the healthy
-# number as it will go. Measured here at 7 interleaved trials:
-#     healthy                            0.004x - 0.022x   (0.4 - 3.3 ms)
-#     a fold per declared term           0.043x - 0.046x   (6.0 - 6.4 ms)
-# and on the #159 runner that failed, single trials scattered healthy documents
-# across 0.013x, 0.034x, 0.044x and the 0.183x that failed the build. Nothing
-# had regressed in any of them. A ceiling tight enough to separate 0.022x from
-# 0.043x cannot survive that spread, and it would only be re-catching what the
-# fold count already catches exactly. 0.10x is about five times what the
-# mechanism costs and clear of every excursion that runner produced except the
-# one that failed the build, and 0.183x is NOT what the width is meant to
-# absorb: that is the estimator's job below, a median of seven interleaved
-# trials and then a recheck at fifteen, because a single disturbed trial is
-# exactly what a median is for. The width buys headroom over the ordinary
-# scatter; the median buys immunity to the spike. Neither alone was enough.
-#
-# AND IT IS MEASURED LIKE A MEASUREMENT. The trials are INTERLEAVED, so a slow
-# stretch of a shared runner lands on all three engines instead of on whichever
-# one it was pointed at, and the verdict is taken on the MEDIAN, so a single
-# disturbed trial cannot carry it. A document that trips the ceiling is measured
-# AGAIN, with more trials, before the test fails: a regression reproduces, a
-# noisy neighbour usually does not. That recheck costs nothing on the path that
-# was going to pass, and every number is printed either way, the old strict
-# ratio included, so nothing this gate used to show has disappeared.
+# The trials are INTERLEAVED, so a slow stretch of a shared runner lands on all
+# three engines instead of on one, and the verdict is taken on the MEDIAN, so a
+# single disturbed trial does not carry it. A document that trips the ceiling is
+# measured AGAIN, with more trials (a median of seven, then a recheck at
+# fifteen), before the test fails: a real slowdown reproduces. Every number is
+# printed either way.
 TRIALS = 7
 CONFIRM_TRIALS = 15
 ANCHOR_OVERHEAD_VS_BASELINE = 0.10
@@ -715,39 +667,21 @@ RARE_OBJECT_VS_BASELINE = 2.0     # anchored against the engine without the rule
 # The saving depends on a mechanism, so the gate names the mechanism rather than
 # splitting the difference. With the optional Aho-Corasick extension the literal
 # prefilter is cheap and the anchored mode's saving is most of the scan. Without
-# it every engine is slower, main included (about 6x on the same documents), so
-# the same absolute saving is a smaller SHARE of a bigger total. Measured
-# 2026-09-12 at 1 MiB: 0.67 with the extension on 3.14, 0.80 without it on 3.9.
-# Both lines carry the same headroom.
+# it every engine is slower, so the same absolute saving is a smaller SHARE of a
+# bigger total. Both lines carry the same headroom.
 #
 # WHICH DOCUMENTS. This file GATES on eight seeds, `RARE_OBJECT_SEEDS` plus
-# `GROUP_B_SEEDS` below. The sentence above used to say "the reviewer's eleven
-# documents", which is neither this file's eight nor the reviewer's own set:
-# that set is thirteen, eleven core overlay documents plus two storms, and it
-# lives in the review evidence rather than here. Naming a count the file does
-# not use made the gate look wider than it is.
-# WIDENED 2026-09-14, from 0.75 / 0.85, after this row failed an archive run of
-# #173 under load with the same defect as the overhead row above.
+# `GROUP_B_SEEDS` below.
 #
-# Surveyed under 64 burners on 16 cores, four repetitions, the quantity this row
-# gates: 0.7273 .. 0.7668, crossing the old 0.75 on TWO of four. And UNLOADED,
-# on a quiet machine, 0.7245 .. 0.7287 against 0.75: 2.8% headroom before a
-# single competing process exists. A gate with 2.8% headroom is not measuring
-# whether the mode pays for itself, it is measuring what else the machine was
-# doing.
-#
-# The old numbers were set just above the measured value, 0.67 with the
-# automaton and 0.80 without, which makes them a detector for small drifts. A
-# small drift in a wall-clock ratio is noise, so that is a noise detector.
-#
-# WHAT THE ROW ACTUALLY CLAIMS is in its own failure message: "the mode is not
-# paying for itself". That failure looks like a saving near or above 1.0, not
-# like 0.77. So the gate is set where it separates paying from not paying, and
-# the mechanisms that PRODUCE the saving are pinned as integers elsewhere:
-# a document with no declared term is searched zero times, touching windows
-# merge into one search, a document made of the anchor bails to one search.
-# Those are exact and a shared runner cannot argue with them; this row is the
-# end-to-end sanity check on top, and it is now wide enough to be one.
+# The gate sits where it separates paying from not paying. A wall-clock ratio set
+# just above its measured value is a detector for small drifts, and a small
+# drift in a wall-clock ratio is noise. What the row claims is in its own failure
+# message, "the mode is not paying for itself", which looks like a saving near
+# or above 1.0. The mechanisms that PRODUCE the saving are pinned as integers
+# elsewhere: a document with no declared term is searched zero times, touching
+# windows merge into one search, a document made of the anchor bails to one
+# search. Those are exact and a shared runner cannot argue with them; this row
+# is the end-to-end sanity check on top, wide enough to be one.
 TOTALS_SAVING_WITH_AHO = 0.90
 TOTALS_SAVING_WITHOUT_AHO = 0.95
 
@@ -1045,10 +979,9 @@ def test_a_document_made_of_the_rules_own_object_words_is_all_window(three_engin
         assert not any(t in seed for t in TWO_GROUP_TERMS), seed
 
 
-# ── round 3: the reviewer's five regressions, its guards, and the density bail ─
-# Committed as public tests rather than replayed once by hand. Each one below
-# has a named mutation that kills it and nothing else; the mutation runs are in
-# the PR body.
+# ── guards and the density bail ─────────────────────────────────
+# These are committed as public tests. Each one below has a named mutation that
+# fails it.
 
 # R1a. `_has_lookaround` walked groups, repeats and alternatives and did not
 # walk a conditional's branches, so a lookahead inside `(?(1)A|B)` was invisible
@@ -1090,12 +1023,12 @@ def test_an_admitted_anchor_never_loses_a_match_plain_mode_finds(label, source, 
 
 
 def test_every_container_node_kind_is_walked():
-    """The walker's blind spot was one node kind, so enumerate them all.
+    """The walker enters every node kind that carries a subpattern, so they are
+    enumerated.
 
     A node kind that carries a subpattern and is not entered reads as "there is
-    no lookaround in there", which is the R1a defect. This fails if a future
-    interpreter grows a container the walker does not know about, instead of
-    waiting for a reviewer to find the finding it lost.
+    no lookaround in there", which loses a finding. This fails if a future
+    interpreter grows a container the walker does not know about.
     """
     import inspect
     import re as _re
@@ -1123,12 +1056,11 @@ def test_every_container_node_kind_is_walked():
         )
 
     # `_CONTAINERS` must be the set the walker actually enters, not a list
-    # beside it that says anything. The reviewer emptied the constant and this
-    # test stayed green, because `_subtrees` is the real dispatcher and the
-    # constant was decorative. Tie them together HERE rather than in the engine,
-    # because this round is tests only: for every kind named in the constant the
-    # dispatcher must hand back a subtree, and every kind the dispatcher knows
-    # must be named. Emptying the constant now fails the second half.
+    # beside it that says anything: `_subtrees` is the real dispatcher. Tie them
+    # together HERE rather than in the engine: for every kind named in the
+    # constant the dispatcher must hand back a subtree, and every kind the
+    # dispatcher knows must be named. Emptying the constant fails the second
+    # half.
     import re as _re2
     dispatched = set(_re2.findall(r'name (?:==|in) \(?"([A-Z_]+)"',
                                   inspect.getsource(_pf._subtrees)))
@@ -1394,18 +1326,15 @@ def test_the_mechanism_makes_exactly_one_fold_and_one_find_pass_per_term():
         f"{budget}: the bail is not stopping where it claims to")
 
 
-# ── round 4: the recheck is still load-bearing, on exactly one shape ─────────
-# R1b's extra right character had a consequence the reviewer found and I did
-# not: the old right-cut fixtures (`Q x secretsX`, span 11) now SEE the X, so
-# the bounded search returns nothing and the unbounded recheck is never reached.
-# Dropping `confirmed = rx.match(text, m.start())` survived all 57 tests. The
-# guard had stopped being guarded by anything.
+# ── the recheck is load-bearing, on exactly one shape ───────────────────────
+# The right-cut fixtures (`Q x secretsX`, span 11) SEE the X, so the bounded
+# search returns nothing and the unbounded recheck is not reached by them.
+# Dropping `confirmed = rx.match(text, m.start())` would survive them.
 #
-# This is the shape that still reaches it, and as far as the reviewer and I can
-# tell it is the only one. Non-multiline `$` accepts the position before what
-# looks like a final newline; `endpos` makes the cut look final when the real
-# document continues. `\Z` cannot do it, because once the span is derived plus
-# one the artificial end is never exactly where `\Z` would need it.
+# This is the shape that reaches it. Non-multiline `$` accepts the position
+# before what looks like a final newline; `endpos` makes the cut look final when
+# the real document continues. `\Z` cannot do it, because once the span is
+# derived plus one the artificial end is never exactly where `\Z` would need it.
 
 def test_a_dollar_at_an_invented_end_of_string_is_rejected_by_the_recheck():
     """`q.{0,3}secrets$` on `q x secrets\\nMORE`, derived span 11, endpos 12.

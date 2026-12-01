@@ -1,17 +1,15 @@
-"""v0.5.6 round 8 — the two acceptance states the reviewer's NO-GO #7 named as MISSING.
+"""The two acceptance states: a finding on any frame, and a readable suffix after
+a decoding error in a BOM-selected field.
 
-Round 7 passed a 512-case gate while the product was falsely clean, because the
-acceptance set had no case that could tell a correct frame walk from an aliased
-one, and none that crossed a decoding error with a big-endian BOM. A gate cannot
-catch what it has no state for; these are those states.
+An acceptance set needs a case that can tell a correct frame walk from an
+aliased one, and one that crosses a decoding error with a big-endian BOM. A gate
+cannot catch what it has no state for; these are those states.
 
-Both blockers are asserted against an INDEPENDENT native reading of the same
-file, never against a remembered constant -- if the fixture changes, the
-expectation changes with it, and a test that agrees with the product because
-both are wrong is not possible here.
+Both are asserted against an INDEPENDENT native reading of the same file, not a
+remembered constant: if the fixture changes, the expectation changes with it.
 
-Each repair also carries a mutation that reintroduces the exact round-7 defect
-and asserts these cells then FAIL. A test that cannot fail is not evidence.
+Each carries a mutation that reintroduces the defect and asserts these cells
+then FAIL, because a test that cannot fail is not evidence.
 """
 import os
 import io
@@ -54,10 +52,10 @@ def _native_frame_wordcounts(path):
 def test_ocr_finds_text_wherever_the_frame_sits(fixture, text_frame):
     """A finding on ANY frame survives -- not only on the last one.
 
-    This is the state round 7 lacked. Its later-frame fixtures put the content on
-    the FINAL frame, which is exactly where an aliased walk leaves every one of
-    its reads parked, so a broken walk and a correct one were indistinguishable.
-    Crossing the position with the real OCR reader is what separates them.
+    A fixture that puts the content on the FINAL frame is where an aliased walk
+    leaves every one of its reads parked, so a broken walk and a correct one are
+    indistinguishable. Crossing the position with the real OCR reader is what
+    separates them.
     """
     path = os.path.join(FIX, fixture)
     native = _native_frame_wordcounts(path)
@@ -94,9 +92,8 @@ def test_ocr_never_reports_clean_when_a_readable_frame_held_text(fixture, text_f
 def test_ocr_frame_label_points_at_the_frame_the_text_is_on():
     """The label has to locate the finding in the file it came from.
 
-    Round 7 emitted labels 0, 1 and 2 for three reads of frame 2. The labels were
-    not cosmetic there -- they were the only evidence that a walk had happened,
-    and they were fabricated by the loop counter rather than observed.
+    The label is the only evidence that a walk happened, so it is observed from
+    the frame the read came from and not produced by the loop counter.
     """
     from sunglasses.extractors.image import ImageExtractor
     path = os.path.join(FIX, "ocr-visible-page-1.gif")
@@ -110,18 +107,18 @@ def test_ocr_frame_label_points_at_the_frame_the_text_is_on():
 
 
 def test_eager_frame_list_mutation_loses_the_finding():
-    """MUTATION: reintroduce round 7's `list(ImageSequence.Iterator(img))`.
+    """MUTATION: restore `list(ImageSequence.Iterator(img))`.
 
     `ImageSequence.Iterator` yields the same mutable object re-seeked, so
     materialising it hands back N references that are all parked on the final
-    frame. With the defect restored, the two fixtures whose text is NOT on the
-    last frame must lose their finding. If this test passes with the mutation in
+    frame. With that restored, the two fixtures whose text is NOT on the last
+    frame must lose their finding. If this test passes with the mutation in
     place, the cells above prove nothing.
     """
     from sunglasses.scanner import SunglassesScanner
     from sunglasses.extractors.image import ImageExtractor
-    # r3: the walk goes through `_reachable_frames`, which yields the same mutable
-    # image re-seeked, exactly as ImageSequence.Iterator did. Materialising it is
+    # The walk goes through `_reachable_frames`, which yields the same mutable
+    # image re-seeked, exactly as ImageSequence.Iterator does. Materialising it is
     # the same defect, so the mutation is applied to the walker the code uses.
     real_walk = ImageExtractor._reachable_frames
 
@@ -228,13 +225,13 @@ def _native_recovered(order, position):
 @pytest.mark.parametrize("order", ["be", "le"])
 @pytest.mark.parametrize("position", ["prefix", "middle", "tail"])
 def test_utf16_readable_text_survives_an_error_in_either_byte_order(tmp_path, order, position, ):
-    """The missing state: a readable suffix AFTER an error in a BOM-selected field.
+    """A readable suffix AFTER an error in a BOM-selected field.
 
-    Round 7 measured the damaged span correctly and then decoded the remainder
-    with the generic `utf-16` codec -- but the BOM had already been consumed, so
-    recovery silently fell back to little endian. Little-endian fixtures passed;
-    big-endian ones lost the text while still reporting an honest byte count.
-    Crossing byte order with the damage position is what exposes that.
+    Recovery that decodes the remainder with the generic `utf-16` codec has
+    already consumed the BOM, so it silently falls back to little endian:
+    little-endian fixtures pass, big-endian ones lose the text while still
+    reporting an honest byte count. Crossing byte order with the damage position
+    is what exposes that.
     """
     path = _write_unicode_jpeg(str(tmp_path / f"u-{order}-{position}.jpg"), order, position)
     native = _native_recovered(order, position)
@@ -268,7 +265,7 @@ def test_big_endian_matches_little_endian_outcome(tmp_path, position):
 
 
 def test_bom_stripping_mutation_loses_big_endian_text():
-    """MUTATION: restore the generic `utf-16` recovery round 7 shipped.
+    """MUTATION: restore generic `utf-16` recovery.
 
     With the byte-order resolution removed, the big-endian suffix must come back
     unreadable. This is the cell that proves the two tests above are load-bearing

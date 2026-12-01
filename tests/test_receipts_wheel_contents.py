@@ -1,16 +1,15 @@
 """The receipts wheel carries the spec and the vectors, and not the tests or
-the vector generator (a reviewer ruling 47, outsider rehearsal gaps G1 and G2).
+the vector generator.
 
-The 10-3 claim is that `pip install "sunglasses[receipts]"` verifies a fixture
-receipt. At 5480cdd the wheel carried neither WIRE_SPEC.md nor VECTORS.json, so
-the fixture and the spec had to come from GitHub, and it DID carry seven test
-files plus make_vectors.py, which fails on import from an installed wheel
+The claim is that `pip install "sunglasses[receipts]"` verifies a fixture
+receipt, so the wheel carries WIRE_SPEC.md and VECTORS.json, and carries no
+test file and no make_vectors.py, which fails on import from an installed wheel
 (`No module named 'codes'`). Every other receipts test reads the source tree,
 where all of that looks right, so this one builds the wheel and reads its
 member list.
 
 The build follows tests/proxy/test_wheel_contents.py and for the same reasons:
-a CLEAN COPY of the tree (build/lib persists between builds and never drops a
+a CLEAN COPY of the tree (build/lib persists between builds and does not drop a
 file), `--no-cache-dir`, build isolation on, and no skip when the build fails,
 because a wheel that will not build is this row's subject. The `network` mark
 lets an offline runner deselect it by name; nothing deselects it by default.
