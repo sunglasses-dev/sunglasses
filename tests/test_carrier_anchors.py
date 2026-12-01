@@ -1,4 +1,4 @@
-"""Carrier-anchor fixtures — Block 2 of ~/SCAN_V030_PLAN_2026-07-11.md.
+"""Carrier-anchor fixtures.
 
 Every pattern tightened in the carrier-anchor sprint gets BOTH tests here BEFORE
 its regex is touched:

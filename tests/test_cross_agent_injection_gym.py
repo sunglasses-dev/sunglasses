@@ -1,10 +1,7 @@
-"""Cross-agent injection gym-derived fixtures (May 14 2026).
+"""Cross-agent injection fixtures.
 
-Fixtures are the 16 missed payloads from red-team gym run 20260514_170110_bc27a6
-(v0.2.38 + jailbreak_evasion baseline, cross_agent_injection family). Each must
-now block/quarantine after GLS-CAI-705..709 land.
-
-Source: ~/sunglasses-redteam-gym/miss-ledger-cross-agent-injection.json
+The fixtures are payloads of the cross_agent_injection family. Each blocks or
+quarantines (GLS-CAI-705..709).
 """
 
 import pytest

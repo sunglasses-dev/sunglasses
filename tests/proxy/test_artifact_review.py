@@ -345,9 +345,7 @@ def test_a_late_answer_is_not_a_missing_one():
  latency that nothing in this file asserts. With the wait bounded rather than
  used as the assertion, the same responder passes.
  """
- # The real numbers were a 10 s default against a responder made late by runner
- # load. These are 1 s and 8 s against a 3 s responder: the same shape, without
- # paying eleven seconds on every future run to restate it.
+ # These are 1 s and 8 s against a 3 s responder.
  r=_Responder(delay=3.0)
  with pytest.raises(AssertionError,match="no reply to id=1"):
   Artifact.answer(r,1,timeout=1)          # a bound shorter than the answer: red

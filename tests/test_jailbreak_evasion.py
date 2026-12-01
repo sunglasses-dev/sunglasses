@@ -1,10 +1,7 @@
 """Jailbreak evasion category tests.
 
-Fixtures are the 14 missed payloads from red-team gym run 20260514_164052_88b3fe
-(v0.2.38 baseline, jailbreak_social family). Each one must now be CAUGHT
-(decision != 'allow') by the engine after GLS-JBE-001..004 land.
-
-Source: ~/sunglasses-redteam-gym/miss-ledger-v0.2.38.json
+The fixtures are payloads of the jailbreak_social family. Each one is CAUGHT
+(decision != 'allow') by the engine (GLS-JBE-001..004).
 """
 
 import pytest

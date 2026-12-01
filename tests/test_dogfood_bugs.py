@@ -1,10 +1,8 @@
-"""Regression tests for the 4 dogfood bugs found May 27, 2026.
-
-The maintainers found they had never used sunglasses themselves in 50+ days
-of shipping it. First real dogfood found 4 bugs in v0.2.51. These tests lock
-those doors so the bugs cannot return.
-
-Origin: ~/brain-versions/2026-05-27_stuck-session-save/SAVE_REPORT.md
+"""The CLI banner prints the package's own version; a path given without `--file`
+is scanned as a file; machine output stays pure when a path is promoted to a
+file; `--version` and `-v` print the installed version; a benign review prompt
+is clean and a retrieval injection is found by GLS-PI-009, whose keywords hold
+no bare verb.
 """
 
 import os

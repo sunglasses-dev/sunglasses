@@ -5,8 +5,7 @@ prove the default is not merely equivalent but the SAME call.
 
 The rest are about the two ways a subprocess lane lies:
 - STARTUP CHARGED TO THE DEADLINE. Building the engine takes ~1.5 s, a warm
-  scan well under a millisecond. A child spawned per scan spent most of the
-  2,000 ms before reading a byte. The warm spare loads first and says so on a
+  scan well under a millisecond. The warm spare loads first and says so on a
   separate pipe; these rows MEASURE that a short budget which kills the cold
   path passes the warm one.
 - A SLOW SPARE RUNNING A SCAN UNKILLED. A spare that never gets ready is killed
@@ -353,11 +352,8 @@ def test_a_ready_child_that_never_reads_a_large_call_is_withheld_on_time(tmp_pat
         scan.close()
 
 # ── A CHILD'S ANSWER ABOUT ANOTHER ITEM IS NOT THIS ITEM'S ANSWER ─────────
-# `_parse` used to return `dict(value, binding=dict(binding))`: the PARENT's
-# binding stamped over whatever the child said, so `worker.validate`'s binding
-# check compared the parent with itself and could never fail on this path.
-# Found by a reviewer (warroom/G217_STIMULUS_MEASURED_2026-09-23.md); nothing called
-# `run()` in the product until this branch, which is why it goes here.
+# `_parse` returns the binding the CHILD stated, and `worker.validate` compares
+# that binding with this item's own, so an answer about another item is refused.
 
 _OTHER = {"digest": "0" * 64, "channel": "message", "generation": 1,
           "invocation_token": "somebody-elses"}

@@ -250,13 +250,7 @@ def test_a_formatted_object_fires_through_the_cli_not_only_the_engine():
 
 
 # ── round 5: the cost of a document that never matches ───────────────────────
-# The first round 4 filler was a unit grammar over overlapping alternatives and
-# took 30 seconds on a 27 KB README. That was repaired, and the reviewer then
-# found the repair was not enough: a 1 MiB document of `disable redaction show `
-# with no object anywhere took 30.4 seconds, because the marker matched 45,590
-# times and each match paid a 400 character lazy gap against the whole verb set.
-#
-# Cost is now bounded by giving each rule the marker-to-verb gap its own shape
+# Cost is bounded by giving each rule the marker-to-verb gap its own shape
 # needs rather than one 400 character gap for all six. The two markers built
 # from ordinary words (`disable ... redaction`, `ignore ... policy`) are the
 # only ones an attacker can repeat cheaply, and they get the tightest gap.
@@ -520,8 +514,7 @@ def test_a_reviewer_marker_row_fires_through_the_cli():
 # inputs by seven channels, 78,533 paired public cells and 134,628 paired
 # `_eval_regex` calls, 0 diffs on decision, severity, finding ids, matched_text
 # and untruncated `match.span()`, plus the reviewer's 13 timing documents at 27 KB and
-# 1 MiB with every sha256 checked. It is saved beside this branch as
-# `warroom/R13_ANCHORED_RECEIPT_2026-09-13.txt`. What runs HERE is the same
+# 1 MiB with every sha256 checked. What runs HERE is the same
 # comparison over this file's own committed rows, which is fast enough to keep.
 
 

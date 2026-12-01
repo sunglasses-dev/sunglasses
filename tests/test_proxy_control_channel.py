@@ -87,9 +87,7 @@ def test_the_answer_the_reader_dropped_in_is_what_comes_back():
 # `fails_rather_than_hangs` (conftest), not asserted after it. These rows prove
 # a deadline FIRES and the recorded outcome is what proves it; a wall-clock
 # number beside that outcome only adds a way to fail while the outcome is
-# right. The numbers here were 3 s against operations bounded at 100 ms, a 30x
-# margin on an idle box that still reran on a loaded runner, because the
-# failure is the tail and not the mean.
+# right.
 HANG_GUARD_S = 60
 
 

@@ -2,11 +2,6 @@
 
 #185's subject is a close naming which fault from a fixed vocabulary, with the
 receipt agreeing with the wire. These two rows are the cases where it did not.
-
-Both were reproduced on unmodified trees before anything was written, with
-re-runnable probes in `warroom/r185-followups/`, because a claim nobody can
-re-run is a claim. Item 1 reproduced on main AND on #168's head; item 2 on
-bb7607b, 07c5c67 and cf294f5.
 """
 import json
 import pathlib

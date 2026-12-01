@@ -126,11 +126,7 @@ def test_the_boundary_changes_no_span():
 def unbounded_engine():
     """The SAME engine with ONE edit: the boundary removed from this rule.
 
-    R2/F1 (a reviewer, second reader). Round 1 compared the shipped engine against the
-    number 402 in its own docstring, so the row was a regression pin wearing a
-    differential's name: a mis-measured 402 would have been pinned forever and
-    nothing would ever have caught it. Both sides are now EXECUTED over the
-    same corpus. Costs a second build (~10 s); at these run lengths the
+    Both sides are EXECUTED over the same corpus. At these run lengths the
     quadratic is not yet expensive, which is exactly why the equivalence
     corpus lives at 39/40/41 and not at 4096.
     """

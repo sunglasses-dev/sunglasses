@@ -87,7 +87,7 @@ def _console_script_targets_this_checkout():
     """Does the `sunglasses` on PATH actually run the code under test?
 
     It usually does NOT. On a dev machine `sunglasses` resolves to whatever
-    version is pip-installed (here: ~/.local/bin/sunglasses, v0.5.5), so these
+    version is pip-installed (for example ~/.local/bin/sunglasses), so these
     cases would silently assert against the SHIPPED wheel while appearing to
     test the branch. That is the same "which code am I actually measuring"
     trap the wheel harness exists to close — and it is worth failing loudly
@@ -508,8 +508,7 @@ def test_engine_cost_is_linear_only_for_whitespace_separated_input():
     `test_input_cap.py` uses the linear shape, which is why it stays green while
     the quadratic shape is unbounded up to the 1 MB cap.
 
-    Ratio-based, so it survives a fast or slow machine. Reported to the war room
-    on 2026-09-05; scope decision belongs to the release owner, not this test.
+    Ratio-based, so it survives a fast or slow machine.
     """
     import time
     sys.path.insert(0, REPO_ROOT)

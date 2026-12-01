@@ -191,11 +191,7 @@ def test_a_response_whose_shape_does_not_match_the_request_is_refused():
 
 import pathlib
 
-# CI. These were read from the reviewer's review directory in /private/tmp, which
-# exists on one Mac and nowhere else. The `skipif` meant the rows did not fail
-# in CI, they SKIPPED -- which is worse than the FileNotFoundError the controls
-# produced, because a skip is silent and these are the checks that read the
-# real wire bytes rather than an analogue I wrote.
+# The fixtures are vendored beside this file, so the rows read the real wire bytes.
 FIX = (pathlib.Path(__file__).resolve().parent
        / "proxy/fixtures/pr164_f43781b")
 fixtures = pytest.mark.skipif(not FIX.exists(),
