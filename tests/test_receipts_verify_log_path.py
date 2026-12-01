@@ -1,18 +1,14 @@
 """
 test_receipts_verify_log_path.py — `receipts --verify --log PATH` verifies a
-log someone else sent, and never reads the verifier's own home (a reviewer ruling 47,
-outsider rehearsal gap G3; exits per ruling 48).
+log someone else sent, and does not read the verifier's own home.
 
-At 5480cdd `--verify` read only `$SUNGLASSES_HOME/receipts` and the proxy state
-root, so an outsider had to plant a received log in their own home. A received
-HOOK log there made `optin.opted_in` true, and the verifier printed
-KEY_UNUSABLE for a key the outsider never had and exited 1, although the log
-itself verified.
-
-With `--log`, the home is never consulted: not its logs, not its keys, not its
-signing state. The public key is `--public-key PATH`, or else the one `*.pub`
-file inside the log directory. The key beside a log is portability, not trust,
-so without `--fingerprint` it is KEY_UNTRUSTED, a limit (exit 3).
+Without `--log`, `--verify` reads `$SUNGLASSES_HOME/receipts` and the proxy
+state root. A received HOOK log there would make `optin.opted_in` true and print
+KEY_UNUSABLE for a key the outsider never had, so with `--log` the home is not
+consulted: not its logs, not its keys, not its signing state. The public key is
+`--public-key PATH`, or else the one `*.pub` file inside the log directory. The
+key beside a log is portability, not trust, so without `--fingerprint` it is
+KEY_UNTRUSTED, a limit (exit 3).
 """
 import json
 import os

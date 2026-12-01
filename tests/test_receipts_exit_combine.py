@@ -1,13 +1,13 @@
 """
 test_receipts_exit_combine.py — one combiner for every verdict `receipts
---verify` prints (a reviewer ruling 50, C5).
+--verify` prints.
 
-At 5480cdd the key verdict was assigned, then overwritten by the legacy
-lifecycle verdict: a key that cannot sign plus a clean legacy day exited 0.
-With a hook chain as well, the chain's limit (3) then stood in for the key's
-failure (1). One rule now joins the key, the legacy log and the chains: any
-failure wins, then a usage error, then any limit. A numeric max() is not that
-rule, since max(1, 3) = 3 would hide the failure.
+The key verdict must not be overwritten by the legacy lifecycle verdict: a key
+that cannot sign plus a clean legacy day does not exit 0. With a hook chain as
+well, the chain's limit (3) must not stand in for the key's failure (1). One
+rule joins the key, the legacy log and the chains: any failure wins, then a
+usage error, then any limit. A numeric max() is not that rule, since
+max(1, 3) = 3 would hide the failure.
 """
 import json
 import os
@@ -71,7 +71,7 @@ def test_a_broken_key_is_not_cleared_by_a_clean_legacy_day(home):
 
 
 def test_the_control_a_clean_legacy_day_with_a_usable_key_is_the_limit(home):
-    """A clean day is LOG_UNCHAINED, exit 3 (a reviewer ruling 60): no failure."""
+    """A clean day is LOG_UNCHAINED, exit 3: no failure."""
     _legacy(home)
     code, out = _cli(home, "--verify")
     assert "KEY_UNUSABLE" not in out, out

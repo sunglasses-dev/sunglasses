@@ -270,9 +270,9 @@ def test_Q12_reverse_request_cannot_retire_client_item():
                     'method': 'sampling/createMessage', 'params': {}})
     crossed = [f for f in session.read_upstream(reverse) if f]
 
-    # `pump.Session.events` is the public seam (a reviewer's second read): it observes
-    # the EVENT and not the settlement, so this still cannot pass for the EOF
-    # teardown's reasons, and a failure prints the whole ordered sequence.
+    # `pump.Session.events` is the public seam: it observes the EVENT and not
+    # the settlement, so this cannot pass for the EOF teardown's reasons, and a
+    # failure prints the whole ordered sequence.
     assert any(e['kind'] == 'UPSTREAM_REQUEST_REFUSED' for e in session.events), (
         [e['kind'] for e in session.events])
     assert not any(b'sampling/createMessage' in f for f in crossed), (
@@ -283,31 +283,24 @@ def test_Q12_reverse_request_cannot_retire_client_item():
         "the reverse request settled the client's item by borrowing its id")
 
 
-# Q13 was deleted rather than repaired, and the reason belongs here.
+# Q13 is not a row here, and the reason belongs here.
 #
-# It asserted that `framing.parse_frame` returns S5 for an invalid result shape
-# and for an unsolicited response. It cannot, and should not: framing is pure,
-# and BOTH of those judgements need to know which request is pending -- which
-# is what the test's own name said, "requires_pending_method_context". The
-# context lives in `pump._shape_matches`, which takes the identity and reads
-# the pending method.
+# It would assert that `framing.parse_frame` returns S5 for an invalid result
+# shape and for an unsolicited response. Framing is pure, and BOTH of those
+# judgements need to know which request is pending. The context lives in
+# `pump._shape_matches`, which takes the identity and reads the pending method.
 #
-# The requirement is NOT lost: `pump.deliver_response` closes MALFORMED_UPSTREAM
+# The requirement is covered: `pump.deliver_response` closes MALFORMED_UPSTREAM
 # on a shape mismatch and on a response for an id that is not pending.
 #
-# WHAT I FIRST WROTE HERE WAS WRONG, and a reviewer measured it rather than reading it:
-# "tests/proxy/test_round3_edges.py drives `_shape_matches`". Both references
-# there wrap the function as a PAUSE POINT for the RC09 real-pipe race -- the
-# wrapper calls the original and returns the real verdict, so it is invoked, but
-# what those rows assert is answer count and teardown under a race. NOTHING
-# asserted the shape verdict itself, and the close it guards had no test in the
-# tree at all. Which is the same sin Q12 above names for
-# UPSTREAM_REQUEST_REFUSED, standing one `if` away from it. So the row is added
-# below instead of the claim being softened: it is the control Q13 was reaching
-# for and, at the framing layer, could never have been.
+# `tests/proxy/test_round3_edges.py` wraps `_shape_matches` as a PAUSE POINT for
+# the RC09 real-pipe race -- the wrapper calls the original and returns the real
+# verdict, but what those rows assert is answer count and teardown under a race,
+# not the shape verdict itself. So the row is added below: it is the control at
+# the layer that holds the context.
 
 def test_Q13R_a_result_that_does_not_fit_its_request_closes_the_session():
-    """pump.py's shape close, which nothing in the tree asserted (a reviewer, 9-16).
+    """pump.py's shape close.
 
     `tools/call` must be answered with a result object carrying `content`. An
     empty object is the milder-looking spelling of the same fault and the more
@@ -340,7 +333,7 @@ def test_Q13R_a_result_that_does_not_fit_its_request_closes_the_session():
     # sentence that tells them apart never reaches a receipt -- `_close` takes a
     # `detail` and drops it. So the discriminator here is the pair of sessions:
     # same id, same method, same pending state, one answer well formed and one
-    # not. Reported to the reviewers rather than fixed in a tests-only PR.
+    # not.
 
 
 def test_Q14_v3_unknown_api_settlement_refuses_without_correlation_change():

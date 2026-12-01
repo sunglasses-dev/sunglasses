@@ -1,28 +1,26 @@
 """The moment authority is revoked is in the evidence, not just its effects.
 
-Every CONSEQUENCE of an invalidation already named its cause: a dropped
-notification carries `reason_code`, a settlement becomes DESCRIPTOR_CHANGED, and
-the authority accessor returns the reason while stamping the epoch. The
-transition itself was silent, which is only visible in the case nobody tests --
+Every CONSEQUENCE of an invalidation names its cause: a dropped notification
+carries `reason_code`, a settlement becomes DESCRIPTOR_CHANGED, and the
+authority accessor returns the reason while stamping the epoch. The transition
+itself must not be silent, which is only visible in the case nobody tests --
 revoke while nothing is outstanding, and there are no consequences to carry the
-reason, so the stream says nothing at all.
+reason, so the stream would say nothing at all.
 
-THE ROWS READ THE RECEIPT BACK FROM DISK, AND THE PRODUCT WRITES IT. The first
-version of this file had a disk row that wrote its own record with `log.event`
-and read that back, so it proved the allowlist and nothing about the writer.
-The writer it assumed was `Session._core._emit`, which appends to
+THE ROWS READ THE RECEIPT BACK FROM DISK, AND THE PRODUCT WRITES IT. A disk row
+that wrote its own record with `log.event` and read that back would prove the
+allowlist and nothing about the writer. `Session._core._emit` appends to
 `session.events` in memory only; nothing in production copies those to the log.
-So in a real session the record never reached disk, and every row here passed
-(R120.1, the Sep-17 control lesson: a control that builds the artefact proves
-the reader). The durable record is the route's, through `_record`, and the rows
-below drive the route and read the chain it wrote.
+The durable record is the route's, through `_record`, and the rows below drive
+the route and read the chain it wrote. A control that builds the artefact proves
+the reader.
 
-NO NEW FIELD (R120). `authority_epoch` was a new key on a frozen wire: #172 is
-inside v0.6.0, and every 0.6.0 verifier holds a closed key set, so a row
-carrying it is UNKNOWN_FIELD there -- a failure. The reason rides in
-`reason_code`, which that set already has, and the ORDER of two revokes is the
-chain's own `seq`. The kind is new, and a new kind is UNKNOWN_EVENT under
-lifecycle on 0.6.0, never an integrity failure (R44).
+NO ADDED FIELD. `authority_epoch` as a key on a frozen wire would be
+UNKNOWN_FIELD on every 0.6.0 verifier, which holds a closed key set -- a
+failure. The reason rides in `reason_code`, which that set already has, and the
+ORDER of two revokes is the chain's own `seq`. The event kind is added, and an
+added kind is UNKNOWN_EVENT under lifecycle on 0.6.0, never an integrity
+failure.
 """
 import json
 import pathlib
@@ -104,11 +102,11 @@ def _verified(home, log):
 # -- (b) the route writes it, and it is on disk ---------------------------------
 
 def test_revoking_authority_with_nothing_outstanding_is_ON_DISK(home):
-    """THE ROW THIS CHANGE EXISTS FOR, measured where an auditor reads.
+    """THE ROW THAT MATTERS, read where an auditor reads.
 
     Nothing is in flight, so there is no drop and no settlement to carry the
     cause. The setter is the one every revoke goes through (list_changed, the
-    re-activation, and the reviewer's controls all assign it).
+    re-activation, and the controls all assign it).
     """
     log = _log(home)
     rt = _route(log)

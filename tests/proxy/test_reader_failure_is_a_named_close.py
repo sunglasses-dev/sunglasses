@@ -1,22 +1,16 @@
-"""A reader that dies closes the session BY NAME (a reviewer ruling R69, 0.6.1).
+"""A reader that dies closes the session BY NAME (R69, 0.6.1).
 
 serve.py runs the two directions as threads, `_drain` for the upstream and
-`_drain_client` for the client, and both ended in `except Exception: pass`. So
-an exception out of the Route ended the thread, `done` was set, and the main
-thread tore the session down as if it had ended cleanly: SESSION_TORN_DOWN
-with reason_code null and rule null, exit status 0, and a client whose request
-had been read and forwarded never answered (a reviewer probe 2026-09-25 at b276d38f,
-both readers).
+`_drain_client` for the client. An exception out of the Route closes the
+session with SCAN_EXCEPTION under S3 and one cause kind, READER_FAILED, shared
+by both drains because it is one fault. The detail names the exception CLASS and
+not its message, since the message can carry peer bytes. Ids read before the
+close are answered (R66), nothing is forwarded after it, and the process exits
+nonzero.
 
-The ruling. Each drain closes the session with SCAN_EXCEPTION under S3 and one
-cause kind, READER_FAILED, shared by both because it is one fault. The detail
-names the exception CLASS and never its message, since the message can carry
-peer bytes. Ids read before the close are answered (R66), nothing is forwarded
-after it, and the process exits nonzero.
-
-A reviewer ruling 70. Only an ADMITTED id is owed a refusal. A frame that raises
-before admission has an "id" the parser never finished trusting, so answering
-it would branch on a value the attacker wrote; that frame gets the named close
+Only an ADMITTED id is owed a refusal. A frame that raises before
+admission has an "id" the parser has not finished trusting, so answering it
+would branch on a value the attacker wrote; that frame gets the named close
 instead, said to the client on the wire as the null id error before its pipe
 ends. A raise after admission is an admitted id and R66 refuses it.
 

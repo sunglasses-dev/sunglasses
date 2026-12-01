@@ -1,12 +1,11 @@
 """The release gate certifies ONE exact tree, never a family of trees.
 
-Found 2026-09-13 by an independent review of the release workflow (PR #159):
-`scripts/require_release_certification.py` matched CI run heads on their first
-seven characters, so a second commit sharing a seven-character prefix with a
-certified commit borrowed its run. The reviewer mined such a commit in seven
-seconds. These tests drive the real script through a `gh` shim that answers
-from fixtures on disk (synthetic replies, clearly not downloaded from GitHub),
-so every branch of the decision is executed rather than read.
+`scripts/require_release_certification.py` must match CI run heads on the full
+commit id: a first-seven-characters match lets a second commit sharing a
+seven-character prefix with a certified commit borrow its run, and such a commit
+can be mined in seconds. These tests drive the real script through a `gh` shim
+that answers from fixtures on disk (synthetic replies, clearly not downloaded
+from GitHub), so every branch of the decision is executed rather than read.
 """
 from __future__ import annotations
 
@@ -22,8 +21,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "require_release_certification.py"
 
 CERTIFIED = "7764e2287347027b23bc2c4fcb7622ad22c3f83b"
-# Same first seven characters, a different commit. This is the reviewer's
-# mined collision, kept verbatim so the negative is the real shape.
+# Same first seven characters, a different commit: a colliding commit, so the
+# negative is the real shape.
 COLLIDING = "7764e22ba1f3c8204dcc13723015cb026e8472da"
 OTHER = "35c5e775f0674a73c8de7793dd1e728efe01d2f0"
 RUN_ID = 999000159
@@ -79,7 +78,7 @@ def test_an_uncertified_commit_is_refused(api):
 
 
 def test_a_prefix_collision_cannot_borrow_the_certified_run(api):
-    # The reviewer's bypass: same first seven characters, different tree.
+    # The bypass: same first seven characters, different tree.
     assert COLLIDING[:7] == CERTIFIED[:7] and COLLIDING != CERTIFIED
     r = gate(api, COLLIDING)
     assert r.returncode == 2, r.stdout + r.stderr
@@ -148,16 +147,15 @@ def test_the_seven_character_comparison_is_gone():
     assert "startswith(args" not in src
 
 
-# ─────────────────── 0.6.1 row 3 · the line carries the FULL sha ────────────
+# ─────────────────── the line carries the FULL sha ───────────────────────────
 #
-# WHY. Friday's ship step compares the gate's own line against an expected
-# commit, and the line printed `sha[:12]`. Twelve hex is not a commit id, so the
-# operator expanded it by hand with `git rev-parse` at exactly the moment the
-# step exists to remove hand-work — and a 12-hex prefix is the same CLASS of
-# defect as the 7-hex prefix PR #159 was opened to fix (the reviewer mined a
-# colliding commit in seven seconds). Shortening a sha for a human to read is
-# fine; shortening it in the line a machine or a tired operator compares is how
-# the collision comes back.
+# WHY. The ship step compares the gate's own line against an expected commit,
+# and a line that printed `sha[:12]` is not a commit id: the operator would have
+# to expand it by hand with `git rev-parse` at exactly the moment the step
+# exists to remove hand-work, and a 12-hex prefix is the same CLASS of defect as
+# the 7-hex prefix. Shortening a sha for a human to read is fine; shortening it
+# in the line a machine or a tired operator compares is how the collision
+# comes back.
 #
 # The short form stays BESIDE the full one: the full sha is for comparison, the
 # short one is for reading aloud, and neither has to lose to the other.

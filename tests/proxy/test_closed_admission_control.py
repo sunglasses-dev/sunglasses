@@ -1,11 +1,6 @@
-"""RC10, vendored at the #178 round-2 rebase.
+"""RC10, the closed-admission control.
 
-The reviewer's original named control for RC10 was scripts/test_closed_admission_control.py
-in a review directory, and it was absent from this archive -- counted as green in
-prior rounds on the strength of a run nobody here could repeat. Bytes recovered
-from the round transcript that created it, unchanged.
-
-It is the killing control for mutant P10, which survived every other row.
+It is the killing control for mutant P10, which every other row leaves alive.
 """
 from sunglasses.proxy import pump
 

@@ -1,22 +1,21 @@
-"""A reviewer rulings 59 and 60, the two 0.6.1 design rows left for after the freeze.
+"""The hook-chain marker and the run log: two verifier rows.
 
-Q2. An opted-in home whose hook chain lost its segments read NO_LOG, exit 3,
-the same as a home that never wrote: the verifier could not tell a wiped log
-from one never begun. The hook's first genesis now leaves a signed marker,
+An opted-in home whose hook chain lost its segments would read NO_LOG, exit 3,
+the same as a home that never wrote, and the verifier could not tell a wiped log
+from one never begun. So the hook's first genesis leaves a signed marker,
 `keys/log-hook.genesis`, naming that chain and its time, under a signing domain
-of its own. With the marker there, a hook log that does not open with the
-chain it names lacks what it must carry: that is LOG_MISSING, a failure, exit 1
-in both modes. A marker that cannot be read is PATH_UNREADABLE; one whose
-signature does not verify is a failure naming why, never "missing". With no
-marker the verifier still cannot tell, and NO_LOG stays the limit it was.
+of its own. With the marker there, a hook log that does not open with the chain
+it names lacks what it must carry: that is LOG_MISSING, a failure, exit 1 in
+both modes. A marker that cannot be read is PATH_UNREADABLE; one whose signature
+does not verify is a failure naming why, not "missing". With no marker the
+verifier cannot tell, and NO_LOG stays the limit.
 
-Q3. A proxy run in a home that never opted in writes `<run id>.jsonl`, and
-neither command showed it. The exit follows the claim (ruling 60): a log the
-verifier DISCOVERED on the home walk, with no marker saying it should have been
-signed, is LOG_UNCHAINED, a limit, exit 3 and 1 under `--strict`. That holds
-for the run's `.jsonl` and for the hook's legacy day files alike. A log the
-caller SUPPLIED with `--log` and no signatures stays a failure. Plain
-`receipts` names the run and stays exit 0.
+A proxy run in a home that never opted in writes `<run id>.jsonl`. The exit
+follows the claim: a log the verifier DISCOVERED on the home walk, with no
+marker saying it should have been signed, is LOG_UNCHAINED, a limit, exit 3 and
+1 under `--strict`. That holds for the run's `.jsonl` and for the hook's legacy
+day files alike. A log the caller SUPPLIED with `--log` and no signatures is a
+failure. Plain `receipts` names the run and exits 0.
 
 Every row runs the real command, `python -m sunglasses.cli receipts`, on a
 home built by the real hook and the real proxy.
@@ -51,8 +50,8 @@ def _user(home):
 
 
 def _proxy_root(home):
-    """The proxy's default state root, ~/.sunglasses/proxy, under the HOME a
-    row gives its child: a row never reads the user's own proxy logs."""
+    """The proxy's default state root, under the HOME a row gives its child: a
+    row does not read the user's own proxy logs."""
     return _user(home) / ".sunglasses" / "proxy"
 
 
@@ -452,15 +451,14 @@ def test_control_the_marker_vector_with_one_signature_byte_flipped_fails_signed(
     assert code == 1, out
 
 
-# ── R62 B: the marker is the first genesis's precondition ────────────────────
+# ── the marker is the first genesis's precondition ──────────────────────────
 # (a) At a fresh genesis the marker is created first, with O_EXCL. Already
 # there: the writer proceeds and the verifier reports it. Any other OSError:
 # the call asks naming the marker, and no segment is begun. The next call tries
-# again, and that is the only retry. (b) An unmarked log (one begun before the
-# marker existed) is marked only when it opens a new segment after a segment
-# on disk. (c) Under --verify, hook segments with no marker are LOG_UNMARKED, a
-# limit, never a failure. A reviewer: a retry at a fresh genesis would launder a wipe
-# made while the chain was unmarked.
+# again, and that is the only retry. (b) An unmarked log is marked only when it
+# opens a further segment after one already on disk. (c) Under --verify, hook segments
+# with no marker are LOG_UNMARKED, a limit, not a failure. A retry at a fresh
+# genesis would launder a wipe made while the chain was unmarked.
 
 _LEAK_KEY = "AK" + "IA" + "3XQ7NRLDPZK2WYVB"
 _CALLS = [pytest.param(_call(0), "ask", id="clean"),
@@ -548,7 +546,7 @@ _CAUSE = {"eacces": "Permission denied", "enospc-create": os.strerror(errno.ENOS
 
 @pytest.mark.parametrize("how", _FAULTS)
 def test_the_ask_names_the_cause_not_only_the_marker(tmp_path, monkeypatch, how):
-    """A reviewer ruling 64 (a): the ask names why, so the reader knows what to fix."""
+    """The ask names why, so the reader knows what to fix."""
     home = _keyed(tmp_path)
     undo = _fault(monkeypatch, home, how)
     try:
@@ -571,11 +569,11 @@ def _real_hook(home, payload):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes a 0500 dir")
 @pytest.mark.parametrize("unmarked", [False, True], ids=["fresh", "upgrader"])
 def test_the_real_hook_exits_zero_asking_and_the_next_call_retries(tmp_path, request, unmarked):
-    """A reviewer ruling 64 (a), end to end: exit 0 with the named ask, no segment,
-    no marker; then the same entry, with keys/ writable again, marks the log.
-    Both at a fresh genesis and for a log begun before the marker existed.
-    The named reason is what separates this ask from the hook's belt, which
-    also exits 0 asking but names only an exception type."""
+    """The ask, end to end: exit 0 with the named ask, no segment, no marker;
+    then the same entry, with keys/ writable again, marks the log. Both at a
+    fresh genesis and for an unmarked log. The named reason is what separates
+    this ask from the hook's belt, which also exits 0 asking but names only an
+    exception type."""
     if unmarked:
         home = request.getfixturevalue("opted_in")
         _unmark_and_tear(home)

@@ -683,7 +683,7 @@ def test_the_committed_waiver_file_is_valid_and_every_entry_is_dated():
     assert g.check_waivers(waivers, rules) == []
 
 
-# ---------------------------------------------------------------- r2: the workload, per regex
+# ---------------------------------------------------------------- the workload, per regex
 
 def test_a_new_id_is_timed_at_the_larger_size_pair():
     assert g.ADDED_SIZES == g.SIZES[-2:]
@@ -729,7 +729,7 @@ def test_a_row_names_a_case_not_the_input_and_the_table_hides_the_input_by_defau
     assert all(r["unit"] not in g.table(rows) for r in rows if len(r["unit"]) > 2)
 
 
-# ---------------------------------------------------------------- r2: waivers
+# ---------------------------------------------------------------- waivers
 
 def test_a_waiver_that_only_the_head_has_never_decides_a_verdict(monkeypatch):
     _by_shape(monkeypatch, SHAPES)
@@ -813,7 +813,7 @@ def test_a_waived_id_whose_only_trip_is_the_prepass_cap_still_trips(monkeypatch)
     assert not any("does not trip" in f for f in failures)
 
 
-# ---------------------------------------------------------------- r2: the budget
+# ---------------------------------------------------------------- the budget
 
 class _Clock:
     def __init__(self):
@@ -913,7 +913,7 @@ def test_a_pass_never_comes_from_a_run_that_outlived_its_budget(monkeypatch, cap
         assert clock.t - start <= cap
 
 
-# ---------------------------------------------------------------- r2: noise
+# ---------------------------------------------------------------- noise
 
 def _seq(values):
     it = iter(values)
@@ -964,7 +964,7 @@ def test_a_cap_in_any_repeat_is_a_cap(monkeypatch):
     assert g.median_time([], "x", 3) is None
 
 
-# ---------------------------------------------------------------- r2: the log carries no numbers
+# ---------------------------------------------------------------- the log carries no numbers
 
 def test_in_a_job_the_table_goes_to_the_summary_and_the_log_carries_verdict_words_only(tmp_path, monkeypatch):
     summary = tmp_path / "s.md"
@@ -985,7 +985,7 @@ def test_with_no_summary_file_the_log_carries_the_table(monkeypatch):
     assert "| id | case |" in g.report(rows, failures, notes)
 
 
-# ---------------------------------------------------------------- r2: inputs that cannot be judged
+# ---------------------------------------------------------------- inputs that cannot be judged
 
 def test_cli_fails_closed_when_the_base_commit_is_not_in_the_checkout(tmp_path):
     repo, base, head = _repo(tmp_path, LINEAR, LINEAR)
@@ -1044,7 +1044,7 @@ def test_cli_fails_closed_on_a_duplicate_id_hidden_behind_an_unchanged_row(tmp_p
     assert r.returncode == 1 and "more than once" in r.stderr
 
 
-# ---------------------------------------------------------------- r2: public prose
+# ---------------------------------------------------------------- public prose
 
 def test_the_waiver_reasons_carry_no_branch_name_workload_or_speed_claim():
     waivers = _committed_waivers()
@@ -1053,7 +1053,7 @@ def test_the_waiver_reasons_carry_no_branch_name_workload_or_speed_claim():
     assert bad == {}
 
 
-# ---------------------------------------------------------------- r3: deadline, confirmation, waivers
+# ---------------------------------------------------------------- deadline, confirmation, waivers
 
 def test_a_budget_spent_while_the_tables_were_read_fails_even_if_each_read_finished(monkeypatch):
     clock = _Clock()
@@ -1139,7 +1139,7 @@ def test_main_hands_one_budget_to_the_reader_and_the_gate(tmp_path, monkeypatch,
     assert before <= gate_budget.started <= time.monotonic() and gate_budget.cap == 100
 
 
-# ---------------------------------------------------------------- r2: head against base
+# ---------------------------------------------------------------- head against base
 
 def _by_pattern(monkeypatch, per_char_ms):
     """time_once that answers from the regex's pattern: linear in the text, with the slope given."""
@@ -1397,7 +1397,7 @@ def test_cli_a_shallow_clone_that_loses_the_fork_fails_and_never_falls_back_to_t
     assert r.returncode == 1 and "fetch-depth" in r.stderr
 
 
-# ---------------------------------------------------------------- C249 r2: the review's cases
+# ---------------------------------------------------------------- the review's cases
 
 def test_a_removed_waiver_leaves_no_expression_of_its_rule_untimed(monkeypatch):
     # fixed times, so the test judges which expressions are selected and not the runner's clock
@@ -1441,7 +1441,7 @@ def test_the_conflict_is_judged_against_the_fork_not_the_base_tip(tmp_path):
     assert r.returncode == 1 and "pull request of its own" in r.stdout
 
 
-# ---------------------------------------------------------------- C249 r3: a removed waiver on a rule the head leaves unchanged
+# ---------------------------------------------------------------- a removed waiver on a rule the head leaves unchanged
 
 BOUNDED = (r"read\s+tokens?", r"read\s+tokens")
 

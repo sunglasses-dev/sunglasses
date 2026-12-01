@@ -22,20 +22,19 @@ import sys
 
 # THE TREE THIS MUTATES IS A PRIVATE COPY, and that is the whole of this block.
 #
-# Until 2026-09-19 the harness rewrote `sunglasses/proxy/approvals.py` IN PLACE. Two things
-# followed, and both were paid for on the same night:
+# Rewriting `sunglasses/proxy/approvals.py` IN PLACE has two consequences:
 #
 #   * a kill STRANDS A MUTANT. Interrupt the run between the write and the
 #     restore -- a platform budget cut, a Ctrl-C, an OOM -- and the working tree
 #     keeps a mutated product. The next battery then refuses with BASELINE IS
 #     RED, and that is the LUCKY case; the unlucky one is a reader that trusts
 #     the file.
-#   * it rewrites a tree OTHER PROCESSES READ. A reviewer working in the same
-#     directory saw a mutated product mid-review and its round was void.
+#   * it rewrites a tree OTHER PROCESSES READ, so a reader in the same
+#     directory sees a mutated product mid-run.
 #
 # So: copy the tree once, mutate the copy, point pytest at the copy. The real
 # source is opened for reading and never for writing, and `_assert_source_untouched`
-# proves that rather than asserting it in a comment.
+# asserts that rather than leaving it to a comment.
 SOURCE_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE_TARGET = SOURCE_ROOT / "sunglasses/proxy/approvals.py"
 

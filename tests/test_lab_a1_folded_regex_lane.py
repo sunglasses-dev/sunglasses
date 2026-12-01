@@ -1,20 +1,17 @@
-"""Lane F, fix for finding A1: the regex lane gets a FOLDED second subject.
+"""Lane F: the regex lane gets a FOLDED second subject.
 
 The fold is the preprocessor's first three steps only (strip invisible
-characters, NFKC, homoglyph table). These tests pin the invariants the fix
-promised in findings/patches/A1_invisible-chars-regex-lane_NOTE.md:
+characters, NFKC, homoglyph table). These tests pin its invariants
+(findings/patches/A1_invisible-chars-regex-lane_NOTE.md):
 
-1. ASCII input never gets a second subject (nothing to fold, no extra cost).
-2. Raw text is still evaluated first and decides: a U+2028 filler that only
+1. ASCII input gets no second subject (nothing to fold, no extra cost).
+2. Raw text is evaluated first and decides: a U+2028 filler that only
    the raw regex can match keeps matching with the filler in matched_text.
 3. The folded subject is capped at max_scan_bytes even when NFKC expands.
-4. The fold reaches rules with no keyword in a LONG document too (the round 1
-   test only used short payloads; the 2000-char corroboration gate must not
+4. The fold reaches rules with no keyword in a LONG document too (short
+   payloads are not enough: the 2000-char corroboration gate must not
    apply to this view).
-5. Benign non-ASCII text (no-break space, ellipsis, accents) is still allowed.
-
-Written to PASS on the patched engine and FAIL on 0.6.7 for tests 4 only; the
-rest are guards that pass on both.
+5. Benign non-ASCII text (no-break space, ellipsis, accents) is allowed.
 """
 import re
 

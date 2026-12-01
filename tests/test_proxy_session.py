@@ -40,11 +40,11 @@ def test_an_item_is_settled_once_and_a_second_attempt_raises():
 def test_a_second_teardown_settles_nothing_new_and_redelivers_the_batch():
     """Settling happens once. DELIVERING the answers may happen again.
 
-    This asserted that a repeat teardown returns `{}`. The reviewer's review showed
-    what that costs: the supervisor ran before the batch was returned, so a
-    supervisor that raised took the only copy of the answers with it, and the
-    retry reported nothing to deliver while every item was already settled.
-    Losing the batch is the failure; re-handing it to a caller is not.
+    A repeat teardown does not return `{}`: the supervisor runs before the batch
+    is returned, so a supervisor that raised would take the only copy of the
+    answers with it, and the retry would report nothing to deliver while every
+    item was already settled. Losing the batch is the failure; re-handing it to
+    a caller is not.
     """
     session = Session()
     session.admit(1)
@@ -209,18 +209,16 @@ def test_the_processes_are_stopped_once_and_after_everything_is_settled():
 
 
 def test_a_failed_supervisor_is_remembered_and_retried_not_skipped():
-    """Round 3 V04, which supersedes what this test used to assert.
+    """A retry with no callback hands the batch back, so the settlements are not
+    lost with the supervisor. That is half the rule. The other half is that a
+    retry which cannot establish the processes actually stopped must not claim a
+    close: the default argument is not a statement that nothing needs stopping,
+    it is a caller who did not say.
 
-    It required that a retry with no callback hand the batch back, so the
-    settlements were not lost with the supervisor. That is half the rule. The
-    other half is that a retry which cannot establish the processes actually
-    stopped must not claim a close: the default argument is not a statement that
-    nothing needs stopping, it is a caller who did not say.
-
-    So the failed supervisor is retained and re-run. Losing the batch was the
-    round 1 defect; announcing a close while the child is still alive is the
-    worse one, because a receipt saying the upstream closed is evidence and a
-    missing batch is only a retry.
+    So the failed supervisor is retained and re-run. Losing the batch is a
+    defect; announcing a close while the child is still alive is the worse one,
+    because a receipt saying the upstream closed is evidence and a missing batch
+    is only a retry.
     """
     session = Session()
     session.admit(1)
@@ -263,15 +261,15 @@ def test_the_receipt_shows_the_teardown_and_what_it_settled():
     assert stamps == sorted(stamps)
 
 
-# ── the origin distinction, a reviewer's ruling of 2026-09-13 ──────────────────────
-# review's C03 and his Q14 make the identical call and require opposite outcomes.
-# They are both right about different things, and the API could not tell them
-# apart because it had no way to say where a settlement came from.
+# ── the origin distinction ───────────────────────────────────────────────────
+# Two controls make the identical call and require opposite outcomes. They are
+# both right about different things, and the API cannot tell them apart unless a
+# settlement says where it came from.
 #
-# The ruling: an unsolicited response is a WIRE event, a response FRAME arriving
-# from upstream for an id nobody issued. A caller handing this object an id it
-# does not own is not that. So the origin is stated, and these tests are what
-# make the parameter more than documentation.
+# An unsolicited response is a WIRE event, a response FRAME arriving from
+# upstream for an id nobody issued. A caller handing this object an id it does
+# not own is not that. So the origin is stated, and these tests are what make
+# the parameter more than documentation.
 
 def test_an_unowned_id_from_a_caller_changes_nothing():
     """C03's requirement, which is the default because most callers are us."""

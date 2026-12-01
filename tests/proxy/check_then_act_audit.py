@@ -1,18 +1,17 @@
 """Every filesystem mutation install.py makes on SHARED RECOVERY STATE, with
-the guard that makes each one safe. Ruling R-177-R11 (d).
+the guard that makes each one safe.
 
 Shared recovery state is the records directory: records, journals, retained
 originals, standby pairs, set-aside failed copies and take notes. Two processes
 can touch all of it at once, so each site is either atomic by construction or
 holds something that makes it so.
 
-WHY THIS IS AN AST WALK AND NOT A GREP. Round 10's version inventoried rename
-RECEIVERS by regular expression, so it exited 0 on a source with an added
-function containing `taking.unlink()` and `held.rename(q)` -- the reviewer wrote
-exactly that and it passed. A mutation is a mutation whatever it is called: this
-walks every `Call` node, keys each site by its enclosing function and its own
-source text, and fails on any site with no entry. Adding a mutating line to
-install.py fails this until someone says why it is safe.
+WHY THIS IS AN AST WALK AND NOT A GREP. An inventory of rename RECEIVERS by
+regular expression exits 0 on a source with an added function containing
+`taking.unlink()` and `held.rename(q)`. A mutation is a mutation whatever it is
+called: this walks every `Call` node, keys each site by its enclosing function
+and its own source text, and fails on any site with no entry. Adding a mutating
+line to install.py fails this until someone says why it is safe.
 
 Run: python3 tests/proxy/check_then_act_audit.py
 """
@@ -44,9 +43,8 @@ INVENTORY = {
         "licenses.",
     "_open_set_aside: os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW)":
         "Read-only, no-follow. The predicate's own open.",
-    # Repeats. Each occurrence is its own site and answers for itself; the
-    # reviewer's duplicate-site shape is exactly this, and a single entry
-    # covering both was how it walked past round 11.
+    # Repeats. Each occurrence is its own site and answers for itself; a single
+    # entry covering both would let a duplicate site walk past.
     "_forget_held: private.unlink() #1":
         "The discard when the held bytes ARE answered for, on a note we hold "
         "exclusively.",
@@ -164,10 +162,10 @@ INVENTORY = {
         "since the lock is left alone and recorded instead.",
     "_records_dir: os.chmod(str(d), 0o700)":
         "Our own records directory, narrowed at creation.",
-    # Round 14's two collectors. Both remove a NOTE and never held bytes, and
-    # each answers for itself rather than sharing one entry.
-    # Round 18 splits this site: a PUBLIC note is removed as before, and an
-    # ALIAS only under its owner's lock, so the two are two sites.
+    # Two collectors. Both remove a NOTE and never held bytes, and each answers
+    # for itself rather than sharing one entry.
+    # This site is split: a PUBLIC note is removed, and an ALIAS only under its
+    # owner's lock, so the two are two sites.
     "_collect_discharged_notes: spent.unlink()":
         "A note whose held file is no longer there. Recovery put those bytes "
         "back at the canonical name, so the note answers for a file that does "
@@ -247,9 +245,8 @@ def _qualified(tree):
 def _os_names(tree):
     """Every name bound to the os module, however it was imported.
 
-    R13-ALIASES (the reviewer round 12, `R12_AUDIT_NEW_SHAPES[os_alias]`). `import os
-    as anything` gives the same syscalls a different label, and an audit that
-    matches the label `os` sees none of them.
+    `import os as anything` gives the same syscalls a different label, and an
+    audit that matches the label `os` sees none of them.
     """
     names = {"os"}
     for node in ast.walk(tree):
@@ -262,8 +259,7 @@ def _os_names(tree):
 
 def _aliases(tree):
     """Names bound to mutating callables by an import, e.g. `from os import
-    unlink`. Round 11 renamed one of these and the regular-expression audit did
-    not notice; an alias is the same syscall with a different label."""
+    unlink`. An alias is the same syscall with a different label."""
     bound = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module in ("os", "shutil"):
@@ -276,10 +272,10 @@ def _aliases(tree):
 def _is_mutation(node, aliases, os_names):
     """Every shape that changes the filesystem, by AST rather than by name.
 
-    UNKNOWN COUNTS AS MUTATING. Round 12 read the flags of `os.open` and the
-    mode of `open` only when they were literals, so putting either in a
-    variable hid the call. An audit that cannot prove a call is harmless has
-    not proved anything, so anything it cannot read is inventoried.
+    UNKNOWN COUNTS AS MUTATING. The flags of `os.open` and the mode of `open` are
+    read when they are literals, and putting either in a variable would hide the
+    call. An audit that cannot prove a call is harmless has not proved anything,
+    so anything it cannot read is inventoried.
     """
     f = node.func
     if isinstance(f, ast.Attribute):
@@ -325,16 +321,12 @@ def _is_mutation(node, aliases, os_names):
 def main():
     src = SOURCE.read_text(encoding="utf-8")
     tree = ast.parse(src)
-    # R13-SITE-IDENTITY (the reviewer round 12,
-    # `R12_AUDIT_NEW_SHAPES[qualified_site_relocation]`). A site is named by its
-    # FULL dotted path, not by the innermost function's bare name. Round 12's
-    # version computed the path and then threw it away, keying on the bare name
-    # instead: defining a nested helper called `_discard` anywhere in the file
-    # gave its `q.unlink()` the key `_discard: q.unlink()`, which is the
-    # module-level `_discard`'s inventory entry. The reviewer moved the real
-    # site out and put an unaudited one in under that borrowed answer, and the
-    # audit exited 0. A path cannot be borrowed: the same helper nested in
-    # `review_extra` is `review_extra._discard` and has no entry.
+    # SITE IDENTITY. A site is named by its FULL dotted path, not by the
+    # innermost function's bare name. Keying on the bare name lets a nested helper
+    # called `_discard` give its `q.unlink()` the key `_discard: q.unlink()`,
+    # which is the module-level `_discard`'s inventory entry, so an unaudited site
+    # would borrow an audited answer. A path cannot be borrowed: the same helper
+    # nested in `review_extra` is `review_extra._discard` and has no entry.
     where = _qualified(tree)
 
     aliases = _aliases(tree)
@@ -347,10 +339,9 @@ def main():
         sites.append((node.lineno, where.get(id(node), "<module>"), text))
 
     # The key is (qualified function path, call text, which occurrence). A
-    # nested helper has its own path so it cannot inherit a module-level
-    # entry's answer, and two identical calls in one function are two sites
-    # rather than one -- both shapes walked past round 11's version, which
-    # keyed on the bare name.
+    # nested helper has its own path so it cannot inherit a module-level entry's
+    # answer, and two identical calls in one function are two sites rather than
+    # one.
     seen = {}
     keyed = []
     unlisted = []
@@ -365,10 +356,9 @@ def main():
 
     print(f"{SOURCE.name}: {len(sites)} filesystem mutations on shared "
           f"recovery state, {len(sites) - len(unlisted)} inventoried\n")
-    # The listing marks each site by the SAME key the decision used. Round 12's
-    # version recomputed a key without the occurrence suffix here, so the second
-    # of two identical calls printed as inventoried while being counted
-    # unaudited -- a readout that disagrees with the verdict it is printed under.
+    # The listing marks each site by the SAME key the decision used, occurrence
+    # suffix included, so a readout never disagrees with the verdict it is
+    # printed under.
     for lineno, func, text, key in keyed:
         mark = "  " if key in INVENTORY else "!!"
         one_line = " ".join(text.split())
@@ -379,17 +369,11 @@ def main():
         for lineno, key in unlisted:
             print(f"  {SOURCE.name}:{lineno} {' '.join(key.split())[:100]}")
         return 1
-    # AND THE REVERSE. R14-AN-ANSWER-WITH-NO-QUESTION. The walk proves every
-    # site has an entry and has never proved every entry has a site. Three
-    # entries on `8349bb6` named call text that is nowhere in the file any
-    # more; they had outlived their sites quietly, because nothing looked.
-    #
-    # A stale entry is a PRE-LOADED BORROWED ANSWER. The moment any function
-    # acquires that name and that call text, an unaudited site is inventoried
-    # the instant it is written -- which is round 12's relocation escape
-    # arriving from the other direction, and removing the three instances
-    # without this would leave the class open. The inventory is checked BOTH
-    # ways now.
+    # AND THE REVERSE: AN ANSWER WITH NO QUESTION. The walk proves every site has
+    # an entry, and this proves every entry has a site. A stale entry is a
+    # PRE-LOADED BORROWED ANSWER: the moment any function acquires that name and
+    # that call text, an unaudited site is inventoried the instant it is written.
+    # The inventory is checked BOTH ways.
     stale = sorted(set(INVENTORY) - {key for _, _, _, key in keyed})
     if stale:
         print(f"\nSTALE ({len(stale)}): every one of these answers for a call "

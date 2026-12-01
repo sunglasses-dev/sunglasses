@@ -1,16 +1,15 @@
-"""The reviewer receipts172-ef0463b r3, item 3, and a reviewer ruling 56. A directory nobody
-can list is not an empty directory.
+"""A directory nobody can list is not an empty directory.
 
-The opt-in decision found the hook chain's segments with `Path.glob`, and
-`Path.glob` swallows the directory scan's OSError, PermissionError included,
-and answers []. So with the key deleted, no `receipts off`, and the hook chain
-directory unlistable, "opted in" read False and the hook fell to the legacy
-unsigned writer: a signed log turning unsigned by itself, which ruling 21
-forbids. The key directory had the same hole one step earlier.
+The opt-in decision finds the hook chain's segments, and `Path.glob` swallows
+the directory scan's OSError, PermissionError included, and answers []. So with
+the key deleted, no `receipts off`, and the hook chain directory unlistable,
+"opted in" would read False and the hook would fall to the legacy unsigned
+writer: a signed log turning unsigned by itself, which is forbidden. The key
+directory has the same hole one step before it.
 
-R56 fixes the class: one helper, `receipts._fs.listing`, answers [] for a
-directory that is not there and raises `Unlistable` for one that is there and
-cannot be listed, and every presence decision in the receipts paths asks it.
+One helper, `receipts._fs.listing`, answers [] for a directory that is not
+there and raises `Unlistable` for one that is there and cannot be listed, and
+every presence decision in the receipts paths asks it.
 The hook rows run the REAL entry point, `python -m sunglasses.firewall`: a
 decision on stdout and exit 0.
 """
@@ -93,7 +92,7 @@ def _decision(out):
     return spec.get("permissionDecision"), spec.get("permissionDecisionReason", "")
 
 
-# ── the reviewer sequence, at the real entry point ──────────────────────────────
+# ── the sequence, at the real entry point ──────────────────────────────────────
 
 @pytest.mark.parametrize("mode", MODES)
 def test_a_deleted_key_under_an_unlistable_chain_dir_asks_and_writes_nothing_unsigned(
@@ -150,10 +149,10 @@ def _chain_bytes(home):
 
 
 def test_receipts_off_on_an_unlistable_key_dir_refuses_by_name(home, unlistable):
-    """A reviewer's escape review: `receipts off` caught OSError and ValueError, and
-    KeyUnusable is neither, so it died on a raw traceback. At 42a5bfd the same
-    case said "Signing is off", appended an UNSIGNED off row and left the key
-    unretired. It refuses, names the cause, and changes nothing."""
+    """`receipts off` catches OSError and ValueError, and KeyUnusable is neither,
+    so it must not die on a raw traceback or say "Signing is off", append an
+    UNSIGNED off row and leave the key unretired. It refuses, names the cause,
+    and changes nothing."""
     before = _chain_bytes(home)
     key = keys.private_path(home)
     unlistable(home / optin.KEY_DIR, 0o000)

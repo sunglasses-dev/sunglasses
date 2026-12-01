@@ -174,11 +174,10 @@ def test_nesting_deep_enough_to_exhaust_the_parser_reports_the_same_cause():
 def test_a_frame_just_inside_the_depth_limit_is_accepted():
     """Or the test above would pass for a parser that refused everything.
 
-    The `method` is not decoration. An earlier version of this test built
-    `{"jsonrpc": "2.0", "id": 1}` with nothing else, which is not a request, a
-    notification or a response, and the envelope check added after the reviewer's
-    review correctly refuses it. The test had been asserting that an invalid
-    frame parses, and it passed because the parser had the same hole.
+    The `method` is not decoration. `{"jsonrpc": "2.0", "id": 1}` with nothing
+    else is not a request, a notification or a response, and the envelope check
+    refuses it, so a test that asserted it parses would pass only against a
+    parser with the same hole.
     """
     body = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
     node = body

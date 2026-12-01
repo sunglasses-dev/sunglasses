@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""Prove each control red by the defect it exists to catch. Round 2.
+"""Prove each control red by the defect it exists to catch.
 
-Round 1 shipped 11/11 and then failed 24 of 48 independent property controls.
-The reason is written here rather than in a commit nobody re-reads: those
-mutations were chosen by reading the implementation, so each one asked whether
-the code did what it already did. This battery is rebuilt from the CONTRACT
-rows and from every control the reviewer's review found failing, so a row can fail.
+The mutations are chosen from the CONTRACT rows and from independent property
+controls, not by reading the implementation: a mutation chosen by reading the
+implementation asks whether the code does what it already does, and a row built
+that way cannot fail.
 
 Two standing rules this file enforces on itself:
 
-  An anchor is a claim about the source and goes stale like any other. Round 1
-  published 11/11 from a run taken before `resolve_artifact()` existed, and on
-  the pushed head one anchor matched twice and proved nothing. Anchor
-  uniqueness is asserted when this file is generated AND checked again here at
-  run time, and an ambiguous anchor is a SURVIVOR, never a skip.
+  An anchor is a claim about the source and goes stale like any other. An
+  anchor that matches twice proves nothing, so anchor uniqueness is asserted
+  when this file is generated AND checked again here at run time, and an
+  ambiguous anchor is a SURVIVOR, never a skip.
 
   A kill count on a red baseline is not a kill count, and bytecode is disabled,
-  because a cached .pyc ran the previous mutant on 2026-09-14 and produced
-  false kills.
+  because a cached .pyc can run the previous mutant and produce false kills.
 
     python3 tests/proxy/mutate_install.py
 """
@@ -33,20 +30,18 @@ import sys
 
 # THE TREE THIS MUTATES IS A PRIVATE COPY, and that is the whole of this block.
 #
-# Until 2026-09-19 the harness rewrote `sunglasses/install.py` IN PLACE. Two things
-# followed, and both were paid for on the same night:
+# The harness does not rewrite `sunglasses/install.py` IN PLACE. Two things
+# follow:
 #
-#   * a kill STRANDS A MUTANT. Interrupt the run between the write and the
-#     restore -- a platform budget cut, a Ctrl-C, an OOM -- and the working tree
-#     keeps a mutated product. The next battery then refuses with BASELINE IS
-#     RED, and that is the LUCKY case; the unlucky one is a reader that trusts
-#     the file.
-#   * it rewrites a tree OTHER PROCESSES READ. A reviewer working in the same
-#     directory saw a mutated product mid-review and its round was void.
+#   * a kill does not STRAND A MUTANT. An interrupt between the write and the
+#     restore -- a platform budget cut, a Ctrl-C, an OOM -- would leave the
+#     working tree with a mutated product, and the next battery would refuse
+#     with BASELINE IS RED, or a reader would trust the file.
+#   * it does not rewrite a tree OTHER PROCESSES READ.
 #
 # So: copy the tree once, mutate the copy, point pytest at the copy. The real
-# source is opened for reading and never for writing, and `_assert_source_untouched`
-# proves that rather than asserting it in a comment.
+# source is opened for reading and never for writing, and
+# `_assert_source_untouched` proves that rather than asserting it in a comment.
 SOURCE_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE_TARGET = SOURCE_ROOT / "sunglasses/install.py"
 
@@ -99,13 +94,12 @@ atexit.register(shutil.rmtree, _WORK.parent, True)
 
 ROOT = _WORK
 TARGET = ROOT / "sunglasses/install.py"
-# Both files, because round 7's lock is only observable through a control that
-# needs a real second process, and that machinery lives in the CLI file. A
-# mutation harness that runs one file cannot kill a mutant whose only control
-# is in the other: R7-LOCK came back "red but NOT by its control" until this
-# line was a list, and red-by-the-wrong-control is a survivor. The atomic
-# storage file joins it for the same reason -- ATOMIC-PUBLISH and NOFOLLOW have
-# their only controls there.
+# Both files, because the lock is only observable through a control that needs a
+# real second process, and that machinery lives in the CLI file. A mutation
+# harness that runs one file cannot kill a mutant whose only control is in the
+# other: the lock row would come back "red but NOT by its control", and
+# red-by-the-wrong-control is a survivor. The atomic storage file joins it for
+# the same reason -- ATOMIC-PUBLISH and NOFOLLOW have their only controls there.
 SUITE = ["tests/proxy/test_install_transaction.py",
          "tests/proxy/test_install_cli.py",
          "tests/proxy/test_install_atomic_storage.py",
@@ -368,7 +362,7 @@ MUTATIONS = [
      '''        if True:
             _atomic_write(target, retained)   # byte-exact restore''',
      'test_uninstall_does_not_erase_a_concurrent_install'),
-    # ── Round 4. One mutation per new guard, so each is proven reachable ────
+    # ── One mutation per guard, so each is proven reachable ─────────────────
     ('F1-PATH', 'the retained original is read from any path the record names',
      '    if retained_path != canonical:',
      '    if False:',
@@ -377,7 +371,7 @@ MUTATIONS = [
      '    if retained_path.is_symlink():',
      '    if False:',
      'test_uninstall_refuses_when_the_canonical_retained_path_is_a_symlink'),
-    # ── Round 5. The reviewer's four families, one mutation per new guard ─────────
+    # ── The families, one mutation per guard ───────────────────────────────────
     ('R5-STRANDED', 'an unreadable completed record masks a valid journal',
      '        if pending_path.exists():\n            return _recover_from_journal(target, name, pending_path, home=home)\n        raise\n',
      '        if False:\n            return _recover_from_journal(target, name, pending_path, home=home)\n        raise\n',
@@ -398,7 +392,7 @@ MUTATIONS = [
      '    if not isinstance(record["entry_existed"], bool):',
      '    if False:',
      'test_uninstall_refuses_a_record_whose_entry_existed_is_not_a_bool'),
-    # ── Round 6. The reviewer's two recovery races, one mutation per guard ────────
+    # ── The recovery races, one mutation per guard ──────────────────────────────
     ('R6-CLAIMED', 'cleanup deletes retained bytes another record still claims',
      '        if q.with_suffix(".json").exists():',
      '        if False:',
@@ -435,10 +429,9 @@ MUTATIONS = [
      '        if not _claim_take_note(taking, intent):',
      '        if False:',
      'test_a_second_cleanup_does_not_remove_the_first_cleanups_note'),
-    # The mutant RESTORES round 9's shape rather than deleting the line. A
+    # The mutant RESTORES the unguarded shape rather than deleting the line. A
     # `pass` here empties the control's barrier and the row dies on its setup,
-    # which is a kill from an unfilled barrier and not a kill at all -- the
-    # reviewer counted it against us and was right (R-177-R11 (e)).
+    # which is a kill from an unfilled barrier and not a kill at all.
     ('R10-FORGET-ATOMIC', 'the note is unlinked by path instead of taken first',
      '        taking.rename(private)',
      '        private = taking',
@@ -447,16 +440,15 @@ MUTATIONS = [
      '        os.link(str(private), str(taking))',
      '        private.rename(taking)',
      'test_a_put_back_loses_to_a_new_owner_of_the_name'),
-    # ANCHORED ON THE POINT-OF-USE CHECK, not the gate above it. Round 12 added
-    # a second authorisation immediately before the write, so disabling the
-    # first one alone changes nothing and the mutant survived its own control --
-    # correctly. The authority is where the decision is acted on.
-    # ROUND 13 RE-POINTED THIS ANCHOR. The gate did not go away: the
-    # authorisation it takes is now a DESCRIPTOR held across the write
-    # (`_authorise_from_one_fd`), so the call text changed in the same edit.
-    # An anchor that goes stale does not fail loudly, it fails to APPLY -- the
-    # harness then reports a kill for a mutant it never introduced -- which is
-    # why the presence row above is part of the suite and not a convenience.
+    # ANCHORED ON THE POINT-OF-USE CHECK, not the gate above it. A second
+    # authorisation sits immediately before the write, so disabling the first one
+    # alone changes nothing and the mutant survives its own control. The
+    # authority is where the decision is acted on. The authorisation is a
+    # DESCRIPTOR held across the write (`_authorise_from_one_fd`), and the anchor
+    # names that call text. An anchor that goes stale does not fail loudly, it
+    # fails to APPLY -- the harness then reports a kill for a mutant it never
+    # introduced -- which is why the presence row above is part of the suite and
+    # not a convenience.
     ('R11-NO-FIELD', 'a record field decides that an entry-only restore is allowed',
      '        authority = _authorise_from_one_fd(record, name, home=home)\n        if authority is None:\n            raise retained_failure',
      '        authority = _authorise_from_one_fd(record, name, home=home)\n        if False:\n            raise retained_failure',
@@ -473,11 +465,10 @@ MUTATIONS = [
      '    if not isinstance(intent, dict):\n        raise ConfigConflict(',
      '    if False:\n        raise ConfigConflict(',
      'test_a_leftover_is_not_reclaimed_on_the_strength_of_its_name'),
-    # R9-NOTE-OWNERSHIP RETIRED IN ROUND 10, deliberately and not quietly.
-    # `_note_is_live` was the protection in round 9; round 10 made the claim
-    # atomic with O_EXCL (R10-NOTE-ATOMIC below), so the old check is a fast
-    # path whose answer nothing acts on. A mutation of it cannot fail, and a
-    # mutation that cannot fail is a kill counted for nothing.
+    # NOTE-OWNERSHIP IS NOT MUTATED. `_note_is_live` is a fast path whose answer
+    # nothing acts on, because the claim is atomic with O_EXCL (NOTE-ATOMIC
+    # below). A mutation of it cannot fail, and a mutation that cannot fail is a
+    # kill counted for nothing.
     ('R8-TAKE-NOTE', 'the take is made without saying what moved where',
      '        taking.write_text(intent, encoding="utf-8")',
      '        pass',
@@ -558,11 +549,10 @@ def _why_it_failed(stdout, control):
     for marker in _NOT_BEHAVIOURAL:
         if marker in fired:
             return marker
-    # R12: a BARE assertion with no message, on an empty container or a falsy
+    # A BARE assertion with no message, on an empty container or a falsy
     # constant, is a row checking its own bookkeeping -- `assert fired`,
-    # `assert hit`, `assert published`. Nothing about the product is stated, so
-    # a mutant that empties that flag has not been killed by anything. The
-    # reviewer wrote `E       assert []` and round 11 counted it as a kill.
+    # `assert hit`, `assert published`. Nothing about the product is stated, so a
+    # mutant that empties that flag has not been killed by anything.
     bare = fired[1:].strip()
     if re.fullmatch(r"assert (\[\]|\{\}|\(\)|False|None|0|''|\"\")", bare):
         return "bare setup assertion"
@@ -596,10 +586,9 @@ def main():
         fails = [l.split("::")[-1].split()[0].split("[")[0]
                  for l in r.stdout.splitlines() if l.startswith("FAILED")]
         if r.returncode != 0 and control in fails:
-            # R-177-R11 (e): ONLY BEHAVIOURAL KILLS COUNT. A mutant that empties
-            # its control's barrier, or breaks an attribute the control reaches
-            # for, makes the row red without saying anything about the product.
-            # The reviewer counted one of those against us and was right.
+            # ONLY BEHAVIOURAL KILLS COUNT. A mutant that empties its control's
+            # barrier, or breaks an attribute the control reaches for, makes the
+            # row red without saying anything about the product.
             reason = _why_it_failed(r.stdout, control)
             if reason:
                 print(f"  {mid:12} red by {control} but NOT behaviourally "

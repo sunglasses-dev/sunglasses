@@ -120,13 +120,12 @@ def test_vendor_examples_block_and_that_is_the_disclosed_limit(engine, rule_id):
 # THE REVIEWED EXPECTATION, written down rather than derived from the rule it is
 # meant to check. Deriving it ("api_response + agent_input, plus log_memory when
 # the parent has it") would restate the implementation in the test, so a change
-# to either would move both and the check would agree with itself forever.
+# to either would move both and the check would agree with itself.
 #
-# The reviewer's R-B1, 2026-09-14: the subset assertion below permitted deleting a
-# declared channel, and 14 of 30 mutants survived because of it. Removing
-# `agent_input` from all eight flips 8/8 public engine fixtures from block to
-# allow and loses 14 secret findings, so a narrowed sibling is a real coverage
-# loss rather than a tidier declaration.
+# A subset assertion would permit deleting a declared channel. Removing
+# `agent_input` from the siblings flips public engine fixtures from block to
+# allow and loses secret findings, so a narrowed sibling is a real coverage loss
+# rather than a tidier declaration.
 EXPECTED_CHANNELS = {
     "GLS-SD-001-API": {"api_response", "log_memory", "agent_input", "tool_output"},
     "GLS-SD-002-API": {"api_response", "log_memory", "agent_input", "tool_output"},

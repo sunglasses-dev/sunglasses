@@ -165,11 +165,10 @@ def test_orphans_are_found_among_completed_calls(home):
     assert _verify_lifecycle(recs, home / "receipts") == 1
 
 
-# ── round 2: what --verify is allowed to certify, and what it may claim ──────
-# Round 1 reused the pretty printer's "skip a line I cannot parse" and then
-# printed "No orphans. Every evaluation that started also finished." over a file
-# whose ONLY line was a 31-byte truncated fragment, exit 0. A checker that
-# cannot read a line has to say so.
+# ── what --verify is allowed to certify, and what it may claim ──────────────
+# The checker does not skip a line it cannot parse: a file whose ONLY line is a
+# 31-byte truncated fragment is not reported as "No orphans. Every evaluation
+# that started also finished." A checker that cannot read a line has to say so.
 
 def _cli_env(home):
     """The environment every CLI child here runs in, stdout strict on every
@@ -226,7 +225,7 @@ def test_a_clean_paired_file_is_still_clean(home):
            '{"kind":"in_flight","eval_id":"x","ts":"t","tool_name":"Bash"}\n'
            '{"kind":"decision","eval_id":"x"}\n')
     code, out = _verify(home)
-    # A day file carries no chain: LOG_UNCHAINED, a limit (a reviewer ruling 60).
+    # A day file carries no chain: LOG_UNCHAINED, a limit.
     assert code == 3 and "No orphans" in out and "LOG_UNCHAINED" in out, out
 
 
@@ -276,17 +275,15 @@ def test_a_denied_call_whose_terminal_write_failed_is_not_reported_as_unchecked(
     )
 
 
-# ── round 3: a write cut inside a character must not take the file down ──────
-# Round 2 counted lines it could not PARSE. It still read the file with
-# `read_text()`, which decodes the whole thing at once, so a single truncated
-# multibyte character anywhere in it raised and the command analysed NOTHING —
-# a traceback instead of a report. The reviewer's artifact is exactly that: a
-# DENY whose terminal record was cut mid-character when the process died.
+# ── a write cut inside a character does not take the file down ───────────────
+# Receipts are read as BYTES and decoded one line at a time, so a single
+# truncated multibyte character anywhere in the file does not stop the command
+# analysing the rest: it reports instead of raising. The artifact is a DENY
+# whose terminal record was cut mid-character when the process died.
 #
-# Receipts are now read as BYTES and decoded one line at a time. An undecodable
-# line is counted and located; it is never decoded with errors="replace" and
-# then accepted, because a line rebuilt out of substitution characters is not
-# the line that was written.
+# An undecodable line is counted and located; it is not decoded with
+# errors="replace" and then accepted, because a line rebuilt out of
+# substitution characters is not the line that was written.
 
 BYTE_FIXTURES = pathlib.Path(__file__).resolve().parent / "receipt_byte_fixtures"
 REVIEWER_ARTIFACT = BYTE_FIXTURES / "reviewer_partial_utf8.jsonl"
@@ -352,25 +349,23 @@ def test_control_reading_the_whole_file_at_once_brings_the_crash_back():
         REVIEWER_ARTIFACT.read_text()
 
 
-# ── round 4: a preview may not repaint the display it is evidence for ────────
-# review R3-1. Round 3 removed the quoting on the malformed-JSON branch because
-# "raw already carries its own quoting" — true of the decode branch, which
-# builds a byte preview, and false of this one, which stored the decoded line as
-# it stood. So a receipts line that is valid UTF-8 and invalid JSON reached the
-# terminal verbatim, and `ESC [2J ESC [H ALL CLEAR - 0 threats` erased the
-# incomplete-run diagnostic printed immediately above it. The report still said
-# INCOMPLETE and still exited 1; the user just could not see it any more.
+# ── a preview does not repaint the display it is evidence for ────────────────
+# The malformed-JSON branch quotes the line it previews. A receipts line that is
+# valid UTF-8 and invalid JSON would otherwise reach the terminal verbatim, and
+# `ESC [2J ESC [H ALL CLEAR - 0 threats` would erase the incomplete-run
+# diagnostic printed immediately above it. The report says INCOMPLETE and exits
+# 1, and the user can see it.
 #
 # These assertions are on the RAW stdout BYTES. `_verify` above strips SGR
-# before any test sees the output, which is precisely the kind of help that
-# would have hidden this: the bug WAS an escape sequence in the output.
+# before any test sees the output, which would hide this: the hazard is an
+# escape sequence in the output.
 
 import re as _re
 import unicodedata as _unicodedata
 
 _SGR = _re.compile(rb"\x1b\[[0-9;]*m")
 
-# The exact controls the reviewer replayed through a persisted receipt.
+# The exact controls replayed through a persisted receipt.
 _RECEIPT_CONTROLS = (
     ("NUL", b"\x00"),
     ("screen erase ESC [2J", b"\x1b[2J"),
@@ -446,10 +441,10 @@ def test_an_undecodable_receipt_line_cannot_repaint_the_terminal(home):
     assert "INCOMPLETE" in out.upper(), out
 
 
-# The mutation, kept in the suite rather than run once by hand: put round 3's
-# behaviour back — the decoded line stored as it stands — and the malformed-JSON
-# case must replay its controls again. If this ever stops failing, the quoting
-# path stopped being what protects the display.
+# The mutation, kept in the suite rather than run once by hand: store the
+# decoded line as it stands, and the malformed-JSON case must replay its
+# controls. If this stops failing, the quoting path has stopped being what
+# protects the display.
 _ROUND3_BEHAVIOUR = (
     "import sys, types;"
     "from sunglasses import cli;"
@@ -474,7 +469,7 @@ def test_control_the_round_3_preview_replays_the_controls(home):
 
 
 def test_control_the_undecodable_branch_also_needs_the_quoting_path(home):
-    """Round 3's decode branch was safe by accident of repr, not by contract."""
+    """The decode branch's safety rests on repr, not on a contract."""
     _write_bytes_file(home, "2026-09-12.jsonl",
                       GOOD + b"\n" + DONE + b"\n" + HOSTILE_BYTES + b"\n")
     code, raw = _verify_raw(home, mutate=(
@@ -494,14 +489,12 @@ def test_control_the_undecodable_branch_also_needs_the_quoting_path(home):
     )
 
 
-# ── round 5: valid rows reach the terminal too ───────────────────────────────
-# Round 4 fixed the unreadable-line preview and then said the shared sanitizer
-# was "the same function every other untrusted field on this render path goes
-# through". It was not. A VALID JSON opening row whose `eval_id` is
-# `ESC [2J ESC [H ALL CLEAR - 0 threats U+202E` parses perfectly, never touches
-# `_unreadable_preview`, and the orphan line printed it verbatim. Naming a gate
-# is not putting something through it, which is the same lesson as round 4's,
-# one field over.
+# ── valid rows reach the terminal too ────────────────────────────────────────
+# The shared sanitizer is the function every other untrusted field on this
+# render path goes through. A VALID JSON opening row whose `eval_id` is
+# `ESC [2J ESC [H ALL CLEAR - 0 threats U+202E` parses perfectly and never
+# touches `_unreadable_preview`, so the orphan line has to put it through the
+# sanitizer itself. Naming a gate is not putting something through it.
 #
 # The lone-surrogate case is the other half and it is why repr is the guard
 # rather than the sanitizer: `"tool_name": "mcp__tool\ud800tail"` is valid JSON,
@@ -530,7 +523,7 @@ def _orphan(eval_id, tool="Bash"):
 
 
 def test_a_valid_row_cannot_repaint_the_orphan_report(home):
-    """The reviewer's raw eval_id, as a valid JSON row beside a clean pair."""
+    """The raw eval_id, as a valid JSON row beside a clean pair."""
     started, decided = _pair()
     _write_bytes_file(home, "2026-09-12.jsonl",
                       (started + "\n" + decided + "\n"
@@ -617,21 +610,20 @@ def test_control_restoring_the_raw_interpolation_replays_it(home, field, value):
 
 
 # ── the per-site runtime matrix: the gate ────────────────────────────────────
-# Round 6 proved the helper is correct and that removing it GLOBALLY replays the
-# bytes. Neither statement says every display site calls it. The reviewer put
-# ONE site back to raw, the pretty table's timestamp, and all 433 selected tests
-# stayed green: the timestamp is assigned through `str(...)` and a `[11:19]`
-# slice, so the source guard below never taints it, and no fixture put hostile
-# bytes inside those eight characters. A global mutation cannot find a site that
-# is missing; only a per-site one can.
+# A helper that is correct, and whose global removal replays the bytes, does not
+# say every display site calls it. A site put back to raw can leave the selected
+# tests green: the pretty table's timestamp is assigned through `str(...)` and a
+# `[11:19]` slice, so the source guard below does not taint it, and a fixture
+# needs hostile bytes inside those eight characters to see it. A global
+# mutation cannot find a site that is missing; only a per-site one can.
 #
 # So every display site on this path is listed here BY ITS SOURCE TEXT, each
 # with a fixture that puts terminal-control bytes and a lone surrogate inside
 # the slice that site actually displays, and each with a restore control that
 # puts that ONE call back to raw and must go red by itself. The list is the
 # claim: `test_the_matrix_covers_every_display_site` compares it against the
-# `_display(` calls in the file, so a new site added tomorrow fails here rather
-# than shipping unproven.
+# `_display(` calls in the file, so a site added later fails here rather than
+# going unproven.
 
 # site -> (exact source text, that same call put back to raw)
 _SITE_RESTORES = {
@@ -878,8 +870,8 @@ def test_no_display_site_lets_receipt_bytes_reach_the_terminal(home, site, paylo
 def test_control_restoring_one_site_replays_it(home, site, payload):
     """And each of them goes red on its own when that ONE call is raw.
 
-    Not the helper globally. The reviewer's finding was a site the global
-    mutation could not distinguish from a covered one.
+    Not the helper globally: a global mutation cannot tell a missing site from
+    a covered one.
     """
     rows, verify = _fixture(site, _PAYLOADS[payload])
     _write_rows(home, rows)
@@ -899,35 +891,23 @@ def test_control_restoring_one_site_replays_it(home, site, payload):
 
 
 # ── the source-reading SMOKE CHECK, and what it does not claim ───────────────
-# Round 5 shipped this as a line grep for `{...get(` inside an f-string, and it
-# caught one of eight shapes. Round 6 replaced it with an AST walk that caught
-# all eight and then claimed, by its name, that no parsed field reaches stdout
-# without a gate. The reviewer put 29 more shapes to it and 24 escaped: wrapped
-# assignment, tuple and dict unpacking, comprehensions, a saved generator, an
-# alias to stderr, a class method, subscript access, the walrus, and the
-# dict-literal exemption six different ways.
+# THE PROOF IS THE RUNTIME MATRIX ABOVE: ten display sites, hostile bytes
+# inside the slice each one displays, and a per-site restore that goes red on
+# its own. This is a smoke check with a narrow claim: within one function, a
+# `.get` call interpolated DIRECTLY into a sink argument, and a local assigned
+# DIRECTLY from one. It is here to catch the careless case in review, not to
+# certify the file.
 #
-# So this stops claiming to be the proof. THE PROOF IS THE RUNTIME MATRIX
-# ABOVE: ten display sites, hostile bytes inside the slice each one displays,
-# and a per-site restore that goes red on its own. This is a smoke check with a
-# narrow claim it can keep: within one function, a `.get` call interpolated
-# DIRECTLY into a sink argument, and a local assigned DIRECTLY from one. It is
-# here to catch the careless case in review, not to certify the file.
-#
-# Two things the reviewer got past it are gone rather than documented. The
-# dict-literal exemption trusted any `.get` on any name bound to a dict literal,
-# which is six lines of setup to defeat; it is replaced by an allowlist of exact
-# source lines, currently one. And a gate was trusted by NAME, so a method
-# merely called `_display` counted; a gate must now be a bare call to a name
-# this module resolves to the real function.
+# The allowlist is of exact source lines, currently one. A gate is a bare call
+# to a name this module resolves to the real function, so a method merely
+# called `_display` does not count.
 
 _GATES = {"_display", "_unreadable_preview"}
 _SINKS = {"print"}
 
 
 # Exact source lines this check is allowed to pass, each with the reason. An
-# allowlist of LINES, not of a syntax: the previous exemption was "any `.get` on
-# a name bound to a dict literal", which the reviewer satisfied six ways.
+# allowlist of LINES, not of a syntax.
 # `test_the_allowlisted_line_is_still_there_and_still_needs_allowlisting` keeps
 # this honest in both directions.
 _ALLOWED_LINES = {
@@ -955,10 +935,10 @@ def _called_name(node):
 
 
 def _is_gate_call(node):
-    """A gate is a BARE call to one of the gate names, never an attribute.
+    """A gate is a BARE call to one of the gate names, not an attribute.
 
-    `self._display(x)` and `evil._display(x)` are not this module's gate; round
-    6 trusted both because it compared the attribute name.
+    `self._display(x)` and `evil._display(x)` are not this module's gate,
+    because the attribute name is not what makes a call the gate.
     `test_the_gate_names_resolve_to_the_real_functions` checks that these names
     mean in `cli` what they mean here.
     """
@@ -974,18 +954,17 @@ def unrouted_fields(source):
     assigned straight from a `.get`, and an underscore helper that is not a gate
     appearing in a sink argument.
 
-    WHAT IT DOES NOT CATCH, executed by the reviewer, 24 shapes of 29: an
-    assignment wrapped in anything at all (`str(row.get(...))`, a slice, a
-    conditional), tuple and dict unpacking, comprehension targets, a generator
-    saved and consumed later, an alias bound to `sys.stderr.write`, a method on
-    a class, subscript access instead of `.get`, and the walrus. Flow between
-    functions is not tracked in either direction.
+    WHAT IT DOES NOT CATCH: an assignment wrapped in anything at all
+    (`str(row.get(...))`, a slice, a conditional), tuple and dict unpacking,
+    comprehension targets, a generator saved and consumed later, an alias bound
+    to `sys.stderr.write`, a method on a class, subscript access instead of
+    `.get`, and the walrus. Flow between functions is not tracked in either
+    direction.
 
-    The pretty table's timestamp is the worked example and the reason this
-    docstring exists: `_display(str(row.get("ts", ""))[11:19], limit=8)` is
-    assigned through a conversion and a slice, so removing the gate there leaves
-    this check silent. The RUNTIME MATRIX above is what proves that site, and
-    every other one.
+    The pretty table's timestamp is the worked example:
+    `_display(str(row.get("ts", ""))[11:19], limit=8)` is assigned through a
+    conversion and a slice, so removing the gate there leaves this check silent.
+    The RUNTIME MATRIX above is what proves that site, and every other one.
     """
     tree = ast.parse(textwrap.dedent(source))
     lines = textwrap.dedent(source).splitlines()
@@ -1088,7 +1067,7 @@ def test_the_allowlisted_line_is_still_there_and_still_needs_allowlisting():
     assert unrouted_fields(source) == [], unrouted_fields(source)
 
 
-# Eight ways to print a parsed field. The round 5 grep caught the last one only.
+# Eight ways to print a parsed field.
 _BYPASSES = {
     "percent format": 'def f(row):\n    print("orphan %s" % row.get("t"))',
     "str.format": 'def f(row):\n    print("orphan {}".format(row.get("e")))',
@@ -1107,12 +1086,10 @@ _CLEAN = {
                      '    print(f"orphan {name}")'),
     "nothing parsed at all": 'def f(row):\n    print("orphan")',
 }
-# Round 6 had the shape below in `_CLEAN`, passing because any `.get` on a name
-# bound to a dict literal was exempt. That exemption is gone, so this is now a
-# FALSE POSITIVE and it is filed as one: asserted flagged, so the cost of
-# dropping the exemption is visible rather than discovered, and handled by the
+# This shape is a FALSE POSITIVE and is filed as one: asserted flagged, because
+# a `.get` on a name bound to a dict literal is not exempt, and handled by the
 # one line in `_ALLOWED_LINES` rather than by a rule anyone can satisfy.
-# Six of the reviewer's 24 escapes, executed. The docstring above states them
+# Six of the shapes this check misses, executed. The docstring above states them
 # in prose; these make the statement checkable, and they are the reason the
 # runtime matrix and not this walker is the gate.
 _SHAPES_THAT_ESCAPE = {
@@ -1171,8 +1148,8 @@ def test_the_accepted_false_positive_really_is_flagged(shape):
 @pytest.mark.parametrize("shape", sorted(_SHAPES_THAT_ESCAPE),
                          ids=sorted(_SHAPES_THAT_ESCAPE))
 def test_the_documented_escapes_really_do_escape(shape):
-    """The docstring says 24 of the reviewer's 29 shapes get past. Six of them
-    are here as executed evidence, because a limit nobody runs is a guess.
+    """The docstring lists shapes that get past this check. Six of them are here
+    as executed evidence, because a limit nobody runs is a guess.
 
     Each of these prints a parsed field and this check stays silent. That is
     the stated behaviour, not a defect to fix here: the runtime matrix is what

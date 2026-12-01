@@ -149,11 +149,11 @@ def test_an_approved_call_needs_the_tool_and_its_descriptor_sha(store):
 
 
 def test_a_tool_the_record_never_named_is_never_pinned(store, tmp_path):
-    """Invariant 2 of the approving-pins ruling (a reviewer, 09-14 08:34).
+    """Invariant 2 of the approving-pins rule.
 
     Approving pins the descriptors, and a pin is what makes `check_pin` read
     clean. So a pin written for a tool the approval record does NOT name opens
-    the gate for a tool no human ever saw, with a clean receipt attached. The
+    the gate for a tool no human saw, with a clean receipt attached. The
     two halves of a capture are separate keys and nothing in the format forces
     them to agree, so `_write_pins` has to enforce it.
     """

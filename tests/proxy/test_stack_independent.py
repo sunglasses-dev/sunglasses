@@ -242,11 +242,11 @@ def test_T903_receipt_values_are_validated_not_only_field_names(tmp_path,field):
     finally:log.close()
 
 
-# R-T903-1 (a reviewer, 2026-09-14 10:24). `id_token` is the MINTED grammar now, and
-# this control writes `id_token='review'`, so it is split the way R-RC03-1 split
-# RC03: the line that is withdrawn becomes a strict xfail tripwire, and the
-# substantive assertion -- an append IO failure produces a Stop instead of
-# escaping -- stays live in the positive control below it, with a real token.
+# `id_token` is the MINTED grammar, and this control writes
+# `id_token='review'`, so the line that is withdrawn is a strict xfail
+# tripwire, and the substantive assertion -- an append IO failure produces a
+# Stop instead of escaping -- stays live in the positive control below it, with
+# a real token.
 
 @pytest.mark.xfail(strict=True, reason="R-T903-1: id_token is the minted grammar")
 def test_T904_actual_append_io_failure_stops(tmp_path):

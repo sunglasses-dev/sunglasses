@@ -1,14 +1,13 @@
 """
 test_proxy_receipts_dir_not_a_directory.py — THE PROXY NAMES WHAT STANDS WHERE
-ITS RECEIPTS DIRECTORY BELONGS (a reviewer ruling 63 (b)).
+ITS RECEIPTS DIRECTORY BELONGS.
 
 The proxy makes `<state root>/receipts` before anything else. When a regular
 file, a dangling symlink or a symlink to a file stands at that path, or at the
-state root, or above it, `mkdir` raised FileExistsError or NotADirectoryError
-straight out of `serve.main`: exit 1 with a traceback and no cause named. It
-now stops like every other receipt failure, rc 1, naming the thing in the way,
-and nothing is written, signed or unsigned. The home is healthy throughout, so
-this is the proxy's own state tree, not an obstructed home (row AB).
+state root, or above it, the proxy stops like every other receipt failure, rc 1,
+naming the thing in the way, and nothing is written, signed or unsigned. The
+home is healthy throughout, so this is the proxy's own state tree, not an
+obstructed home (row AB).
 """
 import json
 import os

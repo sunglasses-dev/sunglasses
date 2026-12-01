@@ -34,13 +34,11 @@ BOUNDARY = r"(?<![A-Za-z0-9+/])"
 def _shipped_regex():
     """The rule's regex AS SHIPPED, read from PATTERNS at call time.
 
-    R2/F2 (a reviewer, second reader). Round 1 held two local string literals and
-    compared them to each other, tied to the product only by "this lookbehind
-    appears somewhere in the rule". Two fossils pass their own differential
-    forever, and the guard stayed green while the text sat in any rule in the
-    file. So the differential now reads one side out of PATTERNS and DERIVES
-    the other by removing the boundary, which is the single edit the change
-    made. There is nothing left to drift out of sync with.
+    The differential reads one side out of PATTERNS and DERIVES the other by
+    removing the boundary, which is the single edit under test. Two local string
+    literals compared to each other would pass their own differential forever,
+    tied to the product only by "this lookbehind appears somewhere in the
+    rule". Here there is nothing left to drift out of sync with.
     """
     rule = next(p for p in PATTERNS if p["id"] == RULE)
     assert len(rule["regex"]) == 1, (

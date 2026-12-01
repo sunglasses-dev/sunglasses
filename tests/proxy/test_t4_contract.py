@@ -1,11 +1,8 @@
-"""T4 contract checkpoints the reviewer found failing on 36e4c9b (#178 round 1).
+"""T4 contract checkpoints.
 
-Vendored as COLLECTED tests rather than left in a review directory, for the
-reason the round gates were moved here: a control nothing runs protects
-nothing. Each row names its contract line and the defect it caught, because
-"AT09 fails" tells the next reader nothing a year from now.
-
-The shapes are the reviewer's, reproduced from its rows; the wiring is ours.
+Collected tests rather than a review directory, because a control nothing runs
+protects nothing. Each row names its contract line and the defect it catches,
+because "AT09 fails" tells the next reader nothing a year on.
 """
 import types
 

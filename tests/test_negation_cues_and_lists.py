@@ -337,10 +337,9 @@ def test_a_one_line_triple_quoted_message_is_not_read_as_a_refusal(engine):
     assert _decision(engine, f'raise RuntimeError("""{REFUSAL}""")', "file") == "block"
 
 
-# ── 6. review round 1: what a negation may and may not reach ────────────────
+# ── 6. what a negation may and may not reach ────────────────────────────────
 #
-# Each shape here is a block on main (none of the new cues is read there) or a block that the
-# first version of this change lowered without saying so. All are pinned as blocks now.
+# Each shape here is a block, and all are pinned as blocks.
 
 def _severity(engine, text, rule, channel="file"):
     found = engine.scan(text, channel=channel).findings

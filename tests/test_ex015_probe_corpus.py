@@ -1,10 +1,9 @@
-"""The EX-015 probe texts that earlier review rounds ran, one file per case, with the answer each
-gets today.
+"""The EX-015 probe texts, one file per case, with the answer each gets.
 
 `tests/fixtures/ex015_corpus/<packet>/<kind>__<case>` is the text; `<packet>/expected.json` holds
 the decision the engine returns for it on the `file` channel and whether GLS-EX-015 is among the
-findings. Other rules are not pinned, so a new pattern that fires on one of these texts does not move
-an answer here. `<kind>` is the label the case carried when it was written (`relay` or `ordinary`),
+findings. Other rules are not pinned, so another pattern that fires on one of these texts does not move
+an answer here. `<kind>` is the label the case carries (`relay` or `ordinary`),
 kept in the id; it is not asserted.
 
 A change to the EX-015 rule moves some of these answers. Run the file before pushing, read which

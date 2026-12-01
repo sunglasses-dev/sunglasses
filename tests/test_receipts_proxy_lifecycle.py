@@ -1,14 +1,14 @@
 """test_receipts_proxy_lifecycle.py — what the verifier can say about a proxy
-run's chain, and what it says it cannot (#172, a reviewer RULING 24).
+run's chain, and what it says it cannot.
 
 A proxy chain's lifecycle is the SESSION: it opens with HEADER and ends with a
 terminal event, the same two facts the legacy verifier checks. The items
 inside it are recorded but not paired: most SETTLED rows carry no id_token, so
 there is no key to pair an ADMITTED by, and pairing them anyway would collapse
-every tokenless row into one (finding #10). Until R24-A lands the verifier
-says that limit by name, PAIRING_UNKEYED, which is neither a pass nor a
-failure. A closed session is never called LIFECYCLE_COMPLETE, because that
-code says every opening has its terminal, and nobody checked.
+every tokenless row into one. So the verifier says that limit by name,
+PAIRING_UNKEYED, which is neither a pass nor a failure. A closed session is
+never called LIFECYCLE_COMPLETE, because that code says every opening has its
+terminal, and nobody checked.
 
 The proxy's own writer makes every chain here.
 """
@@ -62,7 +62,7 @@ def test_the_pairing_limit_is_neither_a_pass_nor_a_failure():
     passing = {"key_trust": "KEY_TRUSTED", "chain_integrity": "CHAIN_OK",
                "unsigned_tail": "NO_VISIBLE_TAIL",
                "expected_endpoint": "ENDPOINT_CONFIRMED"}
-    # A limit (a reviewer rulings 46 and 48): exit 3, and 1 when strict.
+    # A limit: exit 3, and 1 when strict.
     assert codes.exit_code(dict(passing, lifecycle="PAIRING_UNKEYED")) == 3
     assert codes.strict_exit_code(dict(passing, lifecycle="PAIRING_UNKEYED")) == 1
     assert codes.strict_exit_code(dict(passing, lifecycle="LIFECYCLE_ORPHAN")) == 1

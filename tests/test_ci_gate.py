@@ -1,15 +1,14 @@
 """
-Guards for the CI gate split (2026-09-10; the reviewer round-1 NO-GO applied).
+Guards for the CI gate split.
 
-Two things are protected here, and both were shown breakable by text-grep
-guards in review:
+Two things are protected here, and both break under text-grep guards:
   1. scripts/ci_classify.py — the fail-closed docs-vs-code classifier that
      decides whether a PR needs the full six-Python matrix.
   2. .github/workflows/pattern-integrity.yml — loaded as YAML and checked
      SEMANTICALLY: every trigger, job, condition and command that the merge
      rule depends on. `check_workflow()` returns a list of problems so the
-     same checker can be run against mutated documents; the reviewer's four
-     round-1 mutations are negative controls below and must each FAIL it.
+     same checker can be run against mutated documents; the mutations are
+     negative controls below and must each FAIL it.
 PyYAML is a declared dev extra (setup.py) so this collects in CI.
 """
 from __future__ import annotations
@@ -50,28 +49,20 @@ FAST_IGNORES = {"tests/test_v056_matrix.py", "tests/test_repair_v056.py",
 
 # Approved executable template for the classify job's decide step. Specified
 # here, independently of the workflow file, so the guard compares the file to
-# the contract rather than to itself (the reviewer round 3, R3-1).
+# the contract rather than to itself.
 CANONICAL_DECIDE_RUN = 'if [ "$EVENT" != "pull_request" ]; then\n  echo "full=true  # event=$EVENT: not a pull request, the matrix always runs"\n  echo "full=true" >> "$GITHUB_OUTPUT"\n  exit 0\nfi\n# Judge with the classifier from the protected branch, never with the\n# copy inside the PR under judgement (T8 review, 2026-09-10): a PR\n# that edits scripts/ci_classify.py must not be able to classify\n# itself as documentation. actions/checkout with fetch-depth: 0 makes\n# origin/main available. If main has no classifier yet, fail to FULL.\nif ! git show origin/main:scripts/ci_classify.py > "$RUNNER_TEMP/ci_classify.py" 2>/dev/null; then\n  echo "full=true  # origin/main has no scripts/ci_classify.py; defaulting to FULL"\n  echo "full=true" >> "$GITHUB_OUTPUT"\n  exit 0\nfi\npython "$RUNNER_TEMP/ci_classify.py" --base "$BASE" --head "$HEAD"\n'
-# Approved shape of the coverage job (the reviewer round 3, R3-2): one plain shell
-# step, no step-level env/shell/if/with, job env = exactly the four bindings.
+# Approved shape of the coverage job: one plain shell step, no step-level
+# env/shell/if/with, job env = exactly the four bindings.
 # The integrity matrix's full-suite command, pinned as ONE exact string so
 # nothing positional can be smuggled in beside it.
 #
-# 2026-09-17: `--durations=25` added DELIBERATELY, then widened to
-# `--durations=0` the same day. =25 proved the 3.12 leg's excess is a fixed
-# ~94s wait repeated many times (its rows are quantised at 94.1-94.9s on the
-# `setup` AND `call` of tiny unrelated tests) but it cannot COUNT them: 22 of
-# its 25 rows are already at that ceiling, so the count is an extrapolation
-# (3789s excess / 94.3s ~= 40) rather than a reading. =0 prints every row and
-# the next full-matrix run states the number and names the tests. This gate
-# exists to stop an UNREVIEWED shape change; a reviewed one updates the
-# assertion here, in the same commit, with its reason -- which is what this
-# line is.
-# 2026-10-04 (row 32b, fix C): a reviewed shape change, with its reason. The CLI
-# matrix runs every cell in human, json and sarif; the human and sarif legs carry
-# the `full_matrix` marker. A pull request that cannot have changed a renderer
-# (classify's `lane` step says quick=true) deselects that marker; every other
-# event keeps the bare command. The expression is the ONLY thing added.
+# `--durations=0` prints every row. This gate exists to stop an UNREVIEWED shape
+# change; a reviewed one updates the assertion here, in the same commit, with
+# its reason.
+# The CLI matrix runs every cell in human, json and sarif; the human and sarif
+# legs carry the `full_matrix` marker. A pull request that cannot have changed a
+# renderer (classify's `lane` step says quick=true) deselects that marker; every
+# other event keeps the bare command.
 # 3.12 is the slowest interpreter, so it is split four ways and the rest two.
 # The env expression and these numbers are one fact written twice; the check in
 # check_workflow ties the legs to them.
@@ -257,7 +248,7 @@ def check_workflow(doc) -> list[str]:
         elif "github.event_name == 'pull_request'" not in cip:
             p.append(f"cancel-in-progress must be pull-request-only, got {cip!r}")
 
-    # --- the reviewer round 2: data bindings, required execution, exact suite scope ---
+    # --- data bindings, required execution, exact suite scope ---
     # Bindings: the classifier's decision must flow through unbroken references.
     if (classify.get("outputs") or {}).get("full") != "${{ steps.decide.outputs.full }}":
         p.append("classify.outputs.full is not bound to steps.decide.outputs.full")
@@ -371,7 +362,7 @@ def test_fast_lane_receipt_and_preflight_match_the_matrix():
     assert "qr-injection.png" in fr and "qr-ordinary.png" in fr
 
 
-# ---------------------------------------------- the reviewer round-1 negative controls
+# ---------------------------------------------- negative controls, first set
 
 def _mutate(fn):
     doc = _load(); fn(doc); return doc
@@ -452,7 +443,7 @@ def test_control_coverage_rule_weakened():
 
 
 def test_control_coverage_accepts_cancelled_or_skipped_matrix():
-    """A reviewer review: job results are success/failure/cancelled/skipped and always()
+    """Job results are success/failure/cancelled/skipped and always()
     runs coverage for all of them, so the matrix check must be strict equality
     with 'success' — '!= failure' would pass a cancelled matrix."""
     def m(d):
@@ -534,7 +525,7 @@ def test_control_coverage_premature_exit_zero():
     assert coverage_truth_table_holds(doc)
 
 
-# --------------------------------------- the reviewer round-2 negative controls (7)
+# --------------------------------------- negative controls, second set
 
 def test_control_classifier_output_constant_false():
     def m(d): d["jobs"]["classify"]["outputs"]["full"] = "false"
@@ -718,7 +709,7 @@ def decide_behaviour_holds(doc, tmp_path) -> list[str]:
     """Execute the decide step's ACTUAL body (file mode, like the runner) in a
     scratch clone whose origin/main carries the real classifier, and check what
     it emits to GITHUB_OUTPUT — including when the PR's OWN copy of the
-    classifier is tampered with (a reviewer review) and when main has no classifier."""
+    classifier is tampered with and when main has no classifier."""
     body = _decide_step(doc)["run"]
     bad = []
     repo, base, docs, code = _scratch_pr_repo(tmp_path / "honest")
@@ -731,7 +722,7 @@ def decide_behaviour_holds(doc, tmp_path) -> list[str]:
         rc, lines = _run_decide(body, tmp_path, repo, event, b, h, tag)
         if rc != 0 or lines != want:
             bad.append(f"{tag}: rc={rc} output={lines} (expected {want})")
-    # A reviewer control: the PR replaces scripts/ci_classify.py with one that always says docs.
+    # The PR replaces scripts/ci_classify.py with one that always says docs.
     # The step must still say full=true for a CODE change because it judges with main's copy.
     (repo / "scripts" / "ci_classify.py").write_text(
         'import os\nprint("full=false  # tampered")\n'
@@ -804,7 +795,7 @@ def test_run_script_file_is_file_mode():
 
 
 def test_control_decide_uses_pr_copy_of_classifier(tmp_path):
-    """A reviewer finding: judging with `python scripts/ci_classify.py` runs the PR's own copy."""
+    """Judging with `python scripts/ci_classify.py` runs the PR's own copy."""
     def m(d):
         st = _decide_step(d)
         st["run"] = st["run"].replace('python "$RUNNER_TEMP/ci_classify.py"', "python scripts/ci_classify.py")
@@ -814,17 +805,15 @@ def test_control_decide_uses_pr_copy_of_classifier(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The `network` marker (2026-09-20). `tests/proxy/test_wheel_contents.py` builds
-# the wheel, so pip must reach a package index. An offline reviewer therefore
-# gets five errors that have nothing to do with the change under review, and on
-# 2026-09-20 one spent its whole budget classifying them.
+# The `network` marker. `tests/proxy/test_wheel_contents.py` builds the wheel,
+# so pip must reach a package index. An offline runner gets errors that have
+# nothing to do with the change under review.
 #
 # The marker lets that runner say `-m "not network"` and be TOLD what it gave
-# up. It is only safe while two things stay true, so both are measured here
-# rather than remembered: the marker is registered with its reason, and NOTHING
-# in CI filters it out. A marker that quietly became a default skip would be the
-# check that skips itself, which is the hazard that row's own docstring exists
-# to refuse.
+# up. It is only safe while two things hold, so both are measured here: the
+# marker is registered with its reason, and NOTHING in CI filters it out. A
+# marker that quietly became a default skip would be the check that skips
+# itself.
 
 
 def _collect(*args):
@@ -859,10 +848,8 @@ def test_the_network_marker_is_registered_and_says_why():
 
 
 def test_the_marker_actually_deselects_the_wheel_rows():
-    """The operative behaviour, measured both directions.
-
-    Before the marker existed this file collected 5 under `-m "not network"` —
-    the deselect was a no-op and the offline reviewer got the errors anyway.
+    """The operative behaviour, measured both directions: `-m "not network"`
+    deselects the wheel-building tests, and without it they are collected.
     """
     wheel = "tests/proxy/test_wheel_contents.py"
     collected, deselected = _collect(wheel, "-m", "not network")

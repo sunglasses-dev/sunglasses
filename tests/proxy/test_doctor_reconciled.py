@@ -1,27 +1,24 @@
 """Contract rows R2/R3 — the doctor, reconciled onto `sunglasses.install`.
 
-Starting material is a reviewer's `doctor.py` from #168 745849a, credited: `aggregate`,
-`process_exit_code`, `self_test_valid`, `run`/`render` and the constants are
-his, and the three rules I am not re-deriving are his too (every control that
-ran must have FAILED or the run is void · a failed self-test is exit 1 whatever
-the inventory says · an unreadable source is NAMED in the inventory, never
-omitted).
+The doctor's `aggregate`, `process_exit_code`, `self_test_valid`, `run`/`render`
+and the constants keep three rules (every control that ran must have FAILED or
+the run is void · a failed self-test is exit 1 whatever the inventory says · an
+unreadable source is NAMED in the inventory, not omitted).
 
-What these tests pin is the reconciliation ruled in R-DOCTOR-OWNER and
-R-DOCTOR-R3a, which is where his file and mine met and disagreed:
+What these tests pin is that the doctor and `sunglasses.install` agree:
 
   1. ONE classifier. `install.classify` decides WRAPPED, not a second
      implementation. Two classifiers is a user told they are protected by the
      tool that is not protecting them.
-  2. ONE artifact identity. His `artifact_identity()` returns `sys.executable`
-     and hashes the INTERPRETER; `install.py` wires and hashes the proxy ENTRY
-     POINT. Hashing the interpreter would call every wrapper on the machine
-     WRAPPED as long as the python binary matched.
-  3. ONE parser. His reader takes `json.loads` bare, so a duplicate-key config
-     that `install` REFUSES would be read by the doctor as if it were fine, and
-     the doctor would report on a document it had silently resolved.
-  4. Exit 2 exists. R-DOCTOR-R3a: an unreadable config or record is an
-     operational error, named, never 3 and never 0.
+  2. ONE artifact identity. The identity is the proxy ENTRY POINT that
+     `install.py` wires and hashes, not `sys.executable`: hashing the
+     INTERPRETER would call every wrapper on the machine WRAPPED as long as the
+     python binary matched.
+  3. ONE parser. A bare `json.loads` reader would read a duplicate-key config
+     that `install` REFUSES as if it were fine, and the doctor would report on a
+     document it had silently resolved.
+  4. Exit 2 exists. An unreadable config or record is an operational error,
+     named, exit 2 and not 3 or 0.
 """
 import json
 import pathlib
@@ -99,11 +96,10 @@ def test_the_doctor_and_install_never_disagree(cfg, home, artifact):
 # ─────────────────────────────────── 2 · one artifact identity
 
 def test_artifact_identity_is_the_proxy_entry_point_not_the_interpreter(artifact):
-    """A reviewer's version returned `sys.executable` and hashed the interpreter. Every
-    wrapper on the machine runs under some python, so hashing the interpreter
-    makes the hash half of "path AND hash" agree with anything that shares a
-    python. The identity is the artifact `install` wires, and its hash is that
-    file's bytes."""
+    """The identity is the artifact `install` wires, and its hash is that file's
+    bytes, not `sys.executable` and the interpreter's hash. Every wrapper on the
+    machine runs under some python, so hashing the interpreter would make the
+    hash half of "path AND hash" agree with anything that shares a python."""
     import hashlib, sys
     path, sha = doctor.artifact_identity(artifact)
     assert path == str(artifact)
@@ -178,9 +174,10 @@ def test_a_clean_direct_inventory_is_still_3_not_2(cfg, artifact):
 
 
 def test_a_failed_self_test_outranks_an_unreadable_source(tmp_path, artifact):
-    """Precedence 1 > 2 > 3 > 0. A reviewer's rule, kept: an instrument that failed has
-    no standing to report on anything else. The self-test here RAN (valid controls) and
-    one check did not pass; a self-test that never ran is a different fact (3 below)."""
+    """Precedence 1 > 2 > 3 > 0. An instrument that failed has no standing to
+    report on anything else. The self-test here RAN (valid controls) and one
+    check did not pass; a self-test that never ran is a different fact (3
+    below)."""
     p = tmp_path / ".mcp.json"
     p.write_bytes(b"{ not json")
     report = doctor.run(sources=[("project", p)], artifact=artifact,
@@ -202,12 +199,10 @@ def test_a_self_test_that_never_ran_does_not_outrank_an_unreadable_source(tmp_pa
 def test_the_doctor_defines_no_second_classifier():
     """R-DOCTOR-OWNER, as a test rather than an intention.
 
-    The reconciliation wired `read_sources` to `install.classify` and left a reviewer's
-    original `classify` sitting in the module, unreachable from inside it but
-    perfectly reachable as `doctor.classify(...)` from outside — with a
-    DIFFERENT signature, which is the disagreement the ruling exists to prevent.
-    Found while re-verifying against #178's modules. Dead code that contradicts
-    a ruling is not dead, it is waiting.
+    `read_sources` is wired to `install.classify`, and no second `classify` is
+    reachable as `doctor.classify(...)` from outside the module: a copy with a
+    DIFFERENT signature is the disagreement the ruling exists to prevent. Dead
+    code that contradicts a ruling is not dead, it is waiting.
     """
     assert not hasattr(doctor, "_is_wrapper")
     assert not hasattr(doctor, "_same_sha")
@@ -222,15 +217,13 @@ def test_the_doctor_defines_no_second_exception_family():
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 2. The reviewer's three blockers on 3d3ee8c (R-DOCTOR-R2). Reproduced here so
-# the protection lives in the repo and not only in a reviewer's temp directory.
-# Both were RED on 3d3ee8c.
+# Blockers reproduced here so the protection lives in the repo and not only in a
+# temp directory.
 #
 # No skip guard on the permission row, deliberately. It requires not running as
 # root, and a control that excuses itself when the environment is inconvenient
-# is the shape this lane has already ruled against twice. If it ever runs as
-# root it fails loudly, which is the correct outcome for a check whose premise
-# is gone.
+# is a shape these rows refuse. If it ever runs as root it fails loudly,
+# which is the correct outcome for a check whose premise is gone.
 # ═══════════════════════════════════════════════════════════════════════════
 
 

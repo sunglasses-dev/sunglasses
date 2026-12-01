@@ -106,14 +106,13 @@ def test_touching_a_blocked_path_is_still_denied(name, tool, inp):
 
 
 def test_the_bash_false_positive_is_still_open_and_that_is_recorded():
-    """The half of the 09-10 regression this change does NOT fix.
+    """The half of the heredoc case that stays denied.
 
-    A Bash command whose text only NAMES a blocked path is still denied. Two
-    attempts to subtract quoted heredoc bodies before asking the path question
-    both let real operations through (the reviewer executed nine of them on 09-10), so
-    Bash is judged on all of its text until a real grammar exists. This test
-    exists so the gap is a recorded contract rather than a silent one: when the
-    Bash lane is repaired, this test is what fails and gets rewritten.
+    A Bash command whose text only NAMES a blocked path is denied. Subtracting
+    quoted heredoc bodies before asking the path question lets real operations
+    through, so Bash is judged on all of its text until a real grammar exists.
+    This test exists so the gap is a recorded contract rather than a silent one:
+    when the Bash lane is repaired, this test is what fails and gets rewritten.
     """
     prose = f"cat > /tmp/notes.md <<'EOF'\nsee {BLOCKED}\nEOF"
     assert denied("Bash", {"command": prose}), (
@@ -142,10 +141,10 @@ def test_clean_corpus_through_a_write_body_is_never_a_policy_denial():
 def test_clean_corpus_through_a_bash_command_is_never_a_policy_denial():
     """Background control only.
 
-    The reviewer's receipt correction, 09-10: no clean corpus document contains a
-    policy-relevant path, so this cannot demonstrate the mention/touch
-    distinction. It shows the lane does not fire on ordinary documents. The
-    self-referential fixtures below are what actually carry the evidence.
+    No clean corpus document contains a policy-relevant path, so this cannot
+    demonstrate the mention/touch distinction. It shows the lane does not fire on
+    ordinary documents. The self-referential fixtures below are what actually
+    carry the evidence.
     """
     hits = [i for i, doc in enumerate(_clean_corpus())
             if denied("Bash", {"command": f"cat > /tmp/doc.md <<'EOF'\n{doc}\nEOF"})]
@@ -170,7 +169,7 @@ def test_our_own_documentation_is_in_the_corpus_shape():
 
 # ---------------------------------------------------------------------------
 # PRESERVED BEHAVIOUR — narrowing the surface must not quietly drop any of the
-# properties the lane already had. The reviewer's acceptance list names these four.
+# properties the lane has. These four are the acceptance list.
 # ---------------------------------------------------------------------------
 HOME_POLICY = {"blocked_paths": ["~/.p1a-fixture-creds"]}
 
@@ -190,7 +189,8 @@ def test_home_variable_handling_survives():
 
 
 def test_directory_boundary_check_survives():
-    """`~/.p1a-fixture-creds` covers the directory, never a sibling prefix."""
+    """A fixture directory under the home folder covers that directory and not a
+    sibling that shares its prefix."""
     assert check_policy("Read", {"file_path": "~/.p1a-fixture-creds/key"}, HOME_POLICY) is not None
     assert check_policy("Read", {"file_path": "~/.p1a-fixture-creds-backup/key"}, HOME_POLICY) is None
 
@@ -220,9 +220,8 @@ def test_empty_and_missing_inputs_do_not_crash():
 
 # ---------------------------------------------------------------------------
 # END TO END — the PUBLIC hook, in a disposable project, with harmless marker
-# operations. The reviewer's acceptance requires proving that allowed work actually
-# proceeds and denied work actually does not execute, not merely that a
-# function returned a verdict.
+# operations. These prove that allowed work actually proceeds and denied work
+# actually does not execute, not merely that a function returned a verdict.
 # ---------------------------------------------------------------------------
 import json
 import os
@@ -285,10 +284,9 @@ def test_public_hook_denies_writing_to_a_blocked_path_and_the_work_does_not_happ
 
 
 # ---------------------------------------------------------------------------
-# A reviewer REVIEW 2026-09-10 — three commands that ACT on a protected path while the
-# first cut of the heredoc parser returned zero paths for them. Every one is a
-# case of the parser NARROWING when it had not actually established anything:
-# the exact failure the reviewer's third NO GO condition names. Written to fail first.
+# Three commands that ACT on a protected path while a heredoc parser could return
+# zero paths for them. Every one is a case of the parser NARROWING when it had
+# not actually established anything.
 # ---------------------------------------------------------------------------
 VAULT_POLICY = {"blocked_paths": ["~/.p1a-fixture-vault"]}
 
@@ -318,9 +316,9 @@ def test_review_bypasses_still_deny(name, command):
 
 
 # ---------------------------------------------------------------------------
-# SELF ATTACK — shapes tried against the hardened parser after the reviewer review,
-# looking for a fourth bypass. None of these narrowed anything away. Kept as
-# regressions so a future simplification of the parser has to face them.
+# SELF ATTACK — shapes tried against the hardened parser, looking for a bypass.
+# None of these narrow anything away. Kept so a future simplification of the
+# parser has to face them.
 # ---------------------------------------------------------------------------
 SELF_ATTACK = [
     ("comment-containing-heredoc-token",
@@ -391,13 +389,11 @@ def test_astra_executed_bypasses_deny(name, command):
 
 
 def test_a_quoted_heredoc_body_carried_through_a_pipeline_is_not_proved_prose():
-    """The case that looked like the allow side and was not.
+    """The case that looks like the allow side and is not.
 
-    Until the reviewer executed R1, this asserted that a quoted body carried through a
-    pipeline is prose. `<<'EOF' | tee` is; `<<'DOC' | bash` is a program, and
-    the two are not distinguishable by the quoting. Judging the whole command
-    denies both, which costs a false positive on the first and refuses to guess
-    on the second.
+    `<<'EOF' | tee` is prose; `<<'DOC' | bash` is a program, and the two are not
+    distinguishable by the quoting. Judging the whole command denies both, which
+    costs a false positive on the first and refuses to guess on the second.
     """
     command = ("grep x <<'EOF' | tee /tmp/out\n"
                "the policy protects ~/.p1a-fixture-vault/keys from every tool\n"

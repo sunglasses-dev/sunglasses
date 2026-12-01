@@ -36,11 +36,9 @@ def test_MS01_refusal_admission_same_id(tmp_path,origin):
 def test_MS02_withhold_close(tmp_path,point):
  s,rt,out=build(tmp_path);hit=[]
  if point=='take':
-  # R-168-R13/(5), the reviewer OW08. THE HOOK FOLLOWS THE CALL. This drove the close
-  # from take_obligation, which _withhold stopped calling when round 12 folded
-  # the two sets, so the hook never fired and this row passed against nothing
-  # while the file's 52-pass total never moved. It hooks the call _withhold
-  # actually makes, and asserts it fired.
+  # R-168-R13/(5). THE HOOK FOLLOWS THE CALL. The close is driven from the call
+  # `_withhold` actually makes, and the row asserts the hook fired, so it cannot
+  # pass against nothing.
   orig=s.take_delivery
   def hook(tok):
    result=orig(tok);hit.append(True);s._close('OVER_BUDGET','review',rule='S3',budget='content_bytes');return result

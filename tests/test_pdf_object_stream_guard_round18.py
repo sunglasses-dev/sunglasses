@@ -1,6 +1,6 @@
-"""Eighteenth round on the object stream guard: the dependency cases, through the extractor.
+"""Object stream guard: the dependency cases, through the extractor.
 
-Round 17 showed that the guard leaves no compressed object stream to the reader, for a lookup that
+The guard leaves no compressed object stream to the reader, for a lookup that
 fails at one depth and works at another. This file names the other ways a lookup can reach, or
 fail to reach, an object stream, and holds each to the same two facts:
 
@@ -159,7 +159,7 @@ def _ordinary(tmp_path, monkeypatch):
 
 
 def test_a_lookup_that_works_and_then_fails_deep_leaves_no_stream_to_the_reader(tmp_path, monkeypatch):
-    # the reverse of round 17: the first lookups of the object stream work (the guard's own, and the
+    # the reverse order: the first lookups of the object stream work (the guard's own, and the
     # identity check after it), the lookup made for the other widget's member fails as a deep call
     # stack does; the guard holds the decoded stream, so the reader must not be asked to decode it,
     # and the stream is on the ledger once

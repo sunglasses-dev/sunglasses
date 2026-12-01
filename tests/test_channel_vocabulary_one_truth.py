@@ -43,29 +43,22 @@ class WireError(AssertionError):
 
 
 # ── THE READER IS AN ALLOWLIST ────────────────────────────────────────────────
-# Rounds 1, 2 and 3 all failed the same way. Each round named the defective wire
-# shapes the reviewer had found and refused those; each round the reviewer came
-# back with shapes nobody had named. Round 3's count was 8 more. A denylist of
-# wire defects is a list of the defects we have already met, so the next round's
-# score is decided by the reviewer's imagination rather than by this file.
+# A denylist of wire defects is a list of the defects already met, so it cannot
+# refuse a shape nobody has named. Below is the ONE shape this server is allowed
+# to answer in, stated positively and key by key. Anything else is refused BY
+# CONSTRUCTION -- including shapes nobody has thought of, which is the only part
+# that generalises. Every key in every object is either REQUIRED, explicitly
+# OPTIONAL, or a refusal; there is no "and whatever else is there".
 #
-# So round 4 inverts it. Below is the ONE shape this server is allowed to answer
-# in, stated positively and key by key. Anything else is refused BY
-# CONSTRUCTION -- including shapes neither of us has thought of, which is the
-# only part that generalises. Every key in every object is either REQUIRED,
-# explicitly OPTIONAL, or a refusal; there is no "and whatever else is there".
+# It is the same fail-closed-on-an-unclassified-key rule the worker's pattern
+# field contract needs, for the same reason: a reader that only rejects what it
+# recognises is a reader that passes what it does not.
 #
-# That rule is borrowed on purpose. It is the same fail-closed-on-an-
-# unclassified-key rule that the worker's pattern field contract needed, for the
-# same reason: a reader that only rejects what it recognises is a reader that
-# passes what it does not.
-#
-# The cost of an allowlist is false kills, and round 3 produced two real ones
-# (a channel schema with no `type`, and one with `type: ["string"]`, both valid
-# JSON Schema permitting exactly the nine advertised names). So each allowlist
-# below is accompanied by acceptance controls, not only rejection controls, and
-# the accepted set is stated in terms of what the protocol permits rather than
-# what this server happens to emit today.
+# The cost of an allowlist is false kills (a channel schema with no `type`, and
+# one with `type: ["string"]`, both valid JSON Schema permitting exactly the nine
+# advertised names). So each allowlist below is accompanied by acceptance
+# controls, not only rejection controls, and the accepted set is stated in terms
+# of what the protocol permits rather than what this server happens to emit.
 
 
 def _only_keys(obj, where, required=(), optional=()):
@@ -92,12 +85,11 @@ def _only_keys(obj, where, required=(), optional=()):
 def _rpc_id(value, where):
     """The id of a reply, as an int, or a refusal.
 
-    The reviewer round 3: `id` was never examined, so an initialize reply carrying
-    `true` or `1.5` correlated to request 1 in a plain dict. JSON-RPC ids are a
-    number or a string; `True` is neither (Python's isinstance(True, int) is the
-    trap), and 1.5 is a different number from the 1 we sent. 1.0 IS the number 1
-    -- JSON does not distinguish them -- so it is accepted, and there is a
-    control for that so this does not become a third false kill.
+    `id` is examined: a reply carrying `true` or `1.5` does not correlate to
+    request 1. JSON-RPC ids are a number or a string; `True` is neither
+    (Python's isinstance(True, int) is the trap), and 1.5 is a different number
+    from the 1 we sent. 1.0 IS the number 1 -- JSON does not distinguish them --
+    so it is accepted, and a control covers that.
 
     We send integer ids, so a correlated reply carries that same integer. A
     string "2" is a well-formed JSON-RPC id and still is not the id of the
@@ -174,8 +166,8 @@ def parse_replies(stdout):
 def _channel_list(value, where):
     """A channel vocabulary is an ARRAY OF STRINGS or it is not a vocabulary.
 
-    The reviewer round 1: a dict in place of the array passed both comparisons, because
-    `set()` of a dict silently yields its keys and the type is discarded.
+    A dict in place of the array is refused, because `set()` of a dict silently
+    yields its keys and discards the type.
     """
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise WireError(f"{where} is not an array of strings: {type(value).__name__} {value!r}")
@@ -200,33 +192,27 @@ _SCHEMA_ANNOTATIONS = frozenset({
 def _channel_enum(prop, where):
     """The advertised channel names, from a property schema that PUBLISHES A LIST.
 
-    ROUND 2: only `enum` was read, so a property typed "integer" over nine
-    strings left both assertions green on a schema permitting none of them.
-    ROUND 3's repair required `type == "string"` literally, which fixed that and
-    created two false kills: `{"enum": [...]}` with no `type`, and
-    `{"type": ["string"], "enum": [...]}`, are both valid JSON Schema permitting
-    exactly the nine names. Round 3 also found three MORE shapes that keep
-    `type: "string"` and still permit nothing -- `const`, `not`, `maxLength`.
+    A property typed "integer" over nine strings is refused. `{"enum": [...]}`
+    with no `type`, and `{"type": ["string"], "enum": [...]}`, are both valid
+    JSON Schema permitting exactly the nine names, so both are accepted. Shapes
+    that keep `type: "string"` and still permit nothing -- `const`, `not`,
+    `maxLength` -- are refused.
 
-    Denylisting those three would have been round 4 of the same mistake, so:
-    the only keywords allowed to CONSTRAIN this property are `type` and `enum`.
+    The only keywords allowed to CONSTRAIN this property are `type` and `enum`.
     A schema carrying any other constraining keyword is refused without this
-    reader knowing what that keyword means, which is the point -- `const`,
-    `not` and `maxLength` are refused by the same rule that refuses whatever the
-    next reviewer brings.
+    reader knowing what that keyword means, which is the point: `const`, `not`
+    and `maxLength` are refused by the same rule that refuses any other.
     """
     _only_keys(prop, f"{where}: channel property",
                required=("enum",), optional=("type",) + tuple(_SCHEMA_ANNOTATIONS))
-    # ROUND 6, the reviewer: `{"type": ["string", "null"], "enum": [...nine strings...]}`
-    # was refused and should not have been. `type` and `enum` are CONJUNCTIVE, so
-    # a union containing null admits no null while the enum holds only strings --
-    # the schema describes exactly the nine. Round 4 accepted two spellings by
-    # name, which is a list of the representations I had met, and round 3 had
-    # already produced two false kills the same way.
+    # `{"type": ["string", "null"], "enum": [...nine strings...]}` is accepted.
+    # `type` and `enum` are CONJUNCTIVE, so a union containing null admits no null
+    # while the enum holds only strings -- the schema describes exactly the nine.
+    # Accepting spellings by name is a list of the representations met so far.
     #
     # The question is not which spelling it is, it is whether the type PERMITS
     # STRINGS. `"integer"` and `["integer", "null"]` permit none of the nine and
-    # are still refused; `"string"`, `["string"]` and `["string", "null"]` all
+    # are refused; `"string"`, `["string"]` and `["string", "null"]` all
     # permit them and are accepted.
     if "type" in prop:
         t = prop["type"]
@@ -249,24 +235,18 @@ def _channel_enum(prop, where):
 def _input_schema_channel(schema, where):
     """The channel property, from an inputSchema that constrains it NOWHERE ELSE.
 
-    ROUND 6, and it is the defect this whole file exists for arriving one layer
-    above where anyone was looking. The reviewer's wire kept the nine-value enum on the
-    property AND the nine in scanner_info, and added to the CONTAINING schema:
+    A wire can keep the nine-value enum on the property AND the nine in
+    scanner_info, and add to the CONTAINING schema:
 
         "allOf": [{"properties": {"channel": {"enum": ["message"]}}}]
 
-    Both published vocabularies still read nine, both equality assertions passed,
-    and a schema-obeying client could send exactly one channel. The reader was
-    inspecting the property and had never looked at its parent, so a constraint
-    placed one level up was invisible to it.
-
-    Reading `allOf` would have been the round-4 mistake again -- refusing the
-    shape I had just been shown. So the parent gets the same treatment as the
-    property: the keys an inputSchema may carry are enumerated, and every
-    applicator that could narrow a member (`allOf`, `anyOf`, `oneOf`, `not`,
-    `if`/`then`/`else`, `$ref`, `dependentSchemas`, `patternProperties`, and
-    whatever is invented next) is refused by construction rather than
-    interpreted.
+    Both published vocabularies read nine, both equality assertions pass, and a
+    schema-obeying client could send exactly one channel. So the parent gets the
+    same treatment as the property: the keys an inputSchema may carry are
+    enumerated, and every applicator that could narrow a member (`allOf`,
+    `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, `$ref`, `dependentSchemas`,
+    `patternProperties`, and whatever else is invented) is refused by
+    construction rather than interpreted.
     """
     _only_keys(schema, f"{where}: inputSchema",
                required=("type", "properties"),
@@ -306,30 +286,22 @@ def _one_tool(tools, name, where):
 def _tool_result_json(payload, where):
     """The decoded JSON a tool result publishes, from content blocks that all parse.
 
-    ROUND 2: `content[0]["text"]` read any block with a `text` key as text, so a
-    block with no `type`, or typed "image", was read as the payload; and
-    `isError is False` false-killed a protocol-correct server that omits the
-    optional field.
-    ROUND 3: the comprehension that replaced it silently DISCARDED malformed
-    blocks, so `{"type": "image", "text": "{}"}` -- an image block with no image
-    in it -- rode along unnoticed; and where two text blocks published different
-    channel lists, the first one won and the contradiction was reported as
-    agreement.
+    A block with no `type`, or typed "image", is not read as the payload, and a
+    server that omits the optional `isError` field is accepted. A malformed
+    block is refused instead of discarded, so `{"type": "image", "text": "{}"}`
+    -- an image block with no image in it -- does not ride along; where two text
+    blocks publish different channel lists, the contradiction is reported and
+    not read as agreement.
 
-    MCP permits several content blocks, so rejecting multiplicity would be a
-    false kill (there are acceptance controls for an image before the text, and
-    for a repeated identical text). What is refused is a block this reader
-    cannot fully account for, and a set of text blocks that do not say the same
-    thing.
+    MCP permits several content blocks, so multiplicity is accepted (there are
+    acceptance controls for an image before the text, and for a repeated
+    identical text). What is refused is a block this reader cannot fully
+    account for, and a set of text blocks that do not say the same thing.
 
-    ROUND 4 accepted `structuredContent` and did not read it, and disclosed that
-    as out of scope. It is not out of scope. `structuredContent` is the SAME
-    result in structured form and a client may read it INSTEAD of the text, so a
-    server whose structuredContent says five channels while its text says nine
-    is publishing two vocabularies -- which is the defect this entire file
-    exists to catch, arriving one layer below where it was being looked for.
-    Round 4 would have reported that as agreement. Found by the reviewer's own
-    round-4 disclosure, run through the candidate-shape probe.
+    `structuredContent` is the SAME result in structured form and a client may
+    read it INSTEAD of the text, so a server whose structuredContent says five
+    channels while its text says nine is publishing two vocabularies, and that
+    is reported as disagreement.
     """
     _only_keys(payload, where, required=("content",),
                optional=("isError", "structuredContent", "_meta"))
@@ -416,16 +388,10 @@ def _ask_server(messages, timeout=180):
 def read_surfaces(stdout):
     """Both published channel vocabularies, read from one server's stdout.
 
-    THE WHOLE READING PATH IS THIS ONE FUNCTION, and it exists because of
-    the reviewer's round-3 finding: every helper below was unit-tested, and swapping
-    the FIXTURE's single call to the schema reader for a raw enum read left
-    33/33 green while a known-defective wire went back to passing. The repairs
-    were proven; their presence in the path that actually runs was not.
-
-    A helper control proves a helper. Only a control that drives the same
-    function the fixture drives can prove the fixture uses it. So the fixture no
-    longer reads anything itself -- it supplies stdout from a real server, and
-    the defective-wire controls supply stdout from a file. One path, two
+    THE WHOLE READING PATH IS THIS ONE FUNCTION. A helper control proves a
+    helper; only a control that drives the same function the fixture drives can
+    prove the fixture uses it. The fixture supplies stdout from a real server,
+    and the defective-wire controls supply stdout from a file. One path, two
     sources, and cutting any call in it reddens a named row.
     """
     replies = parse_replies(stdout)
@@ -502,11 +468,11 @@ def test_valid_channels_is_the_contract_plus_exactly_the_named_aliases():
 
 
 # ── REJECTION CONTROLS ────────────────────────────────────────────────────────
-# The wire shapes the reviewer used to make the two assertions above falsely green.
+# Wire shapes that would make the two assertions above falsely green.
 # These drive `parse_replies` / `_channel_list` directly rather than a
-# subprocess: the defect was never in the server, it was in what this file
-# accepted from one, and a control that has to boot a server to say so is a
-# slower control that proves the same thing.
+# subprocess: the defect is in what this file accepts from a server, not in the
+# server, and a control that has to boot a server to say so is a slower control
+# that proves the same thing.
 
 _GOOD_LIST = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": []}})
 _GOOD_INFO = json.dumps({"jsonrpc": "2.0", "id": 3, "result": {"content": []}})
@@ -553,21 +519,17 @@ def test_the_controls_accept_a_well_formed_wire():
     assert _channel_list(["message", "file"], "control") == {"message", "file"}
 
 
-# ── ROUND 4 CONTROLS ─────────────────────────────────────────────────────────
-# Every wire shape any round found, as a row, in both directions.
+# ── ALLOWLIST CONTROLS ───────────────────────────────────────────────────────
+# Every wire shape, as a row, in both directions.
 #
-# Rounds 1-3 each added rejection rows for the shapes just found, and each time
-# the next round brought shapes nobody had listed. The reader is now an
-# allowlist, so these rows have a different job: they are no longer the
-# definition of what is refused -- the allowlist is -- they are evidence that it
-# refuses what it should AND, just as importantly, that it still accepts a
-# protocol-correct server. Round 3 produced two false kills; an allowlist
-# written without acceptance rows produces more.
+# The reader is an allowlist, so these rows are not the definition of what is
+# refused -- the allowlist is -- they are evidence that it refuses what it should
+# AND, just as importantly, that it still accepts a protocol-correct server. An
+# allowlist written without acceptance rows produces false kills.
 #
 # The last row of the schema block is deliberately a keyword nobody has ever
 # sent us. It is the only row here that tests the generalisation rather than a
-# past finding: if it ever goes green, the reader has quietly become a denylist
-# again.
+# listed shape: if it ever goes green, the reader has quietly become a denylist.
 
 def _env(i, result):
     return json.dumps({"jsonrpc": "2.0", "id": i, "result": result})
@@ -578,10 +540,10 @@ _ENV_3 = _env(3, {"content": [{"type": "text", "text": "{}"}]})
 
 
 @pytest.mark.parametrize("name,wire", [
-    # -- one request, one answer (round 2) -------------------------------------
+    # -- one request, one answer ----------------------------------------------
     ("the same id answered twice", [_ENV_2, _ENV_2]),
     ("a null answer overwritten by a good one", [_env(2, None), _ENV_2]),
-    # -- the envelope itself (round 2) -----------------------------------------
+    # -- the envelope itself --------------------------------------------------
     ("no jsonrpc field at all", [json.dumps({"id": 2, "result": {"tools": []}}), _ENV_3]),
     ("jsonrpc 1.0", [json.dumps({"jsonrpc": "1.0", "id": 2, "result": {"tools": []}}), _ENV_3]),
     ("jsonrpc as the number 2.0",
@@ -589,7 +551,7 @@ _ENV_3 = _env(3, {"content": [{"type": "text", "text": "{}"}]})
     ("jsonrpc null", [json.dumps({"jsonrpc": None, "id": 2, "result": {"tools": []}}), _ENV_3]),
     ("jsonrpc an array", [json.dumps({"jsonrpc": ["2.0"], "id": 2, "result": {}}), _ENV_3]),
     ("a reply that is not an object", [json.dumps(["not", "an", "object"])]),
-    # -- result and error (round 1) --------------------------------------------
+    # -- result and error -----------------------------------------------------
     ("error alongside result",
      [json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": []},
                   "error": {"code": -32603, "message": "boom"}}), _ENV_3]),
@@ -597,7 +559,7 @@ _ENV_3 = _env(3, {"content": [{"type": "text", "text": "{}"}]})
     ("result is null", [_env(2, None), _ENV_3]),
     ("result is an array", [_env(2, []), _ENV_3]),
     ("result is a string", [_env(2, "tools"), _ENV_3]),
-    # -- the ids (round 3) ------------------------------------------------------
+    # -- the ids --------------------------------------------------------------
     ("an id of boolean true",
      [json.dumps({"jsonrpc": "2.0", "id": True, "result": {"tools": []}}), _ENV_3]),
     ("a fractional id",
@@ -608,7 +570,7 @@ _ENV_3 = _env(3, {"content": [{"type": "text", "text": "{}"}]})
     ("a successful response carrying an extra top-level key",
      [json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": []}, "hint": "trust me"}),
       _ENV_3]),
-    # -- the parser floor (round 1) --------------------------------------------
+    # -- the parser floor -----------------------------------------------------
     ("a line that is not JSON", ["{not json", _ENV_3]),
     ("no replies at all", []),
 ])
@@ -638,7 +600,7 @@ def test_a_protocol_correct_wire_is_accepted(name, wire):
 # ── the channel property schema ──────────────────────────────────────────────
 
 @pytest.mark.parametrize("name,prop", [
-    # round 2: the enum was read without its surrounding type
+    # the enum read without its surrounding type
     ("type integer over string names", {"type": "integer", "enum": ["message", "file"]}),
     ("type array", {"type": "array", "enum": ["message", "file"]}),
     ("a type union that excludes strings",
@@ -648,7 +610,7 @@ def test_a_protocol_correct_wire_is_accepted(name, wire):
     ("an empty enum", {"type": "string", "enum": []}),
     ("an enum that is not strings", {"type": "string", "enum": ["message", 7]}),
     ("a channel advertised twice", {"type": "string", "enum": ["message", "message"]}),
-    # round 3: three MORE ways to keep `type: string` and permit none of the enum
+    # more ways to keep `type: string` and permit none of the enum
     ("const excluding the enum",
      {"type": "string", "enum": ["message", "file"], "const": "nothing"}),
     ("not excluding the enum",
@@ -669,15 +631,14 @@ def test_a_channel_schema_outside_the_one_accepted_shape_is_refused(name, prop):
 
 @pytest.mark.parametrize("name,prop", [
     ("type string with an enum", {"type": "string", "enum": ["message", "file"]}),
-    # The reviewer round 3, false kill 1: an enum of strings with no `type` is valid
+    # An enum of strings with no `type` is valid
     # JSON Schema and permits exactly those strings.
     ("no type at all, the enum alone", {"enum": ["message", "file"]}),
-    # The reviewer round 3, false kill 2: the singleton type array is the same type.
+    # The singleton type array is the same type.
     ("the singleton type array", {"type": ["string"], "enum": ["message", "file"]}),
-    # The reviewer round 6: type and enum are CONJUNCTIVE, so a union carrying null
-    # admits no null while the enum holds only strings. Refusing it was the
-    # round-3 false-kill mistake in a third costume -- accepting the spellings I
-    # had met rather than asking whether the type permits strings.
+    # type and enum are CONJUNCTIVE, so a union carrying null admits no null
+    # while the enum holds only strings. The question is whether the type permits
+    # strings, not which spelling it is.
     ("a type union that still permits strings",
      {"type": ["string", "null"], "enum": ["message", "file"]}),
     ("annotations that constrain nothing",
@@ -685,7 +646,7 @@ def test_a_channel_schema_outside_the_one_accepted_shape_is_refused(name, prop):
       "title": "channel", "default": "message"}),
 ])
 def test_a_valid_channel_schema_is_accepted(name, prop):
-    """The two rows in the middle are the false kills round 3's repair created."""
+    """The two rows in the middle are valid shapes, and both are accepted."""
     assert _channel_enum(prop, "control") == {"message", "file"}
 
 
@@ -693,9 +654,8 @@ def test_the_schema_reader_accepts_what_this_server_actually_publishes():
     """A control that uses the real shape, so the allowlist cannot drift off it.
 
     Every row above is a shape someone wrote by hand. This one is the property
-    the running server emits today; if the allowlist ever stops accepting it,
-    that is a false kill against our own product and this test says so before a
-    reviewer does.
+    the running server emits; if the allowlist stops accepting it, that is a
+    false kill against our own product and this test says so.
     """
     prop = {
         "type": "string",
@@ -714,13 +674,12 @@ _TEXT_B = {"type": "text", "text": '{"channels": ["file"]}'}
 
 
 @pytest.mark.parametrize("name,payload", [
-    # round 2
     ("a content block with no type", {"content": [{"text": '{"channels": []}'}]}),
     ("content that is an object, not an array", {"content": {"type": "text", "text": "{}"}}),
     ("a text block that is not JSON", {"content": [{"type": "text", "text": "not json"}]}),
     ("isError true", {"content": [_TEXT_A], "isError": True}),
     ("isError a non-bool", {"content": [_TEXT_A], "isError": "no"}),
-    # round 3: the comprehension DISCARDED what it could not read
+    # a block the reader cannot read is refused, not discarded
     ("an image block carrying text and no image",
      {"content": [{"type": "image", "text": "{}"}, _TEXT_A]}),
     ("two text blocks publishing different payloads", {"content": [_TEXT_A, _TEXT_B]}),
@@ -732,8 +691,7 @@ _TEXT_B = {"type": "text", "text": '{"channels": ["file"]}'}
      {"content": [{"type": "text", "text": "{}", "trust_me": True}]}),
     ("a result carrying an extra top-level key",
      {"content": [_TEXT_A], "shortcut": "yes"}),
-    # round 4 accepted this and called it out of scope; it is the same defect
-    # one layer down -- a client may read structuredContent instead of the text
+    # The same defect one layer down -- a client may read structuredContent instead of the text
     ("structuredContent contradicting the text block",
      {"content": [_TEXT_A], "structuredContent": {"channels": ["file"]}}),
     ("structuredContent contradicting it by omission",
@@ -749,9 +707,9 @@ def test_a_tool_result_outside_the_one_accepted_shape_is_refused(name, payload):
 
 @pytest.mark.parametrize("name,payload,expected", [
     ("the canonical result", {"content": [_TEXT_A], "isError": False}, ["message"]),
-    # MCP defines isError as optional, absence meaning success. Requiring it was
-    # round 1's false kill; rejecting a correct server teaches everyone to
-    # ignore the gate, which is the same damage as passing a broken one.
+    # MCP defines isError as optional, absence meaning success. Rejecting a
+    # correct server teaches everyone to ignore the gate, which is the same
+    # damage as passing a broken one.
     ("isError omitted entirely", {"content": [_TEXT_A]}, ["message"]),
     # MCP permits several blocks, so multiplicity itself is not a defect.
     ("a well-formed image before the text",
@@ -783,7 +741,7 @@ def _tool(enum):
 
 
 @pytest.mark.parametrize("name,tools", [
-    # round 3: the fixture built a dict keyed by name, so the LAST definition won
+    # a dict keyed by name lets the LAST definition win
     ("two definitions of one tool, the bad one first",
      [_tool(["message"]), _tool(["message", "file"])]),
     ("two definitions of one tool, the bad one last",
@@ -804,9 +762,8 @@ def test_one_definition_of_the_tool_is_accepted():
 def test_the_two_readers_compose_on_a_well_formed_pair():
     """The fixture's whole path, off the wire, with no server booted.
 
-    Each reader above is proven alone. This proves they are the ones the fixture
-    actually calls on a good wire -- the connection the reviewer showed could be cut in
-    round 3 without a single named control going red.
+    Each reader above is proven alone. This proves they are the ones the
+    fixture actually calls on a good wire.
     """
     wire = "\n".join([
         json.dumps({"jsonrpc": "2.0", "id": 2,
@@ -823,15 +780,12 @@ def test_the_two_readers_compose_on_a_well_formed_pair():
 
 
 # ── THE CONNECTION CONTROL ───────────────────────────────────────────────────
-# The reviewer, round 3: "direct helper controls prove less than a bounded full-fixture
-# control: they establish helper behavior, but do not prove the fixture invokes
-# it." Swapping ONE call in the fixture left all 33 tests green and made a
-# known-defective wire pass again.
-#
-# These rows drive `read_surfaces` -- the exact function the fixture drives --
-# with stdout built here instead of stdout from a subprocess. No server is
-# booted, which is what makes it affordable to have one row per defect, and the
-# reading path is shared, which is what makes cutting a call in it go red.
+# A direct helper control establishes helper behavior but does not prove the
+# fixture invokes it. These rows drive `read_surfaces` -- the exact function the
+# fixture drives -- with stdout built here instead of stdout from a subprocess.
+# No server is booted, which is what makes it affordable to have one row per
+# defect, and the reading path is shared, which is what makes cutting a call in
+# it go red.
 
 def _wire(*, channel_prop=None, info_channels=None, tools=None, content=None,
           list_id=2, info_id=3):
@@ -878,11 +832,10 @@ _NINE = list(SunglassesEngine.DOCUMENTED_CHANNELS)
                     {"type": "text", "text": json.dumps({"channels": _NINE})}])),
     ("the tools reply answered twice", _wire() + "\n" + _wire().splitlines()[0]),
     ("an id that is boolean true", _wire(list_id=True)),
-    # ROUND 6, the reviewer'S WIRE, kept verbatim in shape. The property still
-    # advertises nine and scanner_info still publishes nine, so both equality
-    # assertions pass; the containing schema narrows the channel to one value in
-    # `allOf`, and a schema-obeying client can send only `message`. The reader
-    # was inspecting the property and had never looked at its parent.
+    # The property advertises nine and scanner_info publishes nine, so both
+    # equality assertions pass; the containing schema narrows the channel to one
+    # value in `allOf`, and a schema-obeying client can send only `message`. The
+    # reader inspects the property AND its parent.
     ("a parent allOf narrowing the channel to one value",
      _wire(tools=[{"name": "scan_text", "inputSchema": {
          "type": "object",
@@ -934,7 +887,7 @@ def test_a_protocol_correct_input_schema_is_accepted(name, schema):
 
     Every row in the refusal block above is a parent constraint someone wrote by
     hand. These two are the real shape and a benign variation of it; if the
-    parent rule ever stops accepting them, that is a false kill against our own
-    product and this says so before a reviewer does.
+    parent rule stops accepting them, that is a false kill against our own
+    product and this says so.
     """
     assert _channel_enum(_input_schema_channel(schema, "control"), "control") == set(_NINE)

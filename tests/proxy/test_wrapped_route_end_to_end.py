@@ -148,7 +148,7 @@ def test_approval_from_the_payloads_ids_opens_the_route(wrapped):
 
 
 def test_a_credential_in_the_result_is_withheld_after_approval(tmp_path):
-    """A reviewer's response-direction row, and the control the others need.
+    """The response-direction row, and the control the others need.
 
     Without it, every row above is satisfied by a proxy that forwards
     everything once approved. The refusal here must be PROHIBITED_CONTENT and

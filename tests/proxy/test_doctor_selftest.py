@@ -36,9 +36,9 @@ def test_all_checks_pass_and_all_controls_fail_is_the_only_valid_run():
 @pytest.mark.parametrize("control", ["constant_allow", "constant_deny",
                                      "skipped_invocation"])
 def test_a_control_that_passes_voids_the_whole_run(control):
-    """A reviewer's rule, kept verbatim: a control reporting PASS means the checks
-    agreed with something that always says the same thing, which is worth
-    exactly as much as running nothing."""
+    """A control reporting PASS means the checks agreed with something that
+    always says the same thing, which is worth exactly as much as running
+    nothing."""
     c = dict(CONTROLS_OK); c[control] = "PASS"
     assert verdict(controls=c).ok is False
 
@@ -94,14 +94,11 @@ def test_a_deadline_miss_exits_1_like_any_other_self_test_failure(tmp_path):
 def test_the_report_prints_measured_beside_bound(tmp_path):
     """R-DOCTOR-R3b: the honesty is in the printed figure, not a softer bound.
 
-    THIS ROW USED TO TEST THE FORMATTER ALONE, and that is why it passed while
-    `deadline_line` was called by nothing, `Report` carried no measured figure
-    and `render` emitted neither the measurement nor the bound. The reviewer's
-    test_F2 found it by walking the AST for a caller. A control that exercises
-    a helper proves the helper; it says nothing about whether the product ever
-    reaches it, which is the same lesson as every other one this PR earned. It
-    drives run -> render now, and the assertions are about what an operator
-    actually sees."""
+    The row drives run -> render, and the assertions are about what an operator
+    sees: `deadline_line` is reached by the product, `Report` carries the
+    measured figure, and `render` emits both the measurement and the bound. A
+    control that exercises a helper alone proves the helper; it says nothing
+    about whether the product ever reaches it."""
     cfg = tmp_path / ".mcp.json"
     cfg.write_text('{"mcpServers":{}}', encoding="utf-8")
     checks = dict(PASSING); checks["deadline"] = "FAIL"
@@ -148,15 +145,15 @@ def test_a_check_verdict_carrying_an_exception_string_is_dropped():
     assert d._safe_checks(leaked) == {}
 
 
-# ─────────────────────── R-DOCTOR-R3c · absent is not failed (a reviewer, 2026-09-21)
+# ─────────────────────── R-DOCTOR-R3c · absent is not failed
 #
-# The defect these pin, measured on 164bca7 before the fix: the seam returns
-# `(False, {})` on every build that had no live self-test, `judge_self_test({},
-# {})` then marks all five checks failed because none of them equals "PASS",
-# and `render` publishes failure_class SCHEMA. An operator reads "your proxy
-# failed five checks" when not one of them ran. Exit 1 is correct and STANDS
-# (R-DOCTOR-R3a: an instrument that cannot demonstrate mediation must never
-# imply it) — the exit code was never the lie. The words were.
+# The seam returns `(False, {})` on every build that has no live self-test, and
+# `judge_self_test({}, {})` must not mark all five checks failed because none of
+# them equals "PASS", nor `render` publish failure_class SCHEMA: an operator would
+# read "your proxy failed five checks" when not one of them ran. Exit 1 is
+# correct and STANDS (R-DOCTOR-R3a: an instrument that cannot demonstrate
+# mediation must never imply it) — the exit code is not the lie. The words
+# would be.
 
 def test_a_self_test_that_never_ran_is_its_own_class_not_a_schema_miss():
     """R-DOCTOR-R3c. No checks AND no controls = the instrument is absent."""

@@ -1,4 +1,4 @@
-"""A reviewer's receipts, specified from the rows before the module exists.
+"""Proxy receipts, specified from the contract rows.
 
 Two clauses carry the weight and both are about ORDER rather than content.
 
@@ -263,15 +263,14 @@ def test_verification_does_not_claim_the_model_received_anything(log):
 
 
 def test_an_invented_event_kind_is_rejected_on_an_otherwise_complete_log(tmp_path):
-    """T905. The kinds were never checked, so a row naming an event that does
-    not exist verified as well formed.
+    """T905. The kinds are checked, so a row naming an event that does not exist
+    does not verify as well formed.
 
     The log here is complete in every other way -- header, an admitted item
     settled, a terminal event -- so the ONLY thing wrong with it is the invented
-    kind. The reviewer's fixture for this row has no terminal event either, so the
-    completion check rejects it first and the kind check is never reached;
-    the mutation that deleted the kind check survived his control and this one
-    kills it.
+    kind. A fixture with no terminal event would be rejected by the completion
+    check first and the kind check would never be reached; this one reaches it,
+    so the mutation that deletes the kind check is killed.
     """
     rows = [
         {"seq": 0, "mono_ns": 1, "wall": 1.0, "kind": "HEADER"},
