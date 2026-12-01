@@ -14,7 +14,7 @@ Under pipx / venv / conda that can be a *different* interpreter with no
 firewall is off while looking on. So `init` writes the absolute interpreter it
 was run with, and self-tests the exact command it wrote.
 
-Every test here operates on temp fixtures. AZ's real ~/.claude/settings.json is
+Every test here operates on temp fixtures. A real ~/.claude/settings.json is
 never opened.
 """
 

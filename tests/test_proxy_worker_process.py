@@ -81,9 +81,7 @@ def test_the_payload_reaches_the_child_on_stdin():
 # The anti-hang bound is ARMED AROUND the blocking call by
 # `fails_rather_than_hangs` (conftest), not asserted after it. What proves
 # these rows is the RECORDED OUTCOME -- `status: deadline`, `status:
-# exception`, the child being gone. The old numbers were 5 s and 10 s against
-# operations bounded at 200 ms and 5 s: a 20-125x margin on an idle box, and
-# they reran anyway, because the failure is the tail and not the mean.
+# exception`, the child being gone.
 HANG_GUARD_S = 60
 
 # A row whose subject is NOT the clock still runs under one: `run` defaults to
@@ -98,13 +96,8 @@ OFF_THE_CLOCK_MS = 30_000
 
 # The rows whose subject IS the deadline cannot move off the clock, so the
 # clock moves off start-up instead. `run` starts counting when `Popen` returns,
-# and on a starved runner a python child has taken over 2 s just to exist,
-# which is the whole of a 200 ms or 500 ms bound spent before the child can
-# misbehave. These rows then measured the runner and not the bound. Under a
-# probe that holds every stand-in 2.5 s before python starts, the two kill
-# rows lost their pid marker, the SIGTERM row's TERM landed before the handler
-# that ignores it existed, and a child that answers at once reported
-# `deadline`.
+# so a slow python start would spend the whole bound before the child can
+# misbehave.
 #
 # So each of those stand-ins writes a marker once it is up, and `Popen` does
 # not return to `run` until the marker has content. The deadline then bounds
@@ -567,8 +560,7 @@ def _stalled_child(marker, after_pid):
 STALLS = {
     "never_reads": "time.sleep(300)",
     "reads_a_prefix_then_stops": "os.read(0,4096);time.sleep(300)",
-    # 512 B every 100 ms is 5 KB/s: 200 KB would take ~40 s, then it answers.
-    # On the defect it eventually says `complete`, long after its budget.
+    # A child that drains slowly answers only after its budget.
     "drains_slowly": (
         "\nwhile os.read(0,512): time.sleep(0.1)\n"
         "print('{\"accepted\": true, \"status\": \"complete\"}')"),

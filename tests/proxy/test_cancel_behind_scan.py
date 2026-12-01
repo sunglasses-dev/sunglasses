@@ -1,13 +1,11 @@
-"""PRODUCT FINDING #7 (a reviewer, 2026-09-23): a cancel that arrives while ITS OWN
+"""PRODUCT FINDING #7: a cancel that arrives while ITS OWN
 request is being scanned does not stop that request reaching the server.
 
-Measured through serve's own reader loops (gauntlet/boundary/gen2/
-cancel_behind_scan.py, warroom/CANCEL_BEHIND_SCAN_2026-09-23.md): the client
+Measured through serve's own reader loops: the client
 reader thread is inside the request's scan when `notifications/cancelled`
 arrives, so it cannot read the cancel until the scan returns. A clean scan then
-FORWARDS the call, 1.1-3.4 s after the client cancelled it, and only afterwards
-accepts the cancel. Once in 15 runs the round trip finished first and the client
-received the RESULT of the call it had cancelled.
+FORWARDS the call and only afterwards
+accepts the cancel.
 
 This row makes it DETERMINISTIC, with no sleeps racing: the scan does not return
 until the test has already written the cancel into the client's pipe. The

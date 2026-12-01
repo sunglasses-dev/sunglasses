@@ -1,16 +1,14 @@
 """
-WO-E / audit M8 — a bounded input, and a caller who is told when it was bounded.
+A bounded input, and a caller who is told when it was bounded.
 
-Scan cost is linear at roughly 50 microseconds per byte: 1 KB takes 0.055s, 100 KB
-takes 4.9s, 1 MB takes 49.6s. As a front-line input filter with no cap, an agent
-handed a 10 MB page stalls inside the filter for about eight minutes.
+Scan cost grows with the length of the input. As a front-line input filter with no cap, an agent
+handed a very large page stalls inside the filter.
 
 The cap is deliberately generous — 1 MB, the size the README already documents as the
 worst case — because the point is to bound the tail, not to change what anyone
 scanning an ordinary document gets. What matters more than the number is that a
 truncated scan says so: `result.truncated` and `bytes_scanned` exist for the same
-reason `extraction_complete` does. A partial scan reported as clean is the failure
-this whole batch is about.
+reason `extraction_complete` does. A partial scan reported as clean is a failure.
 """
 
 import os

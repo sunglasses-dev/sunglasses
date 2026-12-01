@@ -1328,13 +1328,10 @@ def test_a_foreign_token_moves_nothing_through_any_entry_point(tmp_path,
 
     # ── #179's six, each asked about the table IT governs ──────────────────
     #
-    # The first version of this block asserted `mine in unanswered_clients()`
-    # after every call, and five of the six mutants SURVIVED it: these APIs do
-    # not touch `_unanswered`, they touch `_pending`, `_delivering` and the
-    # core's debt. A row that observes the wrong table runs without being able
-    # to fail, which is the shape the reviewer rejected on #179 r8. Proven by
-    # warroom/r168-followups/inventory_rows_mutation_proof.py: one
-    # generation-only mutant per API, each now killed by assertion.
+    # These APIs do not touch `_unanswered`, they touch `_pending`, `_delivering`
+    # and the core's debt, so the rows observe those tables. A row that observes the
+    # wrong table runs without being able to fail. Each API has one generation-only
+    # mutant, killed by assertion.
     #
     # These are reads, not calls that consume state, so the sequence below
     # cannot make a later assertion vacuous.

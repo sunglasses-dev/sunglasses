@@ -1,34 +1,19 @@
-"""STATE #52. A 27 KB document that is one long word took 255 seconds to scan.
+"""A 27 KB document that is one long word scans inside this file's time budget.
 
-Not a 1 MiB adversarial payload. 27 kilobytes is a minified JS file, a base64
-blob in a tool result, a lockfile line, and every user of 0.5.7 can reach it.
+27 kilobytes is a minified JS file, a base64 blob in a tool result, a lockfile line.
 
-One rule owned all of it: `GLS-ENC-ALT-210`, in `plain` mode, 288 of the 288
-seconds the regex layer spent. Windowed mode was not involved and cost 0.0 s,
-which is worth stating because the first profile of this blamed twelve windowed
-rules. That profile used bare `re.search`, which bypasses `_match_windowed`;
-timing a rule outside the engine measures a rule the engine never runs.
+The rule `GLS-ENC-ALT-210` is one regex with three alternatives, and the middle one is a bare
+braille character class. The document contains neither "decode" nor "base64", so the prefilter
+skips the rule unread. The CNF deriver takes one clause from EVERY branch, so a branch with no
+literal would drop the requirement for the whole regex.
 
-THE RULE IS NOT CHANGED. `sunglasses/patterns.py` is byte-identical to main.
-
-The visible mechanism was an unbounded greedy run backtracking from every start
-position, but the reason it ever ran is the part that generalises: the document
-contains neither "decode" nor "base64", so the prefilter should have skipped the
-rule unread. It could not, because the rule is one regex with three
-alternatives and the middle one is a bare braille character class. The CNF
-deriver takes one clause from EVERY branch, so a branch with no literal dropped
-the requirement for the whole regex, and the braille branch was keeping the
-base64 branch unskippable.
-
-A branch like that is not requirement-free. It requires a CHARACTER, just not a
-literal one. `_prefilter` now derives a `ClassClause` from a bare class under a
-repeat of at least one, and a document's codepoint pages answer it in the same
-single pass that finds the literals. The clause for this rule becomes
-"a decode verb OR a braille character OR base64/decode", the long-word document
+A branch like that is not requirement-free. It requires a CHARACTER, just not a literal one.
+`_prefilter` derives a `ClassClause` from a bare class under a repeat of at least one, and a
+document's codepoint pages answer it in the same single pass that finds the literals. The clause
+for this rule is "a decode verb OR a braille character OR base64/decode"; the long-word document
 satisfies none of them, and it is skipped.
 
-Skipping only happens when no branch can match, so detection is identical by
-construction. It is proven anyway: 2,746 documents x 7 channels, 0 differences.
+Skipping only happens when no branch can match.
 """
 import time
 
@@ -44,8 +29,7 @@ MATCHING_BLOB = ("QUJD" * 6750)[:26990] + " decode"
 BUDGET_S = 2.0
 # What the class clause may cost on a document it CANNOT skip, against the same
 # document with the derivation switched off in this same process. A ratio, not a
-# wall clock: 0.1 s absolute went red at 0.1463 s on a shared runner while the
-# regression it guards was 7.03 s, which is 380x. Measuring the machine is not
+# wall clock. Measuring the machine is not
 # measuring the change.
 MATCHING_RATIO = 3.0
 

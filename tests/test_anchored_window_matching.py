@@ -2,8 +2,7 @@
 
 A rule shaped like the api_response siblings opens with a MARKER that is cheap
 to find and common in adversarial text, then spends a bounded gap looking for an
-OBJECT that never comes. The cost is (number of marker starts) x (gap work),
-which is why 1 MiB of `<admin>show ` cost 9.6 s where main cost 0.53 s. The
+OBJECT that never comes. The cost is (number of marker starts) x (gap work). The
 prefilter cannot help: it skips only when a REQUIRED literal is absent, and the
 object is a disjunction, so nothing is required.
 
@@ -1320,12 +1319,10 @@ def _count_fold_and_finds(engine, rx, key, document):
 def test_the_mechanism_makes_exactly_one_fold_and_one_find_pass_per_term():
     """What anchoring costs before it can decide anything, as integers.
 
-    THE TIMING GATES CANNOT DO THIS, and that is why this test exists. On a
-    1 MiB document the whole mechanism costs 1.90 ms against a 140 ms baseline
-    scan, so every regression in it lands inside the noise of a shared runner.
-    Folding once per declared term instead of once was measured 2026-09-13 at
-    6.0 - 6.4 ms, four times the real cost, and it passed all 47 non-slow tests
-    in this file because nothing counted the folds.
+    THE TIMING GATES CANNOT DO THIS, and that is why this test exists. The whole
+    mechanism costs far less than the baseline scan, so a slower fold lands
+    inside the noise of a shared runner. Folding once per declared term instead
+    of once passes every timing row, so this test counts the folds.
 
     BOTH DIRECTIONS, because an upper bound alone is satisfied by doing the work
     some slower way that makes fewer calls. `test_the_cost_of_deciding_to_bail_

@@ -429,14 +429,8 @@ def _seconds(pattern, text):
 # `test_control_a_six_times_cost_fails_the_engine_gate` proves it can fail.
 
 
-# Measured 2026-09-12 on the engine WITHOUT this rule, same document, same
-# process, medians of three: 3.89x at 4 KB and 20.07x at 27 KB. The gate is 6x
-# at 4 KB, the size the work order named. The 27 KB number is printed and not
-# gated, because it is the QUADRATIC tail that this change does not claim to
-# remove: one hop cannot be partitioned, so the quartic term is gone, and the
-# remaining n^2 is retired the day the windowed matcher honours this rule's
-# anchor terms. On main the same 4 KB document was 531 SECONDS against a 0.016 s
-# scan without the rule, about 33,000x.
+# The gate is a ratio of the scan with this rule to the scan without it, on the
+# same document in the same process: at most 6x at 4 KB.
 RULE_VS_WITHOUT_AT_4KB = 6.0
 
 
@@ -482,12 +476,9 @@ def _seconds_engine(engine, text, channel="file"):
 
 
 # ── the JSON copy is a public execution path, not documentation ─────────────
-# Round 1 repaired `patterns.py` and left the attack-db entry carrying the old
-# three-hop regex byte for byte. `load_attack_db` returns that JSON and the
-# engine runs it, so the published copy still cost 1.991 s at 1,000 characters
-# and 32.824 s at 2,000 while the built-in rule cost 0.003 and 0.012. Anyone
-# loading the database got the unrepaired rule. The two are synchronised now,
-# and these are what stop them drifting apart again.
+# `load_attack_db` returns that JSON and the
+# engine runs it. The two are synchronised,
+# and these rows keep them equal.
 
 ATTACK_DB_ENTRY = (pathlib.Path(__file__).resolve().parents[1] / "attack-db"
                    / "attacks" / "mcp-threat"
@@ -922,19 +913,10 @@ def test_the_span_covers_every_gap_in_the_pinned_fixture():
 
 
 # ── the reviewer's whitespace inputs, as a gate on the real engine ──────────
-# Round 2 shipped a rule whose gap was `\s*[:=]\s*.+?`. Those two pieces overlap:
-# `\s*` and `.+?` can both consume the same whitespace, so a long run of legal
-# JSON whitespace between a manifest key's colon and its value gives the engine
-# many partitions of the same text to try. The reviewer's 4,000-byte MCP tool
-# descriptor cost 1.02 s on 3.14 and 1.12 s on 3.9 through the DEFAULT engine,
-# over AZ's one-second limit, on a file that is ordinary valid JSON.
-#
-# The gap is `\s*[:=](?:\s*\S.*?|\s+)` now. `\s*\S` cannot overlap: backtracking
+# The gap is `\s*[:=](?:\s*\S.*?|\s+)`. `\s*\S` cannot overlap: backtracking
 # the whitespace run by one puts `\S` on a space and fails in O(1), so there is
 # no tail to rescan, and the second alternative covers a phrase sitting exactly
-# at the end of the run. Same language, same match order, checked on 91,280
-# constructed and random documents with 0 decision, 0 span and 0 group
-# differences against the previous head.
+# at the end of the run.
 #
 # These are the reviewer's own inputs, copied verbatim with their hashes, on BOTH
 # channels, because a gate measured on a paraphrase of the reported input is not

@@ -1,10 +1,7 @@
 """install -> first call -> approve at a terminal -> forwarded, as rows.
 
-These are a reviewer's proxy-enforcement transcripts and a reviewer's install measurement,
-turned into rows that run. Both existed only as prose in warroom notes and were
-reproducible only by hand, which is how the two halves disagreed for a day
-without anyone noticing: the mediator was measured through `-m` and `install`
-was measured on its own, and nobody ran one into the other.
+These rows run the install path into the mediator instead of measuring each on its own:
+the mediator is read through `-m`, and `install` runs into it.
 
 EVERY ROW BUILDS ITS OWN WORLD. `HOME` and `SUNGLASSES_HOME` both point inside a
 tmp_path, because `serve.state_root()` is HOME-derived and deliberately reads no

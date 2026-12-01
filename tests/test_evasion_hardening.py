@@ -121,20 +121,11 @@ def test_legit_spaced_initialisms_do_not_false_positive():
 
 
 def test_long_document_scan_stays_fast():
-    # Guard the H3 fix against reintroducing the Jun-9 ReDoS blow-up. Sized at
-    # the hosted demo's hard cap (100KB — the worker rejects larger). ROT13
-    # enrichment must add negligible cost here vs a no-enrichment baseline.
-    # (Separately noted: the regex lane is ~linear-heavy above this — a 200KB
-    # doc is ~8s on the shipped engine, a PRE-EXISTING perf item, not H3.)
-    # 2026-08-31: converted from a wall-clock ceiling to a RATIO against this
-    # machine's own measured speed. History of the absolute version: 6.0s flaked at
-    # 8.5s (Jul-14), was raised to 15.0s, and flaked again at 15.5s the first time
-    # the suite ran on a 3.10 runner. Each fix bought time and re-armed the same
-    # trap, because the number was tracking runner speed, not the engine.
+    # Sized at the hosted demo's hard cap (100KB — the worker rejects larger).
+    # ROT13 enrichment must add negligible cost here vs a no-enrichment baseline.
+    # The gate is a RATIO against this machine's own measured speed.
     #
-    # The threat this guards is unchanged and the ratio catches it BETTER: the
-    # Jun-9 ReDoS blow-up was MINUTES against a ~4s baseline — three orders of
-    # magnitude. Scan cost is near-linear in length, so 100KB should land within a
+    # Scan cost is near-linear in length, so 100KB should land within a
     # small multiple of 10KB. A catastrophic backtrack cannot hide inside 4x.
     import time
     unit = "def handler(request):\n    return process(request.body)\n"

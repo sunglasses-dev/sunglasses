@@ -9,8 +9,7 @@ its group only wraps the session, and the session never began. An unlistable
 `captures/` does not crash at all; the proxy's own capture write fails and the
 client is told the SERVER was malformed.
 
-Three properties, each a red before the fix (a reviewer R-SIB2, probe
-warroom/RSIB_PROBE_a6cb9ede.txt, measured on main 30e0bd6):
+Three properties:
 * the refusal is a sentence that names the path, never a traceback;
 * the upstream is reaped on every exit path, a crash included;
 * a local write fault is never reported as MALFORMED_UPSTREAM, and every
