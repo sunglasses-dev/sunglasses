@@ -53,10 +53,12 @@ def test_matched_text_never_crosses_view_boundary(engine):
 
 
 def test_matrix_every_valid_channel_detects_canonical_injection(engine):
-    """Review gate (Aug-18): 'valid channel' is a stronger trust promise than
-    'unknown channel'. A user selecting any channel the package exposes must
-    never get clean reassurance on an obvious injection. Sparse channels are
-    aliased to their canonical provenance (CHANNEL_ALIASES) to keep this true."""
+    """The one canonical attack text is blocked on every valid channel.
+
+    For each channel in `engine.valid_channels`, `engine.scan` of `ATTACK`
+    decides "block", and the MCP scan-text tool given that channel does not
+    answer PASS. The row runs this one text on each channel. Sparse channels
+    are aliased to their canonical provenance (CHANNEL_ALIASES)."""
     from sunglasses.mcp import _tool_scan_text
     for ch in sorted(engine.valid_channels):
         r = engine.scan(ATTACK, channel=ch)

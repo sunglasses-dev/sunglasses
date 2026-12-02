@@ -1,13 +1,12 @@
 """
 test_receipts_hook_chain.py — the hook writes its signed log once the user has
-a key (#172).
+a key.
 
-A reviewer RULING 11 Q1: the chain IS the log when enabled; with no key the legacy path
-is unchanged, and it does not even import the signing code. Q3: a chained row
-carries the error's class name, never its message; the legacy row keeps its
-message. RULING 15: each call seals its own rows; a call that dies leaves its
-opening unsigned, and the next call opens a new segment naming the last
-checkpoint that verifies.
+The chain IS the log when enabled; with no key the legacy path is unchanged, and
+it does not even import the signing code. A chained row carries the error's
+class name, not its message; the legacy row keeps its message. Each call seals
+its own rows; a call that dies leaves its opening unsigned, and the next call
+opens a segment naming the last checkpoint that verifies.
 """
 import json
 import os

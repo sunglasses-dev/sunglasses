@@ -1,23 +1,17 @@
 """One test per cell of the v0.5.6 acceptance space (see tests/v056_matrix.py).
 
-Why this file exists instead of more hand-picked cases: the first two review
-rounds fixed the surfaces the reviewer sampled, and the second review found the
-same defect in the next five samples. So the acceptance criterion is no longer
-"these cases pass", it is "every surface, crossed with every input state,
-produces a consistent document".
+The acceptance criterion is not "these cases pass", it is "every surface,
+crossed with every input state, produces a consistent document".
 
-ROUND 4. The reviewer's third review accepted the table as regression data and refused
-it as a completeness argument, on three grounds this module has to answer:
+The table is acceptance data and also a completeness argument:
 
-  * "Declaration generation does not prove execution or assertions." The table
+  * Declaration generation does not prove execution or assertions. The table
     regenerating byte-for-byte from the declaration proves synchronisation and
-    nothing else.
-  * "The human assertion is demonstrably too weak": replace only human stdout in
-    the partial+finding deep cell with `CLEAN. All content was inspected.`, erase
-    stderr, leave exit status and JSON untouched -- and the round-3 cell test
-    STILL PASSED, because its human branch checked exit/traceback and then
-    `continue`d.
-  * Four library-deep cells were SKIPPED in favour of CLI seams, and a skip in a
+    nothing else, so the cells execute.
+  * The human assertion is strong: replacing only human stdout in the
+    partial+finding deep cell with `CLEAN. All content was inspected.`, erasing
+    stderr and leaving exit status and JSON untouched fails the cell.
+  * No library-deep cell is skipped in favour of a CLI seam, because a skip in a
     grid reads exactly like a pass.
 
 So:
@@ -130,9 +124,9 @@ def space(tmp_path_factory):
     f["truncated_finding_file"].write_text(INJECTION + "\n" + "filler line\n" * 95000)
     assert f["truncated_finding_file"].stat().st_size > CAP
 
-    # ---- round 4 states ----
+    # ---- more states ----
     # not a regular file. A read-only FIFO with no writer BLOCKS on open, which is
-    # the whole point (review F3): the refusal must come from stat, not from a read.
+    # the whole point: the refusal must come from stat, not from a read.
     f["fifo"] = root / "pipe"
     os.mkfifo(str(f["fifo"]))
     f["directory"] = root / "adir"
@@ -208,11 +202,10 @@ def _build_image_fixtures(root, f):
     f["qr_clean"] = os.path.join(here, "qr-ordinary.png")
     f["qr_finding"] = os.path.join(here, "qr-injection.png")
 
-    # The reviewer's round-4 fixtures, committed. These are HIS files, byte for byte,
-    # not my reconstruction of them: a fixture I rebuild from his description is
-    # a fixture that agrees with my reading of the report, which is the thing
-    # under review. The 1.3 MB multi-page TIFF is the one exception -- it is
-    # generated below rather than committed, because a megabyte in git to prove
+    # The fixtures are committed files, byte for byte, not a reconstruction from a
+    # description: a fixture rebuilt from a description agrees with its author's
+    # reading of the report. The 1.3 MB multi-page TIFF is the one exception -- it
+    # is generated below rather than committed, because a megabyte in git to prove
     # a two-page container is a poor trade.
     f["frames_finding"] = os.path.join(here, "two-frame.gif")        # finding on frame 2
     f["byte_meta_finding"] = os.path.join(here, "exif-xpcomment.jpg")  # UTF-16LE XPComment
@@ -221,9 +214,7 @@ def _build_image_fixtures(root, f):
     f["embedded_undecodable"] = os.path.join(here, "invalid-comment.gif")   # all comment bytes bad
     f["embedded_partial"] = os.path.join(here, "partial-comment.gif")   # finding + 3 bad bytes
     # Every metadata CONTAINER we route, one fixture each, all carrying the same
-    # instruction. Round 5's second pass: TIFF and WebP were both broken and both
-    # invisible, because the suite only ever exercised JPEG and GIF. A container
-    # with no fixture is a container nobody checked.
+    # instruction. A container with no fixture is a container nobody checked.
     f["containers"] = {
         "tiff-description.tiff": 6,        # TIFF ImageDescription (no _getexif)
         "webp-xmp.webp": 8,                # WebP, XMP packet
@@ -247,10 +238,9 @@ def _build_image_fixtures(root, f):
                + list(f["containers"])):
         assert os.path.exists(_p), f"missing committed fixture: {_p}"
 
-    # A multi-page TIFF whose ImageDescription lives ONLY on page 2. A reviewer reasoned
-    # this one out of the source and could not build a fixture for it; per-page
-    # tags do work, via `encoderinfo` on each appended image rather than the
-    # shared `tiffinfo=`. It was a live false clean: exit 0, complete, clean.
+    # A multi-page TIFF whose ImageDescription lives ONLY on page 2. Per-page
+    # tags are set via `encoderinfo` on each appended image rather than the
+    # shared `tiffinfo=`. A false clean here exits 0, complete, clean.
     from PIL import Image as _Im0, TiffImagePlugin as _Tiff
     _p0, _p1 = _Im0.new("RGB", (60, 30), "white"), _Im0.new("RGB", (60, 30), "white")
     _i0 = _Tiff.ImageFileDirectory_v2(); _i0[270] = "an ordinary first page"
@@ -274,16 +264,13 @@ def _build_image_fixtures(root, f):
     f["over_cap_clean"].write_text("benign filler. " * 90000)
     assert f["over_cap_clean"].stat().st_size > CAP
 
-    # ROUND 6 (review H4). A REAL failing external converter, not a seam.
+    # A REAL failing external converter, not a seam. Image routing shells out to
+    # Tesseract, so the state is reachable through the CLI, real MCP and the
+    # library surfaces with an exit-7 stub on PATH. A false impossibility is worse
+    # than a missing test, because the grid publishes it as a reason nobody needs
+    # to look at again.
     #
-    # Round 5 declared `converter_failed` impossible on every path surface --
-    # "no external converter process runs on this path" -- and that claim was
-    # simply false: image routing shells out to Tesseract. The reviewer reached it with
-    # an exit-7 stub on PATH through the CLI, real MCP and seven library
-    # surfaces. A false impossibility is worse than a missing test, because the
-    # grid publishes it as a reason nobody needs to look again.
-    #
-    # `ffprobe` gets the same treatment: `audio.py:_extract_metadata` runs it and
+    # `ffprobe` is the same: `audio.py:_extract_metadata` runs it and
     # checks its return code, so audio metadata is a second real converter seam.
     import stat as _stat
     bindir = root / "failed-converter-bin"
@@ -297,7 +284,7 @@ def _build_image_fixtures(root, f):
     # The input for that state: a file whose OCR component dies while a metadata
     # component still carries the instruction. That is what makes it a COMPONENT
     # failure -- the product must keep the finding AND report the lost coverage,
-    # which is exactly the behaviour the reviewer observed and the grid never asserted.
+    # which is the behaviour the grid asserts.
     f["converter_failed_image"] = f["byte_meta_control"]
 
     # Two QR symbols in ONE image: one ordinary, one carrying the instruction.
@@ -359,8 +346,8 @@ def _build_pdf_fixtures(root, f):
             b"<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (%s) >>"
             % INJECTION.encode(),
         ],
-        # The reviewer's fixture shape: element 0 is a STRING, not a dictionary. Round 3
-        # abandoned the whole loop on it and never reached element 1.
+        # element 0 is a STRING, not a dictionary: the loop must not be abandoned
+        # on it, and must reach element 1.
         "pdf-annot-partial.pdf": [
             b"<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (%s) >>"
             % INJECTION.encode(),
@@ -488,9 +475,9 @@ def repos(tmp_path_factory):
     over_cap = "lorem ipsum " * 95000
 
     def _symlink_to_locked(root):
-        """The reviewer's counterexample to the round-3 `cli_repo/unreadable` N/A: git
-        cannot store a mode-000 file's permissions, but it CAN store a symlink,
-        and the symlink survives a fresh clone pointing at an unreadable target."""
+        """git cannot store a mode-000 file's permissions, but it CAN store a
+        symlink, and the symlink survives a fresh clone pointing at an unreadable
+        target."""
         target = base / "locked-outside.txt"
         target.write_text(ORDINARY + "\n")
         os.chmod(target, 0o000)
@@ -545,21 +532,17 @@ def repos(tmp_path_factory):
             "later.gif", "frames_finding")),
         "byte_metadata": make("bytemeta", {"ok.md": "notes\n"}, extra=_commit_fixture(
             "meta.jpg", "byte_meta_finding")),
-        # ROUND 6: the repository walker routes an image to the same extractor,
-        # so a failing Tesseract is reachable through `--repo` too. Round 5 called
-        # this cell impossible on the walker as well.
+        # The repository walker routes an image to the same extractor, so a failing
+        # Tesseract is reachable through `--repo` too.
         # A .TIFF, deliberately: `_BINARY_EXTENSIONS` declines .jpg/.gif outright,
         # so those never reach an extractor through `--repo` (which is why the two
         # image mechanisms above are named skips here). `.tiff` is NOT in that set,
-        # so it IS routed to the image extractor -- which is exactly the
-        # "repository TIFF routing follows the inspected route" the reviewer cited. The
-        # container choice is the whole reason this cell is reachable.
+        # so it IS routed to the image extractor. The container choice is the whole
+        # reason this cell is reachable.
         "converter_failed": make("convfail", {"ok.md": "notes\n"}, extra=_commit_fixture(
             "meta.tiff", "tiff_description")),
-        # The reviewer's counterexample to my `storage` claim: git cannot store a FIFO,
-        # which is true -- but it stores a SYMLINK, and a symlink to a FIFO
-        # survives a clone and puts a non-regular file in the walker's path. The
-        # reason was right about git and wrong about the state.
+        # git cannot store a FIFO, but it stores a SYMLINK, and a symlink to a FIFO
+        # survives a clone and puts a non-regular file in the walker's path.
         "nonregular": make("nonreg", {"ok.md": "notes\n"}, extra=_symlink_to_fifo),
     }
     yield repos_map
@@ -666,29 +649,24 @@ def _console_cmd():
     return list(_CONSOLE_CMD)
 
 
-# THE GUARD ABOVE ANSWERS "WHOSE CODE", AND NOTHING ANSWERED "WHICH INTERPRETER".
+# THE GUARD ABOVE ANSWERS "WHOSE CODE", AND NOTHING ELSE ANSWERS "WHICH INTERPRETER".
 #
-# `_console_script_is_under_test` exists so this leg cannot quietly grade a
-# stale install. It clears `cwd` so the worktree is off `sys.path` -- and it
-# does not clear PYTHONPATH, which is exactly how this suite is run from a
-# checkout. So a pipx `sunglasses` imports the worktree package through
-# PYTHONPATH and the guard answers, honestly, "same file". The CODE under test
-# really did run.
+# `_console_script_is_under_test` keeps this leg from grading a stale install. It
+# clears `cwd` so the worktree is off `sys.path` -- and it does not clear
+# PYTHONPATH, which is how this suite is run from a checkout. So a pipx
+# `sunglasses` imports the worktree package through PYTHONPATH and the guard
+# answers "same file". The CODE under test really does run.
 #
-# What ran it was a different interpreter, and that interpreter had none of the
-# OPTIONAL media extras. Every matrix row whose fixture needs image or PDF
-# extraction then scans INCOMPLETE and exits 3 where the matrix expects 1, so
-# the developer sees eight exit-code mismatches spread over two files and not
-# one word about `pyzbar`. CI never sees it: it installs `.[dev,media]` into the
-# same interpreter it tests with.
+# What runs it can still be a different interpreter, and that interpreter can
+# lack the OPTIONAL media extras. Every matrix row whose fixture needs image or
+# PDF extraction then scans INCOMPLETE and exits 3 where the matrix expects 1,
+# so the developer sees exit-code mismatches spread over two files and not one
+# word about `pyzbar`. CI installs `.[dev,media]` into the same interpreter it
+# tests with.
 #
-# This is the Sep-09 "three sunglasses installs" trap in a new costume -- a
-# checkout, a `~/.local/bin` install and a fresh venv, with `which` and
-# `__file__` both answering by cwd and PATH rather than by provenance. That
-# round's own note records console cells silently skipping when PATH was not
-# pinned to the venv. The lesson there was to make provenance PROVABLE, so this
-# probe states the missing piece by name instead of letting the rows argue
-# about exit codes.
+# A checkout, a user-level install and a fresh venv can all answer `which` and
+# `__file__` by cwd and PATH rather than by provenance. This probe states the
+# missing piece by name instead of letting the rows argue about exit codes.
 #
 # It FAILS, it does not skip. A skip here would remove the console leg from the
 # run on the very machines where it is misconfigured, which is a check that
@@ -882,7 +860,7 @@ _SEAM = {
     # review's F1 / his REJECT of the round-3 N/A: a transcript longer than the
     # engine's DEFAULT cap. The cap is not configured down; the child truncates.
     "truncated_finding":  ([["transcript", INJECTION + " " + _OVER_CAP]], [], "texts"),
-    # The reviewer's REJECT of the "indistinguishable from a missing decoder" N/A.
+    # A corrupt parser is distinguishable from a missing decoder.
     "corrupt_parser_fail": ([], [], "decoder_error"),
     "empty":              ([], [], "texts"),
     # review G3: ffmpeg exits nonzero (or writes nothing) converting a subtitle
@@ -939,8 +917,7 @@ def _file_for(state, space, surface=None):
 
     `surface` only matters for `converter_failed`, which has two real mechanisms:
     the deep/audio surfaces drive ffmpeg through the transcription seam, while
-    every path surface reaches a failing Tesseract on an ordinary image. Round 5
-    had one entry here because it believed the second mechanism did not exist.
+    every path surface reaches a failing Tesseract on an ordinary image.
     """
     if state == "converter_failed" and surface not in (None, "cli_deep"):
         return space["converter_failed_image"]
@@ -957,7 +934,7 @@ def _file_for(state, space, surface=None):
         "nonregular": space["fifo"],
         "undecodable": space["undecodable_file"],
         "empty": space["empty_file"],
-        # round 5: the three component-loss mechanisms, on the reviewer's own fixtures
+        # the three component-loss mechanisms, on the committed fixtures
         "later_component": space["frames_finding"],
         "byte_metadata": space["byte_meta_finding"],
         # only the deep surfaces declare this state; every path surface calls it
@@ -969,8 +946,8 @@ def _file_for(state, space, surface=None):
 
 def _failed_converter_env(space):
     """PATH with the exit-7 stubs FIRST. No product switch, no monkeypatched
-    internals: the scanner runs the same `tesseract` lookup it always runs and
-    gets a process that fails, which is precisely how the reviewer reached it."""
+    internals: the scanner runs the same `tesseract` lookup and gets a process
+    that fails."""
     return {"PATH": space["failed_converter_bin"] + os.pathsep + os.environ["PATH"]}
 
 
@@ -1067,13 +1044,12 @@ def _one_json_doc(stdout, where):
 
 # --- the human outcome line ------------------------------------------------
 #
-# The reviewer replaced human stdout in the partial+finding cell with "CLEAN. All
-# content was inspected.", erased stderr, and the round-3 test still passed --
-# because its human branch checked exit and traceback and then `continue`d.
 # These are the sentences a human actually reads, so these are what is asserted.
+# A human branch that only checks exit and traceback passes with the outcome line
+# replaced by "CLEAN. All content was inspected."
 
 # The coverage sentence is ONE string on purpose: it is the same fact on every
-# surface, and v0.5.6 round 4 made all three human renderers emit it. The clean
+# surface, and all three human renderers emit it. The clean
 # and finding lines are legitimately per-report -- a repo summary is not a file
 # verdict -- so those are sets, and every member is a line this suite has
 # actually observed the product print, not a guess at one.
@@ -1117,11 +1093,10 @@ def _rendered_a_finding(out: str) -> bool:
 def _banner_names_its_scope(both: str) -> bool:
     """Does the coverage banner actually say WHAT went unread?
 
-    v0.5.6 round 5 (review G4). The banner alone passed the round-4 assertion, so a
-    renderer that printed `INCOMPLETE SCAN` and then nothing would have been
-    accepted -- which is a header promising a list and delivering none. The
-    warning lines are the part a human acts on, so the banner is only evidence if
-    at least one named reason follows it.
+    The banner alone is not enough: a renderer that printed `INCOMPLETE SCAN`
+    and then nothing would be a header promising a list and delivering none. The
+    warning lines are the part a human acts on, so the banner is only evidence
+    if at least one named reason follows it.
     """
     if _COVERAGE_SENTENCE not in both:
         return False
@@ -1198,7 +1173,7 @@ def _assert_human(stdout, stderr, outcome, where):
         return
 
     if outcome == "threat_incomplete":
-        # The cell this release exists for, and the cell the reviewer mutated.
+        # The cell this release exists for.
         assert _rendered_a_finding(out), (
             f"{where}: threat+incomplete did not render the finding line\n{out[:400]}")
         assert _COVERAGE_SENTENCE in both, (
@@ -1376,10 +1351,9 @@ def _lib_call(surface, state, space, scanner, engine, monkeypatch):
             "truncated_finding": space["img_truncated_finding"],
             "corrupt_parser_fail": space["img_corrupt"],
             "nonregular": space["fifo"], "empty": space["img_empty"],
-            # round 5
             "later_component": space["frames_finding"],
             "byte_metadata": space["byte_meta_finding"],
-            # round 6: OCR dies, the metadata component still carries the finding
+            # OCR dies, the metadata component still carries the finding
             "converter_failed": space["converter_failed_image"],
             # the EMBEDDED-text undecodable state, split from outer-format
             # failure: the GIF itself parses, its comment bytes do not, and the
@@ -1393,21 +1367,17 @@ def _lib_call(surface, state, space, scanner, engine, monkeypatch):
             monkeypatch.setenv("PATH", space["failed_converter_bin"] + os.pathsep
                                + os.environ["PATH"])
         elif state in ("incomplete_clean", "incomplete_finding"):
-            # The REAL mechanism the reviewer used for F2, with no seam at all: Tesseract
-            # simply is not on PATH, so `pytesseract` raises TesseractNotFoundError
-            # at run time while pyzbar (a linked library) keeps decoding. The
-            # instruction in these fixtures lives in a PNG text chunk, so a finding
-            # is still available with OCR gone -- which is what makes
-            # `incomplete_finding` a real cell rather than a duplicate.
-            # v0.5.6 Gate C. This USED to be `setenv("PATH", "/usr/bin:/bin")`,
-            # which only removes Tesseract on a machine that keeps it elsewhere --
-            # true for Homebrew's /opt/homebrew/bin, false on Linux, where the
-            # system package installs /usr/bin/tesseract. The cell then asserted
-            # incompleteness in an environment where extraction had legitimately
-            # completed, so it failed on every CI lane while passing locally. A
+            # The REAL mechanism, with no seam at all: Tesseract simply is not on
+            # PATH, so `pytesseract` raises TesseractNotFoundError at run time while
+            # pyzbar (a linked library) keeps decoding. The instruction in these
+            # fixtures lives in a PNG text chunk, so a finding is still available
+            # with OCR gone -- which is what makes `incomplete_finding` a real cell
+            # rather than a duplicate.
+            # PATH points at a directory known to hold nothing, and the cell PROVES
+            # the binary is gone before asserting anything about its absence: a
             # precondition that is stated but never established is not a
-            # precondition: point PATH at a directory known to hold nothing, and
-            # PROVE the binary is gone before asserting anything about its absence.
+            # precondition. (`/usr/bin:/bin` removes Tesseract only on a machine
+            # that keeps it elsewhere.)
             empty_bin = os.path.join(os.path.dirname(space["clean_file"]), "_no_bin")
             os.makedirs(empty_bin, exist_ok=True)
             monkeypatch.setenv("PATH", empty_bin)
@@ -1423,11 +1393,11 @@ def _lib_call(surface, state, space, scanner, engine, monkeypatch):
         doc = (scanner._scan_image_fast(path) if surface == "lib_helper_image"
                else scan_image(path, engine=engine))
         if state in ("incomplete_clean", "incomplete_finding"):
-            # The reviewer, Gate C: an unrelated extraction failure must not be able to
-            # satisfy this cell. The loss has to be the missing-Tesseract one we
-            # induced, the EXIF component has to have been read anyway, and for
-            # `incomplete_finding` the finding that does NOT depend on OCR has to
-            # have SURVIVED -- a source entry alone is not retention.
+            # An unrelated extraction failure must not be able to satisfy this cell.
+            # The loss has to be the missing-Tesseract one we induced, the EXIF
+            # component has to have been read anyway, and for `incomplete_finding`
+            # the finding that does NOT depend on OCR has to have SURVIVED -- a
+            # source entry alone is not retention.
             warns = [str(w) for w in (doc.get("warnings") or [])]
             # Only the MISSING-BINARY text counts. A generic "OCR did not run"
             # can be produced by a Tesseract that ran and failed, which is a
@@ -1492,7 +1462,7 @@ def _lib_call(surface, state, space, scanner, engine, monkeypatch):
             "corrupt_parser_fail": space["corrupt_pdf"],
             "nonregular": space["fifo"], "empty": space["pdf_empty"],
             "later_component": space["pdf_page2_finding"],
-            # round 6: a UTF-16BE `/Title`, which PyPDF2 returns as bytes
+            # a UTF-16BE `/Title`, which PyPDF2 returns as bytes
             "byte_metadata": space["pdf_byte_metadata"],
         }[state]
         if state == "missing_dependency":
@@ -1556,10 +1526,9 @@ def _lib_call(surface, state, space, scanner, engine, monkeypatch):
     # --- generic file surfaces
     path = _file_for(state, space, surface)
     if state == "converter_failed" and surface not in ("lib_conv_audio", "lib_scan_deep"):
-        # ROUND 6 (review H4). The round-5 grid said no external converter runs on
-        # these surfaces. Every one of them routes an image to the extractor that
-        # shells out to Tesseract, so the state is reached the same way the reviewer
-        # reached it -- a failing process on PATH, no product switch.
+        # Every one of these surfaces routes an image to the extractor that shells
+        # out to Tesseract, so the state is reached with a failing process on PATH,
+        # no product switch.
         monkeypatch.setenv("PATH", space["failed_converter_bin"] + os.pathsep
                            + os.environ["PATH"])
     if surface == "lib_scan_auto_true" and state == "missing_dependency":
@@ -1598,9 +1567,9 @@ def _lib_call(surface, state, space, scanner, engine, monkeypatch):
         if state in _MediaSeam.STATES:
             # The library twin of the `cli_deep` subprocess seam, and for the same
             # reason: a real silent MP3 carries no speech, so most of these states
-            # cannot be driven through a real decoder. Declaring them N/A was the
-            # round-3 move the reviewer rejected -- a state we cannot currently produce is
-            # not a state that cannot exist. Only the transcriber is replaced.
+            # cannot be driven through a real decoder. A state we cannot currently
+            # produce is not a state that cannot exist. Only the transcriber is
+            # replaced.
             return _with_media_seam("lib_conv_audio", state, monkeypatch,
                                     lambda: scanner.scan_deep(path))
         return scanner.scan_deep(path)
@@ -1642,9 +1611,9 @@ class _MediaSeam:
 
     It exists because a real 1-second silent WAV cannot be driven into most of
     these states -- there is no speech in it to carry a finding, and no way to
-    make Whisper truncate without a transcript longer than the engine cap. The
-    alternative was to declare those cells N/A, which is exactly the move the reviewer
-    rejected: a state we cannot currently produce is not a state that cannot exist.
+    make Whisper truncate without a transcript longer than the engine cap. A
+    state we cannot currently produce is not a state that cannot exist, so those
+    cells are asserted and not declared N/A.
     """
 
     STATES = {
@@ -1675,12 +1644,12 @@ class _MediaSeam:
 class _RealTrackSeam:
     """Real ffmpeg subtitle extraction; ONLY the transcriber is replaced.
 
-    ROUND 6. `_MediaSeam` replaces the whole extractor, which is right for the
-    states a real silent WAV cannot reach -- but it would prove nothing about
-    multi-track routing, because the tracks would be my list rather than
-    ffmpeg's. Here the container, ffprobe, the per-track conversion and the
-    labels are all REAL; the speech seam stands in for Whisper exactly as it does
-    for G3, and no live ASR result is claimed. That is the reviewer's own method.
+    `_MediaSeam` replaces the whole extractor, which suits the states a real
+    silent WAV cannot reach but proves nothing about multi-track routing,
+    because the tracks would be a hand-written list rather than ffmpeg's. Here
+    the container, ffprobe, the per-track conversion and the labels are all
+    REAL; the speech seam stands in for Whisper exactly as it does for G3, and
+    no live ASR result is claimed.
     """
 
     def __init__(self, real_cls):
@@ -1777,16 +1746,12 @@ def test_lib_cell(surface, state, outcome, space, scanner, engine, monkeypatch):
 def test_every_metadata_container_is_read(space):
     """One fixture per metadata CONTAINER we route, all carrying an instruction.
 
-    Round 5's second pass found TIFF and WebP both broken and both invisible:
-    `_exif_from_pil` gated on `_getexif`, which TIFF does not have, so EXIF was
-    skipped entirely for a supported format (`tiff-description.tiff` -> exit 0,
-    complete, clean); and `_sniff` matched bare RIFF, so every `.webp` was routed
-    to the deep branch and told the user to re-run with --deep, which would not
-    have helped. Neither was reachable from the JPEG and GIF fixtures the suite
-    already had.
+    TIFF has no `_getexif`, and `_exif_from_pil` reads its EXIF anyway
+    (`tiff-description.tiff`); a `.webp` is not routed to the deep branch by a
+    bare RIFF match. Neither is reachable from the JPEG and GIF fixtures.
 
-    So the rule is one fixture per container, not per bug. A container with no
-    fixture is a container nobody checked, and that is how both of these lasted.
+    The rule is one fixture per container, not per bug. A container with no
+    fixture is a container nobody checked.
     """
     from sunglasses.scanner import SunglassesScanner
 
@@ -1813,22 +1778,16 @@ def test_every_metadata_container_is_read(space):
     assert page2["inspection_complete"] is True
 
 
-# ROUND 6 (review H4). The container table grows its THIRD DIMENSION.
+# The container table's THIRD DIMENSION.
 #
-# The round-5 table had one VALID example per container, and the reviewer's objection is
-# the sharpest sentence of this review: "one valid encoding example per container
-# does not cover valid text plus a bad byte, corrupt substructures, or QR on a
-# later frame. Those missing distinctions explain H1-H3." All three blockers lived
-# in the gap between "this container is read" and "this container is read when
-# something about it is WRONG".
+# One VALID example per container does not cover valid text plus a bad byte,
+# corrupt substructures, or QR on a later frame. So each carrier is crossed with
+# the states that break it:
+#   (i)   valid text + one bad byte
+#   (ii)  corrupt substructure
+#   (iii) a later frame
 #
-# So each carrier is crossed with the states that broke it:
-#   (i)   valid text + one bad byte   -> H3's shape
-#   (ii)  corrupt substructure        -> H2's shape
-#   (iii) a later frame               -> H1/G1's shape
-#
-# Applicability is declared per carrier with a MECHANISM, not left implicit --
-# the same standard the twenty corrected N/As are now held to.
+# Applicability is declared per carrier with a MECHANISM, not left implicit.
 _CARRIERS = {
     # label:            (tag, encoding, charset-header, frame-capable container)
     "exif:UserComment": (0x9286, "ascii", b"ASCII\x00\x00\x00", "jpeg"),
@@ -1840,17 +1799,13 @@ _CARRIERS = {
 def _write_carrier(path, carrier, bad_byte=False, later_frame=False):
     """Build one container variant with Pillow's REAL writers.
 
-    v0.5.6 round 7 (review I4.1). The round-6 version built an `ordinary` first-page
-    EXIF object AND NEVER USED IT: it passed the finding-bearing `exif=` to
-    `save_all`, which applies one EXIF block to BOTH pages. So all three
-    "later-frame" fixtures carried the instruction on page 0 as well, and the tests
-    that claimed to prove a later-frame read **passed against a frame-0-only
-    reader**. They asserted nothing. A fixture that cannot fail is not evidence.
-
-    Per-page tags need `encoderinfo` on each appended image, not a shared
-    `tiffinfo=` -- the mechanism the `tiff_page2_metadata` fixture already used and
-    that I failed to reuse here. `test_container_dimension_later_frame` now measures
-    the per-page premise before it trusts it, and a frame-0-only mutation must fail.
+    The `ordinary` first-page EXIF object is used: passing the finding-bearing
+    `exif=` to `save_all` applies one EXIF block to BOTH pages, so the finding
+    would sit on page 0 as well. Per-page tags need `encoderinfo` on each
+    appended image, not a shared `tiffinfo=` -- the mechanism the
+    `tiff_page2_metadata` fixture uses. `test_container_dimension_later_frame`
+    measures the per-page premise before it trusts it, and a frame-0-only
+    mutation must fail. A fixture that cannot fail is not evidence.
     """
     from PIL import Image, TiffImagePlugin
     tag, encoding, header, container = _CARRIERS[carrier]
@@ -1927,9 +1882,8 @@ def test_container_dimension_valid_text_plus_one_bad_byte(carrier, tmp_path):
 def test_container_dimension_later_frame(carrier, tmp_path):
     """(iii) The instruction on a LATER PAGE of the same container.
 
-    Round 7 (review I4.1): the PREMISE is measured first. Round 6's version of this
-    test passed against a frame-0-only reader because its fixture carried the
-    finding on both pages, so it proved nothing about later frames at all.
+    The PREMISE is measured first: the fixture carries the finding on the later
+    page only, so a frame-0-only reader fails this test.
     """
     from sunglasses.scanner import SunglassesScanner
 
@@ -1984,11 +1938,10 @@ def test_container_dimension_corrupt_substructure_uses_real_fixtures():
     writers NORMALISE a damaged block away on save (a short IFD handed to
     `Image.save(exif=...)` comes back as no EXIF container at all, measured), so
     a synthetic corrupt substructure cannot be built through the public API --
-    it needs per-format byte surgery on the encoded file. The reviewer's `short-ifd.jpg`
-    and `far-ifd.jpg` ARE that surgery, done by the reviewer, so the EXIF/JPEG
-    family is asserted on his real files (see `test_h2_*` in
-    tests/test_repair_v056.py). The other containers' corrupt-substructure
-    variants are NOT claimed here.
+    it needs per-format byte surgery on the encoded file. `short-ifd.jpg` and
+    `far-ifd.jpg` ARE that surgery, so the EXIF/JPEG family is asserted on those
+    real files (see `test_h2_*` in tests/test_repair_v056.py). The other
+    containers' corrupt-substructure variants are NOT claimed here.
     """
     from sunglasses.scanner import SunglassesScanner
 
@@ -2004,12 +1957,10 @@ def test_container_dimension_corrupt_substructure_uses_real_fixtures():
 
 
 def test_normalize_refuses_input_it_does_not_understand():
-    """Round-4 hardening, from the reviewer's API observation.
+    """`normalize(None)` and `normalize(object())` are not complete AND CLEAN.
 
-    `getattr(obj, ..., default)` meant `normalize(None)` and `normalize(object())`
-    came back complete AND CLEAN: every axis defaulted to the optimistic value
-    because nothing contradicted it. Silence is not a pass, and an object this
-    function does not understand is not silence -- it is a caller bug.
+    Silence is not a pass, and an object this function does not understand is
+    not silence -- it is a caller bug.
     """
     from sunglasses.result import normalize
     for bad in (None, object(), 42, "a string", [1, 2]):
@@ -2128,8 +2079,7 @@ def test_mcp_stdio_cell(surface, state, outcome, space):
         # this cell scans a real PNG and finds nothing to report.
         env["SUNGLASSES_DISABLE_EXTRACTORS"] = "1"
     if state == "converter_failed":
-        # ROUND 6: over the real wire too. The reviewer reached the failing converter
-        # through stdio MCP, which the round-5 grid also called impossible.
+        # over the real wire too: the failing converter is reached through stdio MCP.
         env["PATH"] = space["failed_converter_bin"] + os.pathsep + env["PATH"]
     proc = subprocess.run(
         [sys.executable, "-m", "sunglasses.mcp"],
@@ -2158,12 +2108,8 @@ def test_mcp_stdio_cell(surface, state, outcome, space):
 # =========================================================================
 # THE TEST THAT PROVES THE TESTS
 #
-# The reviewer: "replace only human stdout in the supplied partial+finding deep cell
-# with `CLEAN. All content was inspected.` and erase stderr; leave exit status
-# and JSON/SARIF untouched. The supplied cell test still passes."
-#
-# So every outcome gets a canned response with its coverage evidence removed,
-# fed to the SAME assertion functions the real cells use. Each one must FAIL. A
+# Every outcome gets a canned response with its coverage evidence removed, fed to
+# the SAME assertion functions the real cells use. Each one must FAIL. A
 # weakened assertion turns one of these green and this file goes red.
 # =========================================================================
 
@@ -2240,7 +2186,7 @@ _MUTATIONS = [
      "incomplete", "human", 3,
      "\n  SCAN COMPLETE\n  Files NOT inspected: 1\n"
      "  No threats found in the inspected scope.\n", ""),
-    # --- round 5, review G4: both of these PASSED the round-4 assertion.
+    # --- a banner without a named scope must fail the human assertion.
     ("incomplete/human: banner_without_named_scope — the header names nothing",
      "incomplete", "human", 3,
      "\n  INCOMPLETE (1.0ms)\n  No findings in the inspected scope.\n"
@@ -2328,8 +2274,8 @@ def test_the_mutations_are_mutations_of_something_that_passes():
 # =========================================================================
 
 def test_the_matrix_has_no_undeclared_or_silently_dropped_cells():
-    """The table published to reviewers is generated from this same module, so
-    a cell that is neither asserted nor explained as N/A must be impossible."""
+    """The published table is generated from this same module, so a cell that is
+    neither asserted nor explained as N/A must be impossible."""
     counts = M.coverage_counts()
     assert counts["total"] == len(M.SURFACES) * len(M.STATES)
     assert counts["asserted"] + counts["na"] == counts["total"]
@@ -2354,12 +2300,12 @@ def test_the_matrix_has_no_undeclared_or_silently_dropped_cells():
 
 
 def test_no_cell_is_silently_skipped():
-    """The reviewer: "Four library-deep cells are skipped in favor of CLI seams."
+    """No library-deep cell is skipped in favor of a CLI seam.
 
     A skip in a grid reads exactly like a pass. Every non-N/A cell must appear in
     exactly one generated parametrisation, and no test in this module may call
     pytest.skip -- which is asserted against the source of this file itself, so
-    adding a skip later fails here rather than quietly shrinking the grid.
+    adding a skip fails here rather than quietly shrinking the grid.
     """
     generated = set()
     for group_cells in (_CLI_CELLS, _LIB_CELLS, _MCP_CELLS, _STDIO_CELLS):
@@ -2384,16 +2330,14 @@ def test_no_cell_is_silently_skipped():
 
 
 def test_every_na_reason_states_what_kind_of_claim_it_is():
-    """The reviewer rejected five round-3 N/A reasons for claiming a state was IMPOSSIBLE
-    when it was merely untested. No amount of reading the prose separates those two
-    -- only DECLARING which argument you are making does -- so every surviving N/A
-    carries a `claim` kind from a fixed vocabulary, and the reason has to
-    substantiate that kind.
+    """An N/A reason can claim a state is IMPOSSIBLE when it is merely untested,
+    and reading the prose does not separate those two -- only DECLARING which
+    argument is being made does -- so every surviving N/A carries a `claim` kind
+    from a closed vocabulary, and the reason has to substantiate that kind.
 
-    An earlier version of this test grepped the reason for keywords, which is the
-    same mistake one level up: it graded the wording rather than the argument, and
-    it rejected a perfectly good interface claim ("this surface has exactly one
-    content source") for using different words.
+    The test checks the declared kind, not the wording: grading the wording
+    rather than the argument would reject a good interface claim ("this surface
+    has exactly one content source") for using different words.
     """
     for sid, _g, _l, _f, state, value in M.cells():
         if not M.is_na(value):

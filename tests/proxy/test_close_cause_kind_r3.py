@@ -116,12 +116,10 @@ def test_the_dropped_notification_is_recorded_with_its_invalidation_cause(tmp_pa
     """A drop that cannot say WHY is indistinguishable from a frame we lost.
 
     Observed on the core's event list, which is where the OTHER two
-    NOTIFICATION_DROPPED emits already go -- following the established path
-    rather than inventing a second one. OPEN QUESTION for a reviewer, raised rather
-    than decided quietly: `NOTIFICATION_DROPPED` is also in `receipts.py`'s
-    frozen kind allowlist, which suggests it is meant to reach the durable
-    jsonl too. If so, all three emits move together, and that is a change to
-    the record's shape rather than something to slip in beside this row.
+    NOTIFICATION_DROPPED emits go. `NOTIFICATION_DROPPED` is also in
+    `receipts.py`'s frozen kind allowlist, so if the durable jsonl is meant to
+    carry it, all three emits move together, and that is a change to the
+    record's shape and not part of this row.
     """
     session, route, log, _out = _invalidated_route(tmp_path)
     route.pump_upstream(_notification())
@@ -161,17 +159,15 @@ def test_the_dropped_notification_gets_no_wire_response(tmp_path):
 def test_the_dropped_notification_reaches_the_receipt_file(tmp_path):
     """R-CLOSE-KIND-R2's shape, and the reason it has that shape.
 
-    A previous version of this idea wrote through `receipts.Log` DIRECTLY and
-    passed, which proved the Log CAN carry a field and never that the product
-    DOES. The reviewer then measured the native path: `Session._emit` appends to an
-    in-memory list, nothing drains it, and the field reached disk 0 times in
-    20. So this row constructs NO transport of its own. It drives the product
-    -- an invalidated session, a notification arriving -- and then reads the
-    receipt FILE back through `proxy.receipts.verify`, which is the reader an
-    operator would use.
+    This row constructs NO transport of its own. A row that wrote through
+    `receipts.Log` DIRECTLY would prove the Log CAN carry a field and never that
+    the product DOES: `Session._emit` appends to an in-memory list. So this row
+    drives the product -- an invalidated session, a notification arriving --
+    and then reads the receipt FILE back through `proxy.receipts.verify`, which
+    is the reader an operator would use.
 
     A receipt that exists only in memory is not a receipt. It is gone with the
-    process, and #185's whole subject is a record somebody can read afterwards.
+    process, and the whole subject is a record somebody can read afterwards.
     """
     _session, route, log, _out = _invalidated_route(tmp_path)
     route.pump_upstream(_notification())

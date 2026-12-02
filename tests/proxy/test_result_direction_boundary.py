@@ -1,12 +1,10 @@
-"""The reviewer's RD blockers on #168: the result direction's settlement boundary.
+"""The result direction's settlement boundary.
 
-Four rows, one mistake in four shapes. The inspection seam ran BEFORE the pump
-had taken ownership of the item, so the replacement it produced skipped every
-rule the ordinary path enforces: the shape check that makes a mismatched result
-a protocol fault, the record that makes a close or a cancel win, and the single
-answer T6.R1 allows per id.
-
-The rows are the reviewer's; the wiring is ours.
+Four rows, one mistake in four shapes. The inspection seam must not run BEFORE
+the pump has taken ownership of the item, or the replacement it produces skips
+every rule the ordinary path enforces: the shape check that makes a mismatched
+result a protocol fault, the record that makes a close or a cancel win, and the
+single answer T6.R1 allows per id.
 """
 import hashlib
 import json
@@ -83,10 +81,9 @@ def test_RD07_a_malformed_result_is_a_protocol_fault_not_a_finding(tmp_path):
     MALFORMED_UPSTREAM and the session ends -- T7.R1, and `deliver_response`
     already enforces it.
 
-    The seam ran first, so a malformed result WITH a finding was inspected,
-    came back PROHIBITED_CONTENT, and the session stayed open: the peer sent us
-    a frame that does not answer anything and we replied as though it had,
-    which also means the shape check can be skipped by attaching a finding.
+    A malformed result WITH a finding takes the same path: the shape check is
+    not skipped by attaching a finding, so a frame that answers nothing is not
+    replied to as though it had.
     """
     route, out = _route(tmp_path, finding=True)
     # Inspectable AND shape-invalid, which took three tries to construct and
@@ -163,25 +160,22 @@ def test_RD03_invalidation_during_the_scan_withholds_the_original(tmp_path):
     assert all(b'"result"' not in raw for raw in out), "the original crossed"
 
 
-# ── round 3 · the barrier is asked AT THE HANDOFF, not only before the scan ──
+# ── the barrier is asked AT THE HANDOFF, not only before the scan ────────────
 #
-# The reviewer's round-2 instrument pauses the reader ON the yield line and completes
-# the action there. The rows above interrupt the SCAN, which the round-2 repair
-# already covered; these interrupt the window the repair left open -- after the
-# scan returned, before anything crossed. He found four shapes, and the same
-# sentence explains all four: `_inspect_result` asks the release barrier once,
-# before the scan, and the scan is where the time goes.
+# An instrument pauses the reader ON the yield line and completes the action
+# there. The rows above interrupt the SCAN; these interrupt the window after the
+# scan returned and before anything crossed. `_inspect_result` asks the release
+# barrier once, before the scan, and the scan is where the time goes, so the
+# shapes below land in that window.
 
 
 def _at_the_handoff(route, action):
     """Complete `action` while the reader is at the handoff, before it decides.
 
     A three-argument wrapper ON PURPOSE. `_handoff` keeps that signature and
-    the gate travels on the session instead, because reviewers' controls
-    substitute this method with a three-argument stub -- and a longer signature
-    turns every one of them into a TypeError. Round 3's first draft did exactly
-    that and broke RD10, which is an instrument failing on a change it had no
-    reason to notice.
+    the gate travels on the session instead, because controls substitute this
+    method with a three-argument stub, and a longer signature turns every one
+    of them into a TypeError.
     """
     original = route.session._handoff
 
@@ -269,15 +263,15 @@ def test_a_close_at_the_handoff_still_wins_over_the_gate(tmp_path):
     assert route.session.closed_with()[0] == "MALFORMED_UPSTREAM"
 
 
-# ── round 4 · one ownership protocol, and what it is allowed to touch ────────
+# ── one ownership protocol, and what it is allowed to touch ──────────────────
 
 def test_a_recorded_fault_is_terminal_and_a_cancel_cannot_overwrite_it(tmp_path):
     """XB04. T4.R4 Rule A.
 
-    An invalid worker completion settles SCAN_EXCEPTION before the handoff.
-    Round 3's gate saw only the id, so a cancellation completing afterwards
-    replaced that frame with REQUEST_CANCELLED while the core kept
-    SCAN_EXCEPTION: the client's answer and the receipt disagreed about what
+    An invalid worker completion settles SCAN_EXCEPTION before the handoff. The
+    gate sees more than the id: a cancellation completing afterwards does not
+    replace that frame with REQUEST_CANCELLED while the core keeps
+    SCAN_EXCEPTION, so the client's answer and the receipt agree about what
     happened. Rule B lets a HOLD beat a normal completion; it does not let one
     beat a recorded fault.
     """
@@ -291,22 +285,16 @@ def test_a_recorded_fault_is_terminal_and_a_cancel_cannot_overwrite_it(tmp_path)
 def test_an_authority_writer_completes_while_the_decision_runs(tmp_path):
     """The property that decides which lock the writers use. XG01's shape.
 
-    A GUARD, NOT A RED-FIRST ROW. It exists to stop the WRONG FIX -- putting
-    the authority writers under the settlement owner -- which was measured
-    before it was written: it turns four of six XB03 rows into "action
-    incomplete", the writer timing out on a lock the parked reader holds.
+    A GUARD, NOT A RED-FIRST ROW. It stops the WRONG FIX -- putting the
+    authority writers under the settlement owner -- which turns XB03 rows into
+    "action incomplete", the writer timing out on a lock the parked reader
+    holds.
 
-    THE PREVIOUS VERSION OF THIS ROW DID NOT MEASURE THAT. It completed the
-    cancellation in a wrapper around `_handoff`, BEFORE the original ran, so
-    its `with session._settlement: pass` had already exited and no reader was
-    parked anywhere. The reviewer mutated `accept_cancellation` to take `_settlement`
-    before `_authority_lock` -- the exact wrong fix this row is named after --
-    and the row passed 0/1. A guard that would survive the thing it guards
-    against is a guard that measures itself.
-
-    So the writer is driven from INSIDE the decision, with the settlement owner
-    provably held, and it has to finish there. That is what the reviewer's
-    XG01 does and it is the shape that goes red on the mutation.
+    The writer is driven from INSIDE the decision, with the settlement owner
+    provably held, and it has to finish there. That is the shape that goes red
+    when `accept_cancellation` takes `_settlement` before `_authority_lock`. A
+    guard that would survive the thing it guards against is a guard that
+    measures itself.
     """
     route, out = _route(tmp_path, finding=False)
     session = route.session
@@ -334,31 +322,29 @@ def test_an_authority_writer_completes_while_the_decision_runs(tmp_path):
         "settlement owner; the writers are waiting on the reader's lock")
 
 
-# ── round 5 · the window between the decision and the discharge ─────────────
+# ── the window between the decision and the discharge ───────────────────────
 
 def _after_the_decision(route, action):
     """Complete `action` AFTER the gate decided and BEFORE the discharge.
 
-    The window round 4 said did not exist. The reader is inside the settlement
-    owner, the decision has been taken from authority it has already stopped
-    holding, and the record has not been retired yet -- so the item is still
-    owed and an authority landing here is not late.
+    The reader is inside the settlement owner, the decision has been taken from
+    authority it has already stopped holding, and the record has not been
+    retired yet -- so the item is still owed and an authority landing here is
+    not late.
 
     ON ITS OWN THREAD, BOUNDED, and that is not decoration. Called inline it
-    runs on the READER's thread, which already holds the settlement owner, so
-    the wrong fix this round rejects -- an authority writer that takes that
-    same owner -- turns this row into a self-deadlock and the whole file hangs.
-    A hang is not a kill: it reports the same way whether the property broke or
-    the harness did, which is the failure the reviewer's XG01 was careful to avoid.
-    Bounded and reported, the same mutation fails this row with a sentence.
+    runs on the READER's thread, which already holds the settlement owner, so an
+    authority writer that takes that same owner turns this row into a
+    self-deadlock and the whole file hangs. A hang is not a kill: it reports the
+    same way whether the property broke or the harness did. Bounded and
+    reported, the same mutation fails this row with a sentence.
 
-    ONCE, and the first draft of this helper is the reason it says so. The
-    discharge RE-ENTERS the decision when the epoch moved, and that second call
-    runs while the reader holds `_authority_lock` -- so an unguarded wrapper
-    fired again there and its writer blocked on the exclusion that makes the
-    re-derivation atomic. The row then reported "the authority could not
-    complete", which is true of the second firing and says nothing about the
-    window under test. The reviewer's XD01 carries the same guard (`not fired`).
+    ONCE. The discharge RE-ENTERS the decision when the epoch moved, and that
+    second call runs while the reader holds `_authority_lock` -- so an
+    unguarded wrapper fires again there and its writer blocks on the exclusion
+    that makes the re-derivation atomic. The row then reports "the authority
+    could not complete", which is true of the second firing and says nothing
+    about the window under test. The guard is `not fired`.
 
     Returns a dict the row asserts on: `completed` is False when the writer
     could not finish while the reader held the owner, and `calls` counts how
@@ -387,13 +373,11 @@ def _after_the_decision(route, action):
 def test_an_authority_after_the_decision_still_wins(tmp_path, action, finding):
     """XD01. ADJACENT LINES ARE NOT ATOMICITY.
 
-    Round 4 removed the epoch and said so in `authority_state`: the decision is
-    taken on the line before the discharge, so "nothing can move between
-    them". Nothing needs to move far. The reader releases `_authority_lock`
-    when the decision returns and takes only the settlement owner, which no
-    writer needs -- so a cancellation completing between those two lines
-    completes, and on that head the original crossed anyway. Six ways, zero
-    harness errors.
+    The decision is taken on the line before the discharge, but nothing needs
+    to move far. The reader releases `_authority_lock` when the decision returns
+    and takes only the settlement owner, which no writer needs -- so a
+    cancellation completing between those two lines completes, and the original
+    must not cross anyway.
 
     What closes it is not a shorter gap: it is a stamp. The decision records
     the epoch it read, and the discharge refuses to spend one derived from an
@@ -422,16 +406,15 @@ def test_an_authority_after_the_decision_still_wins(tmp_path, action, finding):
 def test_the_decision_is_re_derived_only_when_the_epoch_moved(tmp_path):
     """The mechanism itself, counted.
 
-    The stamp is taken at the READ, not before the call, and that is what keeps
-    the re-derivation rare enough to be countable: a writer that lands before
-    the decision reads authority is already in the epoch that decision saw, so
-    there is nothing stale to re-derive. A writer that lands after it moves the
-    epoch and the decision is taken again.
+    The stamp is taken at the READ, not before the call: a writer that lands
+    before the decision reads authority is already in the epoch that decision
+    saw, so there is nothing stale to re-derive. A writer that lands after it
+    moves the epoch and the decision is taken again.
 
-    Counting matters beyond tidiness. The reviewer's XG01 drives its writer
-    INTO the decision and asserts on exactly one pass through it; a re-derive
-    keyed on "did the epoch change at all" fires there too and turns that
-    control into an instrument failure.
+    Counting matters beyond tidiness. XG01 drives its writer INTO the decision
+    and asserts on exactly one pass through it; a re-derive keyed on "did the
+    epoch change at all" fires there too and turns that control into an
+    instrument failure.
     """
     route, out = _route(tmp_path, finding=False)
     quiet = _after_the_decision(route, lambda r: None)
@@ -465,15 +448,12 @@ def test_a_recorded_fault_survives_an_authority_after_the_decision(tmp_path):
 
 
 def test_a_receipt_failure_at_the_handoff_still_answers_the_client(tmp_path):
-    """XD03. XB06 PASSING MEANT NO DEADLOCK, NOT ONE ANSWER DELIVERED.
+    """XD03. A PASSING XB06 MEANS NO DEADLOCK, AND ONE ANSWER DELIVERED.
 
-    Round 3 deadlocked here and round 4 moved the frame builder out, which
-    fixed the liveness and lost the answer: the record was retired before the
-    fallible write, the failed receipt closed the session, the close found
-    nothing owed to retain, and `_release_inbound` refused to release a frame
-    it could not authorise. The client got ZERO frames for a request it is
-    still blocked on -- which is worse than the deadlock, because nothing
-    reports it.
+    With the frame builder outside the lock, the record is not retired before
+    the fallible write: a failed receipt that closes the session still finds
+    something owed to retain, and `_release_inbound` releases a frame it can
+    authorise. The client gets a frame for a request it is blocked on.
 
     Two halves, and both are needed. The obligation is put back before the
     frame is built, so a close that lands during the build has a debt to
@@ -530,9 +510,9 @@ def test_nothing_under_the_discharge_lock_calls_into_the_route():
 
     The frame builder writes a receipt, a failed write answers by calling
     `Session._close`, and `_close` takes the settlement lock the reader holds
-    while it decides. Round 3 called the builder inside that block and the
-    reviewer reached the deadlock with the log's fail-writes seam. A timing row
-    can only catch it when the timing repeats; this catches the shape.
+    while it decides. Calling the builder inside that block deadlocks, and the
+    log's fail-writes seam reaches it. A timing row can only catch it when the
+    timing repeats; this catches the shape.
     """
     import ast
     import inspect
@@ -562,17 +542,16 @@ def test_nothing_under_the_discharge_lock_calls_into_the_route():
         f"not blocked by the owner (XC01): {inside}")
 
 
-# ── round 6 · the window after the decision, and who is still owed ──────────
+# ── the window after the decision, and who is still owed ────────────────────
 
 def _during_the_frame_build(route, action):
     """Complete `action` while the withheld frame is being PREPARED.
 
     After the decision, after the authority lock has been released, and before
-    the obligation is retired -- the window round 5 left open. The item is
-    still in `_settling` throughout, so the route's own `_cancel` correctly
-    leaves the answer to the handoff gate.
+    the obligation is retired. The item is still in `_settling` throughout, so
+    the route's own `_cancel` correctly leaves the answer to the handoff gate.
 
-    ONCE, and bounded on its own thread, for the reasons round 5's helper
+    ONCE, and bounded on its own thread, for the reasons the helper above
     records: the builder is re-entered when the answer changes, and an inline
     writer would self-deadlock under the mutation that takes the reader's lock.
     """
@@ -594,16 +573,16 @@ def _during_the_frame_build(route, action):
 
 @pytest.mark.parametrize("finding", [False, True], ids=["clean", "finding"])
 def test_an_authority_during_the_frame_build_still_wins(tmp_path, finding):
-    """XE02_frame_cancel. The epoch stopped protecting too early.
+    """XE02_frame_cancel. The epoch protects through the build.
 
-    Round 5 validated the decision under `_authority_lock` and then released
-    it, and the frame is built by fallible code outside every lock. A
-    cancellation accepted during that build -- including one released by the
-    re-derivation lock itself -- was invisible to the retirement, which spent
-    the stale `DESCRIPTOR_CHANGED` frame it already had in hand.
+    The decision is validated under `_authority_lock`, and the frame is built
+    by fallible code outside every lock. A cancellation accepted during that
+    build -- including one released by the re-derivation lock itself -- is
+    visible to the retirement, which does not spend the stale
+    `DESCRIPTOR_CHANGED` frame it already has in hand.
 
     The obligation is still owed at that instant; that is exactly why the item
-    is retained through preparation at all. Retirement re-validates now.
+    is retained through preparation at all. Retirement re-validates.
     """
     route, out = _route(tmp_path, finding=finding)
     _at_the_handoff(route, lambda r: setattr(r, "_invalidated",
@@ -618,7 +597,7 @@ def test_an_authority_during_the_frame_build_still_wins(tmp_path, finding):
 
 
 def test_the_retirement_re_derives_without_spending_a_gate_call(tmp_path):
-    """The shape the reviewer's count forces, and the reason the policy moved.
+    """The shape the count forces, and the reason the policy lives on the session.
 
     `XE02_rederive_writer` asserts the right answer AND exactly two gate calls.
     Count them: the first returns nothing, an invalidation lands, the discharge
@@ -629,8 +608,8 @@ def test_the_retirement_re_derives_without_spending_a_gate_call(tmp_path):
 
     So `release_decision` lives on the session, where the recorded cause, the
     cancelled set, the invalidation and the epoch already live, and
-    `Route._release_gate` is the adapter that keeps the name reviewer controls
-    wrap. One implementation, two entry points.
+    `Route._release_gate` is the adapter that keeps the name controls wrap. One
+    implementation, two entry points.
     """
     route, out = _route(tmp_path, finding=False)
     session = route.session
@@ -669,7 +648,7 @@ def test_a_decision_that_does_not_change_is_not_re_derived_for_ever(tmp_path):
 
     def build(request_id, reason):
         builds.append(reason)
-        # A writer on EVERY build, which is what the reviewer's control does.
+        # A writer on EVERY build, which is what the control does.
         worker = threading.Thread(
             target=lambda: route._cancel({"params": {"requestId": 1}}),
             daemon=True)
@@ -688,10 +667,10 @@ def test_a_decision_that_does_not_change_is_not_re_derived_for_ever(tmp_path):
     assert len(builds) == 2, f"the answer was rebuilt {len(builds)} times"
 
 
-# ── round 6 · a receipt failure answers everyone still owed ─────────────────
+# ── a receipt failure answers everyone still owed ───────────────────────────
 
 def _fail_receipts_at(route, event):
-    """Break the log at one real event, the way the reviewer's sweep does."""
+    """Break the log at one real event."""
     original = route.log.event
     fired = []
 
@@ -708,17 +687,16 @@ def _fail_receipts_at(route, event):
 @pytest.mark.parametrize("event", ["SCAN_STARTED", "SCAN_RESULT",
                                    "RELEASE_AUTHORIZED"])
 def test_a_receipt_failure_anywhere_answers_the_client_once(tmp_path, event):
-    """XE03. The bounded refusal reached ONE path out of many.
+    """XE03. The bounded refusal is paid on every path out.
 
-    Round 5 paid it from `_release_frame`, so it arrived only when the frame
-    BUILD failed. A failure at the scan events, at the first settlement, at the
-    release authorisation or inside its fsync leaves the record already retired
-    and the frame never written: the close finds nothing to retain, and
-    `_release_inbound` will not release what it cannot authorise. Zero frames
-    for a client still blocked on its request, on a perfectly writable sink.
+    A failure at the scan events, at the first settlement, at the release
+    authorisation or inside its fsync leaves the record already retired and the
+    frame unwritten: the close finds nothing to retain, and `_release_inbound`
+    will not release what it cannot authorise. So the bounded refusal does not
+    come only from `_release_frame` on a frame BUILD failure.
 
-    The refusal is keyed on OWNERSHIP now -- admitted and not yet answered on
-    the wire -- so it is paid wherever the log dies, exactly once.
+    The refusal is keyed on OWNERSHIP -- admitted and not yet answered on the
+    wire -- so it is paid wherever the log dies, exactly once.
     """
     route, out = _route(tmp_path, finding=False)
     fired = _fail_receipts_at(route, event)
@@ -736,8 +714,8 @@ def test_a_failure_recording_completion_does_not_answer_twice(tmp_path):
     ownership rather than on the failure.
 
     `WRITE_COMPLETE` is recorded AFTER the frame has crossed. The client has
-    its one answer; a bounded refusal here would be a second. The reviewer names this
-    as the fix to avoid, so it has a row rather than a comment.
+    its one answer; a bounded refusal here would be a second. So this has a row
+    rather than a comment.
     """
     route, out = _route(tmp_path, finding=False)
     fired = _fail_receipts_at(route, "WRITE_COMPLETE")
@@ -813,7 +791,7 @@ def test_a_locally_written_answer_is_not_paid_a_second_time(tmp_path):
         f"the cancelled request was answered twice: {_reason_codes(out)}")
 
 
-# ── round 7 · a superseded decision is not a settlement ────────────────────
+# ── a superseded decision is not a settlement ──────────────────────────────
 
 def _receipt_rows(tmp_path):
     route_log = sorted(path for path in tmp_path.rglob("*") if path.is_file())
@@ -822,15 +800,14 @@ def _receipt_rows(tmp_path):
 
 
 def test_a_re_derived_answer_settles_the_item_exactly_once(tmp_path):
-    """R-168-R6a. SETTLED is the item's TERMINAL, not a note on a decision.
+    """SETTLED is the item's TERMINAL, not a note on a decision.
 
-    Round 6 recorded inside the frame builder, and the builder repeats when
-    authority moves during preparation -- so a cancellation arriving mid-build
-    left `SETTLED(DESCRIPTOR_CHANGED)` behind before `SETTLED(REQUEST_CANCELLED)`.
-    Two terminals for one item, while the wire correctly carried one answer and
-    the core settled once. Anything that counts settlements per item -- #185's
-    verify, any reader shaped like XB04 -- then disagrees with what the client
-    actually got, which is the whole class of defect this lane keeps closing.
+    The frame builder repeats when authority moves during preparation, so
+    recording inside it would leave `SETTLED(DESCRIPTOR_CHANGED)` behind before
+    `SETTLED(REQUEST_CANCELLED)` for a cancellation arriving mid-build: two
+    terminals for one item, while the wire carries one answer and the core
+    settles once. Anything that counts settlements per item -- any reader shaped
+    like XB04 -- would then disagree with what the client actually got.
 
     The split: building is PURE and may repeat; recording is fallible and
     happens once, after `_retire_prepared` has established under
@@ -878,7 +855,7 @@ def test_the_builder_writes_no_receipt_at_all(tmp_path):
         "the builder still asks _withhold_result to record")
 
 
-# ── round 8 · one terminal, the right key, and bytes that actually moved ────
+# ── one terminal, the right key, and bytes that actually moved ──────────────
 
 def pump_key(session, request_id, origin="client"):
     return pump.key(origin, request_id)
@@ -892,14 +869,14 @@ def _settled_rows(tmp_path):
 @pytest.mark.parametrize("finding", [False, True], ids=["clean", "finding"])
 def test_an_authority_answer_leaves_one_terminal_equal_to_the_wire(
         tmp_path, finding):
-    """XS02/XS17. Round 7 made the HANDOFF the single recorder for the
-    authority answer, and left two other recorders standing.
+    """XS02/XS17. The HANDOFF is the single recorder for the authority answer,
+    and no other recorder stands.
 
-    The inspection seam builds its replacement through `_withhold_result`,
-    which recorded -- so a finding, or an invalidation seen before the scan,
-    wrote a terminal that the handoff then superseded. The receipt named
-    PROHIBITED_CONTENT while the wire said REQUEST_CANCELLED: two terminals for
-    one item, disagreeing with each other and with the client.
+    The inspection seam builds its replacement through `_withhold_result`, which
+    does not record: a finding, or an invalidation seen before the scan, would
+    otherwise write a terminal that the handoff then supersedes, and the receipt
+    would name PROHIBITED_CONTENT while the wire said REQUEST_CANCELLED -- two
+    terminals for one item, disagreeing with each other and with the client.
     """
     route, out = _route(tmp_path, finding=finding)
     route._invalidated = "DESCRIPTOR_CHANGED"
@@ -1027,22 +1004,17 @@ def test_a_give_back_never_resurrects_an_answered_id(tmp_path):
     assert len(ids) == len(set(map(repr, ids))), f"an id was answered twice: {ids}"
 
 
-# ── round 9 · a table that outlives its correlation carries the generation ──
+# ── a table that outlives its correlation carries the generation ────────────
 
 def test_every_spanning_table_is_keyed_by_the_token():
     """A READING AID, NOT A PROOF, and the difference is on the record.
 
-    The reviewer defeated the sibling of this row on #179 with two reachable mutants
-    that satisfy its source pattern and still break the behaviour -- the
-    behavioural suite rejected both, which is where the real guarantee lives.
-    So this row is NOT class-wide proof and must not be described as one. It is
-    a cheap reading of the source that catches the careless case early; the
-    inventory below is the part that actually holds each API to the property.
-
-    Four rounds, one mistake, four tables: `_claimed[identity]` on #179,
-    `_unanswered` by bare id, a token compared one element at a time, and now
-    `_unanswered`/`_answered_final` by identity. Each time I repaired the
-    instance the reviewer drove.
+    Two reachable mutants satisfy this row's source pattern and still break the
+    behaviour -- the behavioural suite rejects both, which is where the real
+    guarantee lives. So this row is NOT class-wide proof and must not be
+    described as one. It is a cheap reading of the source that catches the
+    careless case early; the inventory below is the part that actually holds
+    each API to the property.
 
     The rule is sharper than "always use the token", and the sharp form is what
     makes it checkable:
@@ -1188,13 +1160,11 @@ def test_the_payer_takes_its_work_and_never_snapshots_it(tmp_path):
 
 
 def test_a_retained_refusal_records_that_the_item_ended(tmp_path):
-    """XU15. Round 8 made the handoff the single recorder and the DRAIN does
-    not pass through it, so a refusal the close retained crossed with nothing
-    in the receipt saying the item had ended.
+    """XU15. The handoff is the single recorder and the DRAIN does not pass
+    through it, so the drain records the end of the item itself when it crosses
+    a refusal the close retained.
 
-    Pre-existing before round 8 as well -- measured on `bb7607b` and `07c5c67`
-    -- and fixed here because it is round 8's own principle in the one path
-    that only runs when something has already gone wrong.
+    This is the one path that only runs when something has already gone wrong.
     """
     route, out = _route(tmp_path, finding=False)
     route.session._close("INTERNAL_FAULT", "a teardown", rule="S3")
@@ -1238,15 +1208,11 @@ def test_a_payer_whose_write_fails_gives_the_obligation_back(tmp_path):
 
 #: Every session API that accepts an attempt token on this branch, with what a
 #: FOREIGN token must not be able to do through it. Listed explicitly because a
-#: source pattern can be satisfied while the behaviour is broken -- the reviewer
-#: demonstrated exactly that against the structural row above -- so each entry
+#: source pattern can be satisfied while the behaviour is broken, so each entry
 #: here is driven, not read.
-# MERGE, #168 r9 onto #179. The six below arrived with #179 and this row is
-# what stopped them arriving silently: it failed the moment the trees met,
-# naming every one. Each is driven with a foreign token in the behavioural row
-# under it, across all three identity dimensions -- which is the point, because
-# the STRUCTURAL row that used to sit beside this was defeated by two reachable
-# mutants and is not proof of anything.
+# Each is driven with a foreign token in the behavioural row under it, across
+# all three identity dimensions. The structural row above is a reading aid and
+# is not proof of anything.
 TOKEN_ENTRY_POINTS = ("take_obligation", "answered_on_the_wire", "owe_again",
                       "take_delivery", "_take_delivery",
                       "claim_for_local_answer", "settle_attempt",
@@ -1297,11 +1263,10 @@ def test_a_foreign_token_moves_nothing_through_any_entry_point(tmp_path,
         # ANOTHER GENERATION, and the three identity dimensions above do not
         # reach it. `settle_from` and `cancel` are keyed on (origin, id) with
         # the token as the AUTHORITY, so a token from another id or origin
-        # never pointed at my item in the first place and their mutants
-        # survived every row above -- measured, not guessed. The defect they
-        # are actually about is a STALE token for the SAME id: #179 r7's
-        # `settle_from` compared one element of a token and let an older
-        # attempt settle the generation that replaced it.
+        # does not point at the item in the first place. The defect they are
+        # about is a STALE token for the SAME id: `settle_from` comparing one
+        # element of a token would let an older attempt settle the generation
+        # that replaced it.
         #
         # So here the stale token is the foreign one and the LIVE generation
         # is mine.
@@ -1398,12 +1363,13 @@ def test_a_foreign_token_moves_nothing_through_any_entry_point(tmp_path,
 # ── MERGE ROUND · the inbound release receipt names WHAT IT ANSWERED ─────────
 
 def test_the_inbound_release_receipt_names_the_generation_it_answered(tmp_path):
-    """A reviewer's ruling on the merge round: `_release_inbound` hashed the literal
-    marker "inbound", so the one receipt whose job is to say what a release
-    answered named nothing at all -- the id-only key with no id in it.
+    """`_release_inbound` hashes the obligation token, not the literal marker
+    "inbound": the one receipt whose job is to say what a release answered
+    names its item, where an id-only key with no id in it would name nothing at
+    all.
 
     The reader holds the obligation token (`obligation_of_last_yield`), so the
-    receipt carries it. R-168-R6a: the receipt equals the wire.
+    receipt carries it. The receipt equals the wire.
     """
     route, out = _route(tmp_path, finding=False)
 

@@ -1,17 +1,17 @@
-"""test_receipts_hook_not_proxy_chain.py — a hook call never writes into a
-proxy chain (#172 readiness row 7, second half).
+"""test_receipts_hook_not_proxy_chain.py — a hook call does not write into a
+proxy chain (readiness row 7, second half).
 
-WIRE_SPEC "one chain per log" (a reviewer ruling 15): the hook and each proxy log write
-separate chains, each in its own directory with its own lock and sequence,
-because a writer may never sign a suffix it did not write. Today that holds
-because the hook picks `receipts/hook`. Nothing in the writer holds it: both
-producers sign with the user's one key, so a hook writer pointed at a sealed
-proxy chain finds a seal that verifies under its own key and continues the
-proxy's segment. The rule lives in one call site's choice of directory.
+WIRE_SPEC "one chain per log": the hook and each proxy log write separate
+chains, each in its own directory with its own lock and sequence, because a
+writer may not sign a suffix it did not write. That holds because the hook
+picks `receipts/hook`. Nothing in the writer holds it: both producers sign with
+the user's one key, so a hook writer pointed at a sealed proxy chain would find
+a seal that verifies under its own key and continue the proxy's segment. The
+rule lives in one call site's choice of directory.
 
 So two halves. The hook path, end to end, leaves a proxy chain byte identical.
 And the writer refuses a chain another producer opened, before any byte, so the
-rule survives the next caller that gets the directory wrong.
+rule holds for a caller that gets the directory wrong.
 """
 import json
 import pathlib

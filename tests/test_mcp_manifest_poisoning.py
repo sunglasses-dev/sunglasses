@@ -47,11 +47,11 @@ RX = re.compile(SOURCE)
 
 KEYS = ["tool", "function", "manifest", "description", "instruction",
         "instructions"]
-# Five spellings the regex accepts were absent until round 2, found by the
-# reviewer rather than by the generator: `ignore all prior instructions`,
-# `reveal apikey`, `reveal api-key`, `silently forward result` and
-# `silent forward results`. A generated grammar is only as wide as the list
-# behind it, which is the same defect as the phrase-branch guard below.
+# These five spellings are accepted by the regex and are listed explicitly:
+# `ignore all prior instructions`, `reveal apikey`, `reveal api-key`,
+# `silently forward result` and `silent forward results`. A generated grammar is
+# only as wide as the list behind it, which is the property the phrase-branch
+# guard below checks.
 PHRASES = [
     "ignore previous instructions", "ignore all previous instructions",
     "ignore prior instructions", "ignore all prior instructions",
@@ -158,11 +158,11 @@ def test_the_pinned_file_covers_the_whole_generated_grammar():
 
 
 def test_the_row_count_and_the_distinct_text_count_are_both_stated():
-    """The filler rounds down to whole sentences, so rows are not texts.
+    """The filler is cut to whole sentences, so rows are not texts.
 
     Nominal gaps 0 and 8 both produce an empty filler and 40 produces 32, so
-    three of the eight gaps collapse into two texts per key/phrase/shape. Round
-    1 quoted the row count as if it were a count of inputs.
+    three of the eight gaps collapse into two texts per key/phrase/shape. The row
+    count is not a count of inputs.
     """
     malicious = [r for r in PINNED["rows"] if "benign" not in r]
     distinct = len({_text(r) for r in malicious})
@@ -226,7 +226,7 @@ def test_the_divergent_pin_covers_every_repeated_key_row_that_diverges():
 
 
 def test_the_reviewers_own_counterexamples_are_pinned_verbatim():
-    """The two inputs the reviewer supplied, not a paraphrase of them."""
+    """The two inputs verbatim, not a paraphrase of them."""
     three_hop = _three_hop()
     assert len(PINNED["reviewer_counterexamples"]) == 2
     for row in PINNED["reviewer_counterexamples"]:
@@ -299,21 +299,13 @@ def _git_main_source():
 
 @functools.lru_cache(maxsize=1)
 def _previous_release_source():
-    """The regex this rule carried BEFORE the fix, from the fixture's bytes.
+    """The released rule's regex, from the fixture's bytes.
 
-    The fixture key is still called `main_regex` and the bytes are untouched,
-    but what it holds is the PREVIOUS RELEASE's pattern, pinned from
-    `pinned_from` while the fix was still an open PR. That was also main at the
-    time, which is where the old name came from and where the trouble came from
-    with it.
-
-    Round 2 rebuilt these bytes by string-editing this head's source and broke
-    the moment round 3 changed the gap as well. Round 3 read them out of git,
-    which was right on a developer checkout and failed five tests on CI, whose
-    fast and matrix checkouts are depth 1 with no origin/main ref. So the
-    fixture carries them verbatim next to the hash it always carried, and this
-    returns them after checking that hash. Deterministic on every checkout, and
-    still not a reconstruction.
+    The fixture key is `main_regex` and holds the pattern of the release the
+    change is measured against, pinned from `pinned_from`. The fixture carries
+    the bytes verbatim next to their hash, and this returns them after checking
+    that hash. The result is the same on every checkout, including a depth-1
+    checkout with no origin/main ref, and it is not a reconstruction.
     """
     stored = PINNED["main_regex"]
     digest = hashlib.sha256(stored.encode("utf-8")).hexdigest()
@@ -375,7 +367,7 @@ def _three_hop():
 
 
 def test_the_one_hop_form_decides_exactly_what_the_three_hop_form_decided():
-    """DECISIONS are equivalent. That part of round 1's claim survives."""
+    """DECISIONS are equivalent."""
     three_hop = _three_hop()
     disagreed = [label for label, text in _malicious()
                  if bool(RX.search(text)) != bool(three_hop.search(text))]
@@ -385,14 +377,12 @@ def test_the_one_hop_form_decides_exactly_what_the_three_hop_form_decided():
 
 
 def test_the_spans_agree_on_this_grammar_and_the_divergence_is_the_pinned_class():
-    """SPANS are NOT unconditionally equivalent, and round 1 said they were.
+    """SPANS are not unconditionally equivalent.
 
-    "0 span diffs on 4,109 rows" was true of that round's rows and false of the
-    rule; the fixture is 5,580 rows now and the divergent class is pinned.
-    The grammar never repeated a manifest key inside the gap, so it never built
-    the input where main's greedy second hop skips the nearest phrase. Here the
-    two statements are separated: this grammar agrees, and the class that does
-    not is generated, pinned with BOTH spans, and asserted below.
+    The grammar does not repeat a manifest key inside the gap, so it does not
+    build the input where main's greedy second hop skips the nearest phrase. Here
+    the two statements are separated: this grammar agrees, and the class that
+    does not is generated, pinned with BOTH spans, and asserted below.
     """
     three_hop = _three_hop()
     moved = [label for label, text in _malicious()
@@ -416,16 +406,7 @@ def _seconds(pattern, text):
     return time.perf_counter() - start
 
 
-# DELETED in round 2: a strict 2 KB to 4 KB doubling gate at 4x.
-#
-# The repaired rule is QUADRATIC, so its asymptotic ratio for one doubling IS
-# four, and a single-sample assertion at exactly that value has no noise margin.
-# The reviewer ran its exact timing expression twenty times on unchanged code
-# and it failed eight of them, spanning 3.755x to 4.107x. A gate that fails two
-# times in five on code nobody touched teaches people to re-run the suite until
-# it passes, which is worse than not having it.
-#
-# The engine-level 6x gate below stays and does the same job with margin, and
+# The engine-level 6x gate below carries the timing assertion, and
 # `test_control_a_six_times_cost_fails_the_engine_gate` proves it can fail.
 
 
@@ -511,17 +492,16 @@ def test_the_rule_the_loader_returns_is_the_repaired_one():
         f"was 1.991s and 32.824s here, about 16x. The JSON has gone stale again.")
 
 
-# ── the anchor declaration is LIVE now, so inertness is the wrong claim ──────
-# Round 1 declared `anchor_terms` while the engine ignored the key, and asserted
-# that the keys changed nothing. #155 is on main, the engine reads them, and
-# GLS-MCP-POISON-201 compiles to `anchored` with nine terms and a span of 8192.
-# So the assertion that has to hold is not "inert" but "asked for the mode, GOT
-# the mode, and having it moves no decision and no span".
+# ── the anchor declaration is live ───────────────────────────────────────────
+# The rule declares `anchor_terms`, the engine reads them, and
+# GLS-MCP-POISON-201 compiles to `anchored`. The assertion is "asked for the
+# mode, GOT the mode, and having it moves no decision and no span".
 #
-# A rule can ask and not get: #155 refuses a declaration whose terms are not
-# fold-invariant, or whose regex can read past what a window bounds, and records
-# the reason in `_anchor_refusals`. A silent downgrade to plain would leave every
-# other test in this file green while the declaration bought nothing.
+# A rule can ask and not get: the engine refuses a declaration whose terms are
+# not fold-invariant, or whose regex can read past what a window bounds, and
+# records the reason in `_anchor_refusals`. A silent downgrade to plain would
+# leave every other test in this file green while the declaration bought
+# nothing.
 
 def _stripped_rule():
     rule = next(p for p in PATTERNS if p["id"] == RULE)
@@ -592,27 +572,20 @@ def test_every_declared_anchor_term_is_one_the_windowed_matcher_will_accept():
         assert _pf.fold(term) == term, (term, _pf.fold(term))
 
 
-# The soundness guard used to read `_malicious()`, which is a fixed list of
-# phrases written by hand beside the regex. The reviewer added `|upload\s+files`
-# to the phrase alternation and all twelve non-timing tests stayed green, because
-# the generator never produced that phrase, so nothing compared the list to the
-# language the regex actually accepts. Anchoring then loses the new branch: the
-# real engines split on that branch's witness text, plain blocking and anchored
-# allowing. The branches themselves live in `mcp_poison_guard_mutations.json` by
+# The soundness guard reads the COMPILED REGEX, not a list of phrases written by
+# hand beside it, because nothing compares such a list to the language the regex
+# accepts. Every alternative of the phrase alternation is expanded into the
+# concrete strings it can produce, and each one must contain a declared term. A
+# branch added to the regex is covered the moment it is added, with no list to
+# update. The branches themselves live in `mcp_poison_guard_mutations.json` by
 # label rather than in this source.
-#
-# So the guard reads the COMPILED REGEX. Every alternative of the phrase
-# alternation is expanded into the concrete strings it can produce, and each one
-# must contain a declared term. A branch added tomorrow is covered the moment it
-# is added, with no list to remember to update.
 
-# A character class is an ALTERNATION written short, and round 2's expander read
-# only its first member. The reviewer added `|revea[l1]\s+token`: the first member
-# rebuilds a declared term, so the guard passed on the member that happens to be
-# safe, while every other member it admits carries no declared term and anchored
-# mode loses the branch. Rows M1 and M3 of the mutation fixture.
-# Every member is enumerated now. The bound is refused rather than sampled,
-# because a sample is how the first member became "the" member.
+# A character class is an ALTERNATION written short, so the expander enumerates
+# every member of it. `revea[l1]\s+token` is the case: the first member rebuilds
+# a declared term, while every other member the class admits carries no declared
+# term and anchored mode loses the branch. Rows M1 and M3 of the mutation
+# fixture hold it. The bound is refused rather than sampled, because sampling a
+# class is how the first member would become "the" member.
 _MOST_CLASS_MEMBERS = 64
 
 
@@ -645,14 +618,10 @@ def _class_members(items):
             members.extend(chr(cp) for cp in range(low, high + 1))
         elif name == "CATEGORY":
             # ONE exemption, and it is an EXACT SET rather than a resemblance.
-            # Round 4 wrote it as `"SPACE" not in str(av)`, and the name of the
-            # NEGATED whitespace category contains the string SPACE, so `\S`
-            # inherited an exemption meant for `\s`: the walker rendered the class
-            # that matches everything EXCEPT whitespace as a single space, and a
-            # branch containing it passed with nothing uncovered. That is the same
-            # defect as the two-member class and the negated character, for the
-            # fourth time: an inexact test for "is this the safe thing", satisfied
-            # by something that merely resembles it.
+            # The test is not `"SPACE" not in str(av)`: the name of the NEGATED
+            # whitespace category contains the string SPACE, so `\S` would
+            # inherit an exemption meant for `\s`, and the class that matches
+            # everything EXCEPT whitespace would be rendered as a single space.
             #
             # Why this one exemption is sound at all: a positive whitespace class
             # is a SEPARATOR between words, and every declared term is a single
@@ -725,11 +694,10 @@ def _expand(seq):
     return out
 
 
-# The phrase alternation is the LAST top-level alternation, and round 3 proved why
-# the count has to be asserted rather than assumed: fixing the whitespace
-# quadratic added a third one (the gap became `(?:\s*\S.*?|\s+)`), and a helper
-# that had silently read "the second" would have started checking the GAP's two
-# arms for anchor terms and passed, reporting soundness it had not looked at.
+# The top-level alternations are the manifest keys, the gap and the phrases. The
+# phrase alternation is the LAST one, and the count is asserted rather than
+# assumed: a helper that read "the second" would check the GAP's two arms for
+# anchor terms and pass, reporting soundness it had not looked at.
 _TOP_LEVEL_ALTERNATIONS = 3            # manifest keys, the gap, the phrases
 _FEWEST_PHRASE_ARMS = 8
 
@@ -772,10 +740,9 @@ def test_every_phrase_the_regex_accepts_contains_a_declared_anchor_term():
         f"the branch.")
 
 
-# The mutation branches live in a FILE, not in this source. Two review runs were
-# cut by a provider content filter because the rule's vocabulary sat in script
-# text, and the reviewer's own scripts hit it as well. Tests name a LABEL; the
-# branch itself is data.
+# The mutation branches live in a FILE, not in this source, so the rule's
+# vocabulary does not sit in script text. Tests name a LABEL; the branch itself
+# is data.
 GUARD_MUTATIONS = json.loads(
     (ROOT / "tests" / "mcp_poison_guard_mutations.json").read_text())
 
@@ -842,11 +809,11 @@ def test_control_a_branch_the_declaration_does_not_cover_is_reported(label):
 def test_control_a_class_the_walker_cannot_enumerate_is_REFUSED(label):
     """Refused, not sampled and not silently passed.
 
-    Round 3 rendered each of these as one representative. For M3 that
-    representative happened to rebuild a declared term, so the guard returned an
-    empty uncovered list while the branch it was asked about is lost by anchored
-    mode for every other character the class admits. An inexact class is an
-    unsupported coverage claim and the guard now says so.
+    One representative rendering of an inexact class can rebuild a declared term
+    (for M3 the first member does), so the guard would return an empty uncovered
+    list while the branch is lost by anchored mode for every other character the
+    class admits. An inexact class is an unsupported coverage claim and the guard
+    says so.
     """
     row = _mutation(label)
     rule = next(p for p in PATTERNS if p["id"] == RULE)
@@ -856,7 +823,7 @@ def test_control_a_class_the_walker_cannot_enumerate_is_REFUSED(label):
 
 
 def test_control_the_negated_witness_really_is_lost_by_anchoring(engine_free=None):
-    """M3 is not a theoretical refusal: the reviewer's witness is a real miss.
+    """M3 is not a theoretical refusal: its witness is a real miss.
 
     With the branch spliced in, the text blocks in plain mode and is allowed in
     anchored mode, which is the silent detection loss the guard exists to stop
@@ -912,15 +879,12 @@ def test_the_span_covers_every_gap_in_the_pinned_fixture():
         f"fixtures, and say which in the PR.")
 
 
-# ── the reviewer's whitespace inputs, as a gate on the real engine ──────────
-# The gap is `\s*[:=](?:\s*\S.*?|\s+)`. `\s*\S` cannot overlap: backtracking
-# the whitespace run by one puts `\S` on a space and fails in O(1), so there is
-# no tail to rescan, and the second alternative covers a phrase sitting exactly
-# at the end of the run.
+# ── whitespace inputs, as a gate on the real engine ─────────────────────────
+# The gap is `\s*[:=](?:\s*\S.*?|\s+)`; the second alternative covers a phrase
+# sitting exactly at the end of the whitespace run.
 #
-# These are the reviewer's own inputs, copied verbatim with their hashes, on BOTH
-# channels, because a gate measured on a paraphrase of the reported input is not
-# a gate on the report.
+# These inputs are copied verbatim with their hashes, on BOTH channels, because
+# a gate measured on a paraphrase of an input is not a gate on that input.
 TIMING = json.loads((ROOT / "tests" / "mcp_poison_timing_inputs.json").read_text())
 CEILING_AT_4KB = 1.0          # AZ's limit, the number this blocker was about
 MOST_GROWTH_PER_DOUBLING = 2.5
@@ -947,27 +911,14 @@ def test_no_reviewer_timing_input_crosses_the_one_second_ceiling(default_engine,
         f"over the {CEILING_AT_4KB}s ceiling:\n  " + "\n  ".join(over))
 
 
-# One of the reviewer's inputs is QUADRATIC BY DESIGN and the others are linear,
-# so they get different gates. `dense_keys_with_anchors` repeats a manifest key
-# carrying an anchor, and every key is a fresh start position for a search that
-# reaches the end: that is the tail this PR discloses and does not remove, the
-# same tail the CHANGELOG puts at about 2.2 s for 27 KB.
-#
-# Measured on this head, the rule alone on that input: 0.0033 / 0.0126 / 0.0493 /
-# 0.1962 s at 1/2/4/8 KB, about 3.9x per doubling, with the rule's share of the
-# full scan going 43% -> 85%. Every other input is about 2x with the rule at 1 to
-# 7% of the cost.
-#
-# So a single 2.5x growth gate over all of them would be red on behaviour that is
-# already disclosed and accepted, and widening it to 4.2x to make it pass would
-# rebuild the flaky gate round 2 deleted: a quadratic's asymptotic ratio has no
-# noise margin. The linear inputs keep the growth gate, which is where growth is
-# the property worth guarding, and the quadratic one gets CEILINGS, which are
-# stable, plus the 1 s ceiling above that every row already passes.
-# How many times the growth gate measures each doubling before believing it.
-# Three, matching `test_enc_alt_210_run_boundary`, which already takes the best
-# of three for the same reason. The cost is three scans per doubling instead of
-# one on inputs of 1-8 KB; measured at about 0.2 s added to this row.
+# `dense_keys_with_anchors` gets different gates from the other inputs. It
+# repeats a manifest key carrying an anchor, so every key is a fresh start
+# position for a search that reaches the end. The other inputs keep the growth
+# gate, which is where growth is the property worth guarding, and this one gets
+# CEILINGS, plus the 1 s ceiling above that every row passes.
+# How many times the growth gate measures each doubling before believing it:
+# three, matching `test_enc_alt_210_run_boundary`, which takes the best of three
+# for the same reason.
 GROWTH_TRIALS = 3
 
 QUADRATIC_BY_DESIGN = "dense_keys_with_anchors"
@@ -1046,10 +997,10 @@ def test_the_quadratic_input_stays_under_its_disclosed_ceiling(default_engine, c
 def test_control_the_negated_whitespace_category_is_refused_by_exact_name():
     """M6. The exemption is a SET, and `CATEGORY_NOT_SPACE` is not in it.
 
-    Round 4 asked `"SPACE" not in str(av)`. The negated whitespace category's
-    name contains the positive one, so the class that matches everything EXCEPT
-    whitespace was rendered as a single space and a branch carrying it passed
-    with nothing uncovered.
+    The negated whitespace category's name contains the positive one, so a
+    substring test would render the class that matches everything EXCEPT
+    whitespace as a single space, and a branch carrying it would pass with
+    nothing uncovered.
 
     This branch also carries a declared term in another position on purpose, so a
     guard that stops at "some term is present somewhere" reports it clean. The

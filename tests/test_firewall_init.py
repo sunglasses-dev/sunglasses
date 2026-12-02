@@ -7,14 +7,14 @@ a firewall that is silently not running. So the bar here is different from the
 other phases: **never lose data that was already in the file, and never leave a
 hook wired to an interpreter that cannot import us.**
 
-The PATH hazard (flagged by a reviewer at 23:06, and it is the sharp one): writing a
-literal `python3 -m sunglasses.firewall` resolves through PATH at hook time.
+The PATH hazard is the sharp one: writing a literal
+`python3 -m sunglasses.firewall` resolves through PATH at hook time.
 Under pipx / venv / conda that can be a *different* interpreter with no
 `sunglasses` installed — the hook then fails, the failure is invisible, and the
 firewall is off while looking on. So `init` writes the absolute interpreter it
 was run with, and self-tests the exact command it wrote.
 
-Every test here operates on temp fixtures. A real ~/.claude/settings.json is
+Every test here operates on temp fixtures. A user's real settings file is
 never opened.
 """
 
@@ -73,9 +73,9 @@ def test_hook_entry_uses_an_absolute_interpreter():
 
 
 def test_hook_entry_quotes_an_interpreter_path_containing_spaces():
-    """`/Users/x/My Env/bin/python3` is ordinary for conda, and for anyone whose
-    username has a space in it. Unquoted, the shell splits it into two words and
-    the hook silently never runs."""
+    """A path such as `/opt/My Env/bin/python3` is ordinary for conda, and for
+    anyone whose username has a space in it. Unquoted, the shell splits it into
+    two words and the hook silently never runs."""
     import shlex
     spaced = "/Users/x/My Env/bin/python3"
     command = build_hook_entry(spaced)["hooks"][0]["command"]
@@ -243,7 +243,7 @@ def test_self_test_passes_for_the_real_command():
 
 
 def test_self_test_fails_for_an_interpreter_without_sunglasses(tmp_path):
-    """The exact pipx/venv failure a reviewer flagged, reproduced.
+    """The pipx/venv failure, reproduced.
 
     A python that cannot import sunglasses must be caught HERE — otherwise the
     hook fails silently forever and the firewall is off while looking on.

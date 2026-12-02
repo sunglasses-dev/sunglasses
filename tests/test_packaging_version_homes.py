@@ -1,18 +1,17 @@
 """
 Every packaging version home tracks `sunglasses.__version__`.
 
-The release version is written down in more places than anything checks. Two
-of them were found unguarded on 2026-09-20 during the beta-readiness sweep:
+The release version is written down in more places than anything else checks.
+Two of them are guarded here:
 
   * `setup.py`'s `version=` literal — it NAMES THE BUILT WHEEL, and nothing
-    derives it from `__version__` (a reviewer). Bump the other files and leave this
-    one and CI goes green over a wheel still called 0.5.9.
+    derives it from `__version__`. Bump the other files and leave this one and
+    CI goes green over a wheel still called 0.5.9.
   * `server.json`, the MCP registry manifest, which pins the version TWICE
-    (top level and `packages[0]`). Nothing in the repo, in `.github/` or in
-    the ship skill reads, validates or bumps it, so the registry entry would
-    advertise 0.5.9 against a PyPI serving 0.6.0 — silently (row 6).
+    (top level and `packages[0]`); a stale value would advertise 0.5.9 against a
+    PyPI serving 0.6.0 — silently (row 6).
 
-The homes that already had a gate are deliberately not re-checked here: the
+The homes that have their own gate are deliberately not re-checked here: the
 git tag is enforced by `release.yml` (it refuses a tag that is not equal to
 `sunglasses.__version__`) and the CHANGELOG heading by the readiness doc.
 
@@ -194,13 +193,11 @@ def test_setup_version_reads_the_literal_without_executing_setup_py():
 
 
 def test_the_release_that_forgets_setup_py_is_caught():
-    """The exact shape a reviewer measured on 2026-09-20.
-
-    The three named files get bumped for the release and `setup.py` is
-    forgotten, so every other check goes green over a wheel still called
-    0.5.9. Target version is 0.6.0 here, so the ONE home that must be flagged
-    is setup.py — checking against 0.5.9 instead would flag the manifest and
-    pass for the wrong reason.
+    """The shape in which the three named files get bumped for the release and
+    `setup.py` is forgotten, so every other check would go green over a wheel
+    still called 0.5.9. Target version is 0.6.0 here, so the ONE home that must
+    be flagged is setup.py — checking against 0.5.9 instead would flag the
+    manifest and pass for the wrong reason.
     """
     homes = version_homes(
         SETUP_SRC,                                   # still 0.5.9

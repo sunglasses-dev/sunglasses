@@ -414,13 +414,13 @@ def test_the_worker_runs_in_its_own_process_group(tmp_path):
         "the worker shares our group, so its deadline kill would hit us"
 
 
-# ── EOF IS NOT EXIT (a reviewer 2026-09-23, measured before it was fixed) ────────
-# `run()` decided "timed out" as `reader.is_alive() or child.poll() is None`.
+# ── EOF IS NOT EXIT ───────────────────────────────────────────────────────────
+# `run()` decides "timed out" from `reader.is_alive() or child.poll() is None`.
 # The reader finishes at stdout EOF, and a child that has closed stdout is not
 # yet a child that has exited -- interpreter teardown sits between the two. So
-# a worker that ANSWERED, in full and on time, was recorded as a DEADLINE and
-# its answer discarded whenever its exit trailed its EOF. Measured on 1cae43a
-# with the child below: 20 runs out of 20 read `deadline` at a 1,000 ms budget.
+# a worker that ANSWERED, in full and on time, must not be recorded as a
+# DEADLINE with its answer discarded when its exit trails its EOF, as the child
+# below does.
 
 _ANSWER = json.dumps({"binding": BINDING, "accepted": True, "status": "complete",
                       "inspection_complete": True, "decision": "allow",
@@ -488,13 +488,13 @@ def test_a_flood_is_still_stopped_at_once_not_after_the_budget():
     assert waited < 3.0, f"a flood took {waited:.2f}s -- it waited on the budget"
 
 
-# ── DELIVERY IS INSIDE THE DEADLINE (the reviewer worker-design r1, R1) ─────────
-# `run()` wrote the whole payload to the child's stdin and only THEN started
-# the clock. A child that stops draining stdin, handed an admitted payload
-# larger than the pipe, held the parent inside that write for as long as it
-# liked: the kill sits after the write, so it was unreachable, and a slow
-# drain got a fresh full budget once it finally finished. Readiness proves the
-# engine loaded, not that the child will ever read.
+# ── DELIVERY IS INSIDE THE DEADLINE ───────────────────────────────────────────
+# `run()` starts the clock BEFORE it writes the payload to the child's stdin.
+# If the clock started after the write, a child that stops draining stdin,
+# handed an admitted payload larger than the pipe, would hold the parent inside
+# that write for as long as it liked: the kill would sit after the write and be
+# unreachable, and a slow drain would get a fresh full budget once it finished.
+# Readiness proves the engine loaded, not that the child will ever read.
 #
 # THESE ROWS HANG ON THE DEFECT BY DESIGN, so each call runs in a thread with
 # a bounded wait and fails on "never returned" -- CI never hangs. The only

@@ -148,12 +148,11 @@ def test_the_alias_is_collected_once_the_refusal_clears(
     assert not _names(again, alias), again
 
 
-# R76 fold (a reviewer ruling 81 (3)). `_collect_discharged_notes` returned `retained`
-# BEFORE assigning it when it was handed no held name, and recovery hands it
-# exactly that for a note `_read_note` refuses but `_reclaim_one` accepts: one
-# with a valid `held` and `sha256` and no `owner`. The bytes went back and the
-# note was removed, then UnboundLocalError escaped `_reclaim_taken` and the
-# orphan sweep after it never ran. Measured on main 801ca97d, off lock.
+# `_collect_discharged_notes` is handed no held name when recovery meets a
+# note `_read_note` refuses but `_reclaim_one` accepts: one with a valid `held`
+# and `sha256` and no `owner`. The rows assert that it collects nothing and that
+# recovery finishes: the bytes go back, the note is removed, and the orphan
+# sweep after `_reclaim_taken` runs.
 
 @pytest.mark.parametrize("held_name", [None, ""], ids=["none", "empty"])
 def test_a_note_with_no_held_name_collects_nothing(tmp_path, held_name):

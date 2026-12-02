@@ -1,5 +1,5 @@
-"""R111.3. A call approved against descriptors that moved before its handoff
-is not forwarded.
+"""A call approved against descriptors that moved before its handoff is not
+forwarded.
 
 A `tools/call` is approved at admission, against the snapshot the session
 activated. The scan runs after that. If the server says its tools changed
@@ -11,7 +11,7 @@ once.
 The comparison is per call. Each call carries the descriptor revision and the
 approval record revision it was admitted under, and the gate compares those.
 It does not read the session's invalidated flag, which never clears, so a call
-admitted after a human approved the new descriptors is forwarded.
+admitted after a human approved the changed descriptors is forwarded.
 
 What this does not cover: a change the server makes without saying so. The
 gate can only act on a `list_changed` the proxy has read.
@@ -262,14 +262,14 @@ def test_red_a_call_whose_approval_record_changed_during_the_scan_is_not_forward
         server.close()
 
 
-# ── the revision moves before the invalidation is recorded (r4, the `!`) ────
+# ── the revision moves before the invalidation is recorded ─────────────────
 #
-# On main `accept_invalidation` gained #263's in-memory APPROVAL_INVALIDATED
-# record, in the same `_authority_lock` block as this lane's revision bump. The
-# bump runs FIRST. If the record raised and the bump came after it, the session
-# would say "invalidated" while the revision a call was admitted under still
-# matched, and the call would be forwarded. Nothing in the rows above makes the
-# record raise, so the order was unpinned (the reviewer r4 package, mutant X6).
+# `accept_invalidation` writes an in-memory APPROVAL_INVALIDATED record in the
+# same `_authority_lock` block as this lane's revision bump. The bump runs
+# FIRST. If the record raised and the bump came after it, the session would say
+# "invalidated" while the revision a call was admitted under still matched, and
+# the call would be forwarded. Nothing in the rows above makes the record
+# raise, so the order is pinned here.
 
 def _failing_invalidation_record(server):
     """Every session event passes through except APPROVAL_INVALIDATED, which

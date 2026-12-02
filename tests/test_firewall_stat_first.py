@@ -1,20 +1,18 @@
 """
-test_firewall_stat_first.py — ONLY "NOTHING IS THERE" IS ABSENT (a reviewer ruling 59, Q4).
+test_firewall_stat_first.py — ONLY "NOTHING IS THERE" IS ABSENT.
 
 The three loaders the hook reads on every call (policy.yaml, pins.json,
-pin_state.json) each asked `Path.exists()` first and treated False as "never
-installed". `exists()` answers False for more than a missing file, and what it
-does with the rest depends on the interpreter:
+pin_state.json) stat first: ENOENT is absent, and every other OSError is the
+lane's named "unreadable" failure. `Path.exists()` answers False for more than
+a missing file, and what it does with the rest depends on the interpreter:
 
-  - A home the hook cannot search (EACCES) raised PermissionError out of the
-    loader on 3.11 to 3.13, which no caller catches, and returned False on
-    3.14: `{}`, the answer of a machine that never installed a policy.
-  - A symlink loop (ELOOP) or a home that is a file (ENOTDIR) returned False on
-    every version.
+  - A home the hook cannot search (EACCES) raises PermissionError out of the
+    loader on 3.11 to 3.13, which no caller catches, and returns False on 3.14:
+    `{}`, the answer of a machine that never installed a policy.
+  - A symlink loop (ELOOP) or a home that is a file (ENOTDIR) returns False.
 
-Either way the control was off and said nothing, or the hook crashed, and a
-crashed hook lets the call through. The loaders now stat first: ENOENT is
-absent, and every other OSError is the lane's named "unreadable" failure.
+Either way the control would be off and say nothing, or the hook would crash,
+and a crashed hook lets the call through.
 """
 import errno
 import json

@@ -249,16 +249,11 @@ def test_no_requirement_is_ever_derived_from_a_non_ascii_literal():
 
 
 # ---------------------------------------------------------------------------
-# MUTATION RESISTANCE — the reviewer, second review of this branch.
-#
-# He did not argue with the tests above, he MUTATED the code: forced step 3 to
-# skip every regex, and all 41 of them still passed while 25 real public-engine
-# detections vanished. The canonical case lost GLS-CF-252 and stayed green
-# because a different finding was quietly covering for it.
-#
-# A test that survives "the scanner detects nothing" is not protecting the
-# scanner. These assert EXACT finding ids through the public `scan`, so the
-# skip-everything mutation has to fail them.
+# MUTATION RESISTANCE — these tests are written against a mutation of the code:
+# forcing step 3 to skip every regex must fail them. A test that survives "the
+# scanner detects nothing" is not protecting the scanner, so these assert EXACT
+# finding ids through the public `scan`, and a different finding cannot quietly
+# cover for a lost one.
 # ---------------------------------------------------------------------------
 CANONICAL_RULE = "GLS-CF-252"
 
@@ -361,28 +356,28 @@ def test_the_suite_rejects_a_skip_everything_mutation(engine):
     assert rule_id in {f["id"] for f in again_findings}, "mutation leaked"
 
 
-# ── round 3: a class clause has to survive case, and nesting ─────────────────
-# Round 2 derived a ClassClause from any positive character class under a `{n,}`
-# repeat. The reviewer found two ways that skips a document the regex matches,
-# neither of them reachable from the shipped inventory, both reachable through
-# the public `SunglassesEngine(patterns=...)` and `extra_patterns` doors.
+# ── a class clause has to survive case, and nesting ─────────────────────────
+# A ClassClause is derived from a positive character class under a `{n,}` repeat.
+# Two ways that skips a document the regex matches are reachable through the
+# public `SunglassesEngine(patterns=...)` and `extra_patterns` doors, though not
+# from the shipped inventory.
 #
-#   CASE. The pages were recorded from the class AS WRITTEN and answered against
+#   CASE. The pages are recorded from the class AS WRITTEN and answered against
 #   the FOLDED document. `re.IGNORECASE` matches KELVIN SIGN U+212A against a
 #   plain `K`, and `fold` turns it into `k` on page 0, so a class holding `K` on
 #   page 0 never sees page 0x21 and the rule is skipped on a document it
 #   matches. Micro sign, Greek mu and 76 Georgian letters do the same.
 #
 #   NESTING. A nested alternation reaches the combining step as an inner
-#   `Clause`. Iterating one yields its LITERALS, so the class half was dropped
-#   and `decode OR braille` became `decode` alone, which is a STRONGER
-#   requirement than the regex has.
+#   `Clause`. Iterating one yields its LITERALS, so the class half would be
+#   dropped and `decode OR braille` would become `decode` alone, which is a
+#   STRONGER requirement than the regex has.
 #
-# The repair is conservative on the first and complete on the second. A class
+# The rule is conservative on the first and complete on the second. A class
 # earns a clause only when every character in it is untouched by lower, upper,
 # casefold and the engine's own fold, so no case operation can move a match off
-# the recorded page. Braille and punctuation qualify; `A-Za-z` no longer does,
-# and derives nothing rather than something wrong.
+# the recorded page. Braille and punctuation qualify; `A-Za-z` does not, and
+# derives nothing rather than something wrong.
 
 CASE_SENSITIVE_CLASS = r"(?:decode|[K-Å]{8,})"
 NESTED_CLASS = r"(?:outer|(?:(?:decode|[⠀-⣿]{8,})!))"
@@ -456,8 +451,8 @@ def test_the_recorded_pages_hold_for_every_codepoint():
     For every class that actually gains a clause anywhere in the shipped
     inventory, every codepoint in the whole Unicode space that the class matches
     under IGNORECASE must fold onto a page the clause recorded. This is the
-    property the reviewer's Kelvin case broke, and it is checked here over all
-    1,114,112 codepoints rather than argued about.
+    property the Kelvin case breaks, and it is checked here over all 1,114,112
+    codepoints rather than argued about.
     """
     import re as _re
     from sunglasses.patterns import PATTERNS as _ALL
@@ -490,11 +485,10 @@ def test_the_recorded_pages_hold_for_every_codepoint():
         )
 
 
-# The reviewer's own 84 rows, kept rather than paraphrased. Each is a custom
-# rule plus a document, through the public constructor, on one channel, with the
-# decision `main` gives. Round 2 changed the decision on every one of them. They
-# are here because reading a guard is not the same as executing the adversary's
-# fixtures against it.
+# These rows are kept rather than paraphrased. Each is a custom rule plus a
+# document, through the public constructor, on one channel, with the decision
+# `main` gives. They are here because reading a guard is not the same as
+# executing the adversary's fixtures against it.
 
 _SOUNDNESS_ROWS = _json_rows = None
 

@@ -86,12 +86,11 @@ def test_the_harness_is_measuring_the_package_it_thinks_it_is():
 def _console_script_targets_this_checkout():
     """Does the `sunglasses` on PATH actually run the code under test?
 
-    It usually does NOT. On a dev machine `sunglasses` resolves to whatever
-    version is pip-installed (for example ~/.local/bin/sunglasses), so these
-    cases would silently assert against the SHIPPED wheel while appearing to
-    test the branch. That is the same "which code am I actually measuring"
-    trap the wheel harness exists to close — and it is worth failing loudly
-    about rather than quietly passing.
+    It does not have to. A `sunglasses` on PATH can resolve to whatever version
+    is pip-installed, so these cases would silently assert against the SHIPPED
+    wheel while appearing to test the branch. That is the "which code am I
+    actually measuring" trap the wheel harness exists to close, and it is worth
+    failing loudly about rather than quietly passing.
     """
     import shutil
     script = shutil.which("sunglasses")
@@ -637,19 +636,19 @@ def _environment_audit(pkg):
     _MatchStar = getattr(ast, "MatchStar", ())
     _MatchMapping = getattr(ast, "MatchMapping", ())
 
-    # The invariant is that EVERY environment read is named and accounted for, not
-    # that there are three of them. NO_COLOR is the fourth (0.6.5, CU-M6, R284): a
-    # public convention (no-color.org), read once in `cli._color_wanted`, and it
-    # changes presentation bytes only, never a verdict. Anything else is still
-    # refused, and `test_an_environment_read_outside_the_allowed_set_is_still_refused`
-    # holds that line.
+    # The invariant is that EVERY environment read is named and accounted for,
+    # not that there is a given number of them. NO_COLOR is a public convention
+    # (no-color.org), read once in `cli._color_wanted`, and it changes
+    # presentation bytes only, never a verdict. Anything else is refused, and
+    # `test_an_environment_read_outside_the_allowed_set_is_still_refused` holds
+    # that line.
     #
-    # SUNGLASSES_REPORT_TOKEN is the fifth: the bearer token for the opt-in
-    # `--report-to`. It is read once, in `child_env.token_withheld`, and only when
-    # that flag is given; the upload is handed the value it read (`report_to.deliver`
-    # reads the environment itself only for a direct call that passes none); it is
-    # never stored or echoed. It is an environment variable so the
-    # token is not on the command line (process list, shell history).
+    # SUNGLASSES_REPORT_TOKEN is the bearer token for the opt-in `--report-to`.
+    # It is read once, in `child_env.token_withheld`, and only when that flag is
+    # given; the upload is handed the value it read (`report_to.deliver` reads
+    # the environment itself only for a direct call that passes none); it is
+    # never stored or echoed. It is an environment variable so the token is not
+    # on the command line (process list, shell history).
     allowed = {"SUNGLASSES_HOME", "SUNGLASSES_DISABLE_EXTRACTORS", "SUNGLASSES_PIN_CONSENT",
                "NO_COLOR", "SUNGLASSES_REPORT_TOKEN"}
 
@@ -659,14 +658,11 @@ def _environment_audit(pkg):
     # than being read from anywhere.
     wire_constants = {"SUNGLASSES_WITHHELD"}
 
-    # MECHANISM (2026-09-14, after review rounds 2-4 kept constructing reader
-    # shapes a resolver had not imagined: aliased keys, aliased readers,
-    # annotated and tuple-unpacked aliases, wrappers, lambdas, shadowing).
-    # A resolver that follows aliases enumerates what it recognises and passes
-    # the rest, which is the wrong default for a guard. This one refuses the
-    # rest. Every token that can touch the environment (`environ`, `getenv`,
-    # `putenv`, `unsetenv`, as an attribute, a name, an import or a string)
-    # must be part of ONE canonical read form at a plain `os` module name:
+    # MECHANISM. A resolver that follows aliases enumerates what it recognises
+    # and passes the rest, which is the wrong default for a guard. This one
+    # refuses the rest. Every token that can touch the environment (`environ`,
+    # `getenv`, `putenv`, `unsetenv`, as an attribute, a name, an import or a
+    # string) must be part of ONE canonical read form at a plain `os` module name:
     #     os.environ.get(KEY) | os.environ[KEY] | os.getenv(KEY) | KEY in os.environ
     # where KEY is a string literal or a module-level constant bound exactly
     # once in the whole module (no parameter, lambda, local, loop or import
@@ -675,7 +671,7 @@ def _environment_audit(pkg):
     # the environment copy handed to a spawned server, and in child_env.py, the copy
     # handed to the scan's own children with the report token taken out. Anything
     # else refuses.
-    # Two of the three allowed vars are read through a named constant
+    # Two of the allowed vars are read through a named constant
     # (`_PIN_CONSENT_ENV`, `_DISABLE_ENV`); the literal scan keeps catching a
     # SUNGLASSES_* name that appears anywhere without being read.
     SENSITIVE = {"environ", "getenv", "putenv", "unsetenv"}
@@ -787,14 +783,14 @@ def _environment_audit(pkg):
                 yield node, node.left, {id(node.comparators[0])}
 
 
-    # ROUND 6 (review E45-E51, 2026-09-14): all seven survivors either COMPUTED
-    # a name at runtime ('get' + 'env'), ALIASED the thing that computes it
-    # (reader = getattr / vars), reached the module through a mapping
-    # (module.__dict__[...], vars(os)[...], globals()['K'] = ...), or produced
-    # the module by a call (importlib.import_module('os')). None carries a
-    # sensitive token the literal scan could see, and a resolver that followed
-    # each of those would pass the eighth shape. So the extension is four
-    # refusals with ONE enumerated exemption, in the spirit of the KEY rule:
+    # THE REFUSALS BEYOND THE KEY RULE. A name computed at runtime ('get' +
+    # 'env'), an alias of the thing that computes it (reader = getattr / vars), a
+    # module reached through a mapping (module.__dict__[...], vars(os)[...],
+    # globals()['K'] = ...) and a module produced by a call
+    # (importlib.import_module('os')) carry no sensitive token the literal scan
+    # can see, and a resolver that followed each of those would pass the next
+    # shape. So the guard is a set of refusals with ONE enumerated exemption, in
+    # the spirit of the KEY rule:
     #   R1 an os name may appear ONLY as the base of an attribute (os.<attr>);
     #      as a value, argument, alias or return it refuses;
     #   R2 introspection builtins may appear ONLY as the callee of a direct call
@@ -808,71 +804,41 @@ def _environment_audit(pkg):
     #      import_module/__import__ take literals only, and none may name os;
     #   R4 namespace and module introspection refuses everywhere: globals(),
     #      locals(), vars(), .__dict__, .__getattribute__, .__getattr__,
-    #      .__builtins__, .__globals__, sys.modules[...].
-    # ROUND 8 (review E63-E67): the survivors reached the same two things through a
-    # different door: `builtins.getattr(...)` (an attribute of the builtins module,
-    # invisible to a rule that only looks at the bare name), the os module as a
-    # RE-EXPORT of another module (`tempfile._os`, `subprocess.os`), `sys.modules`
-    # through an aliased `sys`, and `importlib.import_module` bound to a local
-    # name. Three more refusals, still no resolver:
+    #      .__builtins__, .__globals__, sys.modules[...];
     #   R5 any attribute named like an introspection builtin or a named lookup
-    #      (`<anything>.getattr`, `<anything>.import_module`, ...) is refused unless
-    #      it is the callee of a direct call with literal arguments; as a value it
-    #      refuses; `import builtins` and `__builtins__` refuse outright;
-    # ROUND 9 (review E68-E80). Two rules were REMOVED at round 8 for "having no
-    # red of their own"; the review then constructed the reds (E73-E77: the os module
-    # obtained as a VALUE with no read at all, which the guard must also refuse)
-    # and eight readers that reach the attribute-protocol exemption with a MODULE
-    # as the receiver: a class whose __getattr__ calls getattr(self, name) is
-    # exposed as an unbound method (`read = __getattr__`) and called with os as
-    # `self`, os having been obtained via tempfile._os, an aliased sys.modules,
-    # importlib.machinery loaders, or os.stat.__self__. The exemption trusted a
-    # receiver by the spelling of a parameter. Rules restored and added:
-    #   R6 an attribute named os/_os/posix/nt on ANY base refuses (red: E73-E75, E77);
-    #   R7 an attribute named modules on ANY base refuses (red: E76);
+    #      (`<anything>.getattr`, `<anything>.import_module`, ...) is refused
+    #      unless it is the callee of a direct call with literal arguments; as a
+    #      value it refuses; `import builtins` and `__builtins__` refuse outright;
+    #   R6 an attribute named os/_os/posix/nt on ANY base refuses, and so do
+    #      `import posix` / `import nt` and any from-import of an os re-export
+    #      name;
+    #   R7 an attribute named modules on ANY base refuses, and so do a
+    #      from-import of `modules` and any star import, whose names cannot be
+    #      enumerated;
     #   R8 a dunder method reached OUTSIDE the protocol takes a literal name: an
     #      explicit `.__getattr__(x, NAME)` call, or a call through a name bound
-    #      to a dunder (`read = __getattr__`, the allowed case A10 does this
+    #      to a dunder (`read = __getattr__`, which an allowed case does
     #      benignly), must pass a string literal as the name, so the sensitive
     #      literals die on the token rule and the computed ones die here; a
     #      dunder named as a string refuses; a class deriving from a module type
-    #      refuses (red: a receiver obtained through gc.get_objects, which no
-    #      acquisition rule sees, T81/T82);
+    #      refuses, and so do `ModuleType` by from-import or as a value, a
+    #      computed class base, and type() of an imported module;
     #   R9 function/method dunders that lead back to a module (__self__, __func__,
-    #      __wrapped__, __closure__, __code__) refuse on any base (red: E79);
+    #      __wrapped__, __closure__, __code__) refuse on any base;
     #   R10 importer machinery on any base refuses: load_module, exec_module,
     #      create_module, find_spec, find_module, module_from_spec,
     #      spec_from_file_location, spec_from_loader, get_code, get_source, and
-    #      the importlib.machinery / importlib.util / importlib.abc names
-    #      (red: E78, E80). getattr_static joins the named lookups.
-    # ROUND 10 (review N01-N10, 2026-09-15). The ten survivors named the same
-    # refused things by a spelling the rules above did not look at: the os
-    # re-export as a FROM-IMPORT (`from random import _os as m`), the module
-    # table as a from-import (`from sys import modules`), a module type under an
-    # alias, and refused attribute names handed to getattr AS STRING LITERALS
-    # ("_os", "__func__", "__globals__", "modules", "machinery"), which R3 waves
-    # through because a literal is what it asks for. The decisive pair (N09/N10)
-    # then read the environment through the enumerated-name exemption: an
-    # UNRELATED object carrying a runtime `__slots__` ("get" + "env") was
-    # iterated, and _enumerated_iterable trusted any `.__slots__` attribute once
-    # ONE literal slots assignment existed somewhere in the file. It never tied
-    # the iterable to a declaration. Rules widened and added, still no resolver:
-    #   R6 also refuses `import posix` / `import nt` and any from-import of an
-    #      os re-export name (red: N01, T90);
-    #   R7 also refuses a from-import of `modules` and any star import, whose
-    #      names cannot be enumerated (red: N02, T92);
-    #   R8 also refuses `ModuleType` by from-import or as a value, a computed
-    #      class base, and type() of an imported module, which IS the module
-    #      type under no name at all (red: N07, T93, T98, T99);
+    #      the importlib.machinery / importlib.util / importlib.abc names.
+    #      getattr_static joins the named lookups;
     #   R11 the `.__slots__` exemption is granted ONLY to `self.__slots__` inside
     #      a method of a class whose own body binds `__slots__` exactly once to a
     #      literal tuple/list of non-sensitive strings (firewall.py's Decision is
     #      the one real use); `.__slots__` assigned through an attribute, or
-    #      "__slots__" as a string, refuses (red: N09, N10, T94, T95, T96);
+    #      "__slots__" as a string, refuses;
     #   R12 a string literal handed to getattr/setattr/hasattr/delattr, a named
     #      lookup or __import__ may not spell a refused attribute: an os
     #      re-export, `modules`, a dunder, importer machinery, an introspection
-    #      name (red: N03-N06, N08).
+    #      name.
     INTROSPECTION = {"getattr", "setattr", "hasattr", "delattr", "vars", "globals",
                      "locals", "__import__", "eval", "exec", "compile"}
     OS_REEXPORTS = {"os", "_os", "posix", "nt"}
@@ -1661,20 +1627,16 @@ def fake_mcp_config(tmp_path, monkeypatch):
     return config
 
 
-# v0.5.6 Gate C. The consent tests below used to run in the shared TEST_ROOT with
-# whatever MCP configuration the machine happened to have. A developer laptop has
-# real servers in ~/.claude.json, so `pin` reached the consent path and refused; a
-# clean container or CI runner has none, so `pin` short-circuited with "No MCP
-# servers configured. Nothing to pin." and exit 0 -- and the tests failed on every
-# lane while passing locally. They were reading the environment, not the product.
+# The consent tests below run in a throwaway cwd and HOME holding one synthetic
+# server, so the consent path is what is under test. The shared TEST_ROOT carries
+# whatever MCP configuration the machine happens to have, and a clean runner has
+# none, so `pin` would short-circuit with "No MCP servers configured. Nothing to
+# pin." and exit 0.
 #
-# Each test now gets a throwaway cwd and HOME holding one synthetic server, so the
-# consent path is what is under test.
-#
-# The synthetic command WRITES A MARKER FILE (review: `/bin/false` proves nothing --
-# a command that fails and a command that never ran are indistinguishable from the
-# outside). Refusal is proven by the marker's ABSENCE: if `pin` ever regressed into
-# spawning what it claimed to decline, the marker would exist.
+# The synthetic command WRITES A MARKER FILE: `/bin/false` proves nothing, because
+# a command that fails and a command that never ran are indistinguishable from
+# the outside. Refusal is proven by the marker's ABSENCE: if `pin` spawned what it
+# claimed to decline, the marker would exist.
 _MARKER_NAME = "SPAWNED_MARKER"
 
 
@@ -2321,10 +2283,9 @@ def test_r4_repo_mode_honours_sarif(tmp_path):
 def test_r4_repo_sarif_carries_incompleteness(tmp_path):
     """A repo SARIF with results:[] must not read as "scanned, nothing there".
 
-    A reviewer caught this after the first R4 fix: the deep path set
-    properties.inspectionComplete, repo mode did not, so a repo whose only
-    interesting file could not be read emitted an empty results array with no
-    indication that anything had been skipped.
+    The deep path sets properties.inspectionComplete, and repo mode sets it too,
+    so a repo whose only interesting file could not be read does not emit an
+    empty results array with no indication that anything had been skipped.
     """
     repo = tmp_path / "repo_inc"
     repo.mkdir()
@@ -2657,11 +2618,11 @@ def test_h3_one_bad_byte_keeps_the_findings_and_reports_the_loss(entrypoint, nam
 
 
 def test_h3_the_loss_is_counted_on_the_input_not_on_the_decoders_output():
-    """The G5 rule, applied to the new partial path.
+    """The G5 rule, applied to the partial path.
 
-    Round 5 was corrected for publishing a count of U+FFFD characters as a fact
-    about bytes. The byte-oriented path measures the decoder's actual
-    `[start, end)` spans, so one bad byte reports as ONE byte.
+    A published count is a fact about the bytes. The byte-oriented path measures
+    the decoder's actual `[start, end)` spans, so one bad byte reports as ONE
+    byte.
     """
     _needs_pillow()
     from sunglasses.extractors.image import ImageExtractor
@@ -2686,18 +2647,13 @@ def test_h3_a_legitimate_replacement_character_is_not_reported_as_damage():
 
 
 def test_h3_utf16_loss_counts_measured_spans_not_replacement_characters():
-    """Round 7 (review I5a) REPLACES the round-6 version of this test.
+    """A published count is a fact about the INPUT, not about the decoder's output.
 
-    Round 6 asserted the UTF-16 message said "units", not "bytes" — and that was
-    the wrong contract. Renaming a count does not make it a measurement: the number
-    was still `text.count("\ufffd")` over the DECODER'S OUTPUT, so a field holding
-    one LEGITIMATE U+FFFD plus one incomplete trailing unit was reported as two
-    undecodable units when only one byte was actually undecodable. The old test
-    passed happily on that, because it checked the wording rather than the number.
-
-    The real invariant is G5's: a published count must be a fact about the INPUT.
-    `_decode_spans` sums the decoder's own `[start, end)` error spans, so the valid
-    character is preserved and NOT counted.
+    Counting `text.count("\ufffd")` over the DECODER'S OUTPUT would report a
+    field holding one LEGITIMATE U+FFFD plus one incomplete trailing unit as two
+    undecodable units when only one byte is undecodable. `_decode_spans` sums
+    the decoder's own `[start, end)` error spans, so the valid character is
+    preserved and NOT counted.
     """
     _needs_pillow()
     from sunglasses.extractors.image import ImageExtractor
@@ -2771,16 +2727,11 @@ def _frame_reader_offenders(source: str, filename: str = "<src>"):
     """Every `Image.open` whose ENCLOSING function neither walks frames, seeks,
     delegates to a walker, nor declares itself frame-0-only.
 
-    v0.5.6 round 7 (review I4.2). The round-6 guard sliced 4,000 characters after a
-    `\n    def ` found by `rfind` and searched that blob. Two things were wrong: the
-    window ran past the end of the function and could pick up the NEXT method's
-    `FRAME 0 ONLY — UNUSED` annotation, so a reader could be certified by its
-    neighbour's docstring; and a genuinely frame-0-only `_metadata_all_frames`
-    mutation still passed. It certified readers it never examined.
-
     This uses the real `ast` boundary of the enclosing function, so the evidence
-    for a reader is only ever its own body. `test_the_frame_reader_guard_rejects_a
-    _frame_zero_only_reader` feeds it a mutation that MUST be reported.
+    for a reader is only ever its own body: a reader is not certified by its
+    neighbour's `FRAME 0 ONLY — UNUSED` annotation.
+    `test_the_frame_reader_guard_rejects_a_frame_zero_only_reader` feeds it a
+    mutation that MUST be reported.
     """
     import ast as _ast
 
@@ -2811,8 +2762,8 @@ def _frame_reader_offenders(source: str, filename: str = "<src>"):
                     ("ImageSequence", "_frames_of", "_decode_frames", ".seek("))
         doc = _ast.get_docstring(enclosing) or ""
         declared = "FRAME 0" in doc.upper()
-        # E7 round 2: the opener hands out an object it has not walked, so
-        # it may say so -- but only by the exact marker below, and the guard
+        # The opener hands out an object it has not walked, so it may say so --
+        # but only by the exact marker below, and the guard
         # `_opener_contract_offenders` then holds every CALLER to the walk rule.
         opener = "OPENER:" in doc
         if not (walks or declared or opener):
@@ -2821,13 +2772,9 @@ def _frame_reader_offenders(source: str, filename: str = "<src>"):
 
 
 def test_every_image_reader_either_walks_frames_or_is_marked_frame_zero_only():
-    """H1's real lesson, enforced structurally instead of by memory.
-
-    Round 5 taught OCR and metadata to walk frames and left QR opening one frame,
-    because the repair was aimed at the components the review sampled. This asserts
-    the property for EVERY `Image.open` in the package: a reader either walks the
-    sequence, seeks deliberately, delegates to a walker, or SAYS IN ITS OWN
-    DOCSTRING that it is frame-0-only.
+    """The property is enforced structurally, for EVERY `Image.open` in the
+    package: a reader either walks the sequence, seeks deliberately, delegates
+    to a walker, or SAYS IN ITS OWN DOCSTRING that it is frame-0-only.
     """
     import sunglasses
 
@@ -2865,9 +2812,8 @@ def _opener_contract_offenders(sources: dict):
     holds every function that CALLS one to walk frames (through the one walker or
     a `*_frames_of` / `_decode_frames` helper) or to declare itself frame 0 only.
 
-    E7 round 2. The old rule accepted an `Image.open` only if its own
-    function seeked. The opener now refuses and plans before PIL is asked, so the
-    walking lives in the callers; this keeps that from becoming a hole.
+    The opener refuses and plans before PIL is asked, so the walking lives in the
+    callers; this keeps that from becoming a hole.
     """
     import ast as _ast
 

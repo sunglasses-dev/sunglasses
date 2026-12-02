@@ -4,11 +4,9 @@ import pytest
 from sunglasses.proxy import pump,handshake
 from test_round4 import peer,wire
 from test_round7_gate import child_session,send,exit_child,yield_line
-# Moved from scripts/ to tests/proxy/ at the #168 rebase (a reviewer ruling): every
-# other vendored control lives here, and archive-suite and CI collect this
-# directory. parents[2] keeps R at the REPOSITORY ROOT, which is what it was
-# in scripts/ -- a relocation must not quietly move where a control reads its
-# fixtures or writes its evidence.
+# Lives in tests/proxy/ with every other vendored control, which archive-suite
+# and CI collect. parents[2] keeps R at the REPOSITORY ROOT, where this control
+# reads its fixtures and writes its evidence.
 R=Path(__file__).resolve().parents[2]
 def save(name,data):
  # EVIDENCE GOES WHERE THE TREE KEEPS IT. This wrote to <root>/evidence,

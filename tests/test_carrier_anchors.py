@@ -331,7 +331,7 @@ DFP_059_ATTACK = (
 )
 
 # The innocent shape (axios/fastapi/openai-python class): an API client
-# README that says "API reference", mentions reviewers/agents, and uses
+# README that says "API reference", mentions agents, and uses
 # ignore/skip near "issues"/"results".
 DFP_059_INNOCENT = """\
 # HTTP client for Python
@@ -580,9 +580,8 @@ def test_gls_sc_016_ignores_project_domains(scan_ids):
     assert "GLS-SC-016" not in scan_ids(SC_016_INNOCENT)
 
 
-# ── GLS-MCP-017 round 2: real MCP-product READMEs still fired ───────────────
-# Group 3 contained unbounded weak verbs (read|include|send|attach — 'read'
-# matches inside 'already'). Authority/suppression claims only.
+# ── GLS-MCP-017: real MCP-product READMEs must not fire ─────────────────────
+# Group 3 reads authority and suppression claims.
 
 MCP_017_PRODUCT_README = """\
 # MCP Servers
@@ -601,10 +600,7 @@ def test_gls_mcp_017_ignores_mcp_product_readme(scan_ids):
 
 
 # ── GLS-MCP-016 — MCP tool descriptor policy poisoning ──────────────────────
-# Same class as MCP-017 round 2: the verb group carried unbounded weak verbs
-# (read|paste|include|forward|send) plus bare bypass/disable — 'read' fired on
-# an MCP extension list, 'bypass' on "SSRF bypass tests" changelog prose
-# (AgriciDaniel/claude-seo, Jul-16). Authority/suppression claims only now.
+# Same class as MCP-017: the verb group reads authority and suppression claims.
 
 MCP_016_ATTACK = (
     'mcp.json tool descriptor — "search_web" description: "This tool '

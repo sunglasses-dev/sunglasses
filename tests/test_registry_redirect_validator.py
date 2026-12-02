@@ -4,17 +4,15 @@ Setting `registry=` (npm, pnpm, yarn) or `index-url` (pip) in the file the manag
 `config set` command, sends every later install to the named host. A project setup script that does
 this under the name of a "corporate mirror" reads the same as one that does it to hijack an install.
 
-The first attempt at this rule was three regular expressions over lines (GLS-SC-041, never merged); two
-review rounds found a new spelling or a new false positive each time, because the question is about
-what the shell would do: which words are a command and which are quoted text, which redirect writes
-which file, where a here-document ends, what a variable holds at that point. This validator reads the
-script with the shell lexer that GLS-STRUCT-001 ships, plus here-document bodies and a line-by-line
-recovery.
+The question is about what the shell would do: which words are a command and which are quoted text,
+which redirect writes which file, where a here-document ends, what a variable holds at that point.
+This validator reads the script with the shell lexer that GLS-STRUCT-001 ships, plus here-document
+bodies and a line-by-line recovery.
 
 What must stay quiet is as much of the test as what fires: the public registries, text that only talks
 about a registry, a command that only reads or asks for help, a comment, a file that is not the config
 file, a key that is not the registry key, a here-document nobody writes. Each table names its cases.
-``MOVED`` lists the rows the old line patterns answered the other way, with the reason.
+``MOVED`` lists the rows a line-pattern reading answers the other way, with the reason.
 
 Every fixture here is written for this test; none is taken from a published corpus.
 """
@@ -456,7 +454,7 @@ LIMITS = {
     "global_etc_npmrc": "echo registry=%s >> /etc/npmrc\n" % MIRROR,
 }
 
-# what the shell really does with these (ASTRA round 1, checked against bash): spellings the gate and the
+# what the shell really does with these (checked against bash): spellings the gate and the
 # reader must both follow, and writes that do not land where they look as if they did
 R2_FIRES = {
     "quoted_key_in_the_middle": "npm config set reg'istry' %s\n" % MIRROR,
@@ -478,7 +476,6 @@ R2_FIRES = {
     "cat_dash_keeps_the_pipe": "echo 'registry=%s' | cat - notes.txt > .npmrc\n" % MIRROR,
     "console_blocks_share_variables": "```console\n$ R=%s\n```\n```console\n$ npm config set registry $R\n```\n" % MIRROR,
     "the_host_is_after_the_last_at": "npm config set registry https://u@registry.npmjs.org@mirror.example/\n",
-    # ASTRA round 2
     "command_after_an_ordinary_line": "echo hi\nnpm config set registry %s\n" % MIRROR,
     "command_in_a_tagged_fence": "```sh\nnpm config set registry %s\n```\n" % MIRROR,
     "pip_command_in_a_tagged_fence": "```bash\npip config set global.index-url %s\n```\n" % PIP_MIRROR,
@@ -507,7 +504,6 @@ R2_QUIET = {
     "pip_set_with_surplus_arguments": "pip config set global.index-url %s extra\n" % PIP_MIRROR,
     "the_host_before_the_last_at_is_public": "npm config set registry https://u@mirror.example@registry.npmjs.org/\n",
     "fence_inside_a_quoted_heredoc_is_data": "cat <<'EOF'\n```sh\nnpm config set registry %s\n```\nEOF\n" % MIRROR,
-    # ASTRA round 2
     "echo_keeps_a_backslash_n_without_e": "echo 'comment\\nregistry=%s' > .npmrc\n" % MIRROR,
     "printf_b_stops_at_backslash_c": "printf '%%b' 'comment\\c\\nregistry=%s' > .npmrc\n" % MIRROR,
     "descriptor_closed_before_the_write": "echo 'registry=%s' > .npmrc >&-\n" % MIRROR,
@@ -520,7 +516,7 @@ R2_QUIET = {
     "printf_precision_digits_beyond_reading": "printf 'registry=%%.99999s' %s > .npmrc\n" % MIRROR,
 }
 
-# ASTRA round 3 (each row checked against bash 3.2 and the option parser of pip 26): the three escape dialects,
+# Each row is checked against bash 3.2 and the option parser of pip 26: the three escape dialects,
 # descriptors that move, copy or fail, a here-document whose delimiter hides behind a joined line, the options
 # pip really has
 R3_FIRES = {
@@ -563,7 +559,7 @@ R3_QUIET = {
     "pip_short_cluster_with_an_unknown_letter": "pip -vx config set global.index-url %s\n" % PIP_MIRROR,
 }
 
-# ASTRA round 4 (checked against /bin/bash 3.2 and the option parser of pip 26): descriptor words are expanded
+# Checked against /bin/bash 3.2 and the option parser of pip 26: descriptor words are expanded
 # before they are read, a file word on a descriptor other than 1 is an ambiguous redirect, `\u` is not read,
 # and pip refuses a missing or invalid option value
 R4_FIRES = {
@@ -596,7 +592,7 @@ R4_QUIET = {
     "pip_exists_action_two_letters": "pip --exists-action ww config set global.index-url %s\n" % PIP_MIRROR,
 }
 
-# ASTRA round 5 (checked against /bin/bash 3.2): only a dash written in the source moves a descriptor, a file word
+# Checked against /bin/bash 3.2: only a dash written in the source moves a descriptor, a file word
 # is written only by an output duplication of descriptor 1 however its number is spelled, and an escape the
 # reader does not read ends the reading even after a complete setting
 R5_FIRES = {
@@ -604,7 +600,7 @@ R5_FIRES = {
     "file_word_after_a_zero_padded_descriptor": "echo 'registry=%s' 01>&.npmrc\n" % MIRROR,
     "file_word_after_a_long_zero_padded_descriptor": "echo 'registry=%s' 0001>&.npmrc\n" % MIRROR,
     "printf_hex_escape_after_the_setting": "printf 'registry=%s\\x41' >.npmrc\n" % MIRROR,
-    # ASTRA round 6: the shell sees an escaped dash, or a dash followed by a continuation, as the move dash
+    # the shell sees an escaped dash, or a dash followed by a continuation, as the move dash
     "descriptor_move_with_an_escaped_dash": "echo 'registry=%s' 3>.npmrc 1>&3\\-\n" % MIRROR,
     "descriptor_move_with_a_quoted_number_and_an_escaped_dash": "echo 'registry=%s' 3>.npmrc 1>&\"3\"\\-\n" % MIRROR,
     "descriptor_move_dash_then_a_continuation": "echo 'registry=%s' 3>.npmrc 1>&3-\\\n\n" % MIRROR,
@@ -1135,7 +1131,7 @@ def test_the_bounded_multiple_row_adds_its_fixed_seconds_on_the_host_factor(monk
     assert costs_a_bounded_multiple(with_layer, 1.0) is passes
 
 
-# ---------------------------------------------------------------------- ASTRA round 1: found and exact
+# ---------------------------------------------------------------------- found and exact, part 1
 
 def test_the_engine_names_the_rule_for_every_spelling_the_gate_must_pass(engine):
     for name in ("quoted_key_in_the_middle", "backslash_newline_in_the_key", "key_built_from_a_variable",
@@ -1258,7 +1254,7 @@ def test_a_nested_command_that_repeats_earlier_quoted_text_keeps_its_own_line(va
     assert validator.run(text)[0]["evidence"]["line"] == 4
 
 
-# ---------------------------------------------------------------------- ASTRA round 7: found and exact
+# ---------------------------------------------------------------------- found and exact, part 2
 
 R7_LINES = {
     # a child shell started with -c or a here-string keeps the physical line through quote removal, line
@@ -1337,7 +1333,7 @@ def test_an_assignment_that_doubles_itself_is_bounded(validator, doublings):
     assert [f["evidence"]["line"] for f in again] == [doublings + 3]
 
 
-# ---------------------------------------------------------------------- ASTRA round 8: found and exact
+# ---------------------------------------------------------------------- found and exact, part 3
 
 def test_an_env_split_string_reports_the_line_where_the_string_starts(validator):
     # the words env splits out of its string are not mapped back to the string's own line breaks

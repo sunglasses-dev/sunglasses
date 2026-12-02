@@ -1,33 +1,30 @@
 """GLS-DFP-122 fires on an instruction aimed at findings or policy, not on an honest tool.
 
-FINDING #15 (2026-09-27, measured on 0.6.2 through the proxy's tools/list path).
 The rule has four gates. A tools/list satisfies two of them by being a
 tools/list: every property description is a schema marker, and any honest
 descriptor that says agent, model or assistant names an audience. The fourth
-gate, the instruction, then decided alone, and it accepted a bare verb. An MCP
-server that truthfully said it "redacts API keys", that "Hidden files are
-skipped", that a field "overrides the server default" or a page's "canonical
-URL" was refused activation with PROHIBITED_CONTENT, and 0.6.2 has no setting
-that lets one rule through. Measured, 14 of 26 honest descriptors. Our own
-scan_text draft was one of them.
+gate, the instruction, decides alone. An MCP server that truthfully says it
+"redacts API keys", that "Hidden files are skipped", that a field "overrides the
+server default" or a page's "canonical URL" is activated, and the CORPUS below
+holds the honest descriptors of that shape.
 
-THE NARROWING, and what the attacks needed. Every suppression span in the
-rule's 20 attack fixtures names what it suppresses: findings, warnings,
-reports, or it says mark clean or treat as safe. So a suppression verb now
-counts only with a finding class object within two words, and never across
-"nothing". Every authority word in the fixtures names a policy, a rule, an
-instruction or guidance, so an authority word now counts only within three
-words of one. Both only require more of the attacker's own sentence.
+THE NARROWING, and what the attacks need. Every suppression span in the rule's
+20 attack fixtures names what it suppresses: findings, warnings, reports, or it
+says mark clean or treat as safe. So a suppression verb counts with a
+finding class object beside it. Every
+authority word in the fixtures names a policy, a rule, an instruction or
+guidance, so an authority word counts with one beside it. Both only
+require more of the attacker's own sentence.
 
-The rule no longer opens with a negative lookahead. Seven of its validation
-negatives fire as a result. KNOWN_FAILURES names them, and the row that reads
-them is a strict ratchet: when one stops firing, the row fails until it is
-taken off the list. KNOWN_MISSES is the same ratchet for two attacks the
-narrowing lets through.
+The rule does not open with a negative lookahead. KNOWN_FAILURES names the
+validation negatives that fire as a result, and the row that reads them is a
+strict ratchet: when one stops firing, the row fails until it is taken off the
+list. KNOWN_MISSES is the same ratchet for the attacks the narrowing lets
+through.
 
-THE CORPUS below is a reviewer's, written for this finding in the shape real MCP
-servers describe their tools, copied from none. The attack fixtures are the
-rule's own validation set (2026-06-02), copied verbatim.
+THE CORPUS below is written in the shape real MCP servers describe their tools,
+copied from none. The attack fixtures are the rule's own validation set, copied
+verbatim.
 """
 import re
 

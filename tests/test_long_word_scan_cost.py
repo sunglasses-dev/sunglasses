@@ -95,13 +95,11 @@ def _seconds(target, text):
 
 
 def test_a_document_that_DOES_match_is_not_slowed_down(engine, engine_without_class_clauses):
-    """The skip must not cost anything on the documents it cannot skip.
+    """The skip costs nothing on the documents it cannot skip.
 
     This blob contains `decode`, so neither engine can skip the rule and both
-    do the same work. Round 1 bounded the unbounded run instead of fixing the
-    skip and made exactly this document 380x slower, which the absent-literal
-    fixture could never see. Both halves are timed here, so whatever the runner
-    is, both pay for it.
+    do the same work. The absent-literal fixture cannot see this case. Both
+    halves are timed here, so whatever the runner is, both pay for it.
     """
     for target in (engine_without_class_clauses, engine):
         target.scan("warm", channel="message")

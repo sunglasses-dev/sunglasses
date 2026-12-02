@@ -243,16 +243,16 @@ def test_the_process_listing_is_not_clipped_to_the_terminal_width():
 
 @needs_git
 def test_the_plural_finds_a_child_the_singular_hides(tmp_path):
-    """A reviewer's finding, reproduced: two live pytests, and the singular shows one.
+    """Two live pytests, and the singular shows one.
 
     `foreign_pytest` returns the lowest pid because the guard only needs to
     know that SOMETHING else is running. A control needs to confirm the scan
     sees the process IT started, and with any other suite live the singular
-    form hands it a stranger. A reviewer's first positive control passed by naming a
-    boundary suite running in another session.
+    form hands it a stranger. A positive control that names a boundary suite
+    running in another session passes for the wrong reason.
 
     So: start one child, let it take the lower pid, start a second, and require
-    the plural to carry BOTH while the singular carries only the earlier one.
+    the plural to carry BOTH while the singular carries only the lower pid.
     """
     sleeper = tmp_path / "test_sleeper.py"
     sleeper.write_text("import time\n\n\ndef test_sleeps():\n    time.sleep(30)\n")

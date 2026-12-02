@@ -233,12 +233,12 @@ def test_control_the_old_receipt_handling_swallows_an_unwritable_trail(home, mon
     )
 
 
-# ── round 2 R1: bytes that do not decode are F3, not an escaped exception ────
+# ── bytes that do not decode are F3, not an escaped exception ────────────────
 # `read_text` raises UnicodeDecodeError, which is a ValueError and NOT an
-# OSError, so undecodable policy bytes went straight past the unreadable clause
-# and out of the named-failure lane altogether. The hook returned `{}` with no
-# stated state, and the same exception took the later pin TOFU decision with it.
-# Two junk bytes at the end of the file were enough.
+# OSError, so undecodable policy bytes have to be caught by the unreadable
+# clause: otherwise they leave the named-failure lane, the hook returns `{}` with
+# no stated state, and the same exception takes the pin TOFU decision with it.
+# Two junk bytes at the end of the file are enough.
 
 UNDECODABLE = b"blocked_paths:\n\xff\xfe"
 
@@ -278,8 +278,7 @@ def test_undecodable_policy_bytes_do_not_take_the_rest_of_the_hook_down(home):
 def test_swallowing_the_classification_brings_the_silence_back(home, monkeypatch):
     """Mutation control. Remove UnicodeError from the clause and this must fail.
 
-    Without it the exception escapes `load_policy` entirely, which is exactly
-    the state round 1 shipped in.
+    Without it the exception escapes `load_policy` entirely.
     """
     _write_bytes(home, UNDECODABLE)
     real = firewall.load_policy
@@ -297,11 +296,10 @@ def test_swallowing_the_classification_brings_the_silence_back(home, monkeypatch
         firewall.load_policy(home / "policy.yaml")
 
 
-# ── round 2 R3: an install that predates the marker must still enrol ─────────
+# ── an install that has a policy but no marker must still enrol ──────────────
 # The marker is what turns a LATER missing policy into a dead control rather
-# than a machine that never configured one. It was only written on the branch
-# that CREATES policy.yaml, so every install that already had a policy took an
-# early return and never got it. Those are precisely the older installs.
+# than a machine that never configured one. An install that already has a
+# policy.yaml has to get it too, not only the branch that CREATES the file.
 
 LEGACY_SHAPES = [
     ("a policy the user wrote", "blocked_paths: []\n"),
@@ -344,7 +342,7 @@ def test_a_users_own_policy_is_still_never_rewritten(home):
     assert (home / "policy.yaml").read_text() == mine
 
 
-# ── round 3: three fault shapes that ended as a healthy answer ───────────────
+# ── fault shapes that must not end as a healthy answer ──────────────────────
 
 NUL_IN_VALUE = b"blocked_paths:\n  - ~/.ssh/id_rsa\x00\n"
 NUL_IN_COMMENT = b"# note\x00 about this policy\nblocked_paths:\n  - ~/.ssh\n"
@@ -357,12 +355,12 @@ def _bytes_policy(home, data):
     return home
 
 
-# R1. A NUL inside a VALUE is valid UTF-8 and YAML keeps it, so
-# `- ~/.ssh/id_rsa\x00` parsed cleanly, never matched the path it names, and the
-# call came back CLEAN in 30 ms with no policy_state and no confession. A
-# silent no-match is the worst answer a control can give: it is indistinguishable
-# from "checked, nothing found". The bytes are checked before YAML sees them,
-# because by then the NUL is already inside a value.
+# A NUL inside a VALUE is valid UTF-8 and YAML keeps it, so
+# `- ~/.ssh/id_rsa\x00` parses cleanly and never matches the path it names, and
+# the call would come back CLEAN with no policy_state and no confession. A
+# silent no-match is the worst answer a control can give: it is
+# indistinguishable from "checked, nothing found". The bytes are checked before
+# YAML sees them, because by then the NUL is already inside a value.
 
 @pytest.mark.parametrize("label,data", [
     ("in a value", NUL_IN_VALUE),
@@ -481,10 +479,9 @@ def test_undecodable_bytes_do_not_stop_a_later_pin_decision(home):
     """
     _bytes_policy(home, b"blocked_paths:\n\xff\xfe")
 
-    # Round 4. This drove CLEAN, which needs no pin lane at all, so the name
-    # promised a pin decision the body never asked for. The reviewer's mutation
-    # returns early on an unreadable policy, and a CLEAN call cannot see the
-    # difference. A first sighting can.
+    # This drives a first sighting and not CLEAN: a CLEAN call needs no pin lane,
+    # so it could not see a mutation that returns early on an unreadable policy.
+    # A first sighting can.
     out = firewall.run_hook(NEW_MCP_CALL, home=home).get("hookSpecificOutput", {})
     assert out, "the hook produced no decision at all"
     assert out["permissionDecision"] == "ask"
@@ -499,14 +496,14 @@ def test_undecodable_bytes_do_not_stop_a_later_pin_decision(home):
     assert rows[-1].get("error"), "the receipt does not confess the dead policy"
 
 
-# ── round 4: through the INSTALLED command, not the imported function ────────
-# Every test above calls `run_hook` in this process. That is the right unit for
-# the decision logic and the wrong one for two of these faults, because both
-# are about what happens at the PROCESS boundary. A FIFO blocks in the kernel
-# and the harness kills the hook; an in-process call cannot be killed and cannot
-# fail open. The reviewer found exactly this gap twice, so these two drive the
-# command a real install runs, `python -m sunglasses.firewall` reading stdin,
-# with an isolated `SUNGLASSES_HOME`.
+# ── through the INSTALLED command, not the imported function ─────────────────
+# The tests above call `run_hook` in this process. That is the right unit for the
+# decision logic and the wrong one for two of these faults, because both are
+# about what happens at the PROCESS boundary. A FIFO blocks in the kernel and the
+# harness kills the hook; an in-process call cannot be killed and cannot fail
+# open. So these two drive the command a real install runs,
+# `python -m sunglasses.firewall` reading stdin, with an isolated
+# `SUNGLASSES_HOME`.
 
 import os as _os
 import subprocess as _subprocess
@@ -566,14 +563,11 @@ def _receipt_rows(home):
 
 
 def test_an_unreadable_policy_and_a_first_sighting_both_reach_the_same_receipt(home):
-    """The regression the round 2 PR body claimed and the suite did not contain.
-
-    An invalid-byte policy AND a tool this install has never seen, on one call,
-    in a separate process. The pin lane must still decide, and the
-    receipt it writes must confess that the policy control was down while it
-    did. The reviewer's surviving mutation returns early on
-    `state == "unreadable"`, which produces a policy answer where the TOFU
-    answer belongs, and every one of the 362 firewall tests stayed green.
+    """An invalid-byte policy AND a tool this install has never seen, on one call,
+    in a separate process. The pin lane must decide, and the receipt it writes
+    must confess that the policy control was down while it did. A mutation that
+    returns early on `state == "unreadable"` produces a policy answer where the
+    TOFU answer belongs.
     """
     (home / firewall.INSTALL_MARKER).write_text("enrolled\n")
     (home / "policy.yaml").write_bytes(b"blocked_paths:\n\xff\xfe\n")
@@ -622,25 +616,23 @@ def test_a_fifo_policy_answers_in_a_separate_process_within_a_second(home):
 
 # ═══ COST — the guard has to ANSWER, and a big document is not an excuse ═════
 #
-# The reviewer's round-4 blocker on #173, and the shape is the one this file exists
-# for: a hook that misses the harness deadline FAILS OPEN, in silence, with no
-# terminal receipt. The ownership rule added in round 4 asked "does anything
-# else contain me?" by walking the whole match list for every occurrence, so a
-# document carrying 16,000 credential-shaped tokens never reached a decision
-# and the call went through unexamined. A correctness fix that stops answering
-# on large input has not made the firewall safer, it has moved the hole.
+# A hook that misses the harness deadline FAILS OPEN, in silence, with no
+# terminal receipt. The ownership rule asks "does anything else contain me?" by
+# walking the match list, so a document carrying a large count of
+# credential-shaped tokens must still reach a decision rather than go through
+# unexamined.
 #
 # These run through `python -m sunglasses.firewall` with the SHIPPED timeout
-# rather than a number chosen here, because the deadline that matters is the
-# one the installed hook actually gets.
+# rather than a number chosen here, because the deadline that matters is the one
+# the installed hook actually gets.
 
 _COST_TOKENS = 16000
 
 
 def _cost_document(count=_COST_TOKENS, unique=False):
-    """`count` credential-shaped tokens, the reviewer's shape: a vendor key prefix and
-    a 40-character q/Q body, which is material rather than filler and is also
-    the overlap case -- two rules match every one of them."""
+    """`count` credential-shaped tokens: a vendor key prefix and a 40-character
+    q/Q body, which is material rather than filler and is also the overlap case --
+    two rules match every one of them."""
     import random as _random
     draw = _random.Random(173)
     out = []
@@ -664,16 +656,15 @@ def _denied(out):
 
 @pytest.mark.parametrize("unique", [False, True], ids=["COST-16000", "COST-16000-UNIQUE"])
 def test_a_document_of_16000_credentials_is_answered_inside_the_shipped_deadline(home, unique):
-    """Both of the reviewer's blocking controls.
+    """Both controls, repeated and unique tokens.
 
     The assertion is the DEADLINE, not a stopwatch reading: `_hook_subprocess`
     raises TimeoutExpired if the process has to be killed, which is exactly the
     fail-open being tested. The seconds this takes on any given machine are
     recorded by the curve below as evidence and asserted nowhere.
 
-    Repeated and unique are different defects wearing one number. Repeated is
-    fixed by judging each distinct token once; unique cannot be, and needs the
-    ownership pass itself to stop being quadratic.
+    Repeated and unique are different cases: repeated tokens are judged once
+    each, and unique tokens need the ownership pass itself to scale.
     """
     (home / firewall.INSTALL_MARKER).write_text("enrolled\n")
     _elapsed, out = _hook_subprocess(_cost_payload(_cost_document(unique=unique)),

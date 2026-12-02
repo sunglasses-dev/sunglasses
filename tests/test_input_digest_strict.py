@@ -1,16 +1,17 @@
-"""Finding #8: the receipt's input digest never hashes a SUBSTITUTED byte.
+"""The receipt's input digest does not hash a SUBSTITUTED byte.
 
-`_input_digest` encoded the canonical tool input with `errors="replace"`, so
-every lone surrogate became `?` before hashing. `{"cmd": "x\\ud800"}`,
-`{"cmd": "x\\ud801"}` and `{"cmd": "x?"}` -- three different inputs -- got one
-digest, and a receipt that names an input by its digest named the wrong one.
+`_input_digest` encodes the canonical tool input strictly. `{"cmd": "x\\ud800"}`
+and `{"cmd": "x\\ud801"}` are unencodable and `{"cmd": "x?"}` is not, so the
+three do not share a digest: replacing a lone surrogate with `?` before hashing
+would give them one, and a receipt that names an input by its digest would name
+the wrong one.
 
-The repair (a reviewer ruling, 2026-09-23): encode strictly. An input that cannot be
-encoded gets `input_sha256: null` and `input_sha256_reason: "unencodable"`;
-an encodable input is hashed exactly as before, byte for byte.
+An input that cannot be encoded gets `input_sha256: null` and
+`input_sha256_reason: "unencodable"`; an encodable input is hashed byte for
+byte.
 
-Every row runs the three inputs together: the two surrogates are the defect,
-`x?` is the paired control, the byte-identical legacy digest.
+Every row runs the three inputs together: the two surrogates are the case, `x?`
+is the paired control.
 """
 import hashlib
 import json

@@ -1,20 +1,18 @@
-"""R111.2 rows for the request gate's claim.
+"""Rows for the request gate's claim.
 
-R106.3's gate checks for a cancel and then authorises and writes. Its review
-(cancel-2e6d047-r1, 7a LIMIT) named the gap: the locks end when the check
-returns, so a cancel completing between the check and the write was not
-covered. These rows put a cancel in exactly that window, inside the release
+The gate checks for a cancel and then authorises and writes. The locks end when
+the check returns, so a cancel completing between the check and the write has to
+be covered. These rows put a cancel in exactly that window, inside the release
 authorisation and before the upstream write, and pin the order the client can
 rely on.
 
 * A cancel accepted in the window is never answered before the call leaves.
   The call is forwarded (the gate already decided) and the client's one
-  answer, REQUEST_CANCELLED, comes after the write. Red before R111.2: the
-  client was told "cancelled" and then the call was written.
+  answer, REQUEST_CANCELLED, comes after the write.
 * The late result for that id adds no second answer.
 * Control: once the write has returned the claim is gone, and a cancel is
-  answered at once, as a cancel of a forwarded call always was.
-* Control: a cancel before the gate still withholds the call (R106.3).
+  answered at once, as a cancel of a forwarded call always is.
+* Control: a cancel before the gate still withholds the call.
 """
 import json
 

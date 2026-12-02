@@ -1,13 +1,11 @@
-"""R106.4 finding: a late cancel for an answered id poisons that id.
+"""A late cancel for an answered id does not poison that id.
 
 The client's first call on id 1 is forwarded and answered. The client then
 sends `notifications/cancelled` for id 1, which is late: the answer is already
-out. The session records the cancel anyway, and its cancelled set is never
-cleared. The client then reuses id 1, which the pump accepts as valid once the
-earlier frame is gone (RC19b). The second call is forwarded and the server
-executes it, but the result side reads the old cancel at the handoff and
-answers REQUEST_CANCELLED. The client is told "cancelled" and the server ran
-the call.
+out. The client reuses id 1, which the pump accepts as valid once the first
+frame is gone (RC19b). The second call is forwarded and the server executes it,
+and its result crosses with the server's answer: the client is not told
+"cancelled" for a call the server ran.
 
 The control runs the same sequence without the late cancel, so a red here is
 the cancel and not the reuse.

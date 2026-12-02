@@ -389,7 +389,7 @@ def test_the_readme_says_what_a_directory_scan_claims():
     assert "replaced by another regular file is not a detected change" in readme
 
 
-# ── 5. review round 1: the edges of a local tree, stderr, names, links ─────
+# ── 5. the edges of a local tree, stderr, names, links ──────────────────────
 
 def _local(work, name, files=None):
     root = work / "local" / name
