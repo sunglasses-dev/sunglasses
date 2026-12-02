@@ -1,8 +1,8 @@
-"""Row 17. The residuals ASTRA found in rows12-13-r4.
+"""Row 17. The residuals the outside review found in rows12-13-r4.
 
 R6 The published page is `render.render(report)` byte for byte, one comparison. There is no HTML
    parser, no list of tags and no list of attributes left to be a denylist with a hole in it.
-   Render is deterministic, and every one of ASTRA's seven r4 cases is a finding.
+   Render is deterministic, and every one of the outside review's seven r4 cases is a finding.
 R7 Render reads the report only through the table in `schema.REPORT_READS`, and the validator types
    every field that table names, identities included. A validated report always renders, and a
    report that does not validate is refused by `WillNotRender` and by nothing else.
@@ -112,7 +112,7 @@ def hidden(span_and_text):
 
 
 ASTRA_CASES = {
-    # the seven r4 cases, built from the page as ASTRA built them
+    # the seven r4 cases, built from the page as the outside review built them
     "closed_dialog": lambda p, s, t: p.replace(s, "<dialog>" + s + "</dialog>"),
     "closed_details": lambda p, s, t: p.replace(s, "<details><summary></summary>" + s
                                                 + "</details>"),
@@ -337,7 +337,7 @@ BAD_VALUES = [None, False, 1, 1.5, "x", [], [1], {}, {"k": [1]}]
 
 
 def report_paths(node, prefix=()):
-    """The mutation set ASTRA used: every key to depth three, and the first item of each list."""
+    """The mutation set the outside review used: every key to depth three, and the first item of each list."""
     if isinstance(node, dict):
         for key, value in node.items():
             yield prefix + (key,)

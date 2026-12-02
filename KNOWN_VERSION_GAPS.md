@@ -288,7 +288,7 @@ The release notes and README say a SUNGLASSES scan document carries `threat_foun
 in `V056_ACCEPTANCE_MATRIX.md` — 28 surfaces × 12 input states, each asserted by a test
 in `tests/test_v056_matrix.py` — and it is scoped to those rows deliberately.
 
-ASTRA's third review refused the unqualified version of the claim, and was right to: at
+The outside review's third review refused the unqualified version of the claim, and was right to: at
 that point the five public extractor `scan_*` convenience functions and the three retained
 `SunglassesScanner` helpers had no rows, and two of them were returning documents with no
 axes at all. They have rows now, and the defects are fixed. But the honest form of the

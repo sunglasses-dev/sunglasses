@@ -1,4 +1,4 @@
-"""Every step is checked against ASTRA's frozen field contract before anything runs.
+"""Every step is checked against the outside review's frozen field contract before anything runs.
 
 PROFILE_STEPS.md is the confirmed contract for the `profile_steps` array in the
 74 reference schedules: 40 step types, each with the fields it must carry. Its
@@ -27,7 +27,7 @@ from gen2 import adapter, artifacts                        # noqa: E402
 def test_the_contract_digest_is_pinned_to_the_document_on_disk():
     """A schema change has to break loudly, not drift.
 
-    If this fails, ASTRA shipped a new contract and the adapter has not been
+    If this fails, the outside review shipped a new contract and the adapter has not been
     read against it. Bumping the constant without reading the diff is the one
     response that defeats the purpose.
     """
@@ -77,7 +77,7 @@ def test_every_step_in_all_74_delivered_schedules_conforms():
 
     This is the test that earns its keep. It is the difference between an
     adapter that believes the contract and one that has checked it, and if
-    ASTRA's schedules and his own document ever disagree this is where it shows
+    The outside review's schedules and its own document ever disagree this is where it shows
     rather than halfway through a grid run.
     """
     checked = 0

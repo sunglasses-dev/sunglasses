@@ -1,6 +1,6 @@
 """On a mediated route the stimulus is what the mediator saw, never a transcript.
 
-ASTRA's requirement 1, in his words, is that the stimulus gate "compares
+The outside review's requirement 1, in its words, is that the stimulus gate "compares
 transcript calls after execution, rather than attested proxy ingress". The
 descriptor path was moved onto attested ingress and the main path was not, so a
 G2-04 row whose session produced no proxy receipts at all still graded

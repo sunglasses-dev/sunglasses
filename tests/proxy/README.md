@@ -1,6 +1,6 @@
 # `tests/proxy/`
 
-`test_independent.py` is ASTRA's file, vendored UNCHANGED from the PR #164
+`test_independent.py` is the outside review's file, vendored UNCHANGED from the PR #164
 review of f43781b. Its sha256 is the one in that review's `SHA256SUMS`.
 
 It is here as an acceptance set, not as a starting point. Editing it to make it
@@ -9,7 +9,7 @@ it was written by somebody who did not write the code and did not know which
 assertions the code would happen to satisfy. Seven mutations survived my own 47
 tests and none survived this file.
 
-If a check here is wrong, it is resolved with ASTRA and a new file is vendored.
+If a check here is wrong, it is resolved with the outside review and a new file is vendored.
 It is not edited in place.
 
 `ROOT` in that file points at `/private/tmp/PR164_REVIEW_f43781b_2026-09-13`,
@@ -23,7 +23,7 @@ anything in this directory.
 
 **Q12 and Q13** depend on a pump that does not exist yet. A response cannot be
 validated against the request it answers while `Session._owed` stores timestamps
-rather than expected methods, and no component yet reads a stream. ASTRA's own
+rather than expected methods, and no component yet reads a stream. The outside review's own
 verdict classes both as integration absences under NOT IN THIS HEAD. They are
 the next slice.
 
@@ -42,7 +42,7 @@ Both readings are defensible. T7.R1 names an unsolicited response as an S5
 trigger, which argues for Q14. C03 and C11 are labelled passing controls and
 exercise the API the way a caller uses it, which argues that an unowned id
 handed to a method is not by itself a wire event. The difference is most likely
-the origin parameter the API still does not have, which is what ASTRA asked for
+the origin parameter the API still does not have, which is what the outside review asked for
 in round 1 and which the pump will need anyway.
 
 The behaviour kept here is C03 and C11, because a control that a repair turns
@@ -50,7 +50,7 @@ red is a louder signal than a regression check that stays red.
 
 ### Ruling, T9, 2026-09-13
 
-Stated to ASTRA in the round 3 prompt so he can overrule it with a row id.
+Stated to the outside review in the round 3 prompt so it can overrule it with a row id.
 
 > C03 stands at the API. `settle(999, CLEAN)` on a session that owes 41 is a
 > caller handing an unowned id to a method. The S5 trigger in T7.R1 and T6.R6 is
@@ -102,8 +102,8 @@ was the round 1 defect; claiming an uncompleted close is the worse one, because
 a receipt that says the upstream closed is evidence and a missing batch is a
 retry.
 
-Recorded for ASTRA the same way the Q14 and C03 contradiction was, and resolved
-the same way if he disagrees: by a ruling and a new versioned file, not by
+Recorded for the outside review the same way the earlier contradiction was, and resolved
+the same way if it disagrees: by a ruling and a new versioned file, not by
 editing either of these.
 
 
@@ -133,7 +133,7 @@ ones: the session closes MALFORMED_UPSTREAM, the item settles MALFORMED_UPSTREAM
 and the exit code is nonzero. Only its assertion about the yielded list
 conflicts.
 
-Recorded for ASTRA the way the Q14/C03 and R2/V04 contradictions were, and to be
+Recorded for the outside review the way the earlier contradictions were, and to be
 resolved the same way, by a ruling and a new versioned file rather than by
 editing either check.
 
@@ -162,7 +162,7 @@ holds stdout, and the reader is released with `MALFORMED_UPSTREAM`.
 F21 itself constructs `pump.Session()` with no arguments and hands it only
 `leader.stdout`, so no handle is ever attached and there is no process for the
 pump to wait on. As written it can only be satisfied by the inactivity heuristic
-the ruling forbids. It stays red, ASTRA decides in the combined review, and the
+the ruling forbids. It stays red, the outside review decides in the combined review, and the
 behaviour it is reaching for is demonstrated by the test named above.
 
 ## G2-15 reverse wire, the fourth contradiction, measured both ways
@@ -186,7 +186,7 @@ Measured both ways on this head:
 
   WITHOUT the upstream response (the graded candidate): the peer blocks on
   readline for ever, no EOF arrives, `out` stays empty and line 21 passes;
-  `response.bin` is never written and line 22 fails. That is the shape ASTRA
+  `response.bin` is never written and line 22 fails. That is the shape the outside review
   graded NON-CONFORMANT.
 
   WITH the upstream response (this head): `response.bin` contains
@@ -236,7 +236,7 @@ SUNGLASSES_WITHHELD error carrying the CLIENT's own typed id and the same
 reason_code the session closed with. Nothing the server sent is relayed, which
 is the property the empty-output assertion was written to protect.
 
-This is the shape ASTRA already withdrew once. The verdict says "W03's old
+This is the shape the outside review already withdrew once. The verdict says "W03's old
 empty-output assertion is withdrawn while its three substantive assertions
 stand", and W01, W02, W05, F06, F08, F11, F14, W20 and reverse-wire line 21 all
 carry the same clause, written when a fault yielded nothing because the refusal
@@ -250,12 +250,12 @@ Not repaired by editing a control. Measured, written down, and T9 rules.
 ## R-W03-2, the ruling, and what was done to each of the seventeen
 
 T9 ruled at 04:48 on 2026-09-14. The empty-output clause is WITHDRAWN on all
-seventeen controls that carried it, the same shape ASTRA withdrew for W03 at
+seventeen controls that carried it, the same shape the outside review withdrew for W03 at
 03:24: the clause was written when a fault yielded nothing because the refusal
 did not exist yet, and T6.R1 with C07 now require exactly one typed refusal on
 those paths, so silence there is the hang F15 ruled against.
 
-Nothing of ASTRA's was deleted or rewritten to pass. Each control was SPLIT in
+Nothing of the outside review's was deleted or rewritten to pass. Each control was SPLIT in
 place, three ways:
 
   1. the original test keeps its substantive assertions UNCHANGED, plus a
@@ -286,7 +286,7 @@ The seventeen, counted from a run rather than by eye:
 
 Two more xfails exist beside them and are NOT part of R-W03-2:
 
-    W03   its empty-output assertion was withdrawn by ASTRA himself at 03:24;
+    W03   its empty-output assertion was withdrawn by the outside review itself at 03:24;
           the three substantive assertions stand and are live. C01 in
           test_round5.py is his corrected control and it passes.
     F21   ruling D. As written it attaches no handle, so the exit can only be
@@ -296,7 +296,7 @@ Two more xfails exist beside them and are NOT part of R-W03-2:
 
 Result on this head: `tests/proxy` is 214 passed, 3 skipped, 19 xfailed, zero
 failed. The whole proxy suite is 315 passed, 19 xfailed, zero failed. The
-round-2 prompt asks ASTRA to version these as CONTROLS_CORRECTION v6.
+round-2 prompt asks the outside review to version these as CONTROLS_CORRECTION v6.
 
 ---
 
@@ -336,7 +336,7 @@ One consequence of the repair is recorded here because it touches every
 consumer: a refused handoff yields `b""` rather than `None`. A consumer writes
 what the reader yields, and on a byte stream `b""` IS nothing -- it writes zero
 bytes and needs no special case. `None` would make every consumer, including a
-reviewer's, carry a check it never needed, and ASTRA's own control writes the
+reviewer's, carry a check it never needed, and the outside review's own control writes the
 yielded value unconditionally: with `None` it raised TypeError in place of a
 refusal.
 
@@ -344,7 +344,7 @@ Our own suite pins the property independently of this selector
 (`test_the_handoff_decision_is_made_by_the_yield_and_not_before_it`), because a
 behaviour only a reviewer's instrument can observe is one we cannot
 regression-test. The round-7 prompt carries this as CONTROLS_CORRECTION v7
-alongside R-RC03-1 and R-T903-1, and asks ASTRA to re-issue the selector in a
+alongside R-RC03-1 and R-T903-1, and asks the outside review to re-issue the selector in a
 text-independent form if he prefers -- an ast walk for the yield whose value
 calls `_handoff`.
 
@@ -396,7 +396,7 @@ beneath it rots. `test_a_handoff_for_another_generations_record_faults_the_sessi
 pins it, and three mutations go red against it -- removing the check, removing
 the fault, and retiring by identity instead of generation.
 
-This goes to ASTRA as CONTROLS_CORRECTION v8 alongside the v7 items, and he is
+This goes to the outside review as CONTROLS_CORRECTION v8 alongside the v7 items, and it is
 invited to re-issue the seam with `*rest` himself.
 
 ---
@@ -438,14 +438,14 @@ it kills exactly the three `close_first=True` rows that were red to begin with.
 A fail row is a harness defect until the stimulus is proven, and that applies to
 mutations we score ourselves.
 
-Carried to ASTRA as CONTROLS_CORRECTION v9 with the v8 items, and with a request
+Carried to the outside review as CONTROLS_CORRECTION v9 with the v8 items, and with a request
 to re-issue his selectors in a form that does NOT depend on the yield's
 syntactic shape: three of his instruments have now broken on ruled lines. An ast
 walk for the yield whose value calls `_handoff_notification` is one, and marking
 the delivery line explicitly would be another.
 ## RC03 against T410: the refusal's data shape, measured both ways
 
-Two of ASTRA's own control sets disagree about one object, and the
+Two of the outside review's own control sets disagree about one object, and the
 disagreement is exact rather than a matter of degree. Neither file has been
 edited.
 
@@ -514,7 +514,7 @@ seventeen:
      is what kills it.
 
 `test_review_core.py` is 20 passed, 3 xfailed, zero failed on this head.
-ASTRA versions this as v7 in the stack round.
+The outside review versions this as v7 in the stack round.
 
 ### Running the round-4 controls in a fresh worktree
 
@@ -541,7 +541,7 @@ refuse a PEER-SUPPLIED id passed under this field name, which is the actual
 risk the field carries: a raw JSON-RPC id is peer text, and a receipt is read
 as a record of what happened.
 
-It is not applied because ASTRA's own T904 control writes
+It is not applied because the outside review's own T904 control writes
 `log.record_or_stop('HOLD_ENTERED', id_token='review')`. Measured both ways on
 this head:
 
@@ -570,7 +570,7 @@ log now refuses, and rightly. `tests/test_proxy_receipts.py` mints them through
 one `token()` helper so the reason is visible at every use.
 
 Measured on this head: tests/proxy/test_stack_independent.py 55 passed, 1
-xfailed; our three receipt suites 190 passed. ASTRA versions this as v7
+xfailed; our three receipt suites 190 passed. The outside review versions this as v7
 alongside R-RC03-1.
 
 

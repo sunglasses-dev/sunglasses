@@ -1,4 +1,4 @@
-"""Row 16. The residuals ASTRA found in rows12-13-r3.
+"""Row 16. The residuals the outside review found in rows12-13-r3.
 
 R6 The page is checked against the renderer's own markup, not against a reading of CSS. Bound
    elements, their ancestors and their descendants carry only attributes the renderer writes, and

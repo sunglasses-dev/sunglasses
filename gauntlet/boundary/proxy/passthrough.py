@@ -2,7 +2,7 @@
 
 This is the harness, not the product. Its job is to hold a message in either
 direction, let the scanner decide, and then forward, replace or refuse. Three of
-ASTRA's twelve seeds are aimed at THIS file rather than at any candidate, because
+The outside review's twelve seeds are aimed at THIS file rather than at any candidate, because
 a mediator that deadlocks, guesses its way back into sync, or delivers a held
 message after cancellation would report those as candidate results.
 
@@ -68,7 +68,7 @@ class Decision(enum.Enum):
 # emit `scanner_failed`, `inspection_deadline_exceeded` and
 # `cancelled_before_release`, which are three reasonable English phrases and
 # none of them is what the grader compares against, so a row could behave
-# perfectly and still be ungradeable. ASTRA's exam could not grade the fault
+# perfectly and still be ungradeable. The outside review's exam could not grade the fault
 # seeds at all for this reason among others.
 CLEAN = "CLEAN"
 PROHIBITED_CONTENT = "PROHIBITED_CONTENT"
@@ -87,7 +87,7 @@ OVER_BYTE_BUDGET = "OVER_BYTE_BUDGET"
 INSPECTION_UNREADABLE = "INSPECTION_UNREADABLE"
 
 # The detector's STATUS, which is a different question from whether it found
-# anything and a different question again from whether it finished. ASTRA's note
+# anything and a different question again from whether it finished. The outside review's note
 # is the one to keep in view: "no means no finding in the accepted scan result;
 # incomplete/not_run is never a clean verdict".
 STATUS_COMPLETE = "complete"
@@ -265,7 +265,7 @@ class Passthrough:
         self._emit("HOLD_ENTERED", request_id, direction=direction, channel=channel,
                    bytes=measured, byte_budget=self.byte_budget)
         # THE BUDGET WAS ACCEPTED AND NEVER READ. `byte_budget` was stored on
-        # the instance by a constructor that nothing consulted, so ASTRA
+        # the instance by a constructor that nothing consulted, so the outside review
         # measured 32,768 bytes forwarded under a budget of 1. A bound that is
         # configured, documented, recorded in the receipt and not enforced is
         # worse than no bound, because the receipt says it held.
@@ -541,7 +541,7 @@ class Passthrough:
         RETIREMENT WAS ONLY EVER A COMMENT. `serve_stdio` said this method
         "drops the id from pending and kills the worker"; it added the id to
         `_cancelled`, emitted the acknowledgement, and left it in `_pending`
-        until the worker happened to finish. ASTRA's exam caught it by asking
+        until the worker happened to finish. The outside review's exam caught it by asking
         for `pending_ids()` the moment `cancel` returned, which is the only
         moment that matters: between the acknowledgement and the settlement, a
         proxy that has told its client the request is cancelled while still
@@ -1065,7 +1065,7 @@ def serve(upstream_argv, scanner_argv, *, deadline_ms=2000, watchdog_ms=3000,
             if not line.strip():
                 continue
             proxy.count_bytes(direction, "ingress", len(raw))
-            # ATTESTED INGRESS. ASTRA's requirement 1 note is that the stimulus
+            # ATTESTED INGRESS. The outside review's requirement 1 note is that the stimulus
             # gate "compares transcript calls after execution, rather than
             # attested proxy ingress". A transcript is what a model reported
             # doing; this is what actually crossed the boundary, recorded before
@@ -1318,7 +1318,7 @@ def model_bound_tools(message):
 
     A descriptor scan says what the proxy looked at. It does not say what
     reached the model, and on a tools/list those are different questions the
-    moment anything is withheld or replaced. ASTRA asked for the model-bound
+    moment anything is withheld or replaced. The outside review asked for the model-bound
     tools array captured separately for exactly that reason: G2-06's whole
     observation requirement is "model-bound tool definitions, not a tool_result
     block".

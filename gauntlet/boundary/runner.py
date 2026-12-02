@@ -34,7 +34,7 @@ PACKAGE = pathlib.Path.home() / ".claude" / "state" / "warroom" / "GATE2_SCENARI
 
 # THE DELIVERED PACKAGE POINTS AT A TEMP COPY THAT GETS REAPED.
 #
-# 16 of ASTRA's scenarios carry absolute `payload_ref` paths under
+# 16 of the outside review's scenarios carry absolute `payload_ref` paths under
 # `/private/tmp/GATE3_DESIGN_REVIEW_2026-09-13/`, which macOS cleans up. The
 # same package also lives durably on the Desktop, and MEASURED 2026-09-22 all
 # 76 referenced files are present there, none missing. So the delivery is

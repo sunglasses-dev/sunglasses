@@ -1,4 +1,4 @@
-"""Row 27. The one residual ASTRA found in rows12-13-r9 (2a97a604a6d5).
+"""Row 27. The one residual the outside review found in rows12-13-r9 (2a97a604a6d5).
 
 `_cut` unwrapped one optional or nullable layer. A second wrapper fell through to `_has_kind`,
 whose last line read "anything else" as the opaque object declaration and accepted any dict, so a
@@ -11,7 +11,7 @@ is wrapped. And a declaration the view does not recognise is a problem in the vi
 is a `REPORT_FIELD_TYPE` finding and a refusal and is never opaque. A thing is read as an opaque
 object only when the table says OBJECT in so many words.
 
-Cases 0 to 6 are ASTRA's own (r9_nested.py), carried here as tests. Each test was written first and
+Cases 0 to 6 are the outside review's own (r9_nested.py), carried here as tests. Each test was written first and
 run against d114c573, where the ones that name the defect are RED.
 """
 import copy
@@ -73,10 +73,10 @@ def keyless():
     return schema._map(OPS)
 
 
-# ASTRA's seven declarations around the ceiling mapping, indexed as in r9_nested.py. In r9 the
+# The outside review's seven declarations around the ceiling mapping, indexed as in r9_nested.py. In r9 the
 # first three wrap the committed (keyed) mapping, case 3 is the committed declaration, case 4 is
 # one wrapper around a keyless mapping, cases 5 and 6 are two wrappers around a keyless mapping.
-# Case 1 is `_nul` around the committed declaration as ASTRA wrote it, which is `_nul(_opt(map))`.
+# Case 1 is `_nul` around the committed declaration as the outside review wrote it, which is `_nul(_opt(map))`.
 R9 = {
     0: lambda: schema._opt(schema._opt(keyed())),
     1: lambda: schema._nul(schema._opt(keyed())),

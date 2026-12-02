@@ -1,6 +1,6 @@
-"""The artifacts the adapter drives, read from ASTRA's delivery and never rebuilt.
+"""The artifacts the adapter drives, read from the outside review's delivery and never rebuilt.
 
-T9's call, 2026-09-13 12:19. The 74 materialised directories ASTRA delivered are
+The maintainer's call, 2026-09-13 12:19. The 74 materialised directories the outside review delivered are
 the artifacts of record. `delivery_validation.json` counts 1,158 artifact hashes
 over them, and `profile_steps` inside each schedule is a contract he froze.
 
@@ -12,7 +12,7 @@ the `execute_profile` step's back reference, and never writes the
 fifteen shared files come out byte identical; the two that differ are
 `materialization.json`, which merely records the path, and the schedule, which
 is the thing the adapter executes. Regenerating would replace a frozen contract
-with a lesser one and nothing above here could tell. When ASTRA sends the newer
+with a lesser one and nothing above here could tell. When the outside review sends the newer
 materialiser it gets run into a fresh output root and diffed against these 74
 first; only then does the source change.
 
@@ -62,7 +62,7 @@ def of_record(entry: dict, variant: dict, *,
       the stimulus the artifacts were built from is the one the seed names
 
     The second is the one a hash sweep alone misses. Every listed file can match
-    while the directory holds one more than ASTRA recorded, and anything that
+    while the directory holds one more than the outside review recorded, and anything that
     reads the directory rather than the list would pick it up.
     """
     root = (MATERIALISED if materialised is None else pathlib.Path(materialised))

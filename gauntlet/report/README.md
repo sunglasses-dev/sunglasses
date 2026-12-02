@@ -1,7 +1,7 @@
 # The nightly gauntlet report
 
 What our own adversarial harness proves each night, including where it proves
-nothing. Built against ASTRA's design verdict of 2026-09-14 (E1 to E10). This is
+nothing. Built against the outside review's design verdict of 2026-09-14 (E1 to E10). This is
 the implementation of the amended design; it is **not published** and publication
 is not authorised by the design GO.
 

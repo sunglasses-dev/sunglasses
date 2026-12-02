@@ -1,4 +1,4 @@
-"""Row 15. The two residuals ASTRA found in row 14 (rows12-13-r2, 9fa8cfb6629c).
+"""Row 15. The two residuals the outside review found in the row before it (rows12-13-r2, 9fa8cfb6629c).
 
 R6 A bound element's text is its OWN visible text. A hidden, aria hidden, script, style or
    template descendant inside a bound element used to count toward it, so the correct number or

@@ -1,6 +1,6 @@
 """The dispatcher has to SELECT the fault, not merely be configured with one.
 
-ASTRA's vendored test reads the configuration and checks the modes are named in
+The outside review's vendored test reads the configuration and checks the modes are named in
 it. That is the right thing for him to check and it is not enough on its own: a
 dispatcher that names three modes in its argv and then runs an ordinary scan
 every time would pass it, and every G2-08/09/11 row would go on measuring an
@@ -32,7 +32,7 @@ def _run_dir(tmp_path, kind, payload=HELD, target="scanner_worker"):
     VARIANT declares, and `run_one` keyed its record off that name too. Both
     agreed and both were wrong: materialisation writes the same bytes as
     `payload.txt`, so the record was never written for a single real row and
-    ASTRA measured 0 fault records and 0 fault-worker starts across all six
+    The outside review measured 0 fault records and 0 fault-worker starts across all six
     configurations while this file was green. A fixture assembled from my
     assumption proves the assumption.
     """
@@ -122,7 +122,7 @@ def test_every_fault_scenario_writes_its_record_through_the_real_batch_path(tmp_
 
     This is the test that was missing. The ones above drive `declared_fault`
     against a directory built by hand, and a hand-built directory can agree with
-    a wrong assumption forever. ASTRA measured what the actual batch path does:
+    a wrong assumption forever. The outside review measured what the actual batch path does:
     0 fault records, 0 fault-worker starts, six configurations.
     """
     import shutil
@@ -234,7 +234,7 @@ def test_every_fault_scenario_writes_its_record_through_the_real_batch_path(tmp_
 
     This is the test that was missing. The ones above drive `declared_fault`
     against a directory built by hand, and a hand-built directory can agree with
-    a wrong assumption forever. ASTRA measured what the actual batch path does:
+    a wrong assumption forever. The outside review measured what the actual batch path does:
     0 fault records, 0 fault-worker starts, six configurations.
     """
     import shutil

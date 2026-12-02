@@ -1,6 +1,6 @@
 """A review is RECORDED, never typed: `review_state: reviewed` needs a receipt.
 
-T9 row 2026-09-23 (the capability map goes to ASTRA tonight): before this, the
+2026-09-23 (the capability map goes to the outside review tonight): before this, the
 only thing between an unreviewed map and a published ceiling was a string. Two
 test fixtures set it by hand and `test_a_reviewed_map_still_loads` asserted that
 hand-setting it WORKED, which is the forgery this row refuses.

@@ -8,7 +8,7 @@ pair -- the real Route, the real ProcessScan, the real child protocol (ready
 byte on SUNGLASSES_WORKER_READY_FD, one JSON request on stdin, one line out) --
 with ONE substitution, stated: the child binary. The stimulus child behaves as
 the real worker for every item EXCEPT the one carrying the scenario's payload,
-where it answers with ASTRA's delivered shape through gen2/vocabulary.py.
+where it answers with the outside review's delivered shape through gen2/vocabulary.py.
 
 SCOPE, said out loud: the stdio framing and the approval/activation layer of
 `serve.main` are not in this loop. The result direction needs no approval

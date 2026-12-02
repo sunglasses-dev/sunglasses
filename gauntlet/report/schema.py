@@ -1,6 +1,6 @@
 """What a nightly report is allowed to say, and in which words.
 
-ASTRA's design verdict of 2026-09-14 (GAUNTLET_PAGE_DESIGN_REVIEW, E2) rejected
+The outside review's design verdict of 2026-09-14 (GAUNTLET_PAGE_DESIGN_REVIEW, E2) rejected
 the first shape for overloading `null`, `false` and `0` with three different
 meanings. In that shape a count of zero could mean measured-zero, refused, or
 never-run, and a reader could not tell which, so the page could publish a

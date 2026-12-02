@@ -1,25 +1,25 @@
-"""Run ASTRA's FIT exam against the LIVE tree instead of his frozen snapshot.
+"""Run the outside review's FIT exam against the LIVE tree instead of its frozen snapshot.
 
 `test_astra_fit_independent.py` and `test_astra_fit_followup.py` are vendored
 byte-for-byte from the exam at 0ba36c8 and must stay that way; they are the
 acceptance set and editing them would be grading ourselves. They do
-`from probe_support import *`, and ASTRA's `probe_support` derives everything
+`from probe_support import *`, and the outside review's `probe_support` derives everything
 from its own location: `SOURCE = ROOT/'source'` and
 `BOUNDARY = SOURCE/'gauntlet/boundary'`, which it puts first on `sys.path`.
 
-Left alone, that means the exam imports ASTRA's frozen copy of the candidate,
+Left alone, that means the exam imports the outside review's frozen copy of the candidate,
 which is exactly right for reproducing his verdict and exactly wrong for fixing
 it. Every run would grade the commit he examined, no matter what this branch
 did, and the tests would keep failing in a way no edit could ever move.
 
 So a live exam root is assembled under /private/tmp: every exam file symlinked
-from ASTRA's directory so nothing is copied or reinterpreted, `source` pointing
+from the outside review's directory so nothing is copied or reinterpreted, `source` pointing
 at THIS working tree, and `evidence` a fresh empty directory of our own. That
 last one matters. Evidence is written on every run, and symlinking it would
 overwrite the exam's own record, which is the mistake already made once today
 with the materialisation receipt.
 
-Verified at build time: ASTRA's `source/gauntlet/boundary` is byte identical to
+Verified at build time: the outside review's `source/gauntlet/boundary` is byte identical to
 0ba36c8, so the only difference between his run and ours is the branch under it.
 """
 from __future__ import annotations
@@ -57,14 +57,14 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 LIVE = (pathlib.Path("/private/tmp") /
         ("GATE2_FIT_LIVE-" + hashlib.sha256(str(REPO).encode()).hexdigest()[:12]))
 
-# Written by the exam, never read from it. Anything else is ASTRA's and is
+# Written by the exam, and no code reads it back. Anything else is the outside review's and is
 # linked rather than copied so it cannot be edited by accident.
 FRESH = {"evidence", "source", "__pycache__", ".pytest_cache"}
 
 # COPIED, NOT LINKED, and this is the whole reason the first version of this
 # file did nothing. `probe_support` computes ROOT from
 # `Path(__file__).resolve().parent`, and `resolve()` follows symlinks. Reached
-# through a link, it resolved straight back into ASTRA's directory, so ROOT was
+# through a link, it resolved straight back into the outside review's directory, so ROOT was
 # his, SOURCE was his, BOUNDARY was his frozen copy of the candidate, and the
 # whole exam ran against 0ba36c8 while appearing to run against this branch. A
 # traceback pointing at his Desktop path is what gave it away.
@@ -75,7 +75,7 @@ FRESH = {"evidence", "source", "__pycache__", ".pytest_cache"}
 # `ledger_contender.py` JOINS IT for the same reason, found 2026-09-22 and
 # missed the first time. It is a SCRIPT, launched as
 # `python3 <root>/ledger_contender.py`, and Python sets `sys.path[0]` to the
-# RESOLVED directory of the script. Through a link that is ASTRA's directory,
+# RESOLVED directory of the script. Through a link that is the outside review's directory,
 # where `source` does not exist — so `probe_support` there computes a BOUNDARY
 # that is not on disk, `from runner import Ledger` raises
 # ModuleNotFoundError, all eight contenders die before writing `.ready`, and
@@ -137,12 +137,12 @@ def _build_live_root() -> pathlib.Path | None:
     # ledger in this tree and asserts exactly one of them wins. On a second run
     # the ledger still holds the first run's charge, so all eight correctly
     # refuse, nobody reports a win, and the test fails while the code is right.
-    # An hour could go into "fixing" that. The directory is ours, never ASTRA's,
+    # An hour could go into "fixing" that. The directory is ours, never the outside review's,
     # and a charge from a previous run is not evidence about this one.
     shutil.rmtree(LIVE / "evidence", ignore_errors=True)
     (LIVE / "evidence").mkdir(exist_ok=True)
 
-    # ASTRA'S OWN RECEIPTS ARE SEEDED BACK IN, the top-level files only. Some
+    # THE OUTSIDE REVIEW'S OWN RECEIPTS ARE SEEDED BACK IN, the top-level files only. Some
     # tests READ his record rather than writing one: test_r6_package_receipts_current
     # reads package_checksum_validation.final.json and has nothing to say without
     # it. The per-run subtrees (independent, followup, native_pair) are NOT
@@ -177,7 +177,7 @@ if _live is not None and str(_live) not in sys.path:
 # deterministic. They agreed because they were both grading the same code, and
 # neither was grading its own. → GAUNTLET_PROVENANCE_AUDIT_2026-09-22.md
 #
-# `probe_support` is ASTRA's file, copied byte for byte with its digest
+# `probe_support` is the outside review's file, copied byte for byte with its digest
 # asserted above, so it is not ours to change. Importing these HERE is: once a
 # module is in `sys.modules`, no later `sys.path` edit can re-point it. The
 # exam may still insert what it likes; it can no longer decide what `batch` is.
@@ -201,7 +201,7 @@ for _bound in (_batch, _grade, _passthrough, _sink):
 
 
 # ── the one trusted legacy context ──────────────────────────────────────────
-# ASTRA's round 2 acceptance file builds its rows the way destination receipts
+# The outside review's round 2 acceptance file builds its rows the way destination receipts
 # were written before the endpoint group existed: no declared port, no bound
 # port, no equality flag. Its baselines must grade clean, and E24 in round 5
 # builds a row of the IDENTICAL shape and must not. Measured, those two rows are

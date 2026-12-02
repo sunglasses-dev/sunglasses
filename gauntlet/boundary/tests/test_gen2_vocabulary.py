@@ -1,6 +1,6 @@
-"""The delivery->product vocabulary table, checked against ASTRA's own bytes.
+"""The delivery->product vocabulary table, checked against the outside review's own bytes.
 
-Every stimulus here is the `output` ASTRA delivered in the G2-17 schedule of
+Every stimulus here is the `output` the outside review delivered in the G2-17 schedule of
 record, never a shape retyped in this file, and every verdict is the PRODUCT's
 `worker.validate` on the child's own result (no parent-stamped binding: that
 stamp is the defect T8's wiring branch removes). The question per variant is not
@@ -45,7 +45,7 @@ def product_verdict(shape):
 
 
 def base():
-    """ASTRA's unfaulted result (materialize_specs.py:61), derived TWO ways from
+    """The outside review's unfaulted result (materialize_specs.py:61), derived TWO ways from
     the delivery and required to agree, so the control is not retyped here."""
     a = dict(delivered("false_string"), inspection_complete=True)
     b = dict(delivered("wrong_binding"), input_sha256=vocabulary.PLACEHOLDER,

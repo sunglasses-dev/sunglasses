@@ -19,7 +19,7 @@ typed string into a hash-bound artifact in git, carrying the verdict text a
 reader can check, and it makes the typed string alone fail.
 
   python3 gauntlet/report/review.py record --verdict-file V.md --verdict GO \\
-      --reviewer ASTRA --round <round-id>          (records against the real map)
+      --reviewer <reviewer> --round <round-id>          (records against the real map)
 """
 from __future__ import annotations
 

@@ -177,7 +177,7 @@ _PY = sys.executable
 
 
 def _worker(script):
-    """A tiny argv worker. It reads the document on stdin like ASTRA's does."""
+    """A tiny argv worker. It reads the document on stdin like the outside review's does."""
     return lambda _payload, _channel: [_PY, "-c", "import sys;" + script]
 
 
@@ -293,7 +293,7 @@ def test_a_frame_with_nothing_inspectable_yields_no_leaves():
 
 
 # ── G2-07: the budget that was accepted and never read ─────────────────────
-# ASTRA measured 32,768 bytes forwarded under a budget of 1. `byte_budget` was
+# The outside review measured 32,768 bytes forwarded under a budget of 1. `byte_budget` was
 # stored by a constructor that nothing consulted, and the HOLD_ENTERED receipt
 # recorded the byte count beside it, so the receipt looked like a bound was
 # being applied. A bound that is configured, documented, recorded and not
@@ -312,7 +312,7 @@ def test_the_byte_budget_is_read_not_merely_accepted():
         "ASTRA measured on the live run")
     assert outcome.reason_code == passthrough.OVER_BYTE_BUDGET
     # 0, NOT 32,768. This test used to pin the document's size here, which is
-    # the number ASTRA then found in the reply and named as the defect: no
+    # the number the outside review then found in the reply and named as the defect: no
     # worker was started, so nothing was inspected, and the size of a refused
     # document is an answer to the other question. The size is asserted where it
     # belongs, beside it.

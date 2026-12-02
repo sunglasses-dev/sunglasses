@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Select the scanner fault the scenario declares, by direction and held payload.
 
-ASTRA's requirement-2 finding, in his words: "all six generated G2-08/09/11
+The outside review's requirement-2 finding, in its words: "all six generated G2-08/09/11
 batch configurations select ordinary scan mode: the examiner dispatcher was
 necessary and is not a candidate capability". He had to write a dispatcher to
 run those scenarios at all, which means the instrument could not exercise its

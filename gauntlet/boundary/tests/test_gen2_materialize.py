@@ -2,7 +2,7 @@
 
 The sixteen new seeds cannot materialise as delivered. Each `run.py` executes
 `parents[2]/materialize_specs.py`, which resolves to the warroom root, and the
-materialiser is not there: it lives in ASTRA's review directory and builds from
+materialiser is not there: it lives in the outside review's review directory and builds from
 its OWN `fixtures/` copy of the seeds rather than from the installed package.
 
 So there are two copies of every new seed, the loader reads one and the
@@ -130,7 +130,7 @@ import uuid                                                # noqa: E402
 
 @pytest.fixture
 def private_root():
-    """ASTRA's materialiser refuses a root outside /private/tmp, by design.
+    """The outside review's materialiser refuses a root outside /private/tmp, by design.
 
     pytest's tmp_path is under /private/var on this machine, so a test that used
     it would be testing the refusal and not the build.
@@ -211,10 +211,10 @@ def test_materialising_checks_the_two_copies_first(private_root, monkeypatch):
 def test_materialising_leaves_astras_evidence_exactly_as_it_found_it(private_root):
     """I broke this one for real before writing the test.
 
-    ASTRA's materialiser rewrites `evidence/materialization_validation.json` in
+    The outside review's materialiser rewrites `evidence/materialization_validation.json` in
     its own review directory on every single call. Eight test runs reduced a
     74 variant receipt to one entry naming a pytest temp directory. The file is
-    ASTRA's record of THEIR materialisation and nothing about my runs belongs in
+    The outside review's record of ITS materialisation and nothing about my runs belongs in
     it; my own receipts live in my run root.
 
     Driving 95 variants would have overwritten it 95 times.

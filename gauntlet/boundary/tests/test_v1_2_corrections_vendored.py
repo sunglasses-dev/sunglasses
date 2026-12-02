@@ -1,4 +1,4 @@
-"""ASTRA's v1.2 examiner corrections, run as he wrote them.
+"""The outside review's v1.2 examiner corrections, run as it wrote them.
 
 GATE2-EXAM-CORRECTION-v1.2 is his ruling on the three things the live pair
 exposed, and all three were his, at the head he had certified FIT:

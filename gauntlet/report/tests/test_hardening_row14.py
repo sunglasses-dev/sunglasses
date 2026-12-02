@@ -1,4 +1,4 @@
-"""Row 14. The seven coverage gaps ASTRA found in rows 12 and 13 (r1, 005a88737c63).
+"""Row 14. The seven coverage items the outside review found in rows 12 and 13 (r1, 005a88737c63).
 
 Each test below was written first and run against 4549215d, where it is RED, then the fix was
 made and it is GREEN. They are named for the finding they close, R1 to R7, so a failure says

@@ -1,7 +1,7 @@
 """The endpoint fields have to agree with each other as well as with the ports.
 
-ASTRA's rule is that equality is DERIVED from declared == bound and never read
-off the flag beside them. That closes the row whose flag lies in the permissive
+The outside review's rule is that equality is DERIVED from declared == bound and from
+nothing else, the flag beside them included. That closes the row whose flag lies in the permissive
 direction, because the port comparison catches it on its own.
 
 It does not close the other direction. A receipt whose ports match while its own

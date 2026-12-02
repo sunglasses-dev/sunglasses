@@ -248,7 +248,7 @@ def test_an_ordinary_session_still_works_end_to_end(tmp_path):
 
 
 # ── S5: a tainted upstream is refused, never resumed ───────────────────────
-# ASTRA graded G2-10 as the one row that was genuinely exercised and genuinely
+# The outside review graded G2-10 as the one row that was genuinely exercised and genuinely
 # failed: the proxy resynchronised after an invalid frame instead of closing the
 # stream. `read_frame` was never the problem. It refused the frame and reported
 # resynchronised=False. The PUMP then read the next line, which is
