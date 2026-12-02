@@ -34,25 +34,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "report_unskippable_rules.py"
 
 # ── the ratchet is a SET, not a count ───────────────────────────────────────
-# Round 10 counted. The reviewer removed GLS-PI-013-API's anchor declaration,
-# which put its two regexes back into the report (12 -> 14), then wrote two
-# invented 1.0/1.0 receipts for GLS-TP-002 and GLS-SC-014, both already in the
-# baseline, and every check passed. Nothing was measured. A member had lent its
-# allowance to a different rule, because an allowance that is a NUMBER is
-# fungible and no amount of extra field checking changes that.
+# An allowance that is a NUMBER is fungible: a member can lend its allowance to a
+# different rule, and no amount of extra field checking changes that. So the
+# baseline is the frozen LIST of what is unskippable, and an allowlist entry
+# excuses only the id it names. A rule that returns to the report needs its own
+# entry with its own receipt, and a receipt for another rule cannot help it. The
+# count is only something to print.
 #
-# So the baseline is the frozen LIST of what is unskippable, and an allowlist
-# entry excuses only the id it names. A returned PI-013-API now needs a
-# PI-013-API entry with a PI-013-API receipt, and a receipt for TP-002 cannot
-# help it. The count survives only as something to print.
-#
-# Measured 2026-09-12 on this branch. This is a RATCHET, not a target: every
-# one of these is a rule where splitting the alternation would give the
-# prefilter its literals back. Entries may leave and may not arrive. GLS-ENC-
-# ALT-210 left it, which is what leaving looks like.
-#
-# 13 on main. 12 here, because the class clause work on this branch gives
-# GLS-ENC-ALT-210 a requirement it did not have.
+# This is a RATCHET, not a target: every one of these is a rule where splitting
+# the alternation would give the prefilter its literals back. Entries may leave
+# and may not arrive.
 BASELINE_PAIRS = frozenset({
     ("GLS-AB-001", 1),
     ("GLS-AW-078", 1),
@@ -95,26 +86,21 @@ def test_the_report_runs_and_is_machine_readable():
 # A bare number can only be raised, and raising it is indistinguishable from
 # giving up. Some rules genuinely cannot derive a literal: GLS-PI-013-API's
 # marker is `if you are an ai`, and every word in it is shorter than
-# MIN_LITERAL or on the denylist. The rule is not wrong; the deriver simply has
-# nothing to hold.
+# MIN_LITERAL or on the denylist. The rule is not wrong; the deriver has nothing
+# to hold.
 #
 # So a rule may be allowed PROVIDED it is measured, and the measurement is the
 # price. Four shapes at 1 MiB, each timed against the same engine WITHOUT that
 # rule in the same process: plain prose, the marker alone, the marker with no
-# object, and the reviewer's worst repetition seed. The worst of the four must
-# be at most ALLOWLIST_MAX_RATIO. That is what separates a rule the prefilter
-# cannot help from a rule that is a denial of service: GLS-PI-POLITE-001
-# measures 105x on one of these shapes, and no amount of allowlisting should
-# hide that.
+# object, and a worst repetition seed. The worst of the four must be at most
+# ALLOWLIST_MAX_RATIO. That separates a rule the prefilter cannot help from a
+# rule that is a denial of service, and no amount of allowlisting hides the
+# second.
 ALLOWLIST_MAX_RATIO = 2.0
 
-# An entry is a TYPED RECORD, not a sentence. Round 9 checked the measurement by
-# counting how many times the letter x appeared in a free text field, and the
-# reviewer got a fictitious rule its allowance with the string "xxxx". Round 10
-# typed every field and the reviewer got the allowance anyway, with two receipts
-# it wrote by hand for rules that were already in the baseline. So the fields
-# are typed AND the receipt is bound to the thing it measured: to its own rule
-# id, to its own physical file, and to the exact engine bytes it was taken on.
+# An entry is a TYPED RECORD, not a sentence. Every field is typed AND the
+# receipt is bound to the thing it measured: to its own rule id, to its own
+# physical file, and to the exact engine bytes it was taken on.
 AllowlistEntry = _collections.namedtuple(
     "AllowlistEntry",
     "reason plain marker_only marker_no_object worst_seed measured_on receipt")
@@ -143,8 +129,8 @@ RECEIPTS = ROOT / "tests" / "perf_receipts"
 
 # The production bytes a measurement is only valid for. Change any of them and
 # every receipt is stale, because the number it records was taken on a different
-# engine. The reviewer accepted a receipt naming main's sha, and one naming
-# "xxxx", and one naming an empty list; none of those is the tree under test.
+# engine. A receipt naming main's sha, "xxxx" or an empty list is not the tree
+# under test.
 _ENGINE_FILES = ("engine.py", "_prefilter.py", "patterns.py")
 
 
@@ -395,10 +381,9 @@ def test_the_refused_entries_would_actually_be_refused():
         )
 
 
-# ── the reviewer's own attacks, committed ───────────────────────────────────
-# Each of these passed round 10. They are here as tests rather than as a
-# paragraph saying they were tried, because the next person to relax one of
-# these conditions should have to delete an assertion to do it.
+# ── attacks, committed ──────────────────────────────────────────────────────
+# These are tests rather than a paragraph saying they were tried, because whoever
+# relaxes one of these conditions should have to delete an assertion to do it.
 
 def _receipt(rule_id, **over):
     """A receipt that is valid in every way the caller does not override."""
@@ -434,20 +419,17 @@ def _judge(tmp_path, rule_id, entry, receipt_body, reported=None, name=None):
 
 
 # ── the controls below run the real functions, not copies of them ───────────
-# Round 12 wrote this next control by copying the population comprehension into
-# the test body with a hand-written `excused` set. It never called
-# `_excused_ids`, so `return {"GLS-PI-013-API"}` at the top of that function
-# passed all 36 root checks with an empty allowlist, no receipts and the real
-# 14-pair population. A control that reimplements the thing it is controlling
-# proves the reimplementation.
+# A control that reimplements the thing it is controlling proves the
+# reimplementation. These call `_excused_ids`, so a function body that returns a
+# constant set fails the root checks.
 #
-# The obstacle was `_report()`: it shells out, which is right for the gate and
-# wrong for a control that has to ask what happens when a rule LOSES its
-# declaration, because a subprocess reads the files on disk. So the control
-# loads `scan()`, the function `--json` prints, and varies the PATTERNS list
-# that function reads. `test_the_in_process_report_is_the_same_report` holds the
-# harness to the subprocess on the untouched tree; if they ever disagree, these
-# controls are measuring a copy and that test says so.
+# `_report()` shells out, which is right for the gate and wrong for a control that
+# has to ask what happens when a rule LOSES its declaration, because a
+# subprocess reads the files on disk. So the control loads `scan()`, the function
+# `--json` prints, and varies the PATTERNS list that function reads.
+# `test_the_in_process_report_is_the_same_report` holds the harness to the
+# subprocess on the untouched tree; if they disagree, these controls are
+# measuring a copy and that test says so.
 
 def _report_module():
     """The report script as a module, so its PATTERNS can be varied."""
@@ -488,9 +470,9 @@ def test_the_in_process_report_is_the_same_report():
 
 
 def test_control_an_empty_allowlist_excuses_nothing(monkeypatch, tmp_path):
-    """`_excused_ids` answers from the allowlist. Round 12 never asked it.
+    """`_excused_ids` answers from the allowlist.
 
-    This is the assertion the reviewer's `return {"GLS-PI-013-API"}` has to get past.
+    A function body that returns a constant set has to get past this assertion.
     """
     _allowlist(monkeypatch, {}, tmp_path)
     assert _excused_ids() == set()
@@ -514,13 +496,13 @@ def test_control_an_invalid_entry_excuses_nothing(monkeypatch, tmp_path):
 
 
 def test_control_a_member_cannot_lend_its_allowance_to_another_rule(monkeypatch, tmp_path):
-    """THE round 10 defect, executed through the real path.
+    """A returned rule is not excused by another rule's entry, executed through
+    the real path.
 
-    The reviewer removed GLS-PI-013-API's anchor declaration, which returned its
-    two regexes to the report, then wrote perfectly consistent receipts for
-    GLS-TP-002 and GLS-SC-014. Both are real baseline members, so every field
-    checked out and the count rose by two. Under set containment the returned
-    pairs are simply not excused by anyone else's entry.
+    Remove GLS-PI-013-API's anchor declaration, which returns its two regexes to
+    the report, then write perfectly consistent receipts for GLS-TP-002 and
+    GLS-SC-014. Both are real baseline members, so every field checks out. Under
+    set containment the returned pairs are not excused by anyone else's entry.
 
     Every step here is the shipped one: the real report with one declaration
     removed, the real `_excused_ids`, and the real population test function.

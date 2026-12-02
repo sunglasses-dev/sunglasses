@@ -35,25 +35,19 @@ from sunglasses.proxy import doctor  # noqa: E402
 
 
 def _run_cli(*args, cwd=None, home=None):
-    """The command as a user gets it. cwd defaults to an EMPTY directory, never
-    the repo: `default_sources()` reads `cwd/.mcp.json` and `~/.claude.json`, so
+    """The command as a user gets it. cwd defaults to an EMPTY directory, not the
+    repo: `default_sources()` reads `cwd/.mcp.json` and the home config file, so
     a test run from the repo would read whatever the developer happens to have
     wired and pass or fail by machine.
 
     HOME IS OVERRIDDEN FOR ANY ROW THAT CAN WRITE, and this is not tidiness.
     `install` records its work under `state_root()` = `Path.home()/.sunglasses/
-    proxy`, which deliberately has no environment override. The first version of
-    the install row below passed `cwd` and not `home`, so it isolated the CONFIG
-    it edited and NOT the RECORD: a `state=complete` record for the server name
-    `github` landed in the developer's real state tree, pointing at a pytest tmp
-    directory that no longer existed.
-
-    That is worse than litter. It made a REAL `sunglasses install github` refuse
-    with "already has a completed install record", and it silently disarmed a
-    review probe the next day -- `install` refused for that unrelated reason on
-    the fixed tree AND the buggy one, so the probe returned identical results
-    either way and could not fail. Residue from a test suite hid the defect the
-    probe existed to find.
+    proxy`, which deliberately has no environment override. A row that passes
+    `cwd` and not `home` isolates the CONFIG it edits and NOT the RECORD: a
+    `state=complete` record for the server name `github` would land in the
+    developer's real state tree, pointing at a pytest tmp directory that no
+    longer exists, and a REAL `sunglasses install github` would then refuse with
+    "already has a completed install record".
 
     A test that writes outside its tmp_path is not isolated, however green it is.
     """
@@ -110,11 +104,11 @@ def test_config_flag_reads_that_file_and_names_its_servers(tmp_path):
 def test_config_flag_excludes_the_users_own_home_config(tmp_path):
     """`--config` must SCOPE, not ADD.
 
-    `default_sources()` includes `~/.claude.json`. If `--config` merely appended,
-    `sunglasses doctor --config ./x.json` would report on servers the operator
-    did not ask about, and on a developer machine the suite's own result would
-    depend on that developer's home directory. The row proves the scoping by
-    naming a server that exists ONLY in the home file's position: with scoping
+    `default_sources()` includes the home config file. If `--config` merely
+    appended, `sunglasses doctor --config ./x.json` would report on servers the
+    operator did not ask about, and on a developer machine the suite's own result
+    would depend on that developer's home directory. The row proves the scoping
+    by naming a server that exists ONLY in the home file's position: with scoping
     the report contains exactly the one entry from the given file.
     """
     cfg = _config(tmp_path, {"only-this-one": {"command": "npx", "args": ["s"]}})
@@ -238,21 +232,21 @@ def test_help_documents_the_exit_ladder():
 
 
 # ---------------------------------------------------------------------------
-# 5. F1 — the reviewer round 1, 2026-09-21: an explicitly empty --config
+# 5. an explicitly empty --config
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("empty", ["", "--config="])
 def test_an_explicitly_empty_config_never_falls_back_to_home_discovery(tmp_path, empty):
-    """review F1, reproduced before it was fixed.
+    """An explicitly empty `--config` scopes to nothing and does not widen the read.
 
-    `if args.config:` treats an empty string as an omitted option, so
-    `sunglasses doctor --config ""` returned byte-identical JSON to the bare
-    command: two entries from `~/.claude.json`, a file the operator had just
+    `if args.config:` would treat an empty string as an omitted option, so
+    `sunglasses doctor --config ""` would return byte-identical JSON to the bare
+    command: the entries of the home config file, a file the operator had just
     said not to read. The everyday shape of this is `--config "$CFG"` with CFG
     unset, which is precisely when a user believes they have scoped the read.
 
     An empty value is an explicit request, not an omission. It names no file, so
-    it cannot be honoured, and the one thing it must never do is widen the read.
+    it cannot be honoured, and it must not widen the read.
     """
     args = ["doctor", "--json"]
     args += ["--config", ""] if empty == "" else [empty]
@@ -280,22 +274,19 @@ def test_the_control_a_real_path_still_scopes_and_a_real_default_still_discovers
 
 
 def test_install_and_uninstall_refuse_an_empty_config_too(tmp_path):
-    """F1's class, found on the WRITE path by grepping for the idiom.
+    """The same class on the WRITE path.
 
-    The reviewer reported F1 against `doctor`, which only reads. `_install_config_path`
-    carried the same `args.config if args.config else <default>`, so
-    `sunglasses install <name> --config ""` resolved to `./.mcp.json` and EDITED
-    a file the operator never named. Same one-line defect, a worse verb.
+    `_install_config_path` has the shape `args.config if args.config else
+    <default>`, so an empty `sunglasses install <name> --config ""` would resolve
+    to `./.mcp.json` and EDIT a file the operator never named. It is the same
+    one-line defect as the empty `doctor --config`, with a worse verb.
 
-    Fixing only the reported surface would have left the dangerous half of the
-    bug in the tree with a green suite over it.
-
-    FIRST DRAFT OF THIS ROW WAS A FALSE GREEN and it is worth saying why: with no
-    `.mcp.json` in the working directory, `install` refuses for an unrelated
-    reason (it cannot read the default file) and exit 2 arrives without the bug
-    being fixed. A row that passes on the defect is worse than no row. So the
-    default file is CREATED and populated here, which is the only state in which
-    the bug can express itself, and the assertion is on its BYTES.
+    The row must not be a false green: with no `.mcp.json` in the working
+    directory, `install` refuses for an unrelated reason (it cannot read the
+    default file) and exit 2 arrives whatever the code does. A row that passes on
+    the defect is worse than no row. So the default file is CREATED and
+    populated here, which is the only state in which the bug can express itself,
+    and the assertion is on its BYTES.
     """
     import hashlib
 

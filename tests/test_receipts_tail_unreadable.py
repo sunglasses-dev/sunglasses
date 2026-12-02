@@ -1,12 +1,12 @@
-"""A reviewer RULINGS 34 and 35. A receipts failure the hook did not catch was an OPEN
-door, not a closed one.
+"""A receipts failure the hook does not catch would be an OPEN door, not a
+closed one.
 
-The reviewer receipts-3e8d648 r2. `_HookReceipts(home)` was built above the hook's
-guard, and deciding whether the user opted in reads the hook chain's last
-segment with a bare `open()`. With the key deleted, no `receipts off`, and that
-segment unreadable, the PermissionError escaped `run_hook`, the hook process
-exited 1 with nothing on stdout, and the host -- which blocks only on exit 2 and
-reads a decision only on exit 0 -- let the call proceed, unchecked.
+`_HookReceipts(home)` is built above the hook's guard, and deciding whether the
+user opted in reads the hook chain's last segment with `open()`. With the key
+deleted, no `receipts off`, and that segment unreadable, a PermissionError that
+escaped `run_hook` would exit the hook process 1 with nothing on stdout, and the
+host -- which blocks only on exit 2 and reads a decision only on exit 0 -- would
+let the call proceed, unchecked.
 
 Every row runs the REAL entry point, `python -m sunglasses.firewall`, because
 the property is the host contract: a decision on stdout and exit 0. Exit 1 is
@@ -75,7 +75,7 @@ def _decision(out):
     return spec.get("permissionDecision"), spec.get("permissionDecisionReason", "")
 
 
-# ── (a) the reviewer sequence ───────────────────────────────────────────────────
+# ── (a) the sequence ────────────────────────────────────────────────────────────
 
 def test_a_deleted_key_under_an_unreadable_tail_asks_and_names_the_cause(
         home, unreadable_tail):

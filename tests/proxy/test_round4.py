@@ -8,18 +8,16 @@ ROOT=Path(__file__).resolve().parents[1]
 FIX=Path(__file__).resolve().parent / 'fixtures/pr164_f43781b'
 
 
-# ── R-W03-2 (a reviewer, 2026-09-14) ────────────────────────────────────────────────
+# ── R-W03-2 ─────────────────────────────────────────────────────────────────────
 # The empty-output clause is WITHDRAWN on the seventeen controls that carried
-# it, the same shape the reviewer withdrew for W03 at 03:24. It was written when a
-# fault yielded nothing because the refusal did not exist yet; T6.R1 and C07
-# now require exactly one typed refusal on these paths, so silence here is
-# F15's hang.
+# it. T6.R1 and C07 require exactly one typed refusal on these paths, so
+# silence here is F15's hang.
 #
 # The clause is not deleted. It is SPLIT: each control keeps its substantive
-# assertions unchanged, the empty-output assertion becomes its own strict xfail
-# so it works as a tripwire (if the refusal ever disappears and the pipe goes
-# silent again, it XPASSes and the suite goes red), and beside each sits a
-# positive control asserting what C07 requires instead.
+# assertions unchanged, the empty-output assertion is its own strict xfail so
+# it works as a tripwire (if the refusal ever disappears and the pipe goes
+# silent, it XPASSes and the suite goes red), and beside each sits a positive
+# control asserting what C07 requires instead.
 R_W03_2 = ("R-W03-2: the empty-output clause is withdrawn. T6.R1 and C07 "
            "require exactly one typed refusal on this path, so silence is "
            "F15's hang. Strict, so a return to silence turns the suite red.")
@@ -154,9 +152,9 @@ def _w03_run(tmp_path):
     return got,s,ident,exited
 
 def test_W03_G2_22_actual_child_exit_pending(tmp_path):
-    # The reviewer withdrew this one's empty-output assertion himself at 03:24; the
-    # three substantive assertions below are the ones he said still stand, and
-    # C01 in test_round5.py is the corrected control.
+    # The empty-output assertion of this one is withdrawn; the three substantive
+    # assertions below are the ones that stand, and C01 in test_round5.py is the
+    # corrected control.
     _got,s,ident,exited=_w03_run(tmp_path)
     assert exited==0
     assert s.closed_with()==('MALFORMED_UPSTREAM','S5')

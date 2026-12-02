@@ -1,22 +1,12 @@
-"""The row for pump.py hunk 3, the one the merge could have shipped.
-
-R-168-R9 + R-179-R7, merge boundary. Neither parent can host this row: the
-obligation table `_unanswered` is #168 r9's, and `breach`/`reserved` are #179's,
-so the defect exists only where the two meet. That is exactly why a merge wants
-a row and not a paragraph.
+"""A request refused for overload is not recorded as an outstanding obligation.
 
 THE PROPERTY. `bounds.check_admission` is origin-independent -- it compares
 `outstanding >= OUTSTANDING` -- so a CLIENT request arriving at the cap is
-refused for overload. A refused admission sets no `_pending` entry, is never
-admitted to the core, and no frame is ever generated for it. So it must not be
+refused for overload. A refused admission sets no `_pending` entry, is not
+admitted to the core, and no frame is generated for it. So it must not be
 recorded as an outstanding obligation. `_unanswered` outlives retirement BY
-DESIGN, which is the whole point of r9, so an entry made here is never
-discharged by anything: the session would owe a wire answer for ever for a
-request it refused, and the teardown would report it.
-
-RED on the textual union of the two parents (r9's two writes left where they
-stood, above #179's breach branch). GREEN on the resolution that moves them
-inside the `else:`.
+DESIGN, so an entry made here would be discharged by nothing: the session would
+owe a wire answer for a request it refused, and the teardown would report it.
 """
 import pathlib
 import sys

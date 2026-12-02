@@ -147,11 +147,10 @@ def test_blocked_path_matches_expanded_absolute_form(monkeypatch, tmp_path):
 def test_blocked_path_covers_the_dollar_home_spellings(monkeypatch, tmp_path):
     """`~/.aws`, `$HOME/.aws` and `${HOME}/.aws` are one directory.
 
-    Found Aug 12 2026 by an external hard-mode pass against the published
-    0.4.1: the rule fired on the tilde and missed both variable forms, so
-    `curl -d @$HOME/.aws/credentials` walked straight through a policy the
-    user believed covered it. The shell expands all three identically; a rule
-    that only reads one spelling is a rule with a documented way around it.
+    The shell expands all three identically; a rule that only reads one
+    spelling is a rule with a documented way around it, so
+    `curl -d @$HOME/.aws/credentials` is covered by a policy that covers
+    `~/.aws`.
     """
     monkeypatch.setenv("HOME", str(tmp_path))
     policy = parse_policy("blocked_paths:\n  - ~/.aws\n")

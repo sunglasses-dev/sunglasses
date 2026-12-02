@@ -1,9 +1,9 @@
 """test_receipts_key_unusable.py — a key that exists but cannot sign is a
-receipt failure, never a quiet return to unsigned rows (a reviewer RULING 21).
+receipt failure, not a quiet return to unsigned rows.
 
 The user opted into a signed chain with an explicit `receipts init`. If the key
 then cannot be used (a mode that exposes it, the receipts extra removed, a file
-that cannot be read) the hook must not go back to unsigned lines on its own:
+that cannot be read) the hook does not go back to unsigned lines on its own:
 that is a file shaped like a chain with nothing able to sign it, the hazard the
 spec names. Three conditions, one section each.
 
@@ -14,7 +14,7 @@ spec names. Three conditions, one section each.
     last record of the segment: a close checkpoint when the key still signs,
     otherwise an unsigned row that the verifier reports as unsigned.
 
-doctor.py's half of (b) is left to its owner.
+doctor.py's half of (b) is in tests/proxy/test_doctor_key_unusable.py.
 """
 import json
 import os

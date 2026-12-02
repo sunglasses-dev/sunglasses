@@ -247,11 +247,11 @@ def test_a_capture_that_cannot_be_written_is_not_blamed_on_the_server(
                          ids=["captures-0000", "control-none"])
 def test_every_request_read_before_the_close_is_answered(
         tmp_path, which, linger):
-    """Gate per R66 (pending a reviewer, A recommended). A close answers every id the
-    proxy READ and forwards nothing after it; a request still unread in the
-    pipe is not read (serve._drain_client stops on any close, as it does for
-    the receipt fault). So the tripping list is answered with the proxy's own
-    cause, and the call behind it is answered or never reaches the server."""
+    """A close answers every id the proxy READ and forwards nothing after it; a
+    request still unread in the pipe is not read (serve._drain_client stops on
+    any close, as it does for the receipt fault). So the tripping list is
+    answered with the proxy's own cause, and the call behind it is answered or
+    never reaches the server."""
     state = _obstruct(tmp_path, which, "0000")
     try:
         _proc, replies = _run(tmp_path, state, linger=linger)
@@ -288,8 +288,8 @@ def test_a_capture_that_cannot_be_written_exits_nonzero(tmp_path, linger):
 @needs_modes
 @pytest.mark.parametrize("linger", [False, True], ids=["echo", "linger"])
 def test_the_receipt_names_the_capture_fault(tmp_path, linger):
-    """A reviewer ruling 64: the session closes on the proxy's own cause, and the run
-    log says which, so a reader of the receipt is not left to guess."""
+    """The session closes on the proxy's own cause, and the run log says which,
+    so a reader of the receipt is not left to guess."""
     state = _obstruct(tmp_path, "captures", "0000")
     try:
         _proc, replies = _run(tmp_path, state, linger=linger)
@@ -386,12 +386,11 @@ def test_control_approve_writes_the_record(tmp_path):
     assert (state / "approvals" / "s.json").exists()
 
 
-# ── A CALL THAT MEETS THE FAULT FIRST (a reviewer ruling 123 (b), 2026-09-26) ─────
+# ── A CALL THAT MEETS THE FAULT FIRST ─────────────────────────────────────────
 # `_activate_once` is the only activation a tools/call ever gets, and its
-# STATE_IO_ERROR branch is what `_approval_reason` reads. Dropping that branch
-# survived every row above (on 01463eb and on the reviewed 2ce7811 alike): a
-# session whose first request is a call, not a list, was told the server was
-# unapproved under S4 and kept running. This row drives that call.
+# STATE_IO_ERROR branch is what `_approval_reason` reads. Without that branch, a
+# session whose first request is a call, not a list, would be told the server
+# was unapproved under S4 and keep running. This row drives that call.
 
 def _call_route(tmp_path):
     import types

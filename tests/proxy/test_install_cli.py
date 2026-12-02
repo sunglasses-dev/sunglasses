@@ -1,14 +1,12 @@
 """Contract rows R4/R5 at the CLI, through a real subprocess.
 
 Exit codes follow AGENTS.md: 0 clean · 1 threat · 2 usage or operational error ·
-3 incomplete inspection, and `0` and `3` must never collapse into each other.
+3 incomplete inspection, and `0` and `3` are distinct codes.
 
-`install` and `uninstall` never default to a path in the user's home. This
-repo's CLAUDE.md records the hazard directly: `sunglasses init` writing into a
-real settings file once inspected an agent's own subsequent tool calls. A wiring
-command whose default target is `~/.claude.json` is the same hazard with a
-different file, so the default is the project `.mcp.json` in the working
-directory and anything else is explicit.
+`install` and `uninstall` do not default to a path in the user's home. A wiring
+command whose default target is a settings file in the home folder could inspect
+an agent's own subsequent tool calls, so the default is the project `.mcp.json`
+in the working directory and anything else is explicit.
 """
 import hashlib
 import json
@@ -57,11 +55,10 @@ def sg(*args, cwd, home, pkgroot=None):
     not in stderr" passes against a process that never started.
 
     `HOME` is isolated alongside `SUNGLASSES_HOME` because the install record
-    now lives under `serve.state_root()`, which is HOME-derived by design. With
-    only the variable set, every row here would write its record into the real
-    user's `~/.sunglasses` and read an empty sandbox: isolate BOTH, and assert
-    the artefact landed inside the sandbox rather than trusting an empty
-    directory.
+    lives under `serve.state_root()`, which is HOME-derived by design. With only
+    the variable set, every row here would write its record into the real
+    user's state folder and read an empty sandbox: isolate BOTH, and assert the
+    artefact landed inside the sandbox rather than trusting an empty directory.
     """
     env = dict(os.environ, HOME=str(home), SUNGLASSES_HOME=str(home),
                PYTHONDONTWRITEBYTECODE="1")
@@ -117,16 +114,13 @@ def test_the_harness_actually_reaches_the_cli(tmp_path):
     """Guard on the guard: if this fails, every other test in this file is
     asserting against a process that died on import.
 
-    Asserts on output only our CLI emits. Round 1 asserted `returncode == 0`
-    and "No module named" absent, which an empty `sys.exit(0)` satisfies.
+    Asserts on output only our CLI emits, not on `returncode == 0` and "No module
+    named" absent, which an empty `sys.exit(0)` satisfies.
 
-    ANCHORED ON THE SUBCOMMAND NAMES, NOT ON HELP PROSE. This row used to assert
-    the `install` help string, and a correction to that string's WORDING broke
-    the guard while the harness was working perfectly -- the guard reported on
-    the sentence rather than on the thing it exists to prove. Command names are
-    a contract and change deliberately; help prose is written to be rewritten.
-    An empty `sys.exit(0)` still fails this, which is the failure it was built
-    for.
+    ANCHORED ON THE SUBCOMMAND NAMES, NOT ON HELP PROSE. A correction to a help
+    string's WORDING must not break a guard that exists to prove the harness
+    works. Command names are a contract and change deliberately; help prose is
+    written to be rewritten. An empty `sys.exit(0)` fails this.
     """
     r = sg("--help", cwd=tmp_path, home=tmp_path / "h")
     assert r.returncode == 0, r.stderr
@@ -230,16 +224,11 @@ def test_uninstall_without_a_record_exits_2_and_does_not_mutate(project, tmp_pat
 
 
 def test_install_exits_2_when_it_cannot_proceed_at_all(tmp_path, pkg_present):
-    """Renamed from "on an unreadable config", which it did not prove.
+    """The CLI gets past artifact resolution and fails on the missing config.
 
-    The reviewer: on round 3 install refused at artifact resolution BEFORE it ever
-    read the config, so a green result here was never evidence about
-    config-read handling, and the docstring said so rather than fixing it.
-
-    F3: with the entry point present the CLI now gets PAST resolution and
-    fails on the missing config, which is the layer this row claimed to be
-    about. It still proves exit 2 rather than 1, and a diagnostic rather than a
-    traceback.
+    With the entry point present, install does not refuse at artifact resolution
+    before it reads the config, so this row is about config-read handling. It
+    proves exit 2 rather than 1, and a diagnostic rather than a traceback.
     """
     root, _ = pkg_present
     d = tmp_path / "empty"
@@ -273,23 +262,20 @@ def test_install_accepts_an_explicit_config_path(tmp_path):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Round 7. review's R6_CHECK_RENAME_GAP, reshaped so the stimulus survives and
-# the instrument does not deadlock.
+# The racing install is spawned BEFORE the barrier and joined AFTER it, so the
+# racer CAN wait.
 #
-# His row puts the racing install INSIDE our critical section and requires it to
-# SUCCEED there: `child_install` is a synchronous `subprocess.run` called from a
-# barrier inside `os.replace`, and its setup asserts `returncode == 0`. Under
-# any mutual exclusion that is a circular wait, measured rather than argued: the
-# parent holds the lock and waits for the child, the child waits for the lock
-# (pids 47089 and 47097, 2026-09-17 04:31, in the PR body). No product-side
-# timeout can break it, because the product is not the thing waiting.
+# A racing install inside our critical section that has to SUCCEED there is a
+# circular wait under any mutual exclusion: `child_install` is a synchronous
+# `subprocess.run` called from a barrier inside `os.replace`, and its setup
+# asserts `returncode == 0`, so the parent holds the lock and waits for the
+# child while the child waits for the lock. No product-side timeout can break
+# it, because the product is not the thing waiting.
 #
-# The stimulus he is actually testing -- a second install that completes while
-# we are between our comparison and our rename -- is kept exactly. The only
-# change is that his racer becomes a racer that CAN wait: spawned BEFORE the
-# barrier, joined AFTER it. On a build without the lock it finishes inside our
-# window and its work is destroyed, which is the defect. On this build it blocks
-# for as long as we hold the lock and then completes, which is the fix.
+# The stimulus is a second install that completes while we are between our
+# comparison and our rename. On a build without the lock it finishes inside our
+# window and its work is destroyed, which is the defect. On a build with the lock
+# it blocks for as long as we hold the lock and then completes.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -304,12 +290,11 @@ runpy.run_module("sunglasses.cli", run_name="__main__")
 
 def test_a_racing_install_that_can_wait_survives_our_rename(
         tmp_path, pkg_present):
-    """R7-CHECK-RENAME-GAP. A compare and a rename are two operations, and a
+    """CHECK-RENAME-GAP. A compare and a rename are two operations, and a
     racer can publish between them. It is not enough to move the comparison
-    closer to the rename: round 6 moved it as close as it goes, to the instant
-    before the syscall, and this still failed. Two operations become one only
-    under mutual exclusion, which is why the lock is on the transaction and the
-    racer is one that can wait for it."""
+    closer to the rename: even at the instant before the syscall this fails. Two
+    operations become one only under mutual exclusion, which is why the lock is
+    on the transaction and the racer is one that can wait for it."""
     root, entry = pkg_present
     project = tmp_path / "project"
     project.mkdir()
@@ -324,8 +309,8 @@ def test_a_racing_install_that_can_wait_survives_our_rename(
     # (`serve.install_records_home()`), while this process passes `home=`
     # explicitly. The two contend on one lock only if both name the same tree,
     # so the test builds it: HOME/.sunglasses. Setting only `SUNGLASSES_HOME`
-    # sent the racer's record into the developer's real `~/.sunglasses` and the
-    # row then failed against a lock nobody else was holding.
+    # would send the racer's record into the developer's real state folder, and
+    # the row would then fail against a lock nobody else was holding.
     home_root = tmp_path / "h"
     home = home_root / ".sunglasses"
     marker = tmp_path / "racer-trying"
@@ -357,9 +342,9 @@ def test_a_racing_install_that_can_wait_survives_our_rename(
         def barrier(src, dst):
             if pathlib.Path(dst) == target and not entered:
                 entered.append(True)
-                # Inside the critical section, AFTER the comparison: the only
-                # instant round 6 left. Give the racer every chance to finish.
-                # Without the lock it does, and the next line destroys its work.
+                # Inside the critical section, AFTER the comparison: give the
+                # racer every chance to finish. Without the lock it does, and the
+                # next line destroys its work.
                 stop = time.monotonic() + 2
                 while time.monotonic() < stop and racer.poll() is None:
                     time.sleep(0.01)

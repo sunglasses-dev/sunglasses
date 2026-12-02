@@ -1,9 +1,8 @@
 """C7. The shipped artifact contains the things R1 spawns.
 
-D3, narrowed by a reviewer on 2026-09-15: no new files and no MANIFEST change, because
-a `.py` module inside a package already ships. What was missing is the GATE --
-the assertion that it actually did, made against the BUILT WHEEL rather than
-against the tree.
+D3: a `.py` module inside a package ships with no MANIFEST entry. The GATE is
+the assertion that it actually does, made
+against the BUILT WHEEL rather than against the tree.
 
 The distinction is the whole row. Every other test in this suite imports from
 the source tree, where `sunglasses/proxy/__main__.py` is obviously present; a
@@ -12,8 +11,8 @@ installs and runs `python -m sunglasses.proxy`. So this builds the wheel and
 reads its member list.
 
 It is deliberately NOT a skipif-when-build-tools-are-missing test. A check that
-skips itself is worse than no check (Sep-13 rule): if the wheel cannot be
-built, that is a failure of the thing this row exists to measure.
+skips itself is worse than no check: if the wheel cannot be built, that is a
+failure of the thing this row exists to measure.
 
 THE `network` MARKER IS NOT THAT, and the difference is who decides. A skipif
 decides for everyone, invisibly, inside the row: it reads as a pass and the
@@ -21,11 +20,6 @@ gate is gone. The marker decides nothing. It lets a runner that has no package
 index say so ON THE COMMAND LINE and be told how many rows it gave up, while
 every other runner -- CI included, with no marker filter anywhere in the
 workflow -- still builds the wheel and reads its member list.
-
-It exists because an offline reviewer hit exactly this on 2026-09-20 and had to
-spend a round classifying five name-resolution errors before it could look at
-the change it was sent to review. The errors were correct. They were also the
-whole budget.
 """
 
 # Module scope: the fixture is what needs the index, so every row that uses it
@@ -79,17 +73,14 @@ def wheel_members(tmp_path_factory):
         ".git", "build", "dist", "*.egg-info", "__pycache__", ".pytest_cache"))
     out = tmp_path_factory.mktemp("wheel")
     build = subprocess.run(
-        # BUILD ISOLATION IS BACK ON (a reviewer ruling, 2026-09-18). With
-        # `--no-build-isolation` pip must find the backend in the CURRENT
-        # environment, and on the runner it cannot: `BackendUnavailable: Cannot
-        # import 'setuptools.build_meta'`. Metadata preparation finished `done`
-        # first, so packaging was never the problem -- the build ENVIRONMENT
-        # was. This row's subject is WHAT THE WHEEL CARRIES, not how the build
-        # environment is provisioned, and the docstring above justifies the
-        # clean copy and `--no-cache-dir` without ever claiming isolation-off
-        # was deliberate. The alternative -- keep it and skip when setuptools
-        # is absent -- is the check that skips itself: green forever on any
-        # runner that never has it. No skips.
+        # BUILD ISOLATION IS ON. With `--no-build-isolation` pip must find the
+        # backend in the CURRENT environment, and a runner without it fails with
+        # `BackendUnavailable: Cannot import 'setuptools.build_meta'`. This row's
+        # subject is WHAT THE WHEEL CARRIES, not how the build environment is
+        # provisioned, and the docstring above justifies the clean copy and
+        # `--no-cache-dir` without claiming isolation-off is deliberate. Keeping
+        # isolation off and skipping when setuptools is absent is the check that
+        # skips itself: green on any runner that does not have it. No skips.
         [sys.executable, "-m", "pip", "wheel", "--no-deps",
          "--no-cache-dir", "-w", str(out), str(source)],
         capture_output=True, text=True, timeout=900)

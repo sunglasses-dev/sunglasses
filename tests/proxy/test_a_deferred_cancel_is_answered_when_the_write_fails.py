@@ -1,10 +1,10 @@
-"""R111.2b rows: a deferred cancel is still answered when the write fails.
+"""Rows: a deferred cancel is still answered when the write fails.
 
-cancel-a458207-r2 (7a) flagged route.py:1064: `_release` finishes a deferred
-cancel only when `_forward` returned. If the upstream write raises, the claim
-is released in the finally but the cancel the client sent is never answered,
-and in `serve` the client reader swallows the exception and the process ends.
-The id the client cancelled gets no answer (R66).
+`_release` finishes a deferred cancel; if the upstream write raises, the claim
+is released in the finally and the cancel the client sent must still be
+answered, because in `serve` the client reader swallows the exception and the
+process ends, and the id the client cancelled would otherwise get no answer
+(R66).
 
 * Red: a cancel deferred inside the window, then the write raises. The
   exception still leaves `client_frame`, and the client has exactly one

@@ -1,4 +1,4 @@
-"""R104 red-first witness: the request side releases without asking.
+"""Red-first witness: the request side releases without asking.
 
 The result direction asks `session.release_decision` at the handoff, so a
 cancel recorded while its result was being scanned becomes the client's one
@@ -6,17 +6,16 @@ answer and the result never crosses (RD04, XE02). The request direction has no
 such question. `_release` authorises and writes, and nothing between the scan
 returning and the write reads the cancellation.
 
-Today that gap is hidden by the threading: the client reader is the thread
-doing the scan, so a cancel cannot be READ until the scan returns, and it
-arrives late rather than wrong (NIGHT_QUEUE 176). Any change that lets the
-cancel be read during the scan (a scan executor, a cancel lane) turns late
-into wrong: the client is answered REQUEST_CANCELLED and the server executes
-the call anyway.
+That gap is hidden by the threading: the client reader is the thread doing the
+scan, so a cancel cannot be READ until the scan returns, and it arrives late
+rather than wrong. Any change that lets the cancel be read during the scan (a
+scan executor, a cancel lane) turns late into wrong: the client is answered
+REQUEST_CANCELLED and the server executes the call anyway.
 
 These rows record the cancel from inside the scan, which is exactly the state
 a cross-thread cancel produces, so they measure the gate and not the thread.
-The red row must FAIL until a request-side gate exists. The control is the
-same shape on the result side and must PASS on the same tree.
+The red row asserts a request-side gate; the control is the same shape on the
+result side.
 """
 import json
 

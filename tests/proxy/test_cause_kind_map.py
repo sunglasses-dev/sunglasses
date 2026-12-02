@@ -1,17 +1,15 @@
 """R-CLOSE-KIND: the map from close SITES to cause kinds, asserted.
 
-Two `(reason, rule)` pairs covered twelve of this package's close sites, so a
-receipt could say a protocol fault ended the session and never which one. The
-fix is a `cause_kind` from a frozen catalog. These rows are the gate that keeps
-it honest, and they read the SOURCE rather than the behaviour, because a close
-site added next month will not be in anybody's test until it is.
+Two `(reason, rule)` pairs cover twelve of this package's close sites, so a
+receipt could say a protocol fault ended the session and never which one. A
+`cause_kind` from a frozen catalog resolves that. These rows are the gate that
+keeps it honest, and they read the SOURCE rather than the behaviour, because a
+close site added later is in nobody's test until it is.
 
 THE TEST IS THE GUARANTEE, NOT A TYPEERROR. `_close` takes `kind` with a
-default of None on purpose: making it required was measured first and it breaks
-six of the reviewer's controls -- including another PR's acceptance file -- and
-21 of our own rows, because a control drives a close positionally to prove what
-happens when one lands mid-flight. A TypeError that fires only inside a harness
-is not a guarantee, it is a broken instrument.
+default of None on purpose: a required argument breaks controls that drive a
+close positionally to prove what happens when one lands mid-flight. A TypeError
+that fires only inside a harness is not a guarantee, it is a broken instrument.
 """
 import ast
 import pathlib
@@ -38,11 +36,10 @@ def _close_sites():
     there are two. A control that miscounts is worse than no control here,
     because this file exists to count.
     """
-    # M07. RECURSIVE. `glob("*.py")` reads the package's top level only, so a
-    # close site in a nested module was never looked at -- the reviewer added
-    # one and all ten author rows stayed green. A guard over "the package" that
-    # silently means "the top of the package" is the shape this file exists to
-    # refuse.
+    # RECURSIVE. `glob("*.py")` reads the package's top level only, so a close
+    # site in a nested module would never be looked at. A guard over "the
+    # package" that silently means "the top of the package" is the shape this
+    # file exists to refuse.
     for path in sorted(PACKAGE.rglob("*.py")):
         tree = ast.parse(path.read_text())
         scope = {}
@@ -128,8 +125,8 @@ def test_one_fault_one_kind_wherever_the_code_is_standing():
         "FRAME_UNTERMINATED": 2,
         # serve.py's two reader threads, the upstream's `_drain` and the
         # client's `_drain_client`: a Route method raised and nothing reads that
-        # side any more. The detail names the direction and the class; the kind
-        # names the fault once (a reviewer ruling R69).
+        # side. The detail names the direction and the class; the kind names the
+        # fault once.
         "READER_FAILED": 2,
     }
     for kind, sites in shared.items():
@@ -140,11 +137,10 @@ def test_one_fault_one_kind_wherever_the_code_is_standing():
                 f"they need different kinds")
             assert len(sites) == expected[kind], (kind, sites)
 
-    # M06, AND THIS DIRECTION IS THE ONE THAT WAS MISSING. Everything above
-    # only inspects kinds that STILL appear more than once, so SPLITTING a
-    # declared pair -- giving one of its two sites a synonym -- drops both
-    # halves to one site each and slips under every assertion. The reviewer
-    # did exactly that and all ten author rows stayed green.
+    # THIS DIRECTION MATTERS TOO. Everything above only inspects kinds that
+    # appear more than once, so SPLITTING a declared pair -- giving one of its
+    # two sites a synonym -- drops both halves to one site each and would slip
+    # under every assertion above.
     #
     # A declared pair is a claim that N sites share one fault. The claim is
     # false the moment the count is anything but N, in either direction.
@@ -225,9 +221,8 @@ def test_the_only_reason_that_closes_without_a_kind_is_over_budget():
 
 
 # ---------------------------------------------------------------------------
-# R-185-R5. The four rows below each exist because a NAMED mutant walked past
-# everything above it. Each one is the assertion that mutant needed, and no
-# wider: the reviewer's M04, M05, M06 and M08.
+# The rows below each exist because a NAMED mutant walks past everything above
+# it. Each one is the assertion that mutant needs, and no wider.
 # ---------------------------------------------------------------------------
 
 THE_CATALOG = frozenset({
@@ -245,16 +240,15 @@ THE_CATALOG = frozenset({
 
 
 def test_the_catalog_is_pinned_here_not_only_validated_at_construction():
-    """M06. The catalog is a CLOSED SET, so adding to it is a decision.
+    """The catalog is a CLOSED SET, so adding to it is a decision.
 
     `Cause` validates membership when one is constructed, which stops an
     uncatalogued kind reaching a receipt but says nothing about the catalog
-    itself growing. The reviewer added a synonym to `CAUSE_KINDS` and used it
-    at one site; every row passed, because each one asked "is this kind in the
-    catalog" and the answer had just been made yes.
+    itself growing: a synonym added to `CAUSE_KINDS` and used at one site passes
+    every row that asks "is this kind in the catalog".
 
-    A pin costs one line per kind and turns catalog growth into an edit
-    somebody has to justify here, which is what a fixed vocabulary means.
+    A pin costs one line per kind and turns catalog growth into an edit somebody
+    has to justify here, which is what a closed vocabulary means.
     """
     assert CAUSE_KINDS == THE_CATALOG, {
         "added without declaring": sorted(CAUSE_KINDS - THE_CATALOG),
@@ -264,18 +258,16 @@ def test_the_catalog_is_pinned_here_not_only_validated_at_construction():
 
 
 def test_the_receipt_field_set_is_exactly_the_four_fixed_vocabularies():
-    """M04. `Cause.as_receipt()` is an ALLOWLIST, asserted as a whole set.
+    """`Cause.as_receipt()` is an ALLOWLIST, asserted as a whole set.
 
-    The reviewer put `detail` back into it. Nothing went red: the map rows read
-    source and never call it, and the writer's own field filter drops `detail`
-    on the way to disk, so the author's disk assertion could not see the
-    regression either. Two guards, each blind in the direction the other
-    covered, and between them a prose field back in the event stream.
+    The map rows read source and never call it, and the writer's own field
+    filter drops `detail` on the way to disk, so a disk assertion cannot see
+    `detail` put back. Two guards, each blind in the direction the other covers.
 
-    This asserts the RETURNED KEYS, exactly, so a fifth field of any name fails
+    This asserts the RETURNED KEYS, exactly, so an extra field of any name fails
     here whatever the writer would later do with it. `detail` is named
-    separately because it is the specific field that leaked peer material into
-    a receipt twice.
+    separately because it is the specific field that leaked peer material into a
+    receipt.
     """
     from sunglasses.proxy.session import Cause
     cause = Cause("MALFORMED_UPSTREAM", "S5", budget=None,
@@ -309,18 +301,16 @@ def test_the_kind_is_on_the_disk_allowlist_and_the_prose_is_on_the_never_list():
     ("framing", "Frame"), ("handshake", "Negotiation"), ("bounds", "Breach"),
 ])
 def test_every_producer_kind_VALUE_is_in_the_catalog(module, holder):
-    """M08. A slot existing is not its values belonging to the vocabulary.
+    """A slot existing is not its values belonging to the vocabulary.
 
     `test_the_results_that_carry_a_reason_also_carry_a_kind` asserts these
-    holders HAVE a `kind` slot. The reviewer replaced framing's UTF-8 fault
-    kind with an uncatalogued literal and every row stayed green, including
-    those producer rows: the slot was still there, and the close sites that
-    pass it through do so by attribute, so no literal appears at a call site
-    for the catalog row to read.
+    holders HAVE a `kind` slot. An uncatalogued literal in the slot passes those
+    rows, and the close sites that pass it through do so by attribute, so no
+    literal appears at a call site for the catalog row to read.
 
     So the literals are read HERE, at the producer, where they are written.
     `None` is allowed and is the documented OVER_BUDGET exemption, asserted by
-    fault one row below.
+    one row below.
     """
     source = ast.parse((PACKAGE / f"{module}.py").read_text())
     literals = []

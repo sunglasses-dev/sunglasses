@@ -1,12 +1,12 @@
-"""The verifier half of ruling 56, ruled in as a reviewer ruling 57. `sunglasses receipts --verify`
-decided what logs exist with `Path.glob`, which swallows PermissionError, so
-a signed log under a directory nobody can list read as NO_LOG, "no receipts",
-and without --strict exited 3, the exit of a healthy chain with a limit. An
-unlistable key directory read as "no public key", and an unlistable --log as
-"not a directory of signed segments": failing, but naming absence as the cause.
-And receipts/ itself unlistable died on a raw PermissionError traceback.
+"""`sunglasses receipts --verify` must not decide what logs exist with
+`Path.glob`, which swallows PermissionError: a signed log under a directory
+nobody can list would read as NO_LOG, "no receipts", and without --strict exit
+3, the exit of a healthy chain with a limit. An unlistable key directory would
+read as "no public key", and an unlistable --log as "not a directory of signed
+segments": failing, but naming absence as the cause. And receipts/ itself
+unlistable would die on a raw PermissionError traceback.
 
-R57: each of these is PATH_UNREADABLE, one FAIL code, exit 1 with or without
+Each of these is PATH_UNREADABLE, one FAIL code, exit 1 with or without
 --strict, printing the path and the OS cause. Never NO_LOG, never exit 3.
 
 Every row runs the REAL command, `python -m sunglasses.cli receipts`, on a
@@ -296,8 +296,8 @@ STRAYS = [pytest.param("notes.txt", "file", id="notes_txt"),
 def test_the_control_a_stray_under_the_proxy_receipts_is_still_ignored(home, proxy_run,
                                                                       name, kind, strict):
     """A name that is not a run id is not a log: the two healthy logs read.
-    A run's unchained `<run id>.jsonl` is a log since a reviewer ruling 60, named as
-    LOG_UNCHAINED (tests/test_receipts_log_missing_and_run_jsonl.py)."""
+    A run's unchained `<run id>.jsonl` is a log, named as LOG_UNCHAINED
+    (tests/test_receipts_log_missing_and_run_jsonl.py)."""
     stray = proxy_run.parent / name
     stray.mkdir() if kind == "dir" else stray.write_bytes(b"not a log\n")
     rc, out = _receipts(home, "--verify", *strict)

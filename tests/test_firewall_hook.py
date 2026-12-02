@@ -2,7 +2,7 @@
 test_firewall_hook.py — the PreToolUse hook entry point (P2).
 
 This is the part that actually runs on the user's machine, on every single tool
-call, forever. Three properties matter more than the checks themselves:
+call. Three properties matter more than the checks themselves:
 
   1. IT NEVER BRICKS THE AGENT. Bad stdin, corrupt config, an outright bug in
      our own code — all of it must end in `defer` (fall through to Claude Code's
@@ -13,8 +13,8 @@ call, forever. Three properties matter more than the checks themselves:
   3. IT IS FAST AND LOCAL. <100ms, zero network. Anything else and the user
      pays for the firewall on every keystroke of agent work.
 
-The contract under test was verified live against code.claude.com/docs/en/hooks
-on Aug 7 2026 (P0), not from memory.
+The contract under test is the PreToolUse hook contract in Claude Code's hooks
+documentation.
 """
 
 import json
@@ -45,7 +45,7 @@ LEAK = {
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """Isolated SUNGLASSES_HOME so tests never touch the real ~/.sunglasses."""
+    """Isolated SUNGLASSES_HOME so tests never touch a real user home."""
     monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path))
     return tmp_path
 
@@ -106,15 +106,14 @@ def test_empty_stdin_defers(home):
 
 
 def test_internal_crash_defers_and_confesses(home, monkeypatch):
-    """The bug we have not written yet must still not wedge the user's agent.
+    """A bug in the hook's own code must still not wedge the user's agent.
 
     The fault is injected at `egress_secret_hits`, which is what `evaluate`
-    calls. Round 3 split the scan from the decision so a cleared canary could
-    reach the receipt, and this row patched the OLD name for one commit: it
-    still passed the payload, still ran, and proved nothing, because the
-    explosion was wired to a function the path no longer entered. A control
-    that cannot reach its subject is not a control, so the seam is named here
-    and asserted to be the one in use.
+    calls. The scan is separate from the decision so a cleared canary can reach
+    the receipt, and the seam is named here and asserted to be the one in use:
+    a control that patches a name the path does not enter still passes the
+    payload, still runs, and proves nothing, because a control that cannot reach
+    its subject is not a control.
     """
     def boom(*a, **k):
         raise RuntimeError("synthetic detector explosion")
@@ -169,11 +168,11 @@ def test_corrupt_policy_file_asks_and_confesses_rather_than_blocking(home):
 
 
 def test_a_dead_policy_is_confessed_even_when_a_later_check_decides(home):
-    """A reviewer nit, Aug 8: a corrupt policy.yaml AND a pin TOFU on the same call.
+    """A corrupt policy.yaml AND a pin TOFU on the same call.
 
-    The TOFU answer used to return early with error=None, so that receipt never
-    mentioned that the policy control was not running. A control that is down
-    has to reach the audit trail no matter which check produced the verdict.
+    The TOFU answer carries error=None through to the receipt only if it also
+    records that the policy control was not running. A control that is down has
+    to reach the audit trail no matter which check produced the verdict.
     """
     (home / "policy.yaml").write_text("max_spend_usd: 50\n")
     out = firewall.run_hook(json.dumps({

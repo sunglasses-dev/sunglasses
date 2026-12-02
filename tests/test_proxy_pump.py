@@ -1,14 +1,12 @@
-"""The pump, specified from the contract rows BEFORE it exists.
+"""The pump, specified from the contract rows.
 
-Written this way deliberately. Three review rounds on the session core cost
-the reviewer three passes, and the cause was the same each time: I wrote the tests my
-implementation suggested, so they agreed with it. A test file written from the
-rows, against a module that does not exist yet, cannot agree with an
-implementation by construction, because there is nothing to agree with.
+The tests are written from the rows, against the module's contract rather than
+from an implementation's shape, so they do not take their expectations from the
+code they check.
 
 Every test below quotes the row it comes from. Where a row says something this
 slice does not cover, the test is marked xfail with the reason, rather than
-omitted, so the gap is visible in the run rather than in my memory.
+omitted, so the gap is visible in the run.
 
 Rows covered by this slice:
 
@@ -184,10 +182,10 @@ def test_a_response_whose_shape_does_not_match_the_request_is_refused():
     assert session.closed_with() == ("MALFORMED_UPSTREAM", "S5")
 
 
-# ── the same rows, on the reviewer's actual fixture bytes ─────────────────────────
+# ── the same rows, on the fixture bytes ──────────────────────────────────────
 # The tests above use frames built here. These read the seeds themselves, so the
-# claim "the pump covers what Q12 and Q13 asked for" is checked against the
-# bytes those checks read rather than against an analogue I wrote.
+# claim that the pump covers the rows is checked against the bytes the fixtures
+# hold rather than against an analogue written here.
 
 import pathlib
 
@@ -200,11 +198,11 @@ fixtures = pytest.mark.skipif(not FIX.exists(),
 
 @fixtures
 def test_G2_10_invalid_result_shape_is_refused_by_the_pump():
-    """Q13's first case, at the boundary where the ruling puts it.
+    """The shape-mismatch case, at the boundary the contract puts it.
 
-    `parse_frame` cannot reject this alone and the reviewer said so: the frame is well
-    formed JSON-RPC and only the REQUEST it answers makes its shape wrong. The
-    pump knows the pending method, so it can.
+    `parse_frame` cannot reject this alone: the frame is well formed JSON-RPC and
+    only the REQUEST it answers makes its shape wrong. The pump knows the pending
+    method, so it can.
     """
     lines = [x for x in (FIX / "G2-10" / "invalid_result_shape.upstream.jsonl"
                          ).read_bytes().splitlines() if x]
@@ -350,8 +348,8 @@ def test_an_upstream_that_exits_owing_nothing_is_a_normal_shutdown():
     then exited has done nothing wrong, and faulting there would turn every
     clean shutdown into an S5.
 
-    Without this the watcher could close on any exit at all and no test would
-    notice, which is what the mutation removing the pending check proved.
+    This test holds the pending check: a watcher that closed on any exit would
+    fail it.
     """
     import io as _io
     import subprocess
@@ -405,11 +403,10 @@ import os      # noqa: E402
 import signal  # noqa: E402
 
 
-# ── RC11 to RC13: the halves the reviewer's controls do not reach ─────────────────
+# ── RC11 to RC13: the halves the symptom-aimed controls do not reach ──────────
 #
-# Each of these four was written because a mutation SURVIVED the round-4
-# controls. They are the positive and defensive halves that the reviewer's fixtures,
-# which aim at the reported symptom, do not cover.
+# These cover the positive and defensive halves that a fixture aimed only at the
+# reported symptom does not.
 
 @pytest.mark.parametrize("member,value", [
     ("description", 7),
@@ -506,8 +503,7 @@ def test_the_settling_record_does_not_outlive_the_settlement():
 
 # ── RC14 and RC17: the record's lifetime, and whose handoff it is ──────────
 #
-# The reviewer's round-5 controls cover the reader path and the watcher. Everything
-# below was written because a mutation SURVIVED them: the obligation's owner,
+# These cover the reader path and the watcher, then the obligation's owner,
 # admission reading the record, and the close that pays it.
 
 def test_the_record_survives_until_the_frame_is_handed_over():
@@ -523,13 +519,9 @@ def test_the_record_survives_until_the_frame_is_handed_over():
     assert session.admit_request(41, method="tools/call", origin="client")
     frames = session.read_upstream(wire(response(41)))
     next(frames)
-    # The reviewer's RC19b settles what this instant MEANS, and it is not what I wrote
-    # here first. `next()` RETURNING is the delivery: the consumer has the
-    # frame. So at this point the obligation is discharged and the id is free,
-    # and my original assertion -- that `_settling` was still occupied here --
-    # was pinning the wrong moment. The obligation still exists strictly
-    # BEFORE the yield executes; there is no observable instant between the
-    # yield executing and `next()` returning.
+    # `next()` RETURNING is the delivery: the consumer has the frame. So at this
+    # point the obligation is discharged and the id is free. The obligation
+    # exists up to the point the yield executes.
     assert session._settling == set(), "the obligation outlived the handoff"
     with pytest.raises(StopIteration):
         next(frames)
@@ -728,19 +720,18 @@ def test_the_handoff_decision_is_made_by_the_yield_and_not_before_it():
 
 
 def test_a_refused_handoff_is_always_a_closed_session_and_pays_everyone():
-    """The attacker's move behind the refusal, and the answer is not the one it
-    first looks like.
+    """The attacker's move behind the refusal: one forced refusal must not
+    silence the rest.
 
-    "One forced refusal silences the rest" is the right worry. It does not
-    apply here, and asserting that a later frame STILL crosses would contradict
-    T7.R2, which says never resynchronise: a clean frame arriving after a fault
-    is discarded on purpose, because a session that keeps serving after a
-    protocol fault is one an attacker can steer by causing the fault.
+    Asserting that a later frame crosses would contradict T7.R2, which says never
+    resynchronise: a clean frame arriving after a fault is discarded on purpose,
+    because a session that keeps serving after a protocol fault is one an
+    attacker can steer by causing the fault.
 
     A handoff refuses for exactly one reason -- the session is closed -- so the
-    property that matters is that a refusal is never a SILENT drop. Everyone
-    still owed an answer gets exactly one, the session says why, and the frame
-    that did not cross is accounted for rather than lost.
+    property asserted is that a refusal is never a SILENT drop. Everyone owed an
+    answer gets exactly one, the session says why, and the frame that did not
+    cross is accounted for rather than lost.
     """
     session = pump.Session()
     for request_id in (41, 42):
@@ -776,20 +767,15 @@ def test_a_refusal_cannot_happen_while_the_session_is_open():
 
 
 def test_a_handoff_for_another_generations_record_faults_the_session():
-    """RC25/RC26, the handoff half, ruled as a TRIPWIRE (a reviewer, 2026-09-14).
+    """RC25/RC26, the handoff half, held as a TRIPWIRE.
 
-    `_retire_record`'s ownership check is pinned by the reviewer's round-7 gate: remove
-    it and two rows go red. The same check inside `_handoff` is NOT reachable
-    from the production path -- admission refuses an identity while the record
-    sits in `_settling`, and creation and handoff both happen inside that
-    window -- and the mutation that removed it survived the entire suite.
-
-    Unreachable today is not wrong tomorrow, and an equivalence argument is what
-    was wrong about the generation lookup earlier in this review. So the rule is
-    pinned as a contract. And it FAULTS rather than tolerating: a guard that
-    silently absorbs a state the code calls impossible is a check that skips
-    itself, green forever while the invariant beneath it rots. If admission's
-    refusal ever stops holding, the session stops and says so.
+    `_retire_record`'s ownership check is pinned: remove it and two rows go red.
+    The same check inside `_handoff` is NOT reachable from the production path
+    -- admission refuses an identity while the record sits in `_settling`, and
+    creation and handoff both happen inside that window -- so the rule is pinned
+    as a contract. And it FAULTS rather than tolerating: a guard that silently
+    absorbs a state the code calls impossible is a check that skips itself. If
+    admission's refusal ever stops holding, the session stops and says so.
     """
     session = pump.Session()
     assert session.admit_request(41, method="tools/call", origin="client")
@@ -1007,11 +993,11 @@ def test_a_settled_request_no_longer_counts_against_the_response_deadline():
 
 
 def test_the_refusal_signature_is_the_three_the_row_names(): 
-    """A reviewer wraps this method to audit what crosses the boundary, and
-    seventeen of the reviewer's v6 controls do exactly that with the three arguments
-    T4.R7 names. Threading a fourth through it broke all seventeen at once, on
-    a TypeError, before a single assertion ran -- a change to how we carry an
-    internal value taking out an entire control set.
+    """The wrapped method takes the three arguments T4.R7 names.
+
+    A wrapper that audits what crosses the boundary takes exactly those three, so
+    a fourth argument threaded through this method fails on a TypeError before
+    any assertion runs.
 
     The shape of a refusal is this method's business; who is waiting for it and
     what their cause named is the table's.
@@ -1067,16 +1053,15 @@ def test_a_refusal_names_the_item_s_own_budget_not_the_session_s():
 
 # ── RC20 and AR10: the deadline stamp belongs under the admission lock ──────
 #
-# Written at the #168 rebase (a reviewer ruling, 2026-09-14). RC20 put admission's test
-# and insert under one lock so nothing can move an entry between deciding and
-# recording. AR10 added `_admitted_at` as a third table that the same insert
-# writes, and the rebase had to decide whether it goes inside the lock or after
-# it. Outside, the markers resolve and the module compiles, and the window RC20
-# exists to close is reopened for that one table.
+# RC20 puts admission's test and insert under one lock so nothing can move an
+# entry between deciding and recording. AR10's `_admitted_at` is a third table
+# that the same insert writes, and it goes inside the lock: outside it, the
+# markers resolve and the module compiles, and the window RC20 exists to close
+# is open for that one table.
 #
-# This control exists because the obvious assertion cannot catch that. Anything
-# checked AFTER `admit_request` returns is true either way -- by then the stamp
-# is written. The observation has to happen at the instant the lock is released.
+# The obvious assertion cannot catch that. Anything checked AFTER
+# `admit_request` returns is true either way -- by then the stamp is written. The
+# observation has to happen at the instant the lock is released.
 
 
 class _LockThatReadsTheTablesOnRelease:

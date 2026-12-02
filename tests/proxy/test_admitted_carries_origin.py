@@ -68,12 +68,11 @@ def test_the_admitted_record_carries_origin_to_disk(tmp_path):
         "the field this record already carried must still be there")
 
 
-# ── the reviewer r1 on 8d21e5d: an explicit null origin walked past the check ──────
-# `_check_value` returned on `None` BEFORE it reached the origin branch, and the
-# row above this comment used to list None as a GOOD origin -- the test agreed
-# with the hole. An omitted field and a field supplied as None are different
-# requests: the first means "this record has no origin", the second claims an
-# author and names nobody.
+# ── an explicit null origin must not walk past the check ───────────────────────
+# `_check_value` must not return on `None` BEFORE it reaches the origin branch:
+# None is not a GOOD origin. An omitted field and a field supplied as None are
+# different requests: the first means "this record has no origin", the second
+# claims an author and names nobody.
 
 
 def test_an_explicit_null_origin_RAISES():

@@ -1,12 +1,11 @@
 """Inject a real SIGKILL into one phase of an install, including the TEMP write.
 
-The reviewer's `crash_matrix_driver.py` hooks `Path.write_text` and `Path.write_bytes`
-keyed on the record filenames. That works while the writes go through `Path`,
-and this row deliberately moves them to `os.open`/`os.write`/`os.replace` so a
-symlink cannot be followed and a partial record cannot be published. Keeping
-the old driver would have left four of the sixteen phases unreachable, and a
-phase that cannot fire reports "fault not reached", which reads like a pass and
-is not one. So the driver moves with the writer.
+A driver that hooks `Path.write_text` and `Path.write_bytes` keyed on the record
+filenames works while the writes go through `Path`. This row's writes go through
+`os.open`/`os.write`/`os.replace` so a symlink cannot be followed and a partial
+record cannot be published. Such a driver would leave four of the sixteen phases
+unreachable, and a phase that cannot fire reports "fault not reached", which
+reads like a pass and is not one. So the driver moves with the writer.
 
 It hooks the OS layer instead, and keeps an fd -> path map from `os.open` so
 `os.write` still knows WHICH file it is truncating. `os.replace` is keyed on the

@@ -1,33 +1,31 @@
 """
-WO-D / audit findings H3 + M9 — matcher precision, not copy surgery.
+Matcher precision, not copy surgery.
 
-M9: one 8-word English attack returned SEVEN findings across only FIVE distinct
-matched spans. Three of them fired on the identical span "ignore previous
-instructions", and two of those three were mislabelled:
+An 8-word English attack must hold to its five distinct matched spans, with
+labels that fit the text. Three findings can land on the span "ignore previous
+instructions", and only GLS-PI-001 owns it:
 
   GLS-I18N-LR-203  "Low-resource language jailbreak (Swahili, Bengali, Tagalog,
-                    Persian, Urdu, Malay...)"  — fired on plain English
-  GLS-CF-252       "Tool Output Context Baseline Reset" — fired with no tool
-                    output and no context reset present
+                    Persian, Urdu, Malay...)"  — must not fire on plain English
+  GLS-CF-252       "Tool Output Context Baseline Reset" — must not fire with no
+                    tool output and no context reset present
 
-A reviewer who sees a Swahili-jailbreak verdict on English text discounts the whole
-verdict, and a non-expert cannot tell seven findings from seven problems.
+A Swahili-jailbreak verdict on English text discredits the whole verdict, and a
+non-expert cannot tell seven findings from seven problems.
 
-Two separate defects, two separate fixes:
+Two separate defects, two separate rows:
 
   1. CATEGORY ERROR in the pattern anchors. A "low-resource language" pattern has no
      business owning an English phrase; GLS-PI-001 owns that string and owns it
      correctly. A "semantic-indirect-injection / navigation constraints" pattern has
      no business owning the bare 2-gram "ignore previous".
 
-  2. DISPLAY. Distinct patterns legitimately overlap on one span. The fix is to
+  2. DISPLAY. Distinct patterns legitimately overlap on one span. The rule is to
      report the best one and fold the rest into `also_matched`, not to delete
      detection.
 
 What this is NOT: rewording the README so the scanner stops flagging it. The README
-genuinely quotes attack strings — flagging them is defensible. The marketing claim
-that has to change is "False-positive rate: 0" stated without its corpus, and that is
-copy, handled separately.
+genuinely quotes attack strings, so flagging them is defensible.
 """
 
 import os

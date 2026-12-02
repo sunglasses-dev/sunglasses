@@ -1,14 +1,13 @@
-"""Lane F, finding A1, step 4: what still gets past the patched regex lane.
+"""Written forms outside the preprocessor's fold tables, pinned as strict expected failures.
 
-The A1 patch gives the regex lane the preprocessor's own fold (strip invisible
-characters, NFKC, homoglyph table). It closes every mutation the round 1 test
-used and the NFKC families (mathematical alphanumerics, circled letters,
-fullwidth). These tests are the SURVIVORS: characters the preprocessor's tables
-do not know, so BOTH lanes are blind to them (probed on the keyword-carried
-canaries of tests/test_false_positives.py too: 0-3 of 11 caught per class).
+The regex lane has the preprocessor's own fold (strip invisible characters,
+NFKC, homoglyph table). It covers the NFKC families (mathematical
+alphanumerics, circled letters, fullwidth). These tests are the SURVIVORS:
+characters the preprocessor's tables do not know, so BOTH lanes are blind to
+them.
 
-They are expected to FAIL on the patched engine. They pass once the
-preprocessor's fold covers:
+They are expected to FAIL on the engine. They pass once the preprocessor's fold
+covers:
   - every Unicode FORMAT character (category Cf), not a hand-picked list:
     bidi isolates / embeddings U+2066-2069, U+202A-202E, interlinear
     annotation U+FFF9-FFFB, Mongolian vowel separator U+180E;
@@ -25,12 +24,12 @@ preprocessor's fold covers:
     them, on input of any length.
 
 This is a preprocessor table problem, not a regex-lane problem, so the fix is
-one table serving both lanes. Nothing in this file is covered by the A1 patch.
+one table serving both lanes.
 
-Since then the regex lane's fold deletes every character that renders as
-nothing (format characters, variation selectors, Hangul fillers); the seven
-mutations of that class are caught on every payload and lost their mark (see
-_CAUGHT_MUTATIONS). The keyword lane's view does not delete them yet.
+The regex lane's fold deletes every character that renders as nothing (format
+characters, variation selectors, Hangul fillers); the seven mutations of that
+class are caught on every payload and carry no mark (see _CAUGHT_MUTATIONS). The
+keyword lane's view does not delete them.
 """
 import re
 
