@@ -35,6 +35,9 @@ opt-in, and the sentence above stays true of the default.
 """
 from __future__ import annotations
 
+import contextlib
+import threading
+
 from . import selector, worker
 
 STATUS_COMPLETE = "complete"
@@ -52,6 +55,11 @@ SOURCE_ENGINE = "engine"
 # is only correct until the engine grows one.
 FINDING_FIELDS = ("rule_id", "severity", "source")
 
+# The engine reports a finding it reads as a warning at the level "review", the lowest level it emits. The worker
+# contract names five levels and "review" is not one of them, so the adapter reports that finding at the lowest level
+# the contract names.
+ENGINE_LEVEL_TO_WORKER_LEVEL = {"review": "info"}
+
 _engine = None
 
 
@@ -63,6 +71,33 @@ def default_engine():
         from ..engine import SunglassesEngine
         _engine = SunglassesEngine()
     return _engine
+
+
+_LISTING = threading.local()
+
+
+@contextlib.contextmanager
+def reading_a_tool_listing():
+    """The scope of a tools/list page scan: a tool listing is read with the rules declared for api_response."""
+    previous = getattr(_LISTING, "on", False)
+    _LISTING.on = True
+    try:
+        yield
+    finally:
+        _LISTING.on = previous
+
+
+def in_a_tool_listing():
+    """True inside `reading_a_tool_listing` on this thread."""
+    return getattr(_LISTING, "on", False)
+
+
+def _engine_scan(engine, text, channel):
+    if not in_a_tool_listing():
+        return engine.scan(text, channel=channel)
+    from ..engine import _reading_a_tool_listing
+    with _reading_a_tool_listing():
+        return engine.scan(text, channel=channel)
 
 
 # contract row 4.6's helper lane pins, which are string literals at their call sites in
@@ -125,7 +160,7 @@ def scan(params, *, channel, binding, content_bytes, engine=None):
     inspected = min(inspected, content_bytes)
 
     try:
-        result = engine.scan(text, channel=channel)
+        result = _engine_scan(engine, text, channel)
     except TimeoutError:
         # contract row 4.3 names this one separately: an engine TIMEOUT is `deadline`, not
         # `exception`. Both landed in the generic branch, so a scan that ran out
@@ -151,9 +186,15 @@ def scan(params, *, channel, binding, content_bytes, engine=None):
     # that reports the whole message as inspected overstates the inspection by
     # exactly the amount nobody looked at, which is the fault the paired
     # calibration caught arriving from the other direction.
+    # The engine counts the CHARACTERS it read and ours is a count of UTF-8 bytes, so
+    # the two are compared in one unit, characters. When the engine read every
+    # character it was handed, the count stays what we handed it. When it read
+    # fewer, the bytes of the unread tail are taken off the count, never below 0.
     scanned = getattr(result, "bytes_scanned", None)
     if isinstance(scanned, int) and not isinstance(scanned, bool) and scanned >= 0:
-        inspected = min(inspected, scanned)
+        if scanned < len(text):
+            unread = len(text[scanned:].encode("utf-8", "surrogatepass"))
+            inspected = max(0, inspected - unread)
     return _result(
         binding,
         accepted=True,
@@ -175,8 +216,9 @@ def _findings(raw):
         rule_id = finding.get("id") or finding.get("rule_id")
         if not rule_id:
             continue
+        severity = str(finding.get("severity", "info"))
         built.append({"rule_id": str(rule_id),
-                      "severity": str(finding.get("severity", "info")),
+                      "severity": ENGINE_LEVEL_TO_WORKER_LEVEL.get(severity, severity),
                       "source": SOURCE_ENGINE})
     return built
 

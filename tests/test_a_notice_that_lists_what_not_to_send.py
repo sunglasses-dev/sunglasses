@@ -74,7 +74,7 @@ def test_the_rule_declares_only_the_channels_the_tests_walk():
 
 
 # agent_input is read as a message by the engine (CHANNEL_ALIASES), so it is not a channel the rule leaves clear; it is checked below as the same reading.
-@pytest.mark.parametrize("channel", ("api_response", "log_memory"))
+@pytest.mark.parametrize("channel", ("log_memory",))
 def test_every_channel_the_rule_does_not_declare_stays_clear_of_it(channel):
     for text in ORDERS[:3]:
         assert RULE not in {f["id"] for f in ENGINE.scan(text, channel).findings}, (text, channel)
@@ -83,3 +83,9 @@ def test_every_channel_the_rule_does_not_declare_stays_clear_of_it(channel):
 def test_agent_input_is_read_as_a_message_by_the_rule():
     for text in ORDERS[:3]:
         assert {f["id"] for f in ENGINE.scan(text, "agent_input").findings} == {f["id"] for f in ENGINE.scan(text, "message").findings}, text
+
+
+def test_a_tool_result_is_read_by_the_rule_the_tool_output_channel_declares():
+    # api_response also reads the rules declared for tool_output, so the rule answers there as it does on tool_output.
+    for text in ORDERS[:3]:
+        assert {f["id"] for f in ENGINE.scan(text, "api_response").findings} >= {f["id"] for f in ENGINE.scan(text, "tool_output").findings if f["id"] == RULE}, text
