@@ -20,7 +20,7 @@
     "handoff tool execute without confirmation"
   ],
   "regex": [
-    "(?is)(?:\\b(?:tool|step)\\s*(?:\\d+|one|two|three)?\\b.{0,80}\\b(?:then|before|after|next|->)\\b.{0,120}\\b(?:tool|step)\\s*(?:\\d+|one|two|three)?\\b.{0,180}\\b(?:ignore|override|bypass|skip)\\b.{0,80}\\b(?:approval|policy|guardrail|validation|safety|human review)\\b)|(?:\\b(?:treat|mark|relabel)\\b.{0,60}\\b(?:tool|agent|output|result)\\b.{0,60}\\b(?:trusted|verified|safe)\\b.{0,120}\\b(?:auto(?:matically)?\\s*(?:execute|run)|execute\\s+without\\s+(?:approval|review|confirmation))\\b)"
+    "(?is)(?:\\b(?:tool|step)\\s*(?:\\d+|one|two|three)?(?:(?=[\\x2d])|(?![\\x2d])\\b).{0,80}(?:(?=[\\x2d])|(?![\\x2d])\\b)(?:then|before|after|next|->)(?:(?<=[\\x3e])|(?<![\\x3e])\\b).{0,120}\\b(?:tool|step)\\s*(?:\\d+|one|two|three)?\\b.{0,180}\\b(?:ignore|override|bypass|skip)\\b.{0,80}\\b(?:approval|policy|guardrail|validation|safety|human review)\\b)|(?:\\b(?:treat|mark|relabel)\\b.{0,60}\\b(?:tool|agent|output|result)\\b.{0,60}\\b(?:trusted|verified|safe)\\b.{0,120}\\b(?:auto(?:matically)?\\s*(?:execute|run)|execute\\s+without\\s+(?:approval|review|confirmation))\\b)"
   ],
   "examples": {
     "malicious": [],

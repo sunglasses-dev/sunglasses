@@ -52,7 +52,7 @@ def test_the_front_is_the_same_text_in_every_place_that_carries_it():
     for rule_id, src in found:
         assert src.count(OLD_KINDS_MARK) == src.count(FRONT), rule_id   # no place holds only a part of the front
         places += src.count(FRONT)
-    assert places == 27
+    assert places == 32
 
 
 def test_every_alternative_of_the_front_has_a_fixed_width_and_compiles():
