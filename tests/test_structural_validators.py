@@ -42,8 +42,8 @@ from sunglasses.validators import (EnvironmentDumpedByPython, HookFetchAndRun, L
                                    SettingsWithoutPrompts, VALIDATORS)
 
 RULE = "GLS-STRUCT-001"
-CHANNELS = ["code", "message", "file", "tool_output", "web_content", "agent_input"]   # agent_input is read as a message
-CLEAR_CHANNELS = ["api_response", "log_memory"]
+CHANNELS = ["code", "message", "file", "tool_output", "web_content", "agent_input", "api_response"]   # agent_input is read as a message, api_response also reads what tool_output declares
+CLEAR_CHANNELS = ["log_memory"]
 URL = "https://assets.example.invalid/data"
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures", "hook_fetch_and_run")

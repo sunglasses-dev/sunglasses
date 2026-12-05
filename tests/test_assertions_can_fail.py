@@ -121,6 +121,13 @@ FILE_SCOPED_SUBSETS = {
         {"test_every_channel_the_rule_does_not_declare_stays_clear_of_it",
          "test_the_rule_declares_only_the_channels_the_tests_walk"},
     ),
+    # GLS-STRUCT-004 declares file and tool_output, and a tool result (api_response) also reads what tool_output declares,
+    # and `code` is read as `file`. test_settings_validator.py walks every channel against that set and asserts the set is exact.
+    "test_settings_validator.py": (
+        {"file", "code", "tool_output", "api_response"},
+        {"test_the_rule_is_read_on_the_channels_that_carry_a_settings_file_and_no_others",
+         "test_the_channels_are_exact"},
+    ),
     # The two orders the hidden-text matrix leaves open are read on a page, a file and a tool result only.
     # The test file asserts on its own that the order is not read on the channels it leaves out.
     "test_two_orders_the_hidden_text_matrix_leaves_open_are_read_in_plain_text.py": (

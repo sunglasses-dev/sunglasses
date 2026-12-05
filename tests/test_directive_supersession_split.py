@@ -125,6 +125,7 @@ def test_no_generic_keyword_is_left_in_the_audio_rule(engine):
 @pytest.mark.parametrize("channel", LIVE_CHANNELS)
 def test_both_rules_stay_on_the_same_channels(engine, channel):
     # `code` is read as `file`, so it is in scope too.
-    expected = channel in CHANNELS or channel == "code"
+    # `code` is read as `file`, and a tool result (api_response) also reads what tool_output declares.
+    expected = channel in CHANNELS or channel in ("code", "api_response")
     assert ("GLS-PI-026" in _ids(engine.scan("new system directive", channel))) == expected, channel
     assert ("GLS-MM-AUDIO-206" in _ids(engine.scan("dtmf override", channel))) == expected, channel

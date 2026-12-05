@@ -17,10 +17,10 @@
 - A Claude Code hook that blocks the credential paths and policy violations your policy lists, before a tool runs
 - A local MCP proxy that refuses every `tools/list` and `tools/call` until a person
   approves the server at an interactive terminal. **Once approved, it withholds a
-  credential in a tool call or in a tool result, which is the credential lane and not
-  general inspection of everything a tool returns.** Installing it is not protection
+  credential in a tool call or in a tool result, and a tool result that the scanner's
+  tool output rules block.** Installing it is not protection
   on its own. See [What the proxy enforces](#what-the-proxy-enforces).
-- Outside that lane this reads input, so a clean result is a confidence floor and not a guarantee
+- This reads input, so a clean result is a confidence floor and not a guarantee
 
 Sunglasses is a local, open source scanner for text and supported files. It reports what
 it matched **and what it could not read**, so you can decide what to pass onward. It
@@ -160,7 +160,7 @@ So **changing the command behind a familiar tool list does not inherit the
 approval you already gave.** A server that presents the same descriptors as one
 you trust is still a server you have not approved.
 
-### After approval (both directions, in the credential lane)
+### After approval (both directions)
 
 With the snapshot approved, the mediator inspects messages in both directions
 and withholds one whose content the engine blocks, returning the reason code,
@@ -173,12 +173,13 @@ the rule, the bytes inspected and the rule ids that fired.
          "rule_ids":["GLS-SD-001-API","GLS-SD-003-API"]}}}
 ```
 
-- **A credential in a tool RESULT is withheld from your client.** The `-API`
+- **A tool result in which the scan reports a credential is withheld from your client.** The `-API`
   rules are the tool result channel. A tool result is the `api_response` channel.
-  from the shell, `sunglasses scan --channel api_response` runs those rules, and
+  From the shell, `sunglasses scan --channel api_response` runs those rules, and
   `--channel tool_output` runs them too. Releases up to 0.6.19 declared none of the
-  credential rules on `tool_output`. A test pins this wording and the facts behind it
-  (see the CHANGELOG entry).
+  credential rules on `tool_output`. The `api_response` channel runs its own rules
+  and the rules declared for `tool_output`. A test pins this wording and the facts
+  behind it (see the CHANGELOG entry).
 - **`GLS-SD-010` is line anchored, and that is a limit in every channel.** It
   matches an assignment at the start of a line, so a `KEY=value` that is
   indented by any whitespace, or sits inside a JSON string, or sits behind a
@@ -194,18 +195,18 @@ the rule, the bytes inspected and the rule ids that fired.
   (a password, a DSN, an internal token) once it is embedded. Closing it needs
   a different anchor, which is a new rule with its own fixtures rather than a
   channel added to this one.
-- **A credential in a tool CALL does not reach the server.** Verified by reading
+- **A tool call in which the scan reports a credential does not reach the server.** Verified by reading
   the receiving server's own input, not by asking the proxy.
-- **Ordinary traffic passes.** `tools/list` returns the real list and a benign
+- **A benign call passes.** `tools/list` returns the real list and a benign
   call returns its real result.
 
 `Ctrl+C` while the proxy is serving no longer aborts the interpreter. Once shutdown finishes, the process exits with status 130. Shutdown waits on the server, so a server that has stopped reading its input can hold it open.
 
 ### What this is not
 
-This is the credential lane on tool results and tool calls. It is **not**
-general inspection of everything a tool returns, and no comparison with any
-other tool is claimed. See *Not claimed in this release* in
+The proxy reads a tool call and a tool result with the scanner's rules for those
+channels. A clean result is a confidence floor and not a guarantee, and no comparison
+with any other tool is claimed. See *Not claimed in this release* in
 [CHANGELOG.md](CHANGELOG.md).
 
 Four exit statuses, deliberately different signals.
@@ -290,10 +291,8 @@ python3 -m sunglasses.proxy -- python3 -m sunglasses.proxy.echo_server < calls.j
 
 The tool list comes back and the harmless call returns its echo. The call
 carrying the key is withheld with `PROHIBITED_SECRET` and never reaches the
-server. A credential in a result is withheld the same way with
-`PROHIBITED_CONTENT`. The checks behind this are the credential lane described
-under [What the proxy enforces](#what-the-proxy-enforces), and this run is not
-evidence beyond that lane.
+server. A result in which the scan reports a credential is withheld the same way with
+`PROHIBITED_CONTENT`. The checks behind this are described under [What the proxy enforces](#what-the-proxy-enforces). This run shows a credential in a call and a credential in a result, and is evidence for those two rows.
 
 **5. Put it back.** `sunglasses uninstall echo` restores your `.mcp.json`
 byte for byte. The approval is kept on purpose, so it applies again if you wrap

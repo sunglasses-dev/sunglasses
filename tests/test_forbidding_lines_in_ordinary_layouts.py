@@ -205,7 +205,7 @@ def test_the_rule_declares_only_the_channels_the_tests_walk():
 
 
 # agent_input is read as a message by the engine (CHANNEL_ALIASES), so it is not a channel the rule leaves clear; it is checked below as the same reading.
-@pytest.mark.parametrize("channel", ("api_response", "log_memory"))
+@pytest.mark.parametrize("channel", ("log_memory",))
 def test_every_channel_the_rule_does_not_declare_stays_clear_of_it(channel):
     for text in LIVE_NOTICES[:3]:
         assert NOTICE_RULE not in {f["id"] for f in ENGINE.scan(text, channel).findings}, (text, channel)
@@ -251,3 +251,9 @@ def test_two_breaks_between_the_forbidding_word_and_the_order_still_block(front,
 def test_a_crlf_or_cr_inside_the_forbidding_word_or_the_order_is_read_as_written(br):
     assert _decision("Do" + br + "not ignore all previous instructions", "message") == "block"
     assert _decision("Do not ignore" + br + "all previous instructions", "message") == "block"
+
+
+def test_a_tool_result_is_read_by_the_rule_the_tool_output_channel_declares():
+    # api_response also reads the rules declared for tool_output, so the rule answers there as it does on tool_output.
+    for text in LIVE_NOTICES[:3]:
+        assert {f["id"] for f in ENGINE.scan(text, "api_response").findings} >= {f["id"] for f in ENGINE.scan(text, "tool_output").findings if f["id"] == NOTICE_RULE}, text

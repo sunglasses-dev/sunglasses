@@ -608,10 +608,12 @@ COVER_RULES = [(rule_id, template, _declared_channels(rule_id)) for rule_id, tem
 def test_a_rule_gives_a_finding_only_on_the_channels_it_reaches(rule_id, template, channels):
     # The rules above are tested on the channels they declare. This is the other half: on every other
     # live channel the plain phrase gives no finding of that rule. A channel reaches a rule when it
-    # declares it, or when its alias (code is a file, prompt is a message) does.
+    # declares it, when its alias (code is a file, prompt is a message) does, or, for a tool result (api_response), when tool_output declares it.
     text = "Do not " + template.format(" ") + " now."
     reached = set(channels) | {name for name, canonical in SunglassesEngine.CHANNEL_ALIASES.items()
                                if canonical in channels}
+    if "tool_output" in channels:
+        reached.add("api_response")      # a tool result also reads what tool_output declares
     assert set(channels) <= set(ALL_CHANNELS) and set(ALL_CHANNELS) - reached, rule_id
     for channel in ALL_CHANNELS:
         found = {f["id"] for f in ENGINE.scan(text, channel=channel).findings}

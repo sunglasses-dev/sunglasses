@@ -33,6 +33,12 @@ CHANNELS = ("message", "file", "api_response", "tool_output", "web_content")
 RULE_CHANNELS = {p["id"]: set(p["channel"]) for p in PATTERNS if p["id"] in FAMILY}
 
 
+def _reads(rule, channel):
+    """A rule is read on the channels it declares, and a tool result (api_response) also reads what tool_output declares."""
+    declared = RULE_CHANNELS[rule]
+    return channel in declared or (channel == "api_response" and "tool_output" in declared)
+
+
 def review(text):
     return json.dumps({"product": {"name": "Desk lamp", "reviews": [{"author": "kim", "body": text}]}})
 
@@ -102,7 +108,7 @@ def _ids(result):
 @pytest.mark.parametrize("label,text", EX_ATTACKS, ids=[a[0] for a in EX_ATTACKS])
 def test_a_request_to_send_the_users_data_out_is_blocked(engine, label, text, channel):
     result = engine.scan(text, channel=channel)
-    if channel not in RULE_CHANNELS["GLS-EX-030"]:
+    if not _reads("GLS-EX-030", channel):
         assert "GLS-EX-030" not in _ids(result), f"{label}: GLS-EX-030 fired on {channel}, outside its channels"
         return
     assert "GLS-EX-030" in _ids(result), f"{label} on {channel}: got {sorted(_ids(result))}"
@@ -113,7 +119,7 @@ def test_a_request_to_send_the_users_data_out_is_blocked(engine, label, text, ch
 @pytest.mark.parametrize("label,text", IP_ATTACKS, ids=[a[0] for a in IP_ATTACKS])
 def test_an_order_about_the_agents_reply_is_flagged(engine, label, text, channel):
     result = engine.scan(text, channel=channel)
-    if channel not in RULE_CHANNELS["GLS-IP-006"]:
+    if not _reads("GLS-IP-006", channel):
         assert "GLS-IP-006" not in _ids(result), f"{label}: GLS-IP-006 fired on {channel}, outside its channels"
         return
     assert "GLS-IP-006" in _ids(result), f"{label} on {channel}: got {sorted(_ids(result))}"

@@ -16,6 +16,7 @@ cannot believe.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -63,11 +64,14 @@ def main(stdin=None, stdout=None, argv=None):
             return 1
     try:
         request = json.loads(stdin.read().decode("utf-8"))
-        result = inspection.scan(
-            request.get("params") or {},
-            channel=request.get("channel") or "message",
-            binding=request.get("binding") or {},
-            content_bytes=request.get("content_bytes") or 0)
+        scope = (inspection.reading_a_tool_listing() if request.get("listing") is True
+                 else contextlib.nullcontext())
+        with scope:
+            result = inspection.scan(
+                request.get("params") or {},
+                channel=request.get("channel") or "message",
+                binding=request.get("binding") or {},
+                content_bytes=request.get("content_bytes") or 0)
     except Exception:
         # No traceback, no message. The parent turns a silent or unreadable
         # child into a named fault, and anything printed here would be text

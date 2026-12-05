@@ -1023,8 +1023,9 @@ class Route:
                    "generation": 1,
                    "invocation_token": uuid.uuid4().hex}
         held = selector.content_bytes(page)
-        result = self.scan(page, channel=selector.API_RESPONSE,
-                           binding=binding, content_bytes=held)
+        with inspection.reading_a_tool_listing():
+            result = self.scan(page, channel=selector.API_RESPONSE,
+                               binding=binding, content_bytes=held)
         try:
             worker.validate(result, binding=binding, held_content_bytes=held,
                             catalog=self.catalog)
