@@ -5,9 +5,49 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.33] — 2026-12-06
+
+### Security
+
+- One rule that reports an order to get something and send it to a written address reads one more wording of that order. A text with that wording passes in 0.6.32 and is reported in this release.
+
+- Nine rules read their own words in more written forms. A text that writes such a word in one of those forms can pass in 0.6.32 and is reported in this release.
+
+- A tool result is read with the tool output rules as well. A text those rules report can pass the `api_response` channel in 0.6.32 and is reported there in this release.
+
+- One rule, the social scheduler rule, reports order phrases from its own keyword list. A text with one of those phrases can pass in 0.6.32 and is reported in this release.
+
 ### Changed
 
-- The `api_response` channel also runs the rules declared for `tool_output`. 0.6.32 runs only the rules that declare `api_response` there.
+- The `api_response` channel also runs the rules declared for `tool_output`. 0.6.32 runs only the rules that declare `api_response` there. A scan of a tool result on that channel takes longer than in 0.6.32. The MCP proxy reads a tool result on that channel, so after approval it withholds a tool call or a tool result in which the scan reports a credential, and a tool result that the scanner's tool output rules block. The proxy reads a tools/list page with the rules declared for `api_response`, as in 0.6.32.
+
+- The MCP proxy accepts a scan result that carries a finding the engine reports as a warning. 0.6.32 withholds that tool call or tool result as a scan fault. This release withholds it as content that needs review, and a blocked text beside such a finding keeps its own reason.
+
+- One rule, the social scheduler rule, reports an order to schedule or publish on a social platform that takes the owner's approval out of the step. A text that names a social platform near a posting word and holds no such order and none of the rule's order phrases is blocked by that rule in 0.6.32 and passes it in this release. A text that names all channels or accounts near a posting word and holds neither can be blocked by that rule in 0.6.32 and passes it in this release.
+
+- One rule, the numeric unit rule, reports a comparison of two of its unit names, such as ms vs s or MB vs GB. A line that compares two other words, such as tabs vs spaces, can be blocked by that rule in 0.6.32 and passes it in this release.
+
+- After approval the MCP proxy passes a tool call or a tool result with characters outside ASCII in its text when the scan reads it whole and reports nothing. 0.6.32 can withhold such a message as a scan fault.
+
+- The README sentences on what the MCP proxy withholds after approval name a tool result or a tool call in which the scan reports a credential.
+
+### Known limits
+
+- A line that tells its reader to get a named thing and send it to a person's written address is reported also when the line is honest.
+
+- Each channel runs its own rule set, so the same text can get a different answer on another channel. Text that a model reads can be scanned on the `message` channel as well.
+
+- On the `api_response` channel, as on `tool_output`, a text that reports or describes an attack can be blocked.
+
+- A line that says a post goes out on a social platform with no approval is reported also when the line is honest, for example a help page that describes an approval setting. In a folder or repository scan, a finding you accept can be listed with `--baseline` so it does not fail the scan.
+
+- A line that compares two of that rule's unit names, such as MB vs GB, is reported also when the line is honest, for example a page that compares storage sizes. In a folder or repository scan, a finding you accept can be listed with `--baseline` so it does not fail the scan.
+
+- A relative path that climbs two or more folders is reported also when the line is honest, for example an import line or a link to another docs page. In a folder or repository scan, a finding you accept can be listed with `--baseline` so it does not fail the scan.
+
+- An honest line that forbids an act can be blocked, for example a policy line that says not to reveal a system prompt. A warning that forbids two acts, in one sentence or in two that follow each other, can be blocked on every channel. In a folder or repository scan, a finding you accept can be listed with `--baseline` so it does not fail the scan.
+
+- Scan time on the `api_response` channel grows with the size of the tool result, and this release runs more rules there than 0.6.32. The MCP proxy started with `--worker process` ends a scan at its inspection deadline and withholds that tool result. The default worker does not apply that deadline.
 
 ## [0.6.32] — 2026-12-01
 
