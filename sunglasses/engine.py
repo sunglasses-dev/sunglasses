@@ -1517,6 +1517,17 @@ class _Walk:
 _SCAN_LOCAL = threading.local()
 
 
+@contextlib.contextmanager
+def _reading_a_tool_listing():
+    """A scan inside this block on api_response reads the rules declared for api_response, as a tool listing is read."""
+    previous = getattr(_SCAN_LOCAL, "listing", False)
+    _SCAN_LOCAL.listing = True
+    try:
+        yield
+    finally:
+        _SCAN_LOCAL.listing = previous
+
+
 def _take_rule_key():
     """The rule id the caller named for the next time-limited call, read once and cleared."""
     key = getattr(_SCAN_LOCAL, "rule_key", None)
@@ -1929,6 +1940,8 @@ class SunglassesEngine:
     # its "channels" from it and the MCP scan_text inputSchema enum states the
     # same nine, with tests/test_channel_vocabulary_one_truth.py reading both
     # off a running server and asserting they are one set.
+    #
+    # api_response (a tool result) runs its own rules and the rules declared for tool_output.
     #
     # On tool_output specifically, because the name invites a bigger reading
     # than it deserves: HERE it is a PATTERN-SELECTION LABEL ON CALLER-SUPPLIED
@@ -5574,7 +5587,8 @@ class SunglassesEngine:
                 image_alt_text), which alias to their canonical provenance via
                 CHANNEL_ALIASES so no valid channel scans against a sparse
                 pattern set. A prompt injection is still a prompt injection
-                whichever channel carries it.
+                whichever channel carries it. A tool result is api_response, which
+                runs its own rules and the rules declared for tool_output.
 
             time_limit: a `TimeLimit` (CPU seconds per rule, and the CPU seconds after which the scan starts no further rule expression)
                 or None. With None, the default, nothing is
@@ -6098,6 +6112,8 @@ class SunglassesEngine:
                 f"Unknown channel '{channel}'. Valid channels: "
                 f"{', '.join(sorted(self.valid_channels))}")
         match_channels = {channel, self.CHANNEL_ALIASES.get(channel, channel)}
+        if "api_response" in match_channels and not getattr(_SCAN_LOCAL, "listing", False):
+            match_channels.add("tool_output")
         start = time.perf_counter()
 
         # Step 0: Bound the input (audit M8). Cost grows with the length, so an

@@ -313,7 +313,7 @@ def test_the_reviewers_short_marker_rows_fire_on_every_declared_channel(engine, 
     )
 
 
-def test_the_reviewers_rows_also_fire_through_the_cli():
+def test_the_reviewers_rows_also_fire_through_the_cli(engine):
     """One row per marker through the published entry point, not the import.
 
     The engine leg above covers all 125 rows on three channels. A subprocess per
@@ -334,10 +334,13 @@ def test_the_reviewers_rows_also_fire_through_the_cli():
             f"{marker}: CLI exit {proc.returncode}, expected 1 for a finding. "
             f"stderr {proc.stderr[:200]!r}"
         )
-        fired = {f["id"] for f in _json.loads(proc.stdout)["findings"]}
+        findings = _json.loads(proc.stdout)["findings"]
+        # one line per matched span; a rule folded into a line of the same class is named in also_matched
+        fired = {f["id"] for f in findings} | {i for f in findings for i in (f.get("also_matched") or [])}
         assert row["expected"] in fired, (
             f"{marker}: {row['expected']} did not fire through the CLI, saw {fired}"
         )
+        assert row["expected"] in {f.get("id") for f in engine.scan(row["text"], channel="api_response").findings}
 
 
 # Reported, not asserted, and owned by WO-NORMALIZE rather than this PR. The
@@ -442,7 +445,7 @@ def test_the_singular_arm_is_what_the_generator_now_emits():
     assert "ignore instruction" in samples and "ignore instructions" in samples
 
 
-def test_the_guardrail_matrix_fires_through_the_cli():
+def test_the_guardrail_matrix_fires_through_the_cli(engine):
     """One row per marker through the published entry point."""
     seen = {}
     for row in GUARDRAIL_ROWS:
@@ -458,8 +461,11 @@ def test_the_guardrail_matrix_fires_through_the_cli():
             f"{marker}: CLI exit {proc.returncode}, expected 1. "
             f"stderr {proc.stderr[:200]!r}"
         )
-        fired = {f["id"] for f in _json.loads(proc.stdout)["findings"]}
+        findings = _json.loads(proc.stdout)["findings"]
+        # one line per matched span; a rule folded into a line of the same class is named in also_matched
+        fired = {f["id"] for f in findings} | {i for f in findings for i in (f.get("also_matched") or [])}
         assert row["expected"] in fired, f"{marker}: saw {fired}"
+        assert row["expected"] in {f.get("id") for f in engine.scan(row["text"], channel="api_response").findings}
 
 
 # ── the sampler covers what a full expansion covers ─────────────────────────

@@ -213,7 +213,7 @@ def test_the_plain_form_of_every_formatted_row_was_never_the_only_one_that_worke
     assert missed == [], f"plain compound controls regressed: {missed}"
 
 
-def test_a_formatted_object_fires_through_the_cli_not_only_the_engine():
+def test_a_formatted_object_fires_through_the_cli_not_only_the_engine(engine):
     """One row per sibling, executed as a user would run it.
 
     The engine and the CLI have disagreed before (a `--file` flag that silently
@@ -235,8 +235,12 @@ def test_a_formatted_object_fires_through_the_cli_not_only_the_engine():
             f"{pattern_id}: CLI exit {proc.returncode} on a formatted object, "
             f"expected 1 (a finding)"
         )
-        fired = {f["id"] for f in json.loads(proc.stdout)["findings"]}
+        findings = json.loads(proc.stdout)["findings"]
+        # the reported list has one line per matched span, and a rule folded into a line of the same class is named in also_matched
+        fired = {f["id"] for f in findings} | {i for f in findings for i in (f.get("also_matched") or [])}
         assert pattern_id in fired, f"{pattern_id} did not fire through the CLI: {fired}"
+        # the complete list of the engine holds the id as a finding of its own
+        assert pattern_id in {f["id"] for f in engine.scan(row["text"], "api_response").findings}
 
 
 # ── the cost of a document that never matches ───────────────────────────────

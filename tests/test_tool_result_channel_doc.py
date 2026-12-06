@@ -27,6 +27,9 @@ _README_CLAUSES = (
     "`sunglasses scan --channel api_response` runs those rules",
     "`--channel tool_output` runs them too",
     "Releases up to 0.6.19 declared none of the credential rules on `tool_output`",
+    "The `api_response` channel runs its own rules and the rules declared for `tool_output`",
+    "and a tool result that the scanner's tool output rules block",
+    "The proxy reads a tool call and a tool result with the scanner's rules for those channels",
 )
 
 _CREWAI_CLAUSES = (
@@ -93,3 +96,41 @@ def test_exactly_the_tool_result_credential_rules_are_declared_on_tool_output():
         "The help text and the README name this set; update them (and the CHANGELOG line) "
         "with the rule change."
     )
+
+
+def _one_rule_engine(channels):
+    rule = {
+        "id": "GLS-TEST-DOOR",
+        "name": "Door test rule",
+        "category": "prompt_injection",
+        "severity": "high",
+        "channel": list(channels),
+        "regex": [r"(?i)zebra-door-marker"],
+    }
+    return SunglassesEngine(patterns=[rule], mechanisms=False)
+
+
+def test_a_tool_result_also_runs_the_rules_declared_for_tool_output():
+    text = "a line with zebra-door-marker in it"
+    tool_output_only = _one_rule_engine(["tool_output"])
+    assert tool_output_only.scan(text, "api_response").findings
+    assert tool_output_only.scan(text, "tool_output").findings
+    assert not tool_output_only.scan(text, "message").findings
+
+
+def test_the_tool_result_door_moves_no_other_door():
+    text = "a line with zebra-door-marker in it"
+    api_only = _one_rule_engine(["api_response"])
+    assert api_only.scan(text, "api_response").findings
+    assert not api_only.scan(text, "tool_output").findings
+    for other in [c for c in SunglassesEngine.DOCUMENTED_CHANNELS if c not in ("api_response", "tool_output")]:
+        assert not _one_rule_engine(["tool_output"]).scan(text, other).findings
+
+
+def test_the_readme_proxy_words_name_no_credential_lane():
+    import pathlib
+
+    readme = (pathlib.Path(__file__).resolve().parent.parent / "README.md").read_text()
+    text = " ".join(readme.split())
+    for phrase in ("credential lane", "Outside that lane", "beyond that lane", "in the credential lane"):
+        assert phrase not in text, phrase

@@ -5,6 +5,10 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The `api_response` channel also runs the rules declared for `tool_output`. 0.6.32 runs only the rules that declare `api_response` there.
+
 ## [0.6.32] — 2026-12-01
 
 ### Security

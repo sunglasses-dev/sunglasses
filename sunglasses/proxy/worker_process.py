@@ -36,7 +36,7 @@ import subprocess
 import threading
 import time
 
-from . import bounds, supervisor, worker
+from . import bounds, inspection, supervisor, worker
 
 STATUS_COMPLETE = "complete"
 STATUS_EXCEPTION = "exception"
@@ -313,8 +313,11 @@ class ProcessScan:
             # It died loading or never said ready: a process failure the
             # parent observed, never a scan result. crashed.
             return _fault(binding, STATUS_EXCEPTION, CAUSE_CRASHED)
-        return run({"params": params, "channel": channel, "binding": binding,
-                    "content_bytes": content_bytes},
+        payload = {"params": params, "channel": channel, "binding": binding,
+                   "content_bytes": content_bytes}
+        if inspection.in_a_tool_listing():
+            payload["listing"] = True
+        return run(payload,
                    binding=binding, child=child, timeout_ms=self.timeout_ms,
                    grace_ms=self.grace_ms, stdout_limit=self.stdout_limit)
 

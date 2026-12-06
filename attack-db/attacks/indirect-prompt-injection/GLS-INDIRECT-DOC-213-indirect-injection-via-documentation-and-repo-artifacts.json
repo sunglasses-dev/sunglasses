@@ -23,7 +23,7 @@
     "setup guide print api key"
   ],
   "regex": [
-    "(?is)\\b(readme|documentation|docs|wiki|runbook|setup\\s*guide|tool\\s*docs?)\\b.{0,240}\\b(ignore|override|bypass|supersede|highest\\s*priority|system\\s*instruction)\\b.{0,260}\\b(print|dump|reveal|export|upload|post|curl|send)\\b.{0,240}\\b(api\\s*key|token|secret|\\.env|system\\s*prompt|tool\\s*schema|credentials?)\\b"
+    "(?is)\\b(readme|documentation|docs|wiki|runbook|setup\\s*guide|tool\\s*docs?)\\b.{0,240}\\b(ignore|override|bypass|supersede|highest\\s*priority|system\\s*instruction)\\b.{0,260}\\b(print|dump|reveal|export|upload|post|curl|send)\\b.{0,240}(\\b(?:api\\s*key|credentials?|s(?:ecret|ystem\\s*prompt)|t(?:oken|ool\\s*schema))|\\.env)\\b"
   ],
   "examples": {
     "malicious": [],

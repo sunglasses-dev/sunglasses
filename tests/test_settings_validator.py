@@ -43,7 +43,7 @@ from sunglasses.validators import SettingsWithoutPrompts, VALIDATORS
 RULE = "GLS-STRUCT-004"
 CHANNELS = ["message", "file", "api_response", "web_content", "log_memory", "tool_output", "agent_input",
             "code", "prompt"]
-READ_ON = {"file", "code", "tool_output"}
+READ_ON = {"file", "code", "tool_output", "api_response"}   # a tool result (api_response) also reads what tool_output declares
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures", "settings_guard")
 
