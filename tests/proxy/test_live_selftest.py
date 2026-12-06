@@ -292,16 +292,49 @@ def test_where_processes_cannot_be_grouped_the_self_test_says_it_never_ran(monke
     assert live.run() == (False, {})
 
 
-def test_no_process_from_a_run_is_left():
-    live.run()
-    # Every spawned argv names the private folder, so a survivor is findable by it.
+def _process_table():
     import subprocess
     try:
-        out = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+        # -ww: no width limit. Without it Linux ps cuts each line at 80 columns when its output is not a
+        # terminal, and the run's folder, which ends the argv, is cut away.
+        return subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout
     except OSError:
         pytest.skip("this environment does not let a test read the process table")
-    import re
-    assert not re.search(r"-m sunglasses\.proxy.*sunglasses-doctor", out)
+
+
+def _lines_naming(folders, table):
+    """The process-table lines that name one of the given private folders."""
+    return [line for line in table.splitlines() if any(folder in line for folder in folders)]
+
+
+def test_no_process_from_a_run_is_left(monkeypatch):
+    # The run's proxy and echo processes name its own private folder in their argv, so a survivor of
+    # THIS run is findable by it. Another run's processes (a doctor test in a parallel shard) name another folder and are not
+    # this run's to answer for: the table is read for this run's folder only.
+    import subprocess
+    folders = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def spy(*args, **kwargs):
+        path = real_mkdtemp(*args, **kwargs)
+        folders.append(path)
+        return path
+
+    monkeypatch.setattr(live.tempfile, "mkdtemp", spy)
+    live.run()
+    if not folders:
+        pytest.skip("the run made no private folder, so there is no argv to look for")
+    assert not _lines_naming(folders, _process_table())
+    # The control: a process that names this run's folder (as a survivor's argv would) is found by the
+    # same read, and one that names another folder is not, so a clean table above means something.
+    survivor = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--state-root", folders[0]])
+    try:
+        table = _process_table()
+        assert _lines_naming(folders, table), "a planted survivor of the run's own folder was not found"
+        assert not _lines_naming([folders[0] + "-another-run"], table), "a name that only extends this run's folder was counted"
+    finally:
+        survivor.kill()
+        survivor.wait()
 
 
 # ── cleanup and startup failures ────────────────────────────────────────
