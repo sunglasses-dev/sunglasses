@@ -1,24 +1,24 @@
 name: pattern-perf
 
-# The dynamic half of the regex shape lint, judged by a job the pull request cannot edit.
+# The dynamic half of the regex shape lint, run from the base commit on the plain pull_request event.
 #
-# Why a separate workflow: a job inside a pull_request workflow runs the pull request's OWN copy of
-# the workflow file, so the pull request could change that job's steps, its environment or drop it.
-# This file is a pull_request_target workflow: the platform runs the copy on the BASE branch. The pull
-# request contributes DATA only. Its commit objects are fetched into this clone (nothing is checked
-# out, installed or imported from them) and the gate reads its rule tables with `git show` of the
-# 40-character head sha. Waivers are read from the base as well.
+# Why this shape: a pull_request workflow runs the copy of this file that sits in the pull request, so the
+# file alone cannot keep the pull request from editing the job. Two things keep the judging honest anyway.
+# The job checks out the BASE commit, so the gate it runs is the base's own scripts/pattern_perf_gate.py and
+# nothing from the pull request is checked out, installed or imported: the pull request contributes DATA
+# only (its commit objects are fetched into this clone and the gate reads its rule tables with `git show`
+# of the 40-character head sha). And a pull request that edits this file or the gate fails here by name,
+# so it is judged by hand; a pull request that edits this file to remove that step is seen by whoever
+# merges, because the merge side compares both files with main's copy (see the note in the pull request).
 #
-# Two kinds of step, kept apart: the step that runs the gate has no token in its environment; the
-# two steps that post the commit status hold the token and run only the shell written below.
-# The status is bound to the exact head sha it judged. A push to the pull request runs this again
-# and posts a new status for the new sha; a success on an old sha never carries to a new one.
+# The job holds no token write permission and reads no secret: it has `contents: read` and nothing else, and
+# it posts no commit status. Its result is the check run of this job on the head commit.
 #
 # scripts/pattern_perf_gate.py is the gate; tests/test_pattern_perf_workflow.py pins this file's
 # exact text, so changing a line here is a reviewed change to that test as well.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions: {}
@@ -33,22 +33,11 @@ jobs:
     timeout-minutes: 14
     permissions:
       contents: read
-      statuses: write
     steps:
-      - name: Post the pending status
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "pattern-perf: unexpected head sha"; exit 1; }
-          gh api "repos/$REPO/statuses/$HEAD" -f state=pending -f context=pattern-perf \
-            -f description="judging ${HEAD:0:12}" -f target_url="$RUN_URL"
-
-      - name: Check out the base branch
+      - name: Check out the base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -66,24 +55,20 @@ jobs:
           git fetch --no-tags --quiet origin "+refs/pull/${PR}/head:refs/pull-head/${PR}"
           [ "$(git rev-parse "refs/pull-head/${PR}")" = "$HEAD" ] || { echo "pattern-perf: the pull request head moved; a newer run judges it"; exit 1; }
 
+      - name: Refuse a change that edits the judge
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "pattern-perf: unexpected base or head sha"; exit 1; }
+          TOUCHED=$(git diff --name-only --no-renames "${BASE}...${HEAD}") || { echo "pattern-perf: the change list cannot be read"; exit 1; }
+          if printf '%s\n' "$TOUCHED" | grep -Fxq -e .github/workflows/pattern-perf.yml -e scripts/pattern_perf_gate.py; then
+            echo "pattern-perf: this change edits the workflow or the gate that judges it; it is judged by hand"
+            exit 1
+          fi
+
       - name: Time the patterns this change touches
-        id: gate
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 -I scripts/pattern_perf_gate.py --base "$BASE" --head "$HEAD"
-
-      - name: Post the verdict
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          OUTCOME: ${{ steps.gate.outcome }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "pattern-perf: unexpected head sha"; exit 1; }
-          STATE=failure
-          if [ "$OUTCOME" = "success" ]; then STATE=success; fi
-          gh api "repos/$REPO/statuses/$HEAD" -f state="$STATE" -f context=pattern-perf \
-            -f description="${HEAD:0:12} ${STATE}" -f target_url="$RUN_URL"
