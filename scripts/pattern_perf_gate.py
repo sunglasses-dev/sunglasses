@@ -50,8 +50,9 @@ request, and so is a pull request that only drops a waiver: the id is timed whol
 is unchanged. A waived id that is timed (new or changed) and does not trip FAILS. Waivers on ids nobody
 touches, and that the head keeps, are not retimed.
 
-What the gate trusts: it runs from the base branch (the workflow is .github/workflows/pattern-perf.yml,
-a pull_request_target job, so the pull request cannot edit the job that judges it), it reads the rule
+What the gate trusts: it runs from the base commit (the workflow is .github/workflows/pattern-perf.yml,
+a pull_request job that checks out the base commit, and it fails a pull request that edits the workflow or
+this script, so that pull request is judged by hand), it reads the rule
 tables of the head by `git show` of a 40-character sha, refuses a source with an import, an unknown
 call or another unsupported construct before evaluating anything, evaluates only the validated subset,
 and it relies on the workflow, this script and its tests being reviewed like any other code. It is a tripwire
