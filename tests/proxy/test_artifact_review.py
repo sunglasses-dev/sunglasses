@@ -19,6 +19,25 @@ def req(i,method='ping',params=None):
  m={'jsonrpc':'2.0','id':i,'method':method}
  if params is not None:m['params']=params
  return m
+def _proxy_gone(a):
+ """The proxy has exited, its output has been read to the end, and nothing is queued.
+ A stand-in without a reader thread is never `gone`: it waits out its bound as before."""
+ r=getattr(a,'reader',None)
+ return a.p.poll() is not None and r is not None and r.ident is not None and not r.is_alive() and a.q.empty()
+def _client_bytes(a):
+ root=getattr(a,'root',None)
+ if root is None:return 0
+ try:return (root/'client.bin').stat().st_size
+ except OSError:return 0
+def _stderr_tail(a,lines=12,chars=1500):
+ """What the proxy wrote to its own stderr, kept on disk but not shown before: the last lines, so a red leg says why the proxy ended."""
+ root=getattr(a,'root',None)
+ if root is None:return '(none)'
+ try:t=(root/'stderr.log').read_text(errors='replace')
+ except OSError:return '(unreadable)'
+ t='\n'.join(t.splitlines()[-lines:])[-chars:]
+ return repr(t) if t else '(empty)'
+
 class Artifact:
  def __init__(self,root,**options):
   consume=options.pop('consume',True)
@@ -74,8 +93,13 @@ class Artifact:
   while True:
    remaining=until-time.monotonic()
    if remaining<=0:break
-   try:m=self.q.get(timeout=remaining)
-   except queue.Empty:break
+   try:m=self.q.get(timeout=min(remaining,.25))
+   except queue.Empty:
+    # A proxy that has exited and whose output is all read will never answer:
+    # waiting out the rest of the bound only delays the failure (the 35 s of a
+    # red AR10 leg were spent on a proxy that was already gone).
+    if _proxy_gone(self):break
+    continue
    if 'id' in m:
     seen.append(m['id'])
     if type(m['id']) is type(i) and m['id']==i:return m
@@ -83,6 +107,7 @@ class Artifact:
   raise AssertionError(
    f"no reply to id={i!r} within {timeout:g}s. frames={len(self.frames)} "
    f"ids_seen={seen[-8:]} proxy="+("running" if alive else f"exited rc={self.p.returncode}")+
+   f". Client bytes read {_client_bytes(self)}. Proxy stderr tail: {_stderr_tail(self)}"
    ". A late answer and no answer are different failures; this line says which.")
  def stop(self):
   try:self.p.stdin.close()
@@ -212,6 +237,23 @@ def test_AR10_partial_upstream_line_deadline(artifact):
 
 def test_AR11_upstream_response_deadline(artifact):
  a=artifact(silent=True);deadline_answer(a,req(1),'upstream_response')
+
+def test_AR11b_a_proxy_that_ended_is_named_and_not_waited_for(artifact):
+ """The reply helper for a proxy that is already gone: it must fail at once, and say so.
+
+ A red AR10 leg spent its whole 35 s on a proxy that had exited, and the failure
+ text named no cause. Here a request is sent and then the proxy's own process
+ group is killed; the wait must end in far less than its bound, and the failure
+ must carry the proxy's own stderr (a line planted in the kept file stands in for
+ whatever the proxy wrote) and the count of client bytes read."""
+ a=artifact(silent=True);a.send(req(1))
+ with (a.root/'stderr.log').open('ab') as f:f.write(b'planted-stderr-line\n')
+ os.killpg(a.p.pid,signal.SIGKILL);a.p.wait(timeout=10)
+ t=time.monotonic()
+ with pytest.raises(AssertionError) as e:a.answer(1,timeout=30)
+ assert time.monotonic()-t<10,"the wait ran on after the proxy had exited"
+ msg=str(e.value)
+ assert 'proxy=exited' in msg and 'planted-stderr-line' in msg and 'Client bytes read' in msg,msg
 
 def test_AR12_approve_command_exists(tmp_path):
  p=subprocess.run([sys.executable,'-B','-m','sunglasses.proxy','approve','review-id','--snapshot','a'*64,'--state-root',str(tmp_path)],capture_output=True)
