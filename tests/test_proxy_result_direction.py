@@ -56,7 +56,17 @@ def _log(tmp_path):
     return receipts.Log(tmp_path, run_id="run", header={"session": "s"})
 
 
-def _engine(tmp_path, upstream_frames, pending=True):
+class _OpenGate:
+    """An approval store that says the server is approved right now (default deny before approval is off)."""
+
+    def may_call(self, tool_name, descriptor_sha256):
+        return None
+
+    def may_proceed(self):
+        return None
+
+
+def _engine(tmp_path, upstream_frames, pending=True, approved=False):
     """A session that has already sent one tools/call and is owed its answer.
 
     `pending=False` for the notification rows. T7.R1 makes EOF with a client
@@ -69,7 +79,8 @@ def _engine(tmp_path, upstream_frames, pending=True):
     if pending:
         session.admit_request(1, method="tools/call", origin="client")
     engine = route.Route(session=session, log=_log(tmp_path),
-                         upstream_write=upstream, client_write=client)
+                         upstream_write=upstream, client_write=client,
+                         approvals=_OpenGate() if approved else None)
     stream = b"".join(upstream_frames)
     return engine, client, stream
 
@@ -213,7 +224,7 @@ def test_an_upstream_notification_with_a_finding_is_dropped_silently(tmp_path):
 def test_a_clean_upstream_notification_is_forwarded(tmp_path):
     raw = (json.dumps({"jsonrpc": "2.0", "method": "notifications/progress",
                        "params": {"data": "build finished"}}) + "\n").encode()
-    engine, client, stream = _engine(tmp_path, [raw], pending=False)
+    engine, client, stream = _engine(tmp_path, [raw], pending=False, approved=True)
     engine.pump_upstream(stream)
     assert client.bytes == raw
 
@@ -276,7 +287,7 @@ def test_notifications_message_now_reaches_the_client(tmp_path):
     """
     raw = (json.dumps({"jsonrpc": "2.0", "method": "notifications/message",
                        "params": {"data": "build finished"}}) + "\n").encode()
-    engine, client, stream = _engine(tmp_path, [raw], pending=False)
+    engine, client, stream = _engine(tmp_path, [raw], pending=False, approved=True)
     engine.pump_upstream(stream)
     assert client.bytes == raw, "the logging notification was dropped again"
 

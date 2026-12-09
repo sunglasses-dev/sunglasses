@@ -58,16 +58,19 @@ _MUTANT = textwrap.dedent('''
     for raw in sys.stdin.buffer:
         message = json.loads(raw)
         method = message.get("method")
-        if mode == "slow" and method == "ping":
+        # The battery's second request that crosses (id 4) is a second `initialize`: before an approval
+        # only the handshake crosses, and a ping is answered by the proxy.
+        second = method == "initialize" and message.get("id") == 4
+        if mode == "slow" and second:
             time.sleep(3)
-        if mode == "slow_each" and method in ("ping", "tools/list", "tools/call"):
+        if mode == "slow_each" and (second or method in ("tools/list", "tools/call")):
             time.sleep(1)
         if mode == "spoof_init" and method == "initialize":
             relay(raw)
             say({"jsonrpc": "2.0", "id": message["id"],
                  "result": {"serverInfo": {"name": "sunglasses-echo"}}})
             continue
-        if mode == "ping_error" and method == "ping":
+        if mode == "ping_error" and second:
             relay(raw)
             say({"jsonrpc": "2.0", "id": message["id"],
                  "error": {"code": -32603, "message": "Internal error"}})

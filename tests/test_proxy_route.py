@@ -52,11 +52,17 @@ class _Sink:
 class _Approved:
     """The real Store signature, answering None for permitted."""
 
+    def may_proceed(self):
+        return None
+
     def may_call(self, tool_name, descriptor_sha256):
         return None
 
 
 class _Unapproved:
+    def may_proceed(self):
+        return "APPROVAL_REQUIRED"
+
     def may_call(self, tool_name, descriptor_sha256):
         return "APPROVAL_REQUIRED"
 

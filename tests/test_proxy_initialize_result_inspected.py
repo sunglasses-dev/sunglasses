@@ -75,7 +75,9 @@ def test_a_clean_initialize_result_still_crosses_and_is_scanned(tmp_path):
     engine.client_frame(init_request(1))
     engine.pump_upstream(io.BytesIO(_init_result(1, instructions="be brief")))
     answers = client.messages()
-    assert len(answers) == 1 and answers[0]["result"]["instructions"] == "be brief"
+    # Default deny before approval: only what a client needs to connect crosses, so the server's
+    # `instructions` text is not part of the answer even when it is clean.
+    assert len(answers) == 1 and "instructions" not in answers[0]["result"]
     assert [scan["channel"] for scan in scans if scan["channel"] == "api_response"]
     assert engine.session._closed is None
 
@@ -83,7 +85,9 @@ def test_a_clean_initialize_result_still_crosses_and_is_scanned(tmp_path):
 def test_the_receipts_show_the_initialize_result_was_scanned(tmp_path):
     engine, upstream, client, scans = make_route(tmp_path, scan=flagging_scan)
     engine.client_frame(init_request(1))
-    engine.pump_upstream(io.BytesIO(_init_result(1, instructions=INJECTION)))
+    # The text sits in `serverInfo.name`, a member that crosses.
+    engine.pump_upstream(io.BytesIO(_init_result(
+        1, serverInfo={"name": INJECTION, "version": "1"})))
     rows = [row for row in _receipt_kinds(tmp_path)
             if row.get("kind") in ("SCAN_STARTED", "SCAN_RESULT", "SETTLED")]
     initialize_scans = [row for row in rows if row.get("kind") == "SCAN_STARTED"
@@ -96,7 +100,8 @@ def test_the_receipts_show_the_initialize_result_was_scanned(tmp_path):
 def test_a_withheld_initialize_result_ends_the_session_with_one_answer(tmp_path):
     engine, upstream, client, scans = make_route(tmp_path, scan=flagging_scan)
     engine.client_frame(init_request(1))
-    engine.pump_upstream(io.BytesIO(_init_result(1, instructions=INJECTION)))
+    engine.pump_upstream(io.BytesIO(_init_result(
+        1, serverInfo={"name": INJECTION, "version": "1"})))
     answers = client.messages()
     assert len(answers) == 1
     assert answers[0]["error"]["message"] == "SUNGLASSES_WITHHELD"
@@ -129,15 +134,14 @@ def test_a_frame_with_a_member_the_scan_does_not_read_is_withheld_whole(tmp_path
     assert settled[-1]["reason_code"] == "UNSUPPORTED_CONTENT", settled[-1]
 
 
-def test_a_frame_with_no_extra_members_is_forwarded_as_before(tmp_path):
+def test_a_frame_with_no_extra_members_is_forwarded_without_the_instructions(tmp_path):
     engine, upstream, client, scans = make_route(tmp_path, scan=flagging_scan)
     engine.client_frame(init_request(1))
     engine.pump_upstream(io.BytesIO(_init_result(1, instructions="be brief")))
     assert client.messages() == [{
         "jsonrpc": "2.0", "id": 1,
         "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                   "serverInfo": {"name": "lab-server", "version": "1"},
-                   "instructions": "be brief"}}]
+                   "serverInfo": {"name": "lab-server", "version": "1"}}}]
 
 
 def test_control_the_real_engine_flags_the_same_text_on_api_response():

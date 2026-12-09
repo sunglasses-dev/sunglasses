@@ -216,7 +216,7 @@ def test_a_probe_on_a_cancelled_id_is_not_declined_as_a_probe(tmp_path):
     session.cancel(5, origin=pump.ORIGIN_CLIENT)
     engine.client_frame(
         b'{"jsonrpc":"2.0","id":5,"method":"server/discover"}\n')
-    _refused_normally(tmp_path, client, 5, "UNINSPECTED_METHOD")
+    _refused_normally(tmp_path, client, 5, "APPROVAL_REQUIRED")
     assert upstream.bytes == b""
 
 
@@ -231,7 +231,7 @@ def test_a_probe_whose_admission_fails_without_a_reason_is_not_declined(
                         lambda *args, **kwargs: False)
     engine.client_frame(PROBE)
     _refused_normally(tmp_path, client, "server-discover-probe-1",
-                      "UNINSPECTED_METHOD")
+                      "APPROVAL_REQUIRED")
     assert upstream.bytes == b""
 
 
@@ -250,7 +250,7 @@ def test_a_probe_refused_with_an_attempt_that_has_no_cause_is_not_declined(
     monkeypatch.setattr(session, "admit_request", refuse_without_cause)
     engine.client_frame(PROBE)
     _refused_normally(tmp_path, client, "server-discover-probe-1",
-                      "UNINSPECTED_METHOD")
+                      "APPROVAL_REQUIRED")
     assert upstream.bytes == b""
 
 
@@ -278,14 +278,16 @@ def test_a_probe_refused_for_another_reason_is_not_declined(
 ])
 def test_every_other_unknown_method_is_still_refused_fail_closed(tmp_path, method):
     """The exception is ONE method name, by exact match. Everything else the
-    selector has no row for keeps its -32070 UNINSPECTED_METHOD, and upstream
-    still receives nothing."""
+    selector has no row for is still refused with -32070 and upstream still
+    receives nothing. This engine has no approval, so the one reason before an
+    approval applies (APPROVAL_REQUIRED); UNINSPECTED_METHOD lives on after an
+    approval only."""
     engine, upstream, client, _session = _engine(tmp_path)
     engine.client_frame(json.dumps(
         {"jsonrpc": "2.0", "id": 3, "method": method}).encode() + b"\n")
     reply = client.messages()[0]
     assert reply["error"]["code"] == -32070
-    assert reply["error"]["data"]["reason_code"] == "UNINSPECTED_METHOD"
+    assert reply["error"]["data"]["reason_code"] == "APPROVAL_REQUIRED"
     assert upstream.bytes == b""
 
 

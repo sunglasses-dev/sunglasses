@@ -171,8 +171,13 @@ serve.exit_process(main(argv))
 
 
 def _frame(request_id, method="tools/list"):
-    return (json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method})
-            + "\n").encode()
+    # A request that is forwarded before any approval is the handshake: a ping is answered by the proxy and
+    # would never reach the forward this test makes raise.
+    body = {"jsonrpc": "2.0", "id": request_id, "method": method}
+    if method == "initialize":
+        body["params"] = {"protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": {"name": "t", "version": "0"}}
+    return (json.dumps(body) + "\n").encode()
 
 
 def _run(which, tmp_path, frames, late=None):
@@ -306,7 +311,7 @@ def test_a_raise_after_admission_is_refused_by_its_id_on_the_wire(tmp_path):
     it did before the ruling."""
     rc, replies, rows, arrived, err = _run(
         "admitted", tmp_path,
-        [_frame(99), _frame(100, "ping"), _frame(101, "ping")])
+        [_frame(99), _frame(100, "initialize"), _frame(101, "initialize")])
 
     assert _torn_down(rows) == ("SCAN_EXCEPTION", "S3")
     assert rc != 0, rc

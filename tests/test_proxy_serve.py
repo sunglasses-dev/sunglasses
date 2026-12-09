@@ -220,11 +220,24 @@ def test_the_client_gets_exactly_one_answer_whatever_withheld_it(tmp_path):
 
 # ── the session itself ───────────────────────────────────────────────────
 
-def test_ping_round_trips_untouched(tmp_path):
-    frame = (json.dumps({"jsonrpc": "2.0", "id": 5, "method": "ping"})
+def test_initialize_round_trips_untouched(tmp_path):
+    # The handshake is the one request that crosses before any approval.
+    frame = (json.dumps({"jsonrpc": "2.0", "id": 5, "method": "initialize",
+                         "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "t", "version": "0"}}})
              + "\n").encode()
     _proc, replies, arrived = _run([frame], tmp_path)
     assert frame in arrived
+    assert replies[0]["id"] == 5 and "result" in replies[0]
+
+
+def test_ping_before_approval_is_answered_by_the_proxy_and_never_reaches_the_server(tmp_path):
+    # Default deny before approval: a ping is not the handshake, and a client's liveness check must not
+    # depend on a server nobody approved, so the proxy answers it with the empty result itself.
+    frame = (json.dumps({"jsonrpc": "2.0", "id": 5, "method": "ping"})
+             + "\n").encode()
+    _proc, replies, arrived = _run([frame], tmp_path)
+    assert frame not in arrived and arrived == b""
     assert replies[0] == {"jsonrpc": "2.0", "id": 5, "result": {}}
 
 
@@ -334,10 +347,12 @@ def test_the_ingress_survives_the_server_being_killed(tmp_path):
     kills the server's group on the way out. If the reading were buffered,
     every delivery comparison taken around a teardown would report zero bytes
     arrived and look like perfect mediation."""
-    # A ping, because a tools/call is refused at the approval gate and never
-    # reaches the server at all, which would make this pass for the wrong
-    # reason: zero bytes arrived because none were sent.
-    frames = [(json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"})
+    # An initialize, because it is the one request that crosses before any approval: a tools/call is refused
+    # at the approval gate and a ping is answered by the proxy, so neither reaches the server at all, which would make this pass for the
+    # wrong reason: zero bytes arrived because none were sent.
+    frames = [(json.dumps({"jsonrpc": "2.0", "id": 9, "method": "initialize",
+                           "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                      "clientInfo": {"name": "t", "version": "0"}}})
                + "\n").encode()]
     _proc, _replies, arrived = _run(frames, tmp_path, linger=True, timeout=60)
     assert arrived, "the killed server's ingress file was empty"

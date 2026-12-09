@@ -285,7 +285,7 @@ def test_the_client_is_told_overloaded_and_not_uninspected_method():
                   scan=lambda params, **kw: pytest.fail(
                       "a refused request reached the scanner"),
                   catalog=frozenset(),
-                  approvals=types.SimpleNamespace(may_call=lambda *a: None))
+                  approvals=types.SimpleNamespace(may_call=lambda *a: None, may_proceed=lambda *a: None))
     route._record = lambda event, **kw: True
     assert _fill(session)
 
@@ -464,7 +464,7 @@ def test_an_earlier_refusal_cannot_retire_a_later_live_request(tmp_path):
     def refuse():
         try:
             route.client_frame(json.dumps(
-                {"jsonrpc": "2.0", "id": 99, "method": "ping"}).encode() + b"\n")
+                {"jsonrpc": "2.0", "id": 99, "method": "initialize"}).encode() + b"\n")
         except Exception as error:            # noqa: BLE001
             failures.append(type(error).__name__)
 
@@ -474,7 +474,7 @@ def test_an_earlier_refusal_cannot_retire_a_later_live_request(tmp_path):
         assert entered.wait(3), "the refusal never reached its report"
         session.deliver_response(origin="upstream", request_id=0)
         route.client_frame(json.dumps(
-            {"jsonrpc": "2.0", "id": 99, "method": "ping"}).encode() + b"\n")
+            {"jsonrpc": "2.0", "id": 99, "method": "initialize"}).encode() + b"\n")
         live = session._core_key(pump.key("client", 99))
     finally:
         release.set()
@@ -562,7 +562,7 @@ def test_an_older_withheld_attempt_cannot_settle_a_newer_generations_debt(tmp_pa
         assert entered.wait(3), "the older attempt never reached its write"
         older_token = session._core_key(pump.key("client", 99))
         route.client_frame(json.dumps(
-            {"jsonrpc": "2.0", "id": 99, "method": "ping"}).encode() + b"\n")
+            {"jsonrpc": "2.0", "id": 99, "method": "initialize"}).encode() + b"\n")
         live = session._core_key(pump.key("client", 99))
     finally:
         release.set()
@@ -737,9 +737,9 @@ def test_a_refusal_never_renames_a_live_request(tmp_path):
     session = pump.Session()
     forwarded = []
     route = _route_for(session, tmp_path, upstream_write=forwarded.append)
-    route.client_frame(_request(99, "ping"))
+    route.client_frame(_request(99, "initialize"))
     live = session._core_key(pump.key("client", 99))
-    assert live in session._core.owed(), "the ping was never really forwarded"
+    assert live in session._core.owed(), "the initialize was never really forwarded"
 
     route.client_frame(_request(99, "extension/unknown"))
 

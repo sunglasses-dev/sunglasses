@@ -119,6 +119,14 @@ class _NoId:
 NO_ID = _NoId()
 
 
+# The only client requests that are not held behind the approval gate: the handshake, and the two that run
+# the activation themselves (`tools/list` lists and refuses, `tools/call` checks the approval). Every other
+# method a client may send is refused with APPROVAL_REQUIRED and never reaches the server until a committed
+# activation has opened the gate (default deny before approval).
+PRE_APPROVAL_CLIENT_METHODS = frozenset({"initialize", "tools/list", "tools/call"})
+# The one client notification that crosses before approval: the handshake's own.
+PRE_APPROVAL_CLIENT_NOTIFICATIONS = frozenset({"notifications/initialized"})
+
 RULE_ADMISSION = "S1"
 RULE_RESOURCE = "S3"
 RULE_APPROVAL = "S4"
@@ -180,6 +188,11 @@ class Route:
         self._approved_tools = {}
         self._activated = False
         self._activated_sha = None
+        # DEFAULT DENY BEFORE APPROVAL. `_gate_ever` remembers that the gate was
+        # open once in this session, so the one frame a server must still be
+        # able to send after a revoke (tools/list_changed) is not dropped as if
+        # nothing had ever been approved.
+        self._gate_ever = False
         self._state_fault = None
         # contract row 5.4 and contract row 6.5, the two things that can retire a held item while its
         # answer is still in flight. Kept on the session because ONE authority
@@ -511,6 +524,16 @@ class Route:
         if retired is not None and is_response:
             return self._withhold_result(request_id, retired, RULE_APPROVAL, record=False)
 
+        # DEFAULT DENY BEFORE APPROVAL, the server's side. A notification the server sends while no committed
+        # activation has opened the gate is dropped, whatever it says: it comes from a server nobody has approved,
+        # and a notification carries free text (a log line, a progress message) the client may put in front of a
+        # model. The one exception is the descriptor-changed signal AFTER an approval existed, because the client
+        # has to learn the list moved (it re-lists and is refused with DESCRIPTOR_CHANGED). A request the server
+        # sends is answered to the server with an error elsewhere and never reaches here as a notification.
+        if not is_response and "id" not in message and not self._gate_is_open(activate=False):
+            if not (method == "notifications/tools/list_changed" and self._gate_ever):
+                return self._withhold_result(NO_ID, REASON_APPROVAL_REQUIRED, RULE_APPROVAL)
+
         # A CLEAN VERDICT COVERS WHAT WAS READ. The scan reads one member of the
         # frame and a clean verdict forwards the original bytes, so a second
         # member crossed to the client without a rule seeing it. Withheld whole,
@@ -736,7 +759,7 @@ class Route:
         except Exception:  # noqa: BLE001
             pass
 
-    def _withhold_refusal(self, request_id, attempt):
+    def _withhold_refusal(self, request_id, attempt, *, instead=None):
         """The answer to an admission that was REFUSED, and nothing else.
 
         The difference from `_withhold` is the whole point.
@@ -756,6 +779,8 @@ class Route:
         cause = attempt.cause if attempt is not None else None
         reason, rule = ((cause.reason, cause.rule) if cause is not None
                         else (REASON_UNINSPECTED_METHOD, RULE_ADMISSION))
+        if instead is not None:
+            reason, rule = instead
         self._record("SETTLED", reason_code=reason, rule=rule, forwarded=False)
         self._to_client(envelope.withheld(  # to-client-exempt: the attempt was refused AT ADMISSION, so the pump already settled it under its own token and there is no obligation here to take
             request_id=request_id, reason_code=reason, rule=rule,
@@ -766,7 +791,9 @@ class Route:
     def _decline_probe(self, request_id):
         """The `server/discover` probe, answered the way an older peer answers.
 
-        Not a refusal. The pump already reserved and settled this attempt when
+        Not a refusal, and the same in every state: before an approval and after one the client gets plain
+        JSON-RPC "Method not found" and nothing reaches the server, because the selector has no row for this
+        method and admission declines it before the approval gate is asked. The pump already reserved and settled this attempt when
         it reported the admission refusal, so there is nothing to settle here
         either (the `_withhold_refusal` argument). The client gets plain
         JSON-RPC "Method not found", its own id in its own type, and upstream
@@ -811,8 +838,16 @@ class Route:
                   and refusal[0].cause.reason == REASON_UNINSPECTED_METHOD):
                 self._decline_probe(request_id)
             else:
-                self._withhold_refusal(request_id, refusal[0] if refusal
-                                       else None)
+                first = refusal[0] if refusal else None
+                cause = first.cause if first is not None else None
+                # DEFAULT DENY BEFORE APPROVAL: ONE reason for every refused request while no approval holds.
+                # A method the selector has no row for reads APPROVAL_REQUIRED like every other; its own
+                # reason (UNINSPECTED_METHOD) lives on after an approval only.
+                shut = ((cause is None or cause.reason == REASON_UNINSPECTED_METHOD)
+                        and not self._gate_is_open(activate=False))
+                self._withhold_refusal(
+                    request_id, first,
+                    instead=(REASON_APPROVAL_REQUIRED, RULE_APPROVAL) if shut else None)
             return
         # THE ATTEMPT THIS CALL OWNS, as a LOCAL and never on the
         # instance. Parking it on `self` looks equivalent and is the same bug
@@ -832,6 +867,22 @@ class Route:
         # hop, not the author.
         self._record("ADMITTED", id_type=type(request_id).__name__,
                      origin=CLIENT)
+
+        # DEFAULT DENY BEFORE APPROVAL. Only the handshake (`initialize`) and the two methods that run the
+        # activation themselves pass; a ping is answered by the proxy; every other method gets the typed approval
+        # refusal and is never forwarded. This sits before the zero-leaf shortcut below, which would otherwise
+        # forward the leafless requests without asking.
+        if method == "ping":
+            # A client's liveness check must not depend on a server nobody approved: before an approval the
+            # proxy answers it itself with the empty result and forwards nothing. It never starts the
+            # activation either (that runs the server's tools/list).
+            if not self._gate_is_open(activate=False):
+                self._answer_ping(request_id, attempt=attempt)
+                return
+        elif method not in PRE_APPROVAL_CLIENT_METHODS and not self._gate_is_open():
+            self._withhold(request_id, REASON_APPROVAL_REQUIRED, RULE_APPROVAL,
+                           attempt=attempt)
+            return
 
         # contract row 2.14. Zero inspectable leaves is COMPLETE for these shapes only, so
         # they are forwarded without a scan rather than sent to a worker to
@@ -971,6 +1022,7 @@ class Route:
             return
 
         self._approved_tools = dict(found.tools)
+        self._gate_ever = True
         # The SUCCESS caller takes and confirms its wire obligation like the three
         # REFUSAL callers in this method, because take/confirm live in the callers and
         # not in `_to_client`: an approved list delivered without taking it would be
@@ -990,6 +1042,19 @@ class Route:
         # one thing the row forbids in either direction.
         self.session.settle_from(CLIENT, request_id, REASON_CLEAN,
                                  RULE_APPROVAL)
+        self._record("SETTLED", reason_code=REASON_CLEAN, rule=RULE_APPROVAL,
+                     forwarded=False)
+
+    def _answer_ping(self, request_id, *, attempt=None):
+        """The empty result for a ping, written by the proxy: take the obligation, deliver, confirm, settle."""
+        owed = (attempt.token if attempt is not None
+                and attempt.request_id == request_id
+                else self.session.obligation_for(request_id))
+        if not self.session.take_obligation(owed):
+            return
+        self._to_client({"jsonrpc": "2.0", "id": request_id, "result": {}})
+        self._answered(owed, final=True)
+        self.session.settle_from(CLIENT, request_id, REASON_CLEAN, RULE_APPROVAL)
         self._record("SETTLED", reason_code=REASON_CLEAN, rule=RULE_APPROVAL,
                      forwarded=False)
 
@@ -1097,6 +1162,14 @@ class Route:
             # result is discarded rather than delivered to a caller that has
             # already been told the request is over.
             self._cancel(message)
+            return
+        # DEFAULT DENY BEFORE APPROVAL. Every client notification except the handshake's own is dropped, with one
+        # receipt, while the gate is shut: it would otherwise reach a server nobody has approved. (A cancel is
+        # honoured above and never forwarded.) No activation is started from a notification.
+        if (method not in PRE_APPROVAL_CLIENT_NOTIFICATIONS
+                and not self._gate_is_open(activate=False)):
+            self._record("SETTLED", reason_code=REASON_APPROVAL_REQUIRED,
+                         rule=RULE_APPROVAL, forwarded=False)
             return
         if selector.zero_leaves_is_complete(method, message):
             self._release(raw, NO_ID)  # attempt-exempt: a notification has no id and gets no response, so admission is never called and there is no attempt
@@ -1501,6 +1574,7 @@ class Route:
                 self.approvals, "server_id", None))
         if outcome.activated:
             self._approved_tools = dict(outcome.snapshot.tools)
+            self._gate_ever = True
         elif outcome.provenance == REASON_DESCRIPTOR_CHANGED:
             # ONLY an actual revoke is assigned. Re-assigning the CURRENT value on every
             # other failure would be read by the setter as a revoke: a route already revoked
@@ -1511,6 +1585,26 @@ class Route:
             self._invalidated = outcome.provenance
         elif outcome.provenance == REASON_STATE_IO_ERROR:
             self._state_fault = outcome.detail
+
+    def _gate_is_open(self, *, activate=True):
+        """True only while the approval store says a committed activation holds for the record on disk now.
+
+        `activate=True` (a client request) may run the activation once when an approval record exists, so a
+        session that starts after a human approved is not refused for ever. A reader thread and a notification
+        never pass it: the activation waits on the reader and must not be started from it. No store, no
+        record, a revoke, or a record that moved since the activation = shut.
+        """
+        if self._invalidated_reason is not None or not self.approvals:
+            return False
+        if activate and self._record_sha() is not None:
+            self._activate_once()
+        try:
+            opened = self.approvals.may_proceed() is None
+        except Exception:
+            return False
+        if opened:
+            self._gate_ever = True
+        return opened
 
     def _record_sha(self):
         """What the approval record on DISK says right now.

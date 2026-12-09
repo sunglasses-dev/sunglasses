@@ -28,14 +28,14 @@ def test_RS08_receipt_failure_stops_session(tmp_path):
  log=receipts.Log(tmp_path,run_id='review',header={});s=pump.Session();a=[];b=[]
  engine=route.Route(session=s,log=log,upstream_write=a.append,client_write=b.append)
  log.fail_writes(OSError(errno.ENOSPC,'review controlled full disk'))
- engine.client_frame(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+ engine.client_frame(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}\n')
  log.close();assert s.closed_with()==('RECEIPT_IO_ERROR','S3')
 
 def test_RS09_accepted_false_scan_keeps_session_state_closed_on_log_fault(tmp_path):
  log=receipts.Log(tmp_path,run_id='review',header={});s=pump.Session();a=[];b=[]
  engine=route.Route(session=s,log=log,upstream_write=a.append,client_write=b.append)
  log.on_fsync=lambda:(_ for _ in ()).throw(OSError(errno.ENOSPC,'review controlled full disk'))
- engine.client_frame(b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+ engine.client_frame(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}\n')
  assert len(b)==1 and not a
  log.close();assert s.closed_with()==('RECEIPT_IO_ERROR','S3')
 

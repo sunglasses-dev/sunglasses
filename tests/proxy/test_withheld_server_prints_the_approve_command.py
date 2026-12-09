@@ -32,6 +32,9 @@ class Record(Approved):
     def _record_or_reason(self):
         return {"snapshot_sha256": "a" * 64}, None
 
+    def may_proceed(self):
+        return "APPROVAL_REQUIRED"
+
     def may_call(self, tool_name, descriptor_sha256):
         return "APPROVAL_REQUIRED"
 
