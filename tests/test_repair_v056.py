@@ -498,6 +498,66 @@ def test_truncated_findingless_result_does_not_escalate_at_the_firewall(monkeypa
     assert verdict is None, f"a truncated benign command escalated: {verdict}"
 
 
+COST_SMALL_FLOOR_S = 1e-6
+
+
+def _cost_reading(seconds):
+    """A reading in ms; a small side under the floor the ratio uses prints as read and as counted."""
+    if seconds >= COST_SMALL_FLOOR_S:
+        return f"{seconds * 1000:.2f} ms"
+    return f"{seconds * 1000:.4f} ms (counted as {COST_SMALL_FLOOR_S * 1000:.4f} ms)"
+
+
+def _raw_cost_pairs(small_token, large_token, small_words, large_words):
+    """The raw readings behind the two ratios, in the order the row read them: the
+    unbroken token first, then the words, each small side then large side, in
+    milliseconds. One reading per side: this row takes no repetitions, so each
+    pair below is the whole evidence for its ratio. Printed only on a trip."""
+    return (f"raw pairs (one reading per side, in the order read): "
+            f"token 2000->8000 {_cost_reading(small_token)} -> {large_token * 1000:.2f} ms; "
+            f"words 1000->4000 {_cost_reading(small_words)} -> {large_words * 1000:.2f} ms")
+
+
+def test_the_cost_row_prints_its_raw_pairs_on_a_trip():
+    """Synthetic readings, no engine and no clock: the whole line, in order."""
+    assert _raw_cost_pairs(0.0050, 0.0200, 0.0100, 0.0900) == (
+        "raw pairs (one reading per side, in the order read): "
+        "token 2000->8000 5.00 ms -> 20.00 ms; "
+        "words 1000->4000 10.00 ms -> 90.00 ms")
+    # A small side under the floor of the ratio prints as read and as counted.
+    assert _raw_cost_pairs(0.0000004, 0.0200, 0.0100, 0.0900) == (
+        "raw pairs (one reading per side, in the order read): "
+        "token 2000->8000 0.0004 ms (counted as 0.0010 ms) -> 20.00 ms; "
+        "words 1000->4000 10.00 ms -> 90.00 ms")
+
+
+def test_the_cost_row_reads_the_token_first_and_its_trip_text_lists_them_in_that_order(monkeypatch):
+    """Scripted engine and scripted timer, no clock: the row is run as it is, the four readings
+    come back in the order the row takes them (token small, token large, words small, words
+    large), and the text of the trip lists them in that order."""
+    import time
+    import sunglasses.engine as engine_module
+
+    class _Quiet:
+        def scan(self, text):
+            return None
+
+    stamps = []
+    for seconds in (0.0050, 0.0200, 0.0100, 0.0900):   # in the order the row reads them
+        stamps += [1.0, 1.0 + seconds]
+    ticks = iter(stamps)
+    monkeypatch.setattr(engine_module, "SunglassesEngine", _Quiet)
+    monkeypatch.setattr(time, "perf_counter", lambda: next(ticks))
+    with pytest.raises(AssertionError) as tripped:
+        test_engine_cost_is_linear_only_for_whitespace_separated_input()
+    assert next(ticks, None) is None, "the row took fewer readings than the script holds"
+    assert str(tripped.value).splitlines()[0] == (
+        "whitespace-separated input stopped scaling linearly (9.0x for 4x input); "
+        "raw pairs (one reading per side, in the order read): "
+        "token 2000->8000 5.00 ms -> 20.00 ms; "
+        "words 1000->4000 10.00 ms -> 90.00 ms")
+
+
 def test_engine_cost_is_linear_only_for_whitespace_separated_input():
     """Documents a measured pre-existing blowup — deliberately NOT asserting a
     wall-clock ceiling (a wall-clock assertion is a machine-speed assertion).
@@ -524,11 +584,12 @@ def test_engine_cost_is_linear_only_for_whitespace_separated_input():
     small_token, large_token = cost("a" * 2000), cost("a" * 8000)
     small_words, large_words = cost("a " * 1000), cost("a " * 4000)
 
-    token_growth = large_token / max(small_token, 1e-6)
-    word_growth = large_words / max(small_words, 1e-6)
+    token_growth = large_token / max(small_token, COST_SMALL_FLOOR_S)
+    word_growth = large_words / max(small_words, COST_SMALL_FLOOR_S)
     # 4x the input. Linear would be ~4x the time; quadratic is ~16x.
     assert word_growth < 8, (
-        f"whitespace-separated input stopped scaling linearly ({word_growth:.1f}x for 4x input)")
+        f"whitespace-separated input stopped scaling linearly ({word_growth:.1f}x for 4x input); "
+        + _raw_cost_pairs(small_token, large_token, small_words, large_words))
     # Sep-12: this used to assert `token_growth > word_growth`, and it no longer
     # holds at these sizes. Not because the quadratic curve was fixed, but
     # because the rule that dominated it, GLS-ENC-ALT-210, is now SKIPPED on a
@@ -542,7 +603,8 @@ def test_engine_cost_is_linear_only_for_whitespace_separated_input():
     # head and on main, unchanged. That belongs to the bounding work order.
     assert token_growth < 8, (
         f"the unbroken-token curve is back at these sizes ({token_growth:.1f}x "
-        "for 4x input); the class-clause skip has stopped working")
+        "for 4x input); the class-clause skip has stopped working; "
+        + _raw_cost_pairs(small_token, large_token, small_words, large_words))
 
 
 def test_mcp_never_reports_zero_threats_on_an_incomplete_read():

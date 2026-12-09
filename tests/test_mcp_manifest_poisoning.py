@@ -925,6 +925,41 @@ QUADRATIC_BY_DESIGN = "dense_keys_with_anchors"
 DISCLOSED_TAIL_CEILING = {4000: 0.35, 4096: 0.35, 8000: 1.00}
 
 
+SMALL_SIDE_FLOOR_S = 1e-5
+
+
+def _growth_trials(read_small, read_large):
+    """GROWTH_TRIALS repetitions of (small side, large side), in that order. Returns
+    (trials, raws): trials hold (ratio, small, large) with the small side floored at
+    SMALL_SIDE_FLOOR_S, exactly what the decision uses; raws hold each small side as read
+    (reporting only)."""
+    trials, raws = [], []
+    for _ in range(GROWTH_TRIALS):
+        raw = read_small()
+        a = max(raw, SMALL_SIDE_FLOOR_S)
+        b = read_large()
+        trials.append((b / a, a, b))
+        raws.append(raw)
+    return trials, raws
+
+
+def _growth_trip_line(label, small, large, channel, cleanest, trials, raws):
+    """The failure line for a doubling that tripped: the verdict, then EVERY
+    repetition's pair, in the order they were read, small side then large side,
+    in milliseconds, so the next trip explains itself (was it one disturbed side,
+    or all of them?). A small side that was floored for the ratio prints as read
+    and as counted. Reporting only: the bar and the statistic are the ones above."""
+    growth, a, b = cleanest
+    pairs = []
+    for i, ((r, ta, tb), raw) in enumerate(zip(trials, raws), 1):
+        small_text = (f"{ta * 1000:.2f} ms" if raw >= SMALL_SIDE_FLOOR_S
+                      else f"{raw * 1000:.4f} ms (counted as {ta * 1000:.2f} ms)")
+        pairs.append(f"rep {i}: {small_text} -> {tb * 1000:.2f} ms ({r:.2f}x)")
+    return (f"{label} {small}->{large} on {channel}: "
+            f"{a:.4f}s -> {b:.4f}s, {growth:.2f}x "
+            f"(cleanest of {GROWTH_TRIALS}); raw pairs: " + "; ".join(pairs))
+
+
 def _by_label():
     out = {}
     for row in TIMING["rows"]:
@@ -958,20 +993,36 @@ def test_the_linear_reviewer_inputs_stay_linear(default_engine, channel):
             #
             # The gate is NOT moved. 2.5x is the property; this only stops the
             # row reporting measurement noise as growth.
-            trials = []
-            for _ in range(GROWTH_TRIALS):
-                a = max(_seconds_engine(default_engine, sizes[small], channel), 1e-5)
-                b = _seconds_engine(default_engine, sizes[large], channel)
-                trials.append((b / a, a, b))
+            trials, raws = _growth_trials(
+                lambda: _seconds_engine(default_engine, sizes[small], channel),
+                lambda: _seconds_engine(default_engine, sizes[large], channel))
             growth, a, b = min(trials)
             seen += 1
             if growth > MOST_GROWTH_PER_DOUBLING:
-                bad.append(f"{label} {small}->{large} on {channel}: "
-                           f"{a:.4f}s -> {b:.4f}s, {growth:.2f}x "
-                           f"(cleanest of {GROWTH_TRIALS})")
+                bad.append(_growth_trip_line(label, small, large, channel,
+                                             (growth, a, b), trials, raws))
     assert seen >= 4, f"only {seen} doublings compared; the fixture lost its sizes"
     assert bad == [], (
         f"growth over {MOST_GROWTH_PER_DOUBLING}x per doubling:\n  " + "\n  ".join(bad))
+
+
+def test_a_tripped_growth_row_prints_every_raw_pair():
+    """Scripted readings, no engine and no clock: the collection reads small then large
+    in each repetition, and the line is exactly the verdict plus every pair in that order."""
+    readings = iter([0.010, 0.030, 0.0125, 0.0325, 0.000004, 0.0004])
+    trials, raws = _growth_trials(lambda: next(readings), lambda: next(readings))
+    assert trials == [(pytest.approx(3.0), 0.010, 0.030),
+                      (pytest.approx(2.6), 0.0125, 0.0325),
+                      (pytest.approx(40.0), SMALL_SIDE_FLOOR_S, 0.0004)]
+    assert raws == [0.010, 0.0125, 0.000004]
+    line = _growth_trip_line("some_label", 1000, 2000, "file", min(trials), trials, raws)
+    assert line == (
+        "some_label 1000->2000 on file: 0.0125s -> 0.0325s, 2.60x (cleanest of 3); raw pairs: "
+        "rep 1: 10.00 ms -> 30.00 ms (3.00x); "
+        "rep 2: 12.50 ms -> 32.50 ms (2.60x); "
+        "rep 3: 0.0040 ms (counted as 0.01 ms) -> 0.40 ms (40.00x)")
+    # A clean row prints nothing: the formatter is only called past the bar.
+    assert MOST_GROWTH_PER_DOUBLING == 2.5
 
 
 @pytest.mark.parametrize("channel", ["file", "message"])
