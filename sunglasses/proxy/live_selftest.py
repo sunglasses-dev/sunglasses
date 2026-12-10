@@ -62,7 +62,10 @@ _INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
          "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                     "clientInfo": {"name": "sunglasses-doctor", "version": "1"}}}
 _INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-_PING = {"jsonrpc": "2.0", "id": 4, "method": "ping"}
+# The second request that must cross before any approval: a second `initialize` under its own id, which the
+# proxy forwards and the echo server answers like the first. (A ping would not prove the forward path: before
+# an approval the proxy answers it itself.)
+_PING = {"jsonrpc": "2.0", "id": 4, "method": "initialize", "params": _INIT["params"]}
 _LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
 _CALL = {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
          "params": {"name": "echo", "arguments": {"text": "doctor"}}}
@@ -284,7 +287,7 @@ def _only_proxy_listing(received, sent) -> bool:
 
 
 _INIT_EXPECTED = _echo_handle(_INIT)
-_PING_EXPECTED = {"jsonrpc": "2.0", "id": 4, "result": {}}
+_PING_EXPECTED = _echo_handle(_PING)
 
 
 def _battery(argv, env, tmp, ingress, proc_file, first_reply_s, budget):

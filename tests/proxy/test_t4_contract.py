@@ -189,7 +189,7 @@ def _invoke(request_id):
 
     route = Route(session=session, log=None, upstream_write=lambda raw: None,
                   client_write=lambda raw: None, scan=scan, catalog=CATALOG,
-                  approvals=types.SimpleNamespace(may_call=lambda *a: None))
+                  approvals=types.SimpleNamespace(may_call=lambda *a: None, may_proceed=lambda *a: None))
     route._record = lambda event, **kw: settlements.append(None) or True
     route._settle_withheld = lambda request_id, reason, rule, **kw: settlements.append(
         dict(id=request_id, reason=reason, rule=rule))

@@ -26,9 +26,9 @@ for raw in sys.stdin.buffer:
   if plan.get('list_changed'):emit({'jsonrpc':'2.0','method':'notifications/tools/list_changed','params':{}})
   if plan.get('delay'):
    (root/'held').touch();threading.Thread(target=delayed,args=(reply,),daemon=True).start();continue
- if method=='ping' and plan.get('silent'):
+ if method in ('ping','initialize') and plan.get('silent'):
   (root/'held').touch();continue
- if method=='ping' and plan.get('partial'):
+ if method in ('ping','initialize') and plan.get('partial'):
   sys.stdout.buffer.write(b'{');sys.stdout.buffer.flush();(root/'held').touch();continue
  if reply is not None:emit(reply)
  if plan.get("exit_after_reply"):raise SystemExit(plan["exit_after_reply"])

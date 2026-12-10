@@ -46,7 +46,11 @@ def test_the_alias_passes_the_separator_and_the_server_argv_through(tmp_path):
     """The whole reason it is not a subparser. Everything after `--` is the
     server's command line and must arrive unedited."""
     ingress = tmp_path / "in.log"
-    frame = (json.dumps({"jsonrpc": "2.0", "id": 5, "method": "ping"})
+    # An initialize, because the handshake is the one request that crosses before any approval (a ping is
+    # answered by the proxy and would never reach the server).
+    frame = (json.dumps({"jsonrpc": "2.0", "id": 5, "method": "initialize",
+                         "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "t", "version": "0"}}})
              + "\n").encode()
     proc = subprocess.run(
         [sys.executable, "-m", "sunglasses.cli", "proxy",

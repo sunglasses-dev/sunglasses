@@ -510,6 +510,25 @@ class Store:
                 return DESCRIPTOR_CHANGED
             return None
 
+    def may_proceed(self):
+        """None while an approved server may be used at all (any method that is not a tool call).
+
+        `may_call` without the tool: the same blocked-reason order, the same re-read of the record on disk, so
+        a revoke made without asking us closes it. A method that is not a tool call names no tool whose
+        descriptor could be checked, so the question is only whether this server is approved right now.
+        """
+        with self._lock:
+            blocked = self._blocked()
+            if blocked:
+                return blocked
+            record, bad = self._record_or_reason()
+            if bad or record is None:
+                return SCAN_EXCEPTION if bad else APPROVAL_REQUIRED
+            if record.get("snapshot_sha256") != self._active["snapshot"]:
+                self._active = None
+                return DESCRIPTOR_CHANGED
+            return None
+
     def _blocked(self):
         """The reason nothing may pass, in the order the rows put them.
 

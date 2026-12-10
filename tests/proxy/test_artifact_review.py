@@ -15,8 +15,11 @@ def read_pgid(path,tries=20,pause=0.05):
   except (ValueError,KeyError,OSError):time.sleep(pause)
  return None
 def wire(m):return (json.dumps(m,separators=(',',':'))+'\n').encode()
-def req(i,method='ping',params=None):
+def req(i,method='initialize',params=None):
+ # Default method: the one request that crosses before any approval. These rows are about deadlines and
+ # teardown on the forward path; a ping is answered by the proxy and never reaches it.
  m={'jsonrpc':'2.0','id':i,'method':method}
+ if params is None and method=='initialize':params={'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'t','version':'0'}}
  if params is not None:m['params']=params
  return m
 def _proxy_gone(a):
@@ -261,7 +264,21 @@ def test_AR12_approve_command_exists(tmp_path):
  assert p.returncode!=2
 
 def test_AR13_stdout_stall_has_bounded_teardown(artifact):
- a=artifact(padding=1048576,consume=False);a.send(req(1));time.sleep(5.8)
+ # The client side stalls because nobody reads the proxy's stdout. A flood of refused requests fills the
+ # client pipe.
+ a=artifact(consume=False)
+ # The flood is sent from its own thread and ends at the first broken pipe. Once the proxy stalls on its
+ # output it stops reading its input, so the client's own pipe fills and the send blocks; the proxy then tears
+ # itself down, exactly as this row asserts, and the send that was blocked breaks. That break is the teardown
+ # arriving, not a failure of the row. The frame where it arrives depends on the scheduler, so an inline
+ # flood would raise BrokenPipeError at a different frame on each run. On a proxy that never tears down the
+ # send stays blocked and the assertions below fail, instead of the row hanging in its own loop.
+ def flood():
+  try:
+   for i in range(1,1501):a.send(req(i,'prompts/list'))   # refused, ~350 bytes each (a ping gets a 35-byte answer)
+  except BrokenPipeError:pass
+ threading.Thread(target=flood,daemon=True).start()
+ time.sleep(5.8)
  rows=a.receipts()
  (a.root/'observation.json').write_text(json.dumps({'proxy_alive':a.p.poll() is None,'write_stalled_events':sum(r['kind']=='WRITE_STALLED' for r in rows)}))
  assert any(r['kind']=='WRITE_STALLED' for r in rows)

@@ -42,6 +42,9 @@ def _code(raw):
 
 
 class _Approved:
+    def may_proceed(self):
+        return None
+
     def may_call(self, tool_name, descriptor_sha256):
         return None
 

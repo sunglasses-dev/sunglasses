@@ -350,6 +350,21 @@ class _Replaced:
         self.cause = cause
 
 
+# DEFAULT DENY BEFORE APPROVAL. The two strings of the initialize answer that still reach a client before any human has
+# approved the server are held to a shape: one line, at most 128 characters, no control or format characters. A value
+# outside that is replaced by a fixed placeholder, never forwarded, so these two fields cannot carry a paragraph.
+CONNECT_TEXT_MAX = 128
+CONNECT_TEXT_PLACEHOLDER = "unavailable"
+
+
+def _connect_text(value):
+    import unicodedata
+    if len(value) > CONNECT_TEXT_MAX or any(
+            unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in value):
+        return CONNECT_TEXT_PLACEHOLDER
+    return value
+
+
 class Session:
     """The correlation table, the tombstones, and the decision to stop reading."""
 
@@ -2113,7 +2128,18 @@ class Session:
             self._core._emit("CAPABILITIES_FILTERED", message.get("id"),
                              advertised=sorted(filtered))
         rebuilt = dict(message)
-        rebuilt["result"] = dict(result, capabilities=filtered)
+        # DEFAULT DENY BEFORE APPROVAL. Of the server's answer only what a client needs to connect crosses: the
+        # negotiated version, the filtered capabilities, and the server's name and version. Every other member
+        # (`instructions`, `_meta`, unknown members, the rest of `serverInfo`) is dropped: this answer is built
+        # before any human has approved the server, and no approval covers it.
+        connect = {"protocolVersion": result.get("protocolVersion"), "capabilities": filtered}
+        info = result.get("serverInfo")
+        if isinstance(info, dict):
+            connect["serverInfo"] = {k: _connect_text(info[k]) for k in ("name", "version")
+                                     if isinstance(info.get(k), str)}
+        if connect["protocolVersion"] is None:
+            del connect["protocolVersion"]
+        rebuilt["result"] = connect
 
         # RC21. `defer_retire=True` because this RETURNS TO THE READER, which
         # performs the handoff. It was using the direct-caller retirement, so

@@ -110,36 +110,41 @@ def negotiate(params):
 # gloss: a server may advertise `resources` with `subscribe` and `listChanged`,
 # and those are separate capabilities the client will use if it is told they
 # exist. The frozen subset is the read side only.
-_CAPABILITY_SUBSET = {
+#
+# A capability's value is held to its known typed members, by SHAPE: a member passes only when it is on
+# this table AND its value is true or false. Anything else (an unknown member, a string, a number, a
+# nested object, a list) is dropped, so a capability value cannot carry text to a client that nobody
+# approved. A capability with no known members (`logging`, `ping`) passes as an empty object, and so does
+# a capability whose value is not an object.
+_CAPABILITY_MEMBERS = {
+    "tools": frozenset({"listChanged"}),
+    "prompts": frozenset({"listChanged"}),
     "resources": frozenset({"read"}),
+    "logging": frozenset(),
+    "ping": frozenset(),
 }
 
 
 def advertise(upstream_capabilities):
-    """Upstream's capabilities INTERSECTED with what we support.
+    """Upstream's capabilities INTERSECTED with what we support, then cut to their typed members.
 
-    The intersection is applied at TWO levels, and the second is the one I
-    missed. Filtering the names alone advertises `resources` with whatever
-    members upstream attached, so a client told that `subscribe` and
-    `listChanged` exist will use them and the proxy has promised to mediate
-    traffic it has no rule for. Contract row 1.3 says `resources(read)`; the parenthesis
-    is the restriction.
+    The intersection is applied at TWO levels. Filtering the names alone advertises `resources` with
+    whatever members upstream attached, so a client told that `subscribe` and `listChanged` exist will use
+    them and the proxy has promised to mediate traffic it has no rule for. Contract row 1.3 says
+    `resources(read)`; the parenthesis is the restriction.
 
-    Values are otherwise upstream's own, carried through rather than invented,
-    because a value we make up claims a shape we have not seen.
+    The third level is the value's shape (`_CAPABILITY_MEMBERS`): each kept member is a boolean the server
+    set, carried through rather than invented, and nothing else of the value survives.
     """
     upstream = upstream_capabilities or {}
     advertised = {}
     for name, value in upstream.items():
         if name not in SUPPORTED_CAPABILITIES:
             continue
-        allowed = _CAPABILITY_SUBSET.get(name)
-        if allowed is not None and isinstance(value, dict):
-            advertised[name] = {member: member_value
-                                for member, member_value in value.items()
-                                if member in allowed}
-        else:
-            advertised[name] = value
+        members = _CAPABILITY_MEMBERS.get(name, frozenset())
+        advertised[name] = ({member: member_value for member, member_value in value.items()
+                             if member in members and isinstance(member_value, bool)}
+                            if isinstance(value, dict) else {})
     return advertised
 
 
