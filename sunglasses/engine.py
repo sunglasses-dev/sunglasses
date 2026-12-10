@@ -56,7 +56,7 @@ from .preprocessor import (CONTROL_CHARS, ENRICH_MAX_LEN, HOMOGLYPHS, HTML_FALLB
                            space_ignorable_between_words, keyword_view_between_words,
                            paragraph_offsets_in_keyword_view, strip_ignorable, strip_invisible,
                            BLANKS, IGNORABLE_CHARS, PUNCT_LOOKALIKES, WORD_CHAR, decoded_at,
-                           decoded_before)
+                           decoded_before, has_written_sign)
 
 # The lead-in that six shipped regexes (GLS-IP-006 and GLS-EX-030) begin with: a sentence
 # boundary character and then any whitespace, newlines included. The twin differs in one
@@ -811,6 +811,10 @@ _ENTITY_RX = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);?"
 _PERCENT_RX = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
 _PERCENT_ONE_RX = re.compile(r"%[0-9A-Fa-f]{2}")
 _HEXESC_RX = re.compile(r"\\x[0-9A-Fa-f]{2}")
+# The written signs (= and :) the regex lane's fold reads in one more spelling than the pipeline's
+# escape passes do: a four-digit backslash-u escape, and a percent sign escape inside a longer run.
+_USIGN_RX = re.compile(r"\\u003[dDaA]")
+_PERCENT_SIGN_RX = re.compile(r"%3[dDaA]")
 _ESCAPE_RX = re.compile("[&%\\\\\U000e0020-\U000e007e]")
 # What an entity, a percent escape or a hex escape looks like before its last character.
 _UNFINISHED_ESCAPE_RX = re.compile(r"&(?:#[xX]?[0-9a-fA-F]*|[A-Za-z][A-Za-z0-9]*)?|%[0-9A-Fa-f]?|\\(?:x[0-9A-Fa-f]?)?")
@@ -1084,6 +1088,10 @@ class _Walk:
             m = _HEXESC_RX.match(raw, j)
             if m:
                 used, text = m.end() - j, chr(int(m.group()[2:], 16))
+            else:
+                m = _USIGN_RX.match(raw, j)
+                if m:
+                    used, text = m.end() - j, chr(int(m.group()[2:], 16))
         elif "\U000e0020" <= c <= "\U000e007e":
             text = chr(ord(c) - 0xE0000)
         return used, self._variants(text)
@@ -1352,7 +1360,7 @@ class _Walk:
                 self._mark()
                 continue
             used, readings = self._produced(j)
-            for reading in readings:
+            for used, reading in [(used, r) for r in readings] + self._sign_in_run(j):
                 if view.startswith(reading, i):
                     if self._decodes(view, i) or self._layered(reading, j + used):
                         # What the reading produced is itself an escape (a nested entity,
@@ -1369,8 +1377,44 @@ class _Walk:
                     self._mark()
                     break
             else:
-                if not self._widened(i, j):
+                if not (self._kept_escape(i, j) or self._widened(i, j)):
                     self.dead = True
+
+    def _sign_in_run(self, j: int) -> list:
+        """(raw characters used, reading) for the sign escape that starts a longer run of percent
+        escapes at j. _produced reads the whole run, which is what the pipeline's own view holds;
+        the regex lane's widened fold decodes only the sign escapes of the run and leaves the others
+        as written (ab%3d%41cd reads ab=%41cd there), so the sign alone is tried after the run."""
+        raw = self.raw
+        if raw[j] != "%" or _PERCENT_SIGN_RX.match(raw, j) is None or _PERCENT_ONE_RX.match(raw, j + 3) is None:
+            return []
+        return [(3, reading) for reading in self._variants("=" if raw[j + 2] in "dD" else ":")]
+
+    def _kept_escape(self, i: int, j: int) -> bool:
+        """One step over an escape the pipeline decodes that the view holds as written: the regex
+        lane's widened fold decodes numeric references to letters and digits and the two signs only,
+        so a percent code, a hex escape or an entity beside them stays in the view, spelled as it is
+        in the raw text. The raw text and the view then hold the same characters in the same place,
+        and the walk goes over them as an identical run. The whole escape must be there as written."""
+        raw, view = self.raw, self.view
+        c = raw[j]
+        if c == "&":
+            m = _ENTITY_RX.match(raw, j)
+        elif c == "%":
+            m = _PERCENT_ONE_RX.match(raw, j)
+        elif c == "\\":
+            m = _HEXESC_RX.match(raw, j)
+        else:
+            return False
+        if m is None or not self._decodes(raw, j):
+            return False
+        n = m.end() - j
+        if i + n > self.limit or view[i:i + n] != raw[j:j + n]:
+            return False
+        self.i = i + n
+        self.j = j + n
+        self._mark()
+        return True
 
     def _widened(self, i: int, j: int) -> bool:
         """One step of the regex lane's widened fold (preprocessor.strip_ignorable,
@@ -6227,9 +6271,9 @@ class SunglassesEngine:
         # covers, as it would be in the twin. A rule that also carries a regex becomes a candidate of
         # this view and is corroborated on this view's own normalized text (step 3.5), the text its
         # keyword stood in. Nothing else about a finding that stands changes. A text
-        # without such a run (every ASCII text with no control character or letter
-        # reference) gets no second reading.
-        wide_input = not text.isascii() or "&#" in text or bool(CONTROL_CHARS.search(text))
+        # without such a run (every ASCII text with no control character, letter
+        # reference or written sign) gets no second reading.
+        wide_input = not text.isascii() or "&#" in text or bool(CONTROL_CHARS.search(text)) or has_written_sign(text)
         decoded = spaced = keyword_view = None
         spaced_candidates = {}
         if wide_input:
@@ -6288,7 +6332,9 @@ class SunglassesEngine:
         # sequences and expands some code points), look-alike letters and
         # punctuation mapped to their ASCII character, a blank-drawn character
         # read as a space, and a numeric character reference that spells an
-        # ASCII letter or digit decoded (preprocessor.IGNORABLE_RANGES,
+        # ASCII letter or digit decoded, and an = or a : written as a reference,
+        # a named reference, a percent code or a backslash escape
+        # (preprocessor.IGNORABLE_RANGES,
         # PUNCT_LOOKALIKES, BLANKS, decode_letter_references). Without them a
         # TAG-block code point, a Hangul filler, a bidi control or a variation
         # selector in each word, a minus sign for a hyphen or one character
@@ -6299,9 +6345,11 @@ class SunglassesEngine:
         # decoding, leet, whitespace-collapse and ROT13 / reversed steps
         # change length and meaning, and on a long document they re-create
         # the spread-text false positives the co-occurrence window exists to
-        # prevent (see step 3.5). Two of them change ASCII: the letter
-        # reference, and deleting an ASCII control character (a NUL, a bell, a
-        # delete byte). ASCII input without "&#" or a control (the common case)
+        # prevent (see step 3.5). Two of them change ASCII: the reference
+        # fold (a letter or a digit written as a character reference, and an = or a
+        # : written as a reference, a named reference, a percent code or a
+        # backslash escape), and deleting an ASCII control character (a NUL, a
+        # bell, a delete byte). ASCII input without "&#", a written sign or a control (the common case)
         # is therefore never folded and never pays a second pass; input that
         # folds to itself does not either.
         #

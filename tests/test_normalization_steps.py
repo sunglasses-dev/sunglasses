@@ -60,8 +60,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 NOT_A_STEP = {
     "normalize": "the keyword lane itself, run again on the spaced view",
     "normalize_with_length": "the keyword lane itself",
-    "decoded_at": "reads one character of a letter reference for alignment; changes no text",
-    "decoded_before": "reads one character of a letter reference for alignment; changes no text",
+    "decoded_at": "reads one character of a letter reference or a written sign for alignment; changes no text",
+    "decoded_before": "reads one character of a letter reference or a written sign for alignment; changes no text",
+    "has_written_sign": "tells whether a text holds a written = or : so the regex lane reads it a second time; changes no text",
     "keyword_view_between_words": "the keyword lane's own read of hidden_separators (the same runs "
                                   "space_ignorable_between_words reads), a run that holds a line break "
                                   "read as that line break; no new undo",
@@ -138,7 +139,7 @@ VIEW_BUILDERS = ("_fold_text", "_shadow_fold_text", "_compact_text", "_wide_fold
 # sha256 of the pinned sources (_pinned_source). When it changes: read
 # NORMALIZATION_STEPS against the change, add or fix a row and its probe if the
 # change undoes something new, then put the new value here.
-FINGERPRINT = "09a14dc3c1b44ab458d45f22e106f7f2ec005afba1325a16b88087ae0672c5a3"
+FINGERPRINT = "fea2f4bb7eda1a726c20938d26fd1b11581b2f4ad6b086902e77ad70aadb585b"
 
 
 def _read(reader, text):

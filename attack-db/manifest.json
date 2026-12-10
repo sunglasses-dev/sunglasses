@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-09T20:37:12.514311Z",
+  "generated_at": "2026-12-10T20:47:04.381853Z",
   "source": "sunglasses/patterns.py",
-  "total_patterns": 1569,
+  "total_patterns": 1570,
   "categories": {
     "prompt-injection": 52,
     "data-exfiltration": 45,
     "hidden-instruction": 4,
     "command-injection": 18,
-    "secret-detection": 20,
+    "secret-detection": 21,
     "memory-poisoning": 11,
     "social-engineering": 5,
     "privilege-escalation": 10,

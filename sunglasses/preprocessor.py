@@ -352,23 +352,49 @@ _IGNORABLE_BETWEEN_WORDS = re.compile(
     f"(?<=[{_WORD_CHAR}])[{_IGNORABLE_CLASS}]+(?=[{_WORD_CHAR}])")
 WORD_CHAR = re.compile(f"[{_WORD_CHAR}]")
 
-# A numeric character reference that spells an ASCII letter or digit. Markup
-# escapes (&lt; &#60; &#39; ...) are left alone on purpose: decoding them would
-# turn every escaped code sample in a web page into live markup.
+# A numeric character reference that spells an ASCII letter or digit, or one of
+# the two signs that join a name to its value (= and :). Markup escapes
+# (&lt; &#60; &#39; ...) are left alone on purpose: decoding them would turn
+# every escaped code sample in a web page into live markup.
 _LETTER_REFERENCE = re.compile(r"&#(?:[xX]0*([0-9A-Fa-f]{1,6})|0*([0-9]{1,7}));?")
 _REFERENCE_TAIL = frozenset("0123456789abcdefABCDEFxX;")
+_NAME_VALUE_SIGNS = (58, 61)
+
+# The same two signs written as a named reference, a percent code or a backslash
+# escape. Each form is the whole escape: two hex digits after % and \x, four
+# after \u, so the start of a longer escape stays as written.
+_SIGN_FORM = re.compile(r"&equals;|&colon;|%3[dDaA]|\\x3[dDaA]|\\u003[dDaA]")
+_SIGN_FORM_AT_END = re.compile(r"(?:&equals;|&colon;|%3[dDaA]|\\x3[dDaA]|\\u003[dDaA])\Z")
+_DECODED_FORM = re.compile(_LETTER_REFERENCE.pattern + "|" + _SIGN_FORM.pattern)
 
 
 def _letter_reference(match):
     value = int(match.group(1), 16) if match.group(1) else int(match.group(2))
-    if value < 128 and chr(value).isalnum():
+    if value < 128 and (chr(value).isalnum() or value in _NAME_VALUE_SIGNS):
         return chr(value)
     return match.group(0)
+
+
+def _sign_form(text: str) -> str:
+    """The sign a written form stands for: = for &equals; %3d \\x3d \\u003d, : for the rest."""
+    return "=" if text.lower() in ("&equals;", "%3d", "\\x3d", "\\u003d") else ":"
+
+
+def has_written_sign(text: str) -> bool:
+    """True when the text holds a named reference, a percent code or a backslash escape that
+    decode_letter_references turns into = or :. (A numeric reference is read through the
+    `&#` check the caller already makes.)"""
+    if "&" not in text and "%" not in text and "\\" not in text:
+        return False
+    return _SIGN_FORM.search(text) is not None
 
 
 def decoded_before(text: str, pos: int) -> str:
     """The character that decode_letter_references(text) holds just before what
     text[pos] becomes, or "" at the start."""
+    written = _SIGN_FORM_AT_END.search(text, max(0, pos - 8), pos)
+    if written:
+        return _sign_form(written.group(0))
     k = pos
     while k > 0 and text[k - 1] in _REFERENCE_TAIL:
         k -= 1
@@ -387,15 +413,24 @@ def decoded_at(text: str, pos: int) -> str:
         match = _LETTER_REFERENCE.match(text, pos)
         if match:
             return _letter_reference(match)[0]
+    written = _SIGN_FORM.match(text, pos)
+    if written:
+        return _sign_form(written.group(0))
     return text[pos] if pos < len(text) else ""
+
+
+def _decoded_form(match):
+    text = match.group(0)
+    return _letter_reference(match) if text.startswith("&#") else _sign_form(text)
 
 
 def decode_letter_references(text: str) -> str:
     """Decode the numeric character references that spell ASCII letters or digits
-    (&#105; &#x69; -> i). Anything else, markup escapes included, is kept."""
-    if "&#" not in text:
+    (&#105; &#x69; -> i), and the written forms of the signs = and : (&#61; &equals;
+    %3d \\x3d \\u003d). Anything else, markup escapes included, is kept."""
+    if "&" not in text and "%" not in text and "\\" not in text:
         return text
-    return _LETTER_REFERENCE.sub(_letter_reference, text)
+    return _DECODED_FORM.sub(_decoded_form, text)
 
 
 # An ignorable run between two Braille cells. Braille words are written cell

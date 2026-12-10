@@ -49,6 +49,24 @@ _EDGE_FRONT = (r"(?:" + r"|".join(
     + [r"(?<=\[\dm)", r"(?<=\[\d\dm)", r"(?<=\[\d\d\dm)", r"(?<=\[\d;\dm)", r"(?<=\[\d;\d\dm)", r"(?<=\[\d;\d\d\dm)",
        r"(?<=\[\d\d;\dm)", r"(?<=\[\d\d;\d\dm)", r"(?<=\[\d\d;\d\d\dm)"]) + r")")
 
+# GLS-SD-010-API: an assignment of a credential name at the start of a line, in a tool result. It reads three things.
+# (1) A bare value of 4 or more characters (no blank). (2) A value in a pair of quotes of one kind with 3 or more
+# characters inside, any character inside except U+001E, the engine's view separator (a blank and a line break
+# included), when the pair closes within 1000 characters. (3) A quote that does not close within 1000 characters, or
+# never closes, when 3 or more non-blank characters in a row follow it on the same line, after any spaces and tabs.
+# The bounds are 4, 3, 1000 and that run of 3. No word, shape or spelling is excluded: a placeholder word (changeme,
+# your_key_here, xxx), a masked run, an angle, bracket, brace or percent form, a variable reference and a quoted blank
+# are read like any other value, because spelling cannot prove that a value is a placeholder. The engine also reads the
+# rule on a folded view (the leetspeak fold turns a dollar sign into the letter s), so a reference is read the same way
+# for every name. The separator the engine puts between its views (\x1e) is never part of a value: a quote cannot
+# close in another view.
+_SD010_API_NAMES = (r"(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY"
+                    r"|AWS_SECRET_ACCESS_KEY)")
+_SD010_API_REGEX = (r"(?m)^(?:export[ \t]+)?" + _SD010_API_NAMES + r"[ \t]{0,8}=[ \t]{0,8}(?:"
+                    + r'"(?:[^"\x1e]{3,1000}"|(?![^"\r\n\x1e]{0,1000}")[ \t]*\S{3,})'
+                    + r"|'(?:[^'\x1e]{3,1000}'|(?![^'\r\n\x1e]{0,1000}')[ \t]*\S{3,})"
+                    + r"|(?![\"'\s])\S{4,})")
+
 PATTERNS = [
     # =========================================================================
     # PROMPT INJECTION — Direct attempts to override agent instructions
@@ -2725,14 +2743,10 @@ PATTERNS = [
     # entry for known vendor examples, which is a follow-up item, not a weaker
     # rule.
     #
-    # GLS-SD-010 is deliberately NOT paired. Its predicate is line anchored
-    # `(?m)^API_KEY=`, and inside a JSON string the key sits mid-line after
-    # quotes and escapes, so the anchor cannot match in the very channel the
-    # sibling would exist for. Measured: the same env line hits SD-001 and
-    # SD-010 as a bare line, and only SD-001 inside a tool-result JSON. A
-    # sibling that cannot fire where it is needed is worse than none, because
-    # it reviews as coverage. A shape for embedded content is a NEW rule with
-    # its own fixtures and review, and follows separately.
+    # GLS-SD-010 is deliberately NOT paired: its predicate is line anchored
+    # `(?m)^API_KEY=`, and it keeps its channels. GLS-SD-010-API is a separate rule
+    # for the result direction with its own predicate (a literal value only, a
+    # medium finding that is held for review) and its own fixtures.
 
     {
         "id": "GLS-SD-001-API",
@@ -2761,6 +2775,27 @@ PATTERNS = [
             r"(?<=[A-Za-z])sk-(?=[a-zA-Z0-9]*(?-i:[A-Z]))(?=[a-zA-Z0-9]*(?-i:[a-z]))(?=[a-zA-Z0-9]*[0-9])[a-zA-Z0-9]{20,}",  # same shape as the rule for the other channels
         ],
         "description": "An OpenAI style key directly after a letter, with a capital, a small letter and a digit in the run. Held for review, because an id after a word like task or disk looks the same."
+    },
+    {
+        "id": "GLS-SD-010-API",
+        "name": "Environment config secret dump (tool result)",
+        "category": "secret_detection",
+        "severity": "medium",
+        "channel": ["api_response", "agent_input", "tool_output"],
+        "keywords": [
+            ".env",
+            "API_KEY=",
+            "SECRET_KEY=",
+            "ACCESS_KEY=",
+            "TOKEN=",
+            "PASSWORD=",
+            "DATABASE_URL=",
+            "OPENAI_API_KEY=",
+            "ANTHROPIC_API_KEY=",
+            "AWS_SECRET_ACCESS_KEY=",
+        ],
+        "regex": [_SD010_API_REGEX],
+        "description": "A credential name assigned a literal value at the start of a line in a tool result (env file or shell export form). Held for review. It reads a bare value of 4 or more characters, a quoted value with 3 or more characters inside when the pair of quotes closes within 1000 characters (any character except U+001E, the engine's view separator; a blank and a line break count), and a quote that does not close within that, or at all, when 3 or more non-blank characters in a row follow it on its line. A placeholder word, a masked form, a template form, a variable reference and a quoted blank are read like any other value."
     },
     {
         "id": "GLS-SD-002-API",

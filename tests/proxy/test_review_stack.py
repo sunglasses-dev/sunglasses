@@ -49,9 +49,10 @@ def test_RS10_catalog_counts():
  # 1576 -> 1577 and 1588 -> 1589 are one added rule, none removed.
  # 1577 -> 1578 and 1589 -> 1590 are one more added rule, none removed.
  # 1578 -> 1579 and 1590 -> 1591 are one more added rule, none removed.
- assert len(inspection.engine_catalog())==1580
+ # 1580 -> 1581 and 1592 -> 1593 are one more added rule, none removed.
+ assert len(inspection.engine_catalog())==1581
  assert len(inspection.helper_catalog())==12
- assert len(inspection.trusted_catalog())==1592
+ assert len(inspection.trusted_catalog())==1593
 
 def test_RS11_list_finding_provenance_is_preserved():
  page={'tools':[{'name':'echo','inputSchema':{'type':'object'}}]}
