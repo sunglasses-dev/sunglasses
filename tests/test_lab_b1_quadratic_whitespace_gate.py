@@ -377,12 +377,15 @@ def _best_timed(fn, cap, tries=3):
     return best
 
 
-def _min_timed(fn, cap, tries=3):
+def _min_timed(fn, cap, tries=3, runs=None):
     """The fastest of `tries` runs of _timed, always all of them, so a step of the growth test
-    never rests on one run. A run over `cap` ends it at once and is reported as over."""
+    never rests on one run. A run over `cap` ends it at once and is reported as over.
+    When `runs` is a list, every run's seconds is appended to it (reporting only)."""
     best = None
     for _ in range(tries):
         seconds, over = _timed(fn, cap)
+        if runs is not None:
+            runs.append(seconds)
         if over:
             return seconds, True
         if best is None or seconds < best:
@@ -597,16 +600,47 @@ def _family_grows(run, sizes=None):
     return False, steps
 
 
-def _entry_grows(rule_id, index, mode, rx, guards):
+def _growth_raw_lines(raw):
+    """One line per probe family for a failure message, one cell per size that was run, in
+    order: the size and every repetition's seconds in ms, then the best and the step ratio, or
+    that the step went over the budget. A step that went over the budget is listed even when
+    no earlier step could be measured. `raw` is the list _entry_grows fills."""
+    lines = []
+    for name, steps, reps, overs in raw:
+        by_size = {n: (seconds, ratio) for n, seconds, ratio in steps}
+        cells = []
+        for n in sorted(set(by_size) | set(reps)):
+            runs = ", ".join(f"{r * 1000:.2f}" for r in reps.get(n, []))
+            if overs.get(n):
+                tail = f"over the budget ({GROW_CAP_S:g} s)"
+            else:
+                seconds, ratio = by_size[n]
+                tail = (f"best {seconds * 1000:.2f} ms, "
+                        + ("ratio n/a" if ratio is None else f"ratio {ratio:.2f}x"))
+            cells.append(f"n={n}: [{runs}] ms -> {tail}")
+        lines.append(f"  probe {name}: " + " | ".join(cells))
+    return "\n".join(lines)
+
+
+def _entry_grows(rule_id, index, mode, rx, guards, raw=None):
     """True when some probe of the entry grows faster than linear with its size. Each step is
-    the best of three runs."""
+    the best of three runs. When `raw` is a list, one (probe, steps, repetitions, over-budget)
+    row per probe family is appended to it, for the failure message (reporting only)."""
     first = _growth_texts(rx, guards, mode, GROW_START)
     for name in first:
-        def run(n, name=name):
+        reps, overs = {}, {}
+
+        def run(n, name=name, reps=reps, overs=overs):
             text = _growth_texts(rx, guards, mode, n)[name]
             fn = lambda: ENGINE._eval_regex(mode, rx, guards, text)
-            return _min_timed(fn, GROW_CAP_S)
-        grows, _steps = _family_grows(run)
+            runs = []
+            result = _min_timed(fn, GROW_CAP_S, runs=runs)
+            reps[n] = runs
+            overs[n] = result[1]
+            return result
+        grows, steps = _family_grows(run)
+        if raw is not None:
+            raw.append((name, steps, reps, overs))
         if grows:
             return True
     return False
@@ -629,8 +663,10 @@ def test_each_known_slow_entry_still_grows(rule_id, index, mode, rx, guards):
         pytest.skip("the per-probe budget needs SIGALRM")
     if threading.current_thread() is not threading.main_thread():
         pytest.skip("the per-probe budget needs the main thread")
-    assert _entry_grows(rule_id, index, mode, rx, guards), (
-        f"{rule_id} #{index} no longer grows faster than its input; remove it from KNOWN_SLOW")
+    raw = []
+    assert _entry_grows(rule_id, index, mode, rx, guards, raw), (
+        f"{rule_id} #{index} no longer grows faster than its input; remove it from KNOWN_SLOW\n"
+        "raw readings, every repetition:\n" + _growth_raw_lines(raw))
 
 
 @pytest.mark.parametrize("speed", [0.1, 1, 10], ids=["ten_times_faster", "as_measured", "ten_times_slower"])
@@ -687,3 +723,51 @@ def test_a_run_that_is_over_the_cap_every_time_is_still_over():
     _seconds, over = _best_timed(always_slow, 0.1)
     assert over
     assert len(calls) == 3
+
+
+def _scripted_growth_walk(monkeypatch, script, raw):
+    """Run _entry_grows on a scripted clock: _timed answers from `script` (seconds, over) in
+    order and the engine is never called, so there is no SIGALRM, no timer and no machine speed
+    in it. Returns the answer; every scripted answer must have been used."""
+    answers = iter(script)
+    monkeypatch.setitem(globals(), "_timed", lambda fn, cap: next(answers))
+    monkeypatch.setitem(globals(), "_growth_texts", lambda rx, guards, mode, n: {"p": "text"})
+    grows = _entry_grows("GLS-X-000", 0, "plain", None, None, raw)
+    assert next(answers, None) is None, "the scripted walk left answers unused"
+    return grows
+
+
+def test_the_growth_walk_reports_every_repetition_of_every_step(monkeypatch):
+    # Scripted: three runs at the first size, three at the second, a growth of 5x.
+    raw = []
+    grows = _scripted_growth_walk(
+        monkeypatch,
+        [(0.0050, False), (0.0040, False), (0.0060, False),
+         (0.0200, False), (0.0210, False), (0.0300, False)], raw)
+    assert grows
+    assert _growth_raw_lines(raw) == (
+        "  probe p: n=250: [5.00, 4.00, 6.00] ms -> best 4.00 ms, ratio n/a"
+        " | n=500: [20.00, 21.00, 30.00] ms -> best 20.00 ms, ratio 5.00x")
+
+
+def test_a_step_over_the_budget_is_reported_with_its_readings(monkeypatch):
+    # The first step is over the budget and no earlier step could be measured: the walk ends
+    # with no step, and the report still carries the reading and says it was over.
+    raw = []
+    assert not _scripted_growth_walk(monkeypatch, [(1.2, True)], raw)
+    assert _growth_raw_lines(raw) == "  probe p: n=250: [1200.00] ms -> over the budget (1 s)"
+    # Over the budget right after a step that could be measured: both are listed, in order.
+    raw = []
+    assert _scripted_growth_walk(
+        monkeypatch, [(0.0050, False), (0.0040, False), (0.0060, False), (1.1, True)], raw)
+    assert _growth_raw_lines(raw) == (
+        "  probe p: n=250: [5.00, 4.00, 6.00] ms -> best 4.00 ms, ratio n/a"
+        " | n=500: [1100.00] ms -> over the budget (1 s)")
+
+
+def test_collecting_the_raw_readings_does_not_change_the_answer(monkeypatch):
+    # The same scripts with no `raw` list give the same answers as with one.
+    grown = [(0.0050, False), (0.0040, False), (0.0060, False),
+             (0.0200, False), (0.0210, False), (0.0300, False)]
+    assert _scripted_growth_walk(monkeypatch, grown, None) is True
+    assert _scripted_growth_walk(monkeypatch, [(1.2, True)], None) is False
