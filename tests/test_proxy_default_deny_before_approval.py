@@ -299,6 +299,22 @@ def test_a_planted_long_text_member_in_a_capability_never_reaches_the_client(tmp
     ("bell\x07", False),
     ("line\u2028separator", False),
     ("zero\u200bwidth", False),
+    # the three classes the filter also refuses: unassigned (U+0378 has been unassigned in every Unicode release;
+    # U+FFFF and U+FDD0 are noncharacters, which are never assigned), private use (the three planes), a lone surrogate
+    ("unassigned\u0378", False),
+    ("noncharacter\uffff", False),
+    ("noncharacter\ufdd0", False),
+    ("private\ue000use", False),
+    ("private\U000f0000use", False),
+    ("private\U0010fffdplane16", False),
+    ("high\ud800surrogate", False),
+    ("low\udfffsurrogate", False),
+    # controls: text with a meaning stays (a letter with an accent, a symbol, an emoji, a CJK name, a space)
+    ("caf\u00e9-server", True),
+    ("snow\u2603man", True),
+    ("\u540d\u524d-\u30b5\u30fc\u30d0", True),
+    ("two words 1.2.3", True),
+    ("emoji \U0001f600", True),
 ])
 @pytest.mark.parametrize("field", ["name", "version"])
 def test_serverinfo_name_and_version_are_one_short_clean_line_or_a_placeholder(tmp_path, field, value, kept):

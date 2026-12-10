@@ -351,16 +351,21 @@ class _Replaced:
 
 
 # DEFAULT DENY BEFORE APPROVAL. The two strings of the initialize answer that still reach a client before any human has
-# approved the server are held to a shape: one line, at most 128 characters, no control or format characters. A value
-# outside that is replaced by a fixed placeholder, never forwarded, so these two fields cannot carry a paragraph.
+# approved the server are held to a shape: one line, at most 128 characters, and every character one that has a
+# meaning to show: no control, format, line or paragraph separator, no unassigned code point, no private-use code
+# point and no lone surrogate. A value outside that is replaced by a fixed placeholder, never forwarded, so these
+# two fields cannot hold a paragraph or a character no reader can name.
 CONNECT_TEXT_MAX = 128
 CONNECT_TEXT_PLACEHOLDER = "unavailable"
+# Cn (unassigned), Co (private use) and Cs (lone surrogate) join the first four. Cn is read from the running Python's
+# Unicode tables, so a code point a later Unicode release assigns is let through by the interpreter that knows it.
+_CONNECT_TEXT_REFUSED = frozenset(("Cc", "Cf", "Zl", "Zp", "Cn", "Co", "Cs"))
 
 
 def _connect_text(value):
     import unicodedata
     if len(value) > CONNECT_TEXT_MAX or any(
-            unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in value):
+            unicodedata.category(ch) in _CONNECT_TEXT_REFUSED for ch in value):
         return CONNECT_TEXT_PLACEHOLDER
     return value
 
