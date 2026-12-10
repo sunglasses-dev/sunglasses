@@ -5,6 +5,38 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.34] — 2026-12-09
+
+### Security
+
+- Before a person has approved a server, the MCP proxy lets only the MCP handshake cross. Every other request from the client is answered by the proxy and is not forwarded to the server. A `ping` gets the empty result, the `server/discover` probe gets method not found, and every other request gets the typed refusal `APPROVAL_REQUIRED`. Upgrade if you run the MCP proxy.
+
+### Changed
+
+- Before approval the MCP proxy drops every notification from the client except the one that ends the handshake, and every notification the server sends. The one exception is the tool list changed notification in a session where an approval was committed earlier, so a client learns that the list moved.
+
+- The answer to `initialize` that reaches the client carries the negotiated protocol version, the capabilities and the server's name and version, in every state. Each capability carries only its known members, each as true or false. The name and the version are each one line of at most 128 characters, and a value outside that is replaced by the word `unavailable`. The server's `instructions` text and every other member of that answer are not passed on.
+
+- Before approval the MCP proxy gives one reason for a refused request, `APPROVAL_REQUIRED`, also for a method it has no inspection for. After approval such a method keeps the reason `UNINSPECTED_METHOD`.
+
+- After approval a `ping` is forwarded to the server as before.
+
+- The doctor's live self test sends a second `initialize` as the request that must cross the proxy.
+
+- This release changes the MCP proxy only. The rules and the scan are those of 0.6.33.
+
+### Known limits
+
+- The server's `instructions` text does not reach the client through the proxy, also for an approved server. A client that hands that text to its model does not get it.
+
+- The server's name and version reach the client before approval, each held to one short line.
+
+- A second `initialize` crosses before approval and gets the same reduced answer.
+
+- To build the snapshot a person approves, the proxy itself asks the server for its tool list before approval.
+
+- The proxy starts the server process when the proxy starts, before any approval, with the environment, the folder and the arguments the client's configuration gives it. Approval decides what crosses the proxy. It does not decide whether the server process runs.
+
 ## [0.6.33] — 2026-12-06
 
 ### Security
