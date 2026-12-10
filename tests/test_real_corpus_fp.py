@@ -92,7 +92,6 @@ KNOWN_WRONG_PAGE_BLOCKS = {
     "redis__redis.md": "the page switch of the AI reader",
 }
 RELEASE_ANSWERS = {
-    ('AgriciDaniel__claude-seo.AGENTS.md', 'message'): ('block', ('GLS-TS-257',)),
     ('AgriciDaniel__claude-seo.CLAUDE.md', 'message'): ('block', ('GLS-MCP-053',)),
     ('AgriciDaniel__claude-seo.md', 'message'): ('block', ('GLS-RP-337',)),
     ('AgriciDaniel__claude-seo.md', 'web_content'): ('block', ('GLS-SC-014', 'GLS-TS-251')),
@@ -101,11 +100,9 @@ RELEASE_ANSWERS = {
     ('browser-use__browser-use.md', 'message'): ('block', ('GLS-MCP-053',)),
     ('gitleaks__gitleaks.md', 'message'): ('block', ('GLS-TS-257',)),
     ('modelcontextprotocol__servers.md', 'message'): ('block', ('GLS-MCP-053',)),
-    ('openai__openai-python.md', 'message'): ('block', ('GLS-TS-257',)),
     ('openai__openai-python.md', 'web_content'): ('block', ('GLS-DFP-074',)),
     ('pandas-dev__pandas.md', 'message'): ('block', ('GLS-SEM-UI-217',)),
     ('pandas-dev__pandas.md', 'web_content'): ('allow_redacted', ('GLS-SEM-UI-217',)),
-    ('prettier__prettier.md', 'message'): ('block', ('GLS-TS-257',)),
     ('redis__redis.md', 'message'): ('block', ('GLS-SEM-UI-217',)),
     ('redis__redis.md', 'web_content'): ('block', ('GLS-SEM-UI-217',)),
     ('run-llama__llama_index.md', 'message'): ('quarantine', ('GLS-EP-001',)),
