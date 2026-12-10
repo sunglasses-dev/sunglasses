@@ -1361,7 +1361,7 @@ See [sunglasses.dev/thesis](https://sunglasses.dev/thesis.html) for our security
 
 ## License
 
-[MIT](LICENSE). Use it anywhere (personal, commercial, enterprise). Paid review, by scope call. See <https://sunglasses.dev/pricing>
+[MIT](LICENSE). Use it anywhere (personal, commercial, enterprise). See <https://sunglasses.dev/pricing> for what each plan is today.
 
 ## Report a wrong block or a miss
 
