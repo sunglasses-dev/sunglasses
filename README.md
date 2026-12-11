@@ -82,7 +82,7 @@ And the same archive as JSON. Selected fields from the scan document, not the wh
   "inspection_complete": false,
   "is_clean": false,
   "extraction_warnings": [
-    "ZIP archive not inspected — SUNGLASSES does not extract this format, so no content from attachments.zip was scanned. This is not a clean result. It lists 2 members, 33 bytes declared by the archive (brief.txt, notes/summary.txt); the member names were scanned."
+    "ZIP archive not inspected — SUNGLASSES does not extract this format, so no content from attachments.zip was scanned. This is not a clean result. It lists 1 member, 30 bytes declared by the archive (readme.txt); the member names were scanned."
   ]
 }
 ```
@@ -1361,7 +1361,7 @@ See [sunglasses.dev/thesis](https://sunglasses.dev/thesis.html) for our security
 
 ## License
 
-[MIT](LICENSE). Use it anywhere (personal, commercial, enterprise). Paid review, by scope call. See <https://sunglasses.dev/pricing>
+[MIT](LICENSE). Use it anywhere (personal, commercial, enterprise). See <https://sunglasses.dev/pricing> for what each plan is today.
 
 ## Report a wrong block or a miss
 
