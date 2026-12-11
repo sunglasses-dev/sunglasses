@@ -96,6 +96,7 @@ def check_release(doc):
                 problems.append("Build does not check the wheel sha256 after the repack")
     problems += check_postcondition(doc)
     problems += check_stats(doc)
+    problems += check_registry(doc)
     return problems
 
 
@@ -607,7 +608,8 @@ def test_the_stats_job_cannot_turn_the_release_run_red():
     doc = load()
     assert doc["jobs"][STATS]["continue-on-error"] is True
     assert not [s for s in doc["jobs"][STATS]["steps"] if "continue-on-error" in s]
-    assert "continue-on-error" not in {k for j, spec in doc["jobs"].items() if j != STATS for k in spec}
+    # only the two side jobs (the stats pull request, the registry entry) may fail without turning the run red
+    assert "continue-on-error" not in {k for j, spec in doc["jobs"].items() if j not in (STATS, REGISTRY) for k in spec}
 
 
 def test_the_stats_job_uses_only_pinned_actions():
@@ -998,3 +1000,135 @@ def test_the_pr_step_refuses_a_file_that_is_not_a_json_object(tmp_path):
     r, tp, origin = _edited_pr_step(tmp_path, lambda text: "[]\n")
     assert r.returncode == 1 and "::error::REFUSED: unexpected change" in r.stdout, (r.stdout, r.stderr)
     assert _no_pr_and_no_branch(tp, origin)
+
+
+# ── the registry job: the MCP registry entry, published with this workflow's own OIDC identity ──
+# The registry gives our organization namespace only to a caller that proves its organization role. The job asks for
+# an OIDC token and a read of the code and nothing else, runs after the upload to PyPI, uses a publisher tool pinned
+# by version and sha256, and no other job waits for it.
+
+REGISTRY = "registry"
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+VERSION_PIN = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
+def _registry_runs(doc):
+    job = (doc.get("jobs") or {}).get(REGISTRY) or {}
+    return [(s or {}).get("run", "") or "" for s in job.get("steps") or []]
+
+
+def check_registry(doc):
+    problems = []
+    jobs = (doc or {}).get("jobs") or {}
+    job = jobs.get(REGISTRY)
+    if not isinstance(job, dict):
+        return [f"{REGISTRY} job is absent"]
+
+    needs = job.get("needs") or []
+    needs = [needs] if isinstance(needs, str) else list(needs)
+    if PUBLISH not in needs:
+        problems.append(f"{REGISTRY} must need {PUBLISH}: the registry checks that the version is on PyPI")
+    cond = str(job.get("if") or "")
+    if re.search(r"always\(\)|failure\(\)|cancelled\(\)", cond):
+        problems.append(f"{REGISTRY} runs after a failed publish: its `if` is `{cond}`")
+    if job.get("continue-on-error") is not True:
+        problems.append(f"{REGISTRY} must set continue-on-error: true on the job, or a registry problem turns a good release run red")
+    if any((s or {}).get("continue-on-error") is True for s in job.get("steps") or []):
+        problems.append(f"{REGISTRY} has a step with continue-on-error: the job must fail visibly, not hide the failure inside a green job")
+
+    for other, spec in jobs.items():
+        n = (spec or {}).get("needs") or []
+        n = [n] if isinstance(n, str) else list(n)
+        if REGISTRY in n:
+            problems.append(f"{other} depends on {REGISTRY}: the upload and the evidence must not wait for the registry")
+
+    perms = job.get("permissions") or {}
+    if perms != {"id-token": "write", "contents": "read"}:
+        problems.append(f"{REGISTRY} must ask for id-token: write and contents: read and nothing else, found {perms}")
+    for other, spec in jobs.items():
+        if other not in (REGISTRY, "provenance", PUBLISH) and "id-token" in ((spec or {}).get("permissions") or {}):
+            problems.append(f"{other} has id-token: write, which only provenance, {PUBLISH} and {REGISTRY} need")
+
+    env = job.get("env") or {}
+    if not VERSION_PIN.match(str(env.get("MCP_PUBLISHER_VERSION", ""))):
+        problems.append(f"{REGISTRY} must pin the publisher tool to a release tag (MCP_PUBLISHER_VERSION), found {env.get('MCP_PUBLISHER_VERSION')!r}")
+    if not SHA256_HEX.match(str(env.get("MCP_PUBLISHER_SHA256", ""))):
+        problems.append(f"{REGISTRY} must pin the publisher archive by sha256 (MCP_PUBLISHER_SHA256)")
+
+    runs = _registry_runs(doc)
+    whole = "\n".join(runs)
+    if "releases/latest" in whole:
+        problems.append(f"{REGISTRY} downloads a moving release (releases/latest)")
+    pin_at = next((i for i, r in enumerate(runs) if "sha256sum -c" in r and "MCP_PUBLISHER_SHA256" in r), None)
+    run_at = next((i for i, r in enumerate(runs) if "./mcp-publisher " in r.replace("./mcp-publisher --version", "")), None)
+    if pin_at is None:
+        problems.append(f"{REGISTRY} never checks the downloaded archive against MCP_PUBLISHER_SHA256")
+    elif run_at is not None and run_at <= pin_at and "tar xzf" not in runs[run_at]:
+        problems.append(f"{REGISTRY} runs the tool before the archive is checked")
+    if pin_at is not None and "tar xzf" in runs[pin_at] and runs[pin_at].index("tar xzf") < runs[pin_at].index("sha256sum -c"):
+        problems.append(f"{REGISTRY} unpacks the archive before it is checked")
+    login = [i for i, r in enumerate(runs) if re.search(r"\./mcp-publisher\s+login\b", r)]
+    if not login or not all(re.search(r"\./mcp-publisher\s+login\s+github-oidc\b", runs[i]) for i in login):
+        problems.append(f"{REGISTRY} must log in with `login github-oidc` and no other way")
+    if re.search(r"--token|MCP_GITHUB_TOKEN|GITHUB_TOKEN", whole) or "secrets." in str(job):
+        problems.append(f"{REGISTRY} must not use a stored token or any secret")
+    publish = [i for i, r in enumerate(runs) if re.search(r"\./mcp-publisher\s+publish\b", r)]
+    if not publish or (login and min(publish) < max(login)):
+        problems.append(f"{REGISTRY} must publish after it has logged in")
+    if "GITHUB_REF_NAME" not in whole or "server.json" not in whole:
+        problems.append(f"{REGISTRY} does not check that server.json describes the tag")
+    for s in job.get("steps") or []:
+        uses = (s or {}).get("uses")
+        if uses and not PINNED.match(uses):
+            problems.append(f"{REGISTRY} uses an unpinned action: {uses}")
+    return problems
+
+
+def test_the_workflow_has_a_sound_registry_job():
+    assert check_registry(load()) == []
+
+
+def test_the_registry_job_comes_after_the_upload_and_nothing_waits_for_it():
+    jobs = load()["jobs"]
+    assert jobs[REGISTRY]["needs"] == PUBLISH
+    assert not [j for j, spec in jobs.items() if REGISTRY in ([spec.get("needs")] if isinstance(spec.get("needs"), str) else spec.get("needs") or [])]
+
+
+def test_the_registry_job_holds_an_identity_token_and_a_read_and_nothing_else():
+    assert load()["jobs"][REGISTRY]["permissions"] == {"id-token": "write", "contents": "read"}
+
+
+def test_the_registry_job_cannot_turn_the_release_run_red():
+    assert load()["jobs"][REGISTRY]["continue-on-error"] is True
+
+
+def _registry_step(doc, needle):
+    return next(s for s in doc["jobs"][REGISTRY]["steps"] if needle in (s.get("run") or ""))
+
+
+@pytest.mark.parametrize("name,fn", [
+    ("an absent job", lambda d: d["jobs"].pop(REGISTRY)),
+    ("no wait for the upload", lambda d: d["jobs"][REGISTRY].update(needs="build")),
+    ("a wider permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"contents": "write"})),
+    ("an extra permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"pull-requests": "write"})),
+    ("no identity token", lambda d: d["jobs"][REGISTRY]["permissions"].pop("id-token")),
+    ("the job can fail quietly", lambda d: d["jobs"][REGISTRY].pop("continue-on-error")),
+    ("a step can fail quietly", lambda d: d["jobs"][REGISTRY]["steps"][2].update({"continue-on-error": True})),
+    ("another job waits for it", lambda d: d["jobs"]["release-assets"].update(needs=["build", "sbom", REGISTRY])),
+    ("an unpinned tool version", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_VERSION="latest")),
+    ("no sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].pop("MCP_PUBLISHER_SHA256")),
+    ("a short sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_SHA256="a06c9096")),
+    ("a moving release", lambda d: _registry_step(d, "releases/download").update(run=_registry_step(d, "releases/download")["run"].replace("download/${MCP_PUBLISHER_VERSION}", "latest/download"))),
+    ("an archive that is never checked", lambda d: _registry_step(d, "sha256sum -c").update(run="tar xzf x")),
+    ("a stored token", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github --token ${{ secrets.T }}")),
+    ("the device login", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github")),
+    ("an unpinned action", lambda d: d["jobs"][REGISTRY]["steps"][0].update(uses="actions/checkout@v5")),
+    ("no tag check", lambda d: d["jobs"][REGISTRY]["steps"].pop(1)),
+    ("the id-token on another job", lambda d: d["jobs"]["sbom"]["permissions"].update({"id-token": "write"})),
+], ids=lambda v: v if isinstance(v, str) else None)
+def test_the_checker_catches(name, fn):
+    assert check_registry(_mut(fn)) != [] or check_release(_mut(fn)) != [], name
+
+
+def test_the_unmutated_document_is_the_control_for_the_registry_rules():
+    assert check_registry(copy.deepcopy(load())) == [] and check_release(copy.deepcopy(load())) == []
