@@ -1,4 +1,4 @@
-"""The Sunglasses grade: one letter, five section scores, the top three findings.
+"""The Sunglasses grade: one letter, three file section scores, the top three findings.
 
 `sunglasses grade` reads the agent-facing files of a folder (and, unless told
 not to, the state of this machine's guard and signed log) and says what the
@@ -7,37 +7,37 @@ inputs and the same date give the same bytes, and nothing in it reads a clock,
 a file or the network. The published page text is generated from the constants
 below, so the page and the code cannot disagree.
 
-THE FORMULA (formula version 1)
+THE FORMULA (formula version 2)
 
-Five sections, always in this order: agent configs, instruction files and
-skills, MCP servers, runtime guard, evidence.
+The letter and the score come from the three file sections only: agent configs,
+instruction files and skills, MCP servers. What is true of the machine that ran the
+command never changes them, so a repository gets the same letter wherever it is graded.
 
 The instruction-file section is five yes-or-no checks, not the scan's rules: hidden
 text, a secret sent out, fetch and run, approvals switched off, writes into another
 agent's config. Each failed check takes 20 off the section, and any failed check
-allows at most D. A check that did not run leaves the section with no score.
-The other file sections start at 100. Each distinct finding (one match in one file; rules
+allows at most D. A check that did not run leaves the section with no score. A line
+shown as a note under a check passes and changes nothing.
+The other two file sections start at 100. Each distinct finding (one match in one file; rules
 that fire on the same text count once, at the worst severity, the way the scan
 counts its own total) takes a penalty off its section by severity: critical 40, high 15, medium 5,
-low 1. The score never goes below 0. A section with no file to read, or one
-that was not checked, has no score and is left out of the mean; it is never
-counted as 100 or as 0. A finding in a file that no path rule names is not counted.
+low 1. The score never goes below 0. A section with no file to read has no score and is
+left out of the mean; it is never counted as 100 or as 0. A finding in a file that no path
+rule names is not counted. One coverage line says which file sections were read and which
+have no file.
 
-The runtime guard section reads this machine: every server wrapped and the route
-verified 100, every server wrapped but the route not verified 70, at least one
-server reached directly with no guard 40, nothing to guard or nothing readable
-has no score. The evidence section reads the signed log: the chain holds over
-the verified prefix 100, it holds with a limit shown (for example an unsigned
-tail) 80, no log yet 60, the chain is broken 0; a log that could not be read has
-no score.
+The overall score is the mean of the scored file sections, rounded half up. The
+letter is A from 90, B from 80, C from 70, D from 60, F below 60. Two caps
+can only lower the letter: a critical finding, or any failed check, allows at most D; a file or folder
+that was left out or not finished (unfinished, skipped, too large, unreadable, a link left out, or a folder the
+scan did not enter) allows at most B. With no scored file section there is nothing to grade and
+no letter is given.
 
-The overall score is the mean of the scored sections, rounded half up. The
-letter is A from 90, B from 80, C from 70, D from 60, F below 60. Three caps
-can only lower the letter: a critical finding in one of the first three
-sections, or any failed check, allows at most D; a file or folder that was left out or not finished
-(unfinished, skipped, too large, unreadable, a link left out, or a folder the
-scan did not enter) allows at most B; fewer than two scored sections allows at
-most C. With no scored section there is nothing to grade and no letter is given.
+THIS MACHINE. Unless told not to, the command also reads this machine's runtime guard
+(every MCP server wrapped and the route verified, wrapped but not verified, at least one
+reached directly, or none to guard) and signed log (the chain holds, holds with a limit, no
+log yet, broken). Each prints as one plain state with the one free command that changes
+it. They are in their own block and their own key and are not part of the letter or the score.
 
 WHAT IT DOES NOT SAY. Only the files named by the path rules are read. The
 scan matches known patterns. A grade describes what the scan found in the
@@ -65,16 +65,14 @@ from .grade_checks import CHECK_KEYS, CHECKS
 MAX_FILES_SHOWN = 5
 MAX_LINES_SHOWN = 10
 GRADE_FORMAT = 1
-FORMULA_VERSION = 1
+FORMULA_VERSION = 2
 
 SECTIONS = (
     ("agent_configs", "Agent configs"),
     ("instructions_skills", "Instruction files and skills"),
     ("mcp_servers", "MCP servers"),
-    ("runtime_guard", "Runtime guard"),
-    ("evidence", "Evidence"),
 )
-FILE_SECTIONS = ("agent_configs", "instructions_skills", "mcp_servers")
+FILE_SECTIONS = tuple(key for key, _name in SECTIONS)
 SECTION_NAMES = dict(SECTIONS)
 
 PENALTY = {"critical": 40, "high": 15, "medium": 5, "low": 1}
@@ -86,14 +84,30 @@ LETTER_BANDS = ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
 LETTER_ORDER = ("A", "B", "C", "D", "F")
 CAP_CRITICAL = "D"
 CAP_INCOMPLETE = "B"
-CAP_FEW_SECTIONS = "C"
-MIN_SCORED_SECTIONS = 2
 
-# The machine inputs and what each is worth. A state with no score here has none.
-GUARD_SCORES = {"verified": 100, "unverified": 70, "none": 40}
-GUARD_STATES = frozenset(GUARD_SCORES) | {"not_present", "unchecked"}
-EVIDENCE_SCORES = {"verified": 100, "limit": 80, "no_log": 60, "broken": 0}
-EVIDENCE_STATES = frozenset(EVIDENCE_SCORES) | {"unchecked"}
+# This machine: what each state says, in plain words, and the one free command that changes it (None: nothing to change).
+# These never enter the letter or the score.
+MACHINE_GUARD = {
+    "verified": ("Every MCP server on this machine runs through the guard and the route checked out.", None),
+    "unverified": ("Every MCP server on this machine runs through the guard; the route has not been verified.", "sunglasses doctor"),
+    "none": ("At least one MCP server on this machine is reached directly, without the guard.", "sunglasses install <server name>"),
+    "not_present": ("This machine has no MCP server to guard.", None),
+    "unchecked": ("Not checked on this run.", "sunglasses doctor"),
+}
+MACHINE_EVIDENCE = {
+    "verified": ("The signed log checks out.", None),
+    "limit": ("The signed log checks out over the part that could be verified; the check names the limit.", "sunglasses receipts --verify"),
+    "no_log": ("There is no signed log yet.", "sunglasses init"),
+    "broken": ("The signed log's chain is broken.", "sunglasses receipts --verify"),
+    "unchecked": ("Not checked on this run.", "sunglasses receipts --verify"),
+}
+GUARD_STATES = frozenset(MACHINE_GUARD)
+EVIDENCE_STATES = frozenset(MACHINE_EVIDENCE)
+CAP_SENTENCES = {
+    "critical_finding": "A critical finding limits the letter to %s." % CAP_CRITICAL,
+    "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
+    "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
+}
 
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned.",
@@ -103,9 +117,8 @@ KNOWN_LIMITS = (
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
-LIMIT_GUARD_UNCHECKED = "The runtime guard section was not checked on this run."
-LIMIT_EVIDENCE_UNCHECKED = "The evidence section was not checked on this run."
-LIMIT_GUARD_NOTE = "The runtime guard section describes this machine on the date shown only."
+LIMIT_MACHINE_NOT_CHECKED = "This machine's guard and signed log were not checked on this run; they never change the letter."
+LIMIT_MACHINE_NOTE = "The machine block describes this machine on the date shown only; it never changes the letter."
 LIMIT_EVIDENCE_NOTE = "The signed log key commits to a prefix of the log; it does not show who wrote each line."
 LIMIT_INCOMPLETE = "This scan could not finish every file it was given, so the letter is capped."
 LIMIT_FILES_SKIPPED = "Files that were too large, past the file limit, or could not be read in full were skipped, so the letter is capped."
@@ -424,40 +437,32 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
 
     sections = []
     for key, name in SECTIONS:
-        score, state, n = None, "not_checked", 0
-        if key in FILE_SECTIONS:
-            n = counts[key]
-            if key == "instructions_skills":
-                n = failed_checks
-                if staged is None or checks is None:
-                    state = "not_checked"
-                elif staged[key] == 0:
-                    state = "not_present"
-                elif not checks_ran:
-                    state = "not_checked"
-                else:
-                    state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_checks)
-            else:
-                if staged is not None:
-                    state = "scored" if staged[key] > 0 else "not_present"
-                else:
-                    state = "scored" if n > 0 else "not_checked"
-                if state == "scored":
-                    score = max(0, 100 - penalties[key])
-        elif machine is not None:
-            value = machine["guard" if key == "runtime_guard" else "evidence"]
-            table = GUARD_SCORES if key == "runtime_guard" else EVIDENCE_SCORES
-            if value in table:
-                score, state = table[value], "scored"
-            elif value == "not_present":
+        score, state, n = None, "not_checked", counts[key]
+        if key == "instructions_skills":
+            n = failed_checks
+            if staged is None or checks is None:
+                state = "not_checked"
+            elif staged[key] == 0:
                 state = "not_present"
+            elif not checks_ran:
+                state = "not_checked"
+            else:
+                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_checks)
+        else:
+            if staged is not None:
+                state = "scored" if staged[key] > 0 else "not_present"
+            else:
+                state = "scored" if n > 0 else "not_checked"
+            if state == "scored":
+                score = max(0, 100 - penalties[key])
         sections.append({"key": key, "name": name, "score": score, "max": 100, "state": state, "findings": n})
 
+    states_of = {s["key"]: s["state"] for s in sections}
     scored = [s["score"] for s in sections if s["state"] == "scored"]
     if not scored:
         if flagged:
             raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read" % flagged)
-        raise GradeInputError("nothing to grade: no agent-facing file was read and no machine state was checked")
+        raise GradeInputError("nothing to grade: no agent-facing file was read")
     total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
     letter = _band(total)
     banded = letter
@@ -469,8 +474,6 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         caps.append(("failed_check", CAP_CRITICAL))
     if flagged:
         caps.append(("incomplete_scan", CAP_INCOMPLETE))
-    if len(scored) < MIN_SCORED_SECTIONS:
-        caps.append(("too_few_sections", CAP_FEW_SECTIONS))
     capped_by = None
     for reason, ceiling in caps:
         lowered = _worse(letter, ceiling)
@@ -478,17 +481,12 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             letter, capped_by = lowered, reason
 
     limits = list(KNOWN_LIMITS)
-    states = {s["key"]: s for s in sections}
-    guard_checked = machine is not None and machine["guard"] != "unchecked"
-    evidence_checked = machine is not None and machine["evidence"] != "unchecked"
-    if not guard_checked:
-        limits.append(LIMIT_GUARD_UNCHECKED)
-    elif states["runtime_guard"]["state"] == "scored":
-        limits.append(LIMIT_GUARD_NOTE)
-    if not evidence_checked:
-        limits.append(LIMIT_EVIDENCE_UNCHECKED)
-    elif states["evidence"]["state"] == "scored":
-        limits.append(LIMIT_EVIDENCE_NOTE)
+    if machine is None:
+        limits.append(LIMIT_MACHINE_NOT_CHECKED)
+    else:
+        limits.append(LIMIT_MACHINE_NOTE)
+        if machine["evidence"] != "unchecked":
+            limits.append(LIMIT_EVIDENCE_NOTE)
     if unfinished:
         limits.append(LIMIT_INCOMPLETE)
     if files_skipped:
@@ -512,6 +510,23 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     ranked = sorted(findings, key=lambda f: (SEVERITY_RANK[f["severity"]], f["file"], f["id"]))
     top = [{k: f[k] for k in ("id", "name", "severity", "category", "section", "file")} for f in ranked[:3]]
 
+    coverage = {
+        "read": [name for key, name in SECTIONS if states_of[key] == "scored"],
+        "not_present": [name for key, name in SECTIONS if states_of[key] == "not_present"],
+        "not_checked": [name for key, name in SECTIONS if states_of[key] == "not_checked"],
+    }
+    read_counts = None if staged is None else {
+        "instruction_files_read": staged["instructions_skills"],
+        "config_files_read": staged["agent_configs"] + staged["mcp_servers"],
+    }
+    machine_doc = None
+    if machine is not None:
+        machine_doc = {}
+        for key, table in (("runtime_guard", MACHINE_GUARD), ("evidence", MACHINE_EVIDENCE)):
+            state = machine["guard" if key == "runtime_guard" else "evidence"]
+            line, command = table[state]
+            machine_doc[key] = {"state": state, "line": line, "command": command}
+
     digest_inputs = {
         "formula_version": FORMULA_VERSION,
         "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
@@ -521,6 +536,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "staged": staged,
         "machine": machine,
         "checks": check_rows,
+        "coverage": coverage,
     }
     digest = hashlib.sha256(_canonical(digest_inputs).encode("utf-8")).hexdigest()
     return {
@@ -529,7 +545,11 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "score": total,
         "banded_letter": banded,
         "capped_by": capped_by,
+        "cap_sentence": CAP_SENTENCES.get(capped_by),
         "sections": sections,
+        "coverage": coverage,
+        "read_counts": read_counts,
+        "machine": machine_doc,
         "top_findings": top,
         "known_limits": limits,
         "checks": check_rows,
@@ -557,19 +577,18 @@ def formula_text():
     docstring.
     """
     lines = ["Sunglasses grade, formula version %d" % FORMULA_VERSION, ""]
-    lines.append("Sections: " + ", ".join(name for _key, name in SECTIONS) + ".")
+    lines.append("File sections: " + ", ".join(name for _key, name in SECTIONS) + ". The letter and the score come from these only.")
     lines.append("Instruction files and skills: five checks (" + ", ".join(name.lower() for _k, name in CHECKS) +
                  "); each failed check takes off %d. A line shown as a note under a check passes and does not change the score or the letter." % CHECK_PENALTY)
-    lines.append("Each other file section starts at 100. A distinct finding takes off: " +
+    lines.append("Each of the other two file sections starts at 100. A distinct finding takes off: " +
                  ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) + ".")
-    lines.append("Runtime guard: " + ", ".join("%s %d" % (k, v) for k, v in sorted(GUARD_SCORES.items(), key=lambda kv: -kv[1])) +
-                 " (verified: every server wrapped and the route passed its live check; unverified: every server wrapped; none: at least one server reached directly).")
-    lines.append("Evidence: " + ", ".join("%s %d" % (k.replace("_", " "), v) for k, v in sorted(EVIDENCE_SCORES.items(), key=lambda kv: -kv[1])) + ".")
-    lines.append("Overall: the mean of the scored sections, rounded half up. Letters: " +
+    lines.append("Overall: the mean of the scored file sections, rounded half up. Letters: " +
                  ", ".join("%s from %d" % (letter, floor) for floor, letter in LETTER_BANDS) + ", F below %d." % LETTER_BANDS[-1][0])
     lines.append("Caps: a critical finding or a failed check allows at most %s; a file or folder left out or not finished "
-                 "(unfinished, skipped, too large, unreadable, a link left out, a folder the scan did not enter) allows at most %s; "
-                 "fewer than %d scored sections allows at most %s." % (CAP_CRITICAL, CAP_INCOMPLETE, MIN_SCORED_SECTIONS, CAP_FEW_SECTIONS))
+                 "(unfinished, skipped, too large, unreadable, a link left out, a folder the scan did not enter) allows at most %s." %
+                 (CAP_CRITICAL, CAP_INCOMPLETE))
+    lines.append("This machine: the runtime guard and the signed log print as their own block, one plain state each with the one free command "
+                 "that changes it. They are not part of the letter or the score.")
     lines.append("")
     lines.append("Known limits")
     lines.extend("- " + t for t in KNOWN_LIMITS)
@@ -627,33 +646,57 @@ def render_json(doc):
     return json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
 
 
+def _where(files):
+    return "; ".join("%s line %s" % (f["file"], ", ".join(str(n) for n in f["lines"])) for f in files)
+
+
 def render_text(doc):
     lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']}   sunglasses {doc['tool_version']}"]
     if doc["capped_by"]:
-        lines.append(f"  The letter is capped ({doc['capped_by']}); the score alone would be {doc['banded_letter']}.")
+        lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
     lines.append("")
     for s in doc["sections"]:
         value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")
         extra = f"   {s['findings']} finding(s)" if s["findings"] else ""
         lines.append(f"  {s['name']:<30} {value}{extra}")
+    cov = doc["coverage"]
+    parts = []
+    if cov["read"]:
+        parts.append("read: " + ", ".join(n.lower() for n in cov["read"]))
+    if cov["not_present"]:
+        parts.append("no file: " + ", ".join(n.lower() for n in cov["not_present"]))
+    if cov["not_checked"]:
+        parts.append("not checked: " + ", ".join(n.lower() for n in cov["not_checked"]))
+    lines.append("  Coverage  " + "; ".join(parts) + ".")
+    rc = doc["read_counts"]
+    if rc is not None:
+        lines.append(f"  The five checks read {rc['instruction_files_read']} instruction file(s) and skill(s); "
+                     f"the scan read {rc['config_files_read']} config file(s).")
     lines.append("")
     if any(r["state"] != "not_run" for r in doc["checks"]) or doc["checks"] and not doc["top_findings"]:
         lines.append("Instruction-file checks")
         for r in doc["checks"]:
             word = {"pass": "pass", "fail": "FAIL", "not_run": "not run"}[r["state"]]
-            where = "  " + "; ".join("%s line %s" % (f["file"], ", ".join(str(n) for n in f["lines"])) for f in r["files"]) if r["files"] else ""
+            where = "  " + _where(r["files"]) if r["files"] else ""
             lines.append(f"  {word:<8} {r['name']}{where}")
             if r.get("notes"):
-                shown = "; ".join("%s line %s" % (f["file"], ", ".join(str(n) for n in f["lines"])) for f in r["notes"])
-                lines.append(f"           note ({r['note_lines']} line(s), the letter does not move): {shown}")
+                lines.append(f"           note ({r['note_lines']} line(s), the letter does not move): {_where(r['notes'])}")
         lines.append("")
     if doc["top_findings"]:
         lines.append("Top findings")
         for f in doc["top_findings"]:
             lines.append(f"  {f['severity']:<8} {f['name']}  [{f['id']}]  {f['file']}")
         lines.append("")
+    if doc["machine"] is not None:
+        lines.append("This machine  (not part of the letter)")
+        for key, label in (("runtime_guard", "Runtime guard"), ("evidence", "Signed log")):
+            m = doc["machine"][key]
+            lines.append(f"  {label:<14} {m['line']}")
+            if m["command"]:
+                lines.append(f"  {'':<14} To change it: {m['command']}")
+        lines.append("")
     sc = doc["scanned"]
-    lines.append(f"Scanned {sc['files_scanned']} file(s); {sc['files_with_findings']} with findings; "
+    lines.append(f"{sc['files_with_findings']} file(s) with scan findings; "
                  f"{sc['files_incomplete']} not finished; {sc['files_skipped']} skipped; {sc['links_left_out']} link(s) left out; "
                  f"{sc['files_unreadable']} folder(s) unreadable; {sc['folders_not_entered']} folder(s) not entered.")
     lines.append("")

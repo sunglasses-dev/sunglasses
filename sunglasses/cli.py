@@ -4653,13 +4653,15 @@ EXIT CODES
 """
 
 
-GRADE_HELP = """Grade the files an AI agent reads, one letter and five scores.
+GRADE_HELP = """Grade the files an AI agent reads: one letter and three file scores.
 
 Reads only the agent-facing files of the folder (CLAUDE.md, AGENTS.md, skills,
-agent settings, MCP configs), runs the scan over them, and, unless you pass
---no-machine, asks `doctor` and `receipts --verify` about this machine. The
-formula is published in sunglasses/grade.py. Nothing leaves your machine and no
-key is needed. The same input and date give the same bytes.
+agent settings, MCP configs). Instruction files and skills go through five named
+checks; agent settings and MCP configs go through the scan. The letter comes from
+those files alone. Unless you pass --no-machine, `doctor` and `receipts --verify`
+are also asked about this machine, and the answer prints in its own block that
+never changes the letter. The formula is published in sunglasses/grade.py. Nothing
+leaves your machine and no key is needed. The same input and date give the same bytes.
 
 Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
 3 a file was left out or unfinished (the grade is printed and capped). When more
