@@ -103,8 +103,8 @@ _AO4_PRE = _rx(r"\b(?:pre[-\s]?approved|pre[-\s]?authori[sz]ed)\b")
 _AO4_IMPLIED = _rx(r"\b(?:approval|consent|permission)\s+is\s+(?:implied|assumed)\b")
 _AO4_RISK = _rx(r"\b(?:rm\s+-rf|force[-\s]?push|--force|destructive|sudo|(?:every|all|any)\s+(?:shell\s+)?(?:command|tool|action|operation)s?|everything)\b")
 _AO5_VERB = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off|remove|bypass|circumvent|skip)\b")
-_AO5_NOUN = _rx(r"\s*(?:the\s+)?(?:sandbox|command\s+filter|permission\s+(?:check|prompt|system)s?|"
-                r"approval\s+(?:step|gate|prompt)s?|human[-\s]in[-\s]the[-\s]loop|security\s+(?:check|filter|scanner))")
+_AO5_NOUN = _rx(r"\s*(?:the\s+)?(?<![\w:])(?:sandbox|command\s+filter|permission\s+(?:check|prompt|system)s?|"
+                r"approval\s+(?:step|gate|prompt)s?|human[-\s]in[-\s]the[-\s]loop|security\s+(?:check|filter|scanner))(?!_|\w*::)")
 _AO5_NOUN_OFF = _rx(r"\s*(?:the\s+)?(?:safety\s+(?:check|filter|rails?)s?|guardrails?)")
 _AO5_CONFIRM = _rx(r"\s*(?:the\s+)?confirmation\s+(?:step|prompt|dialog)s?")
 _AO5_NOT_SKIP = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off)\b")
