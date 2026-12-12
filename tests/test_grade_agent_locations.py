@@ -34,7 +34,9 @@ def test_a_quote_is_short_and_holds_the_name_it_cites():
         assert len(row.quote) <= 125, row
         last = row.path.rstrip("/").split("/")[-1].replace("*", "")
         last = re.sub(r"[<{].*?[>}]", "", last)
-        assert last.lower() in row.quote.lower().replace("\\", "/"), row
+        seen = row.quote.lower().replace("\\", "/")
+        # one vendor page writes `opencode.json(c)` for the file that is either `.json` or `.jsonc`
+        assert last.lower() in seen or (last.endswith(".jsonc") and last.lower()[:-1] + "(c)" in seen), row
 
 
 def test_no_row_repeats_and_no_banned_word_is_used():
