@@ -203,9 +203,10 @@ def scan_audio(audio_path: str, engine=None, whisper_model: str = "base") -> dic
         texts = extractor.extract(audio_path)
         _failed = None
     except ImportError as exc:
+        # `exc` names what is absent (the Python package, ffmpeg, or both): say that first, not a pip line that
+        # is wrong when the extra is installed and only ffmpeg is absent.
         extractor, texts, _failed = None, [], (
-            f"audio scanning requires: pip install sunglasses[audio] — nothing in "
-            f"{os.path.basename(audio_path)} was inspected. ({exc})")
+            f"{exc} — nothing in {os.path.basename(audio_path)} was inspected.")
     except Exception as exc:
         extractor, texts, _failed = None, [], (
             f"audio extraction failed ({exc.__class__.__name__}) — nothing in "

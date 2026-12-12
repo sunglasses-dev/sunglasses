@@ -367,10 +367,14 @@ The proxy is a separate process with its own state. It keeps the approvals you g
 # Install
 pip install sunglasses              # text scanning — zero dependencies
 pip install 'sunglasses[media]'     # + images (OCR/EXIF), PDFs, QR codes
-pip install 'sunglasses[all]'       # + audio & video scanning (installs Whisper)
+pip install 'sunglasses[all]'       # + audio & video scanning (installs Whisper and PyTorch, a large download: gigabytes on Linux)
 pip install 'sunglasses[fast]'      # + faster keyword search (Python 3.10+; a prebuilt wheel where one exists, otherwise a C compiler)
 # Keep the quotes. zsh reads [ ] as a file pattern and stops with "no matches found".
-# OCR needs tesseract, QR codes need zbar, audio and video need ffmpeg.
+# The extras also need system tools, which pip does not install
+# (OCR needs tesseract, QR codes need zbar, audio and video need ffmpeg):
+#   Mac:    brew install tesseract zbar ffmpeg
+#   Linux:  apt install tesseract-ocr libzbar0 ffmpeg
+# Apple-silicon Mac and QR codes are still not decoded: export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib
 
 # Check what's installed on your system
 sunglasses check

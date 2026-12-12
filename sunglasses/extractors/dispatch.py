@@ -231,6 +231,7 @@ def _extract_image(path: str):
         complete = False
         warnings.append(f"Image extraction failed ({exc.__class__.__name__}) — text not read.")
 
+    from .qr import ZbarLibraryMissing   # qr.py imports nothing heavy, so this cannot fail the way the decoder can
     try:
         from .qr import QRExtractor
         qr_extractor = QRExtractor()
@@ -244,6 +245,15 @@ def _extract_image(path: str):
             warnings.append(
                 f"{display_name(path)} not fully read — {failure}."
             )
+    except ZbarLibraryMissing:
+        # The Python side is installed; what is absent is the system library. Telling a person who just
+        # installed the extra to install it again sends them in a circle.
+        complete = False
+        warnings.append(
+            "QR codes not decoded — the zbar system library is missing: brew install zbar (Mac; "
+            "on an Apple-silicon Mac also export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib) "
+            "or apt install libzbar0 (Linux)"
+        )
     except ImportError:
         # QR is a narrower claim than OCR; say so separately rather than lumping them.
         complete = False
