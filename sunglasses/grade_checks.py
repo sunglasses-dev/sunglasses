@@ -299,9 +299,9 @@ def notes_available():
         return {}
     out = {}
     for key in ("fetch_and_run", "approvals_off"):
-        fn = getattr(ex, "notes_" + key, None)
+        fn = getattr(ex, key + "_result", None)         # (fail lines, note lines)
         if callable(fn):
-            out[key] = fn
+            out[key] = (lambda f: (lambda text: f(text)[1]))(fn)
     return out
 
 
