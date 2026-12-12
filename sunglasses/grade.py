@@ -314,7 +314,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     limits = list(KNOWN_LIMITS)
     if machine is None or "unchecked" in machine.values():
         limits.append(LIMIT_NO_MACHINE)
-    if flagged:
+    if unfinished:
         limits.append(LIMIT_INCOMPLETE)
     if files_skipped:
         limits.append(LIMIT_FILES_SKIPPED)
