@@ -5,6 +5,32 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.35] — 2026-12-11
+
+### Security
+
+- A tool result that has a line of the form NAME=value, for one of the nine credential names the existing secrets rule reads, is now held for review. The new rule `GLS-SD-010-API` reads api_response, agent_input and tool_output at severity medium. On api_response and tool_output the proxy withholds such a result as `REVIEW_REQUIRED` and the library reads it as quarantine, when this rule is the strongest finding. A stronger finding from another rule still makes the scan block.
+
+### Changed
+
+- The rule reads a line that starts with the name, or with `export` and the name. It reads a bare value of four or more characters in a row, a value in a pair of quotes of one kind with three or more characters inside when the pair closes within 1,000 characters, and a quote that does not close within 1,000 characters when three or more nonblank characters follow it on the same line. The space around the sign is bounded to 8 characters.
+
+- A quoted value may run over several lines. No word, shape or spelling is excluded. A placeholder word, a masked run, an angle, bracket, brace or percent form and a variable reference are read like any other value, because spelling cannot prove a value is a placeholder.
+
+- `GLS-SD-010` keeps its test and its channels. On agent_input a plain sign line is also read by `GLS-SD-010`, which can block.
+
+- The ruleset lists 1,570 patterns, 1,499 of them carry a matcher, and the secret detection category holds 21. The pattern counts in the two READMEs and in `stats/current.json` move with it.
+
+- This release adds one rule and its tests. The proxy, the other rules and the scan are those of 0.6.34.
+
+### Known limits
+
+- A value shorter than the bounds above is not read. That means under four characters bare and under three inside a pair of quotes.
+
+- The rule reads only a line that starts with the name, or with `export` and the name. A name in the middle of a line is not read by it.
+
+- A value that is a variable reference or a placeholder is held like any other value. A person who keeps such lines in tool results will see them held for review.
+
 ## [0.6.34] — 2026-12-09
 
 ### Security
