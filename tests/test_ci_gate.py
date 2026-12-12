@@ -966,7 +966,8 @@ def _lane_repo(tmp_path):
                       "matrix": "tests/test_v056_matrix.py", "ini": "pytest.ini",
                       "gate": "tests/test_ci_gate.py", "helper": "tests/v056_matrix.py",
                       "workflow": ".github/workflows/pattern-integrity.yml",
-                      "engine": "sunglasses/engine.py"}.items():
+                      "engine": "sunglasses/engine.py", "workflow_nonascii": ".github/workflows/caf\u00e9.yml",
+                      "workflow_quote": '.github/workflows/a"b.yml'}.items():
         r("checkout", "-q", "-b", tag, heads["base"])
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text("x\n"); r("add", "."); r("commit", "-q", "-m", tag)
@@ -997,6 +998,8 @@ def lane_behaviour_holds(doc, tmp_path) -> list[str]:
         "gate":       ("pull_request", "quick=false"),
         "helper":     ("pull_request", "quick=false"),
         "workflow":   ("pull_request", "quick=false"),
+        "workflow_nonascii": ("pull_request", "quick=false"),
+        "workflow_quote":    ("pull_request", "quick=false"),
     }
     bad = []
     for tag, (event, expect) in want.items():
@@ -1211,6 +1214,9 @@ VERSIONS_ROWS = {
     "setup_cfg": "setup.cfg", "tox": "tox.ini", "requirements_folder": "requirements/dev.txt",
     "requirements_folder_in": "requirements/base.in", "requirements_nested": "docs/requirements.txt",
     "requirements_dev_nested": "tests/requirements-test.txt",
+    # Paths git prints inside double quotes with escapes unless the list is read NUL-separated.
+    "workflow_nonascii": ".github/workflows/caf\u00e9.yml", "conftest_nonascii": "tests/\u00fcnicode/conftest.py",
+    "workflow_quote": '.github/workflows/a"b.yml',
 }
 VERSIONS_ONE = {"engine", "patterns", "preprocessor", "test", "docs", "stats", "mixed_code"}
 
@@ -1290,6 +1296,22 @@ def test_control_interpreter_lane_guard_narrowed(tmp_path):
             assert needle in st["run"], needle
             st["run"] = st["run"].replace(needle, "", 1)
         assert versions_behaviour_holds(_mutate(m), tmp_path / f"n{k}"), f"dropping {needle!r} from the guard was not seen"
+
+
+def test_control_quick_lane_reads_paths_unquoted(tmp_path):
+    def m(d):
+        st = _lane_step(d)
+        assert "git diff -z " in st["run"]
+        st["run"] = st["run"].replace("git diff -z ", "git diff ", 1).replace(" | tr '\\0' '\\n'; exit \"${PIPESTATUS[0]}\"", "", 1)
+    assert lane_behaviour_holds(_mutate(m), tmp_path), "a quoted path reading as the quick lane was not seen"
+
+
+def test_control_interpreter_lane_reads_paths_unquoted(tmp_path):
+    def m(d):
+        st = _versions_step(d)
+        assert "git diff -z " in st["run"]
+        st["run"] = st["run"].replace("git diff -z ", "git diff ", 1).replace(" | tr '\\0' '\\n'; exit \"${PIPESTATUS[0]}\"", "", 1)
+    assert versions_behaviour_holds(_mutate(m), tmp_path), "a quoted path reading as one interpreter was not seen"
 
 
 def test_control_interpreter_lane_reads_renames(tmp_path):
