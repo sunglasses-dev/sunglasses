@@ -22,6 +22,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import stat
 import sys
 
@@ -213,6 +214,19 @@ def check_licence(home=None, *, today=None, trusted_keys=None, path=None) -> Lic
         return _result(MALFORMED)
     if data is None:
         return _result(ABSENT)
+    return check_licence_bytes(data, today=today, trusted_keys=trusted_keys)
+
+
+def check_licence_bytes(data: bytes, *, today=None, trusted_keys=None) -> LicenceResult:
+    """What these exact bytes are worth today. The installer checks the bytes it
+    is about to copy, so what was checked is what lands."""
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+    except ImportError:
+        return _result(UNAVAILABLE)
+    if len(data) > MAX_LICENCE_BYTES:
+        return _result(MALFORMED)
     try:
         record = _strict_loads(data)
         shape = _shape_ok(record)
@@ -238,6 +252,38 @@ def check_licence(home=None, *, today=None, trusted_keys=None, path=None) -> Lic
     if now < _date(record["issued"]) - datetime.timedelta(days=1):
         return _result(NOT_YET, **fields)
     return _result(OK, **fields)
+
+
+_DOCTOR_TAIL = " The free report still works."
+_DOCTOR_LINES = {
+    ABSENT: "Licence: none installed. The free report does not need one.",
+    MALFORMED: "Licence: the file could not be read." + _DOCTOR_TAIL,
+    TAMPERED: "Licence: altered, it does not match its signature." + _DOCTOR_TAIL,
+    UNKNOWN_KEY: ("Licence: signed by a key this version does not trust. "
+                  "Update sunglasses, or get a new file." + _DOCTOR_TAIL),
+    UNAVAILABLE: ('Licence: cannot be checked without the receipts extra '
+                  '(pip install "sunglasses[receipts]").' + _DOCTOR_TAIL),
+}
+DOCTOR_UNCHECKED = "Licence: could not be checked." + _DOCTOR_TAIL
+
+
+def doctor_line(home=None, *, today=None, trusted_keys=None) -> str:
+    """The one line `sunglasses doctor` prints about the paid licence. Read-only and offline.
+
+    A machine with no licence file is told so even when the receipts extra is absent: the
+    file is looked for first, so a free user is never asked to install anything."""
+    target = drop_dir(home) / LICENCE_FILE
+    if not os.path.lexists(target):
+        return _DOCTOR_LINES[ABSENT]
+    result = check_licence(home, today=today, trusted_keys=trusted_keys)
+    if result.status == OK:
+        org = "".join(ch if ch.isprintable() else "?" for ch in result.org)
+        return f"Licence: ok until {result.expires} for {org}."
+    if result.status == EXPIRED:
+        return f"Licence: expired on {result.expires}." + _DOCTOR_TAIL
+    if result.status == NOT_YET:
+        return f"Licence: not valid until {result.issued}." + _DOCTOR_TAIL
+    return _DOCTOR_LINES.get(result.status, DOCTOR_UNCHECKED)
 
 
 def _pack_line(status: str, detail: str = "") -> str:
@@ -315,3 +361,147 @@ def paid_state(home=None, *, today=None, trusted_keys=None, verify_pack=None,
     """Licence first, then the pack. Anything short of both = the free summary."""
     licence = check_licence(home, today=today, trusted_keys=trusted_keys)
     return load_pack(licence, home, verify_pack=verify_pack, formula_version=formula_version)
+
+
+# ------------------------------------------------------------------ the buyer's commands
+
+@dataclasses.dataclass(frozen=True)
+class CommandResult:
+    ok: bool
+    code: int
+    lines: tuple
+
+
+PACK_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}" + re.escape(PACK_SUFFIX) + r"$")
+DEFAULT_PACK_NAME = "report-card-pack" + PACK_SUFFIX
+_WHY = {
+    MALFORMED: "it could not be read as a licence",
+    TAMPERED: "it does not match its signature",
+    UNKNOWN_KEY: "it is signed by a key this version does not trust",
+    EXPIRED: "it has expired",
+    NOT_YET: "it is not valid yet",
+    UNAVAILABLE: "checking it needs the receipts extra (pip install \"sunglasses[receipts]\")",
+}
+
+
+def _refused(code: int, line: str) -> CommandResult:
+    return CommandResult(False, code, (line,))
+
+
+def _plain_source(path, limit: int):
+    """Bytes of a file the buyer named: a plain file only. Returns (bytes, None)
+    or (None, CommandResult) when it cannot be read as one."""
+    try:
+        data = _read_regular(pathlib.Path(path), limit)
+    except (ValueError, OSError):
+        data = None
+    if data is None:
+        return None, _refused(2, "Cannot read that file. Give the path of a plain file, not a link or a folder.")
+    return data, None
+
+
+def status(home=None, *, today=None, trusted_keys=None, verify_pack=None, formula_version=None) -> CommandResult:
+    """One plain line per state. Code 0 only when the paid report would run."""
+    state = paid_state(home, today=today, trusted_keys=trusted_keys, verify_pack=verify_pack,
+                       formula_version=formula_version)
+    lic = state.licence
+    if not lic.ok:
+        return CommandResult(False, 1, (lic.line,))
+    lines = [f"Licence ok: {lic.org}, valid until {lic.expires}."]
+    lines.append("Pack ok." if state.pack_status == PACK_OK else state.pack_line)
+    return CommandResult(state.unlocked, 0 if state.unlocked else 1, tuple(lines))
+
+
+def _new_pack_name(source) -> str:
+    name = pathlib.Path(source).name
+    return name if PACK_NAME.match(name) else DEFAULT_PACK_NAME
+
+
+def _stage(folder: pathlib.Path, data: bytes, tag: str) -> pathlib.Path:
+    """A new owner-only temp file in `folder`, never replacing anything."""
+    path = folder / f".{tag}.{os.getpid()}.tmp"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+    try:
+        if sys.platform != "win32":
+            os.fchmod(fd, 0o600)
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return path
+
+
+def install(file, pack=None, *, home=None, today=None, trusted_keys=None, verify_pack=None,
+            formula_version=None) -> CommandResult:
+    """Check FILE (and PACK) completely, then copy. A file that fails any check
+    is never copied, and a good licence is never replaced by a worse one."""
+    data, problem = _plain_source(file, 1024 * 1024)
+    if problem:
+        return problem
+    new = check_licence_bytes(data, today=today, trusted_keys=trusted_keys)
+    if not new.ok:
+        return _refused(1, f"Not installed: {_WHY.get(new.status, 'it is not a valid licence')}.")
+
+    pack_bytes = None
+    if pack is not None:
+        pack_bytes, problem = _plain_source(pack, MAX_PACK_BYTES + 1)
+        if problem:
+            return problem
+        if len(pack_bytes) > MAX_PACK_BYTES:
+            return _refused(1, "Not installed: the pack file is too large.")
+        if verify_pack is None:
+            try:
+                from .packfile import verify_pack
+            except ImportError:
+                return _refused(1, "Not installed: the pack checker is not available in this version.")
+        try:
+            checked = (verify_pack(pack_bytes) if formula_version is None
+                       else verify_pack(pack_bytes, formula_version=formula_version))
+        except Exception as exc:
+            return _refused(1, f"Not installed: the pack was refused ({_refusal_name(exc)}).")
+        issued = _date(checked.get("issued") if isinstance(checked, dict) else getattr(checked, "issued", None))
+        if issued is None:
+            return _refused(1, "Not installed: the pack has no issue date.")
+        if issued > _date(new.expires):
+            return _refused(1, "Not installed: the pack was issued after this licence ends.")
+
+    folder = drop_dir(home)
+    if folder.is_symlink():
+        return _refused(1, "Not installed: the paid folder is a link.")
+    existing = check_licence(home, today=today, trusted_keys=trusted_keys)
+    if existing.ok and _date(existing.expires) > _date(new.expires):
+        return _refused(1, f"Not installed: the licence already here runs longer (until {existing.expires}).")
+    target = folder / LICENCE_FILE
+    if target.is_symlink():
+        return _refused(1, "Not installed: the licence path in the paid folder is a link.")
+
+    staged = []
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+        pack_target = None
+        if pack_bytes is not None:
+            pack_target = folder / _new_pack_name(pack)
+            if pack_target.is_symlink():
+                return _refused(1, "Not installed: the pack path in the paid folder is a link.")
+            staged.append((_stage(folder, pack_bytes, "pack"), pack_target))
+        staged.append((_stage(folder, data, "licence"), target))
+        for temp, final in staged:                       # the licence last
+            os.replace(temp, final)
+        staged = []
+        if pack_target is not None:
+            for other in _find_pack(folder):
+                if other != pack_target and not other.is_dir():
+                    other.unlink()
+    except OSError:
+        return _refused(1, "Not installed: the files could not be written. Nothing was changed.")
+    finally:
+        for temp, _ in staged:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+    lines = [f"Licence installed: {new.org}, valid until {new.expires}."]
+    if pack_bytes is not None:
+        lines.append("Pack installed.")
+    return CommandResult(True, 0, tuple(lines))

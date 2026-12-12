@@ -668,6 +668,10 @@ _SITE_RESTORES = {
     "path_unreadable": (
         "_display(str(unreadable), limit=300, written=_names_its_paths(unreadable))",
         "str(unreadable)"),
+    # The licence commands print lines that carry the organization name from a signed file, and
+    # a signed name can hold a bidi override that no signature check removes.
+    "licence_line": ('print(f"  {colour}{_display(line, limit=200)}{RESET}")',
+                     'print(f"  {colour}{line}{RESET}")'),
 }
 
 # The R21 sites say what a failure said, and a failure's text is whatever the
@@ -704,6 +708,10 @@ _CAUSE_SITES = {
         "        raise failure\n"
         "    return _real(directory, pattern)\n"
         "_fs.listing = _fail\n", None),
+    # The line comes from what `licence status` reports; the driver below runs that command.
+    "licence_line": (
+        "from sunglasses import licence\n"
+        "licence.status = lambda *a, **k: licence.CommandResult(False, 1, ({payload!r},))\n", None),
 }
 
 # Every payload carries an erase, a cursor home and a bidi override, which is
@@ -788,11 +796,13 @@ def _run_cli(home, verify, restore=None, cause=None, extra=None):
             "assert src.count(old) == 1, (old, src.count(old))\n"
             "exec(compile(src.replace(old, new), cli.__file__, 'exec'), cli.__dict__)\n"
         )
-    code = prelude + (
-        f"sys.exit(cli.cmd_receipts(types.SimpleNamespace("
-        f"verify={verify!r}, today=False, limit=40, action={action!r}, "
-        f"**{(extra or dict())!r})))\n"
-    )
+    if cause is not None and cause[0] == "licence_line":
+        drive = "cli.cmd_licence(types.SimpleNamespace(action='status', file=None, pack=None))"
+    else:
+        drive = (f"cli.cmd_receipts(types.SimpleNamespace("
+                 f"verify={verify!r}, today=False, limit=40, action={action!r}, "
+                 f"**{(extra or dict())!r}))")
+    code = prelude + f"sys.exit({drive})\n"
     env = _cli_env(home)
     proc = subprocess.run([sys.executable, "-c", code], cwd=TREE,
                           capture_output=True, env=env)
