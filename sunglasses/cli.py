@@ -4459,6 +4459,10 @@ def main():
     grade_parser.add_argument("--badge", metavar="FILE",
                               help="Also write a small SVG badge for the grade to FILE and print the one README line "
                                    "that shows it. Made on this machine; no network call")
+    grade_parser.add_argument("--report", metavar="FILE",
+                              help="With a licence and its fix pack installed: write the paid report to FILE "
+                                   "(fix texts, signed attestation) and print it. Without them the free grade "
+                                   "prints as usual, with one line saying why no report was written")
     grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
                               help="Exit 1 when the letter is worse than this one (A to F)")
     grade_parser.set_defaults(func=cmd_grade)
@@ -4787,6 +4791,54 @@ def _write_badge(path, text):
         raise
 
 
+def _paid_report(path, doc):
+    """The paid report for a finished grade: (paid document or None, plain lines).
+
+    Needs a licence and a pack that check out, offline. Without both, nothing is
+    written and the lines say which one is absent. The report is signed with the
+    user's own receipts key when there is one; with none it is written unsigned and
+    the lines say how to make the key. A file that exists is never replaced."""
+    from . import licence as _licence
+    from . import grade as _grade
+    from . import paid_view as _paid
+
+    state = _licence.paid_state(formula_version=_grade.FORMULA_VERSION)
+    if not state.unlocked:
+        return None, ["No paid report written: " + state.line]
+    paid = _paid.build(doc, state.pack, findings_all=doc.get("top_findings") or [])
+    lines = []
+    from . import attest as _attest              # stdlib only; the signature code loads inside sign_report
+    from .firewall import sunglasses_home
+    try:
+        ref = state.licence.licence_id
+        try:
+            paid = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
+                                       formula_version=doc["formula_version"], licence_ref=ref or None)
+        except _attest.NotSignable:
+            paid = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
+                                       formula_version=doc["formula_version"], licence_ref=None)
+        lines.append("Signed with your receipts key. Check it with: sunglasses verify " + path
+                     + " --key-fp <your fingerprint>")
+    except _attest.NoKey:
+        lines.append("Not signed: you have no receipts key yet. Run `sunglasses receipts init` once, then run this again.")
+    except ImportError:
+        lines.append("Not signed: signing needs the receipts extra: " + _RECEIPTS_EXTRA)
+    except Exception as exc:                      # a key the owner alone must read, or a key that cannot sign
+        lines.append("Not signed: your receipts key cannot be used (" + exc.__class__.__name__ + ").")
+    return paid, lines
+
+
+def _write_report_file(path, paid):
+    """Write the report to a new file, owner-only; an existing file or a link is never written over."""
+    text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, text.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def cmd_grade(args):
     """`sunglasses grade`: collect inputs (grade_inputs), apply the formula (grade), print."""
     import datetime
@@ -4813,6 +4865,12 @@ def cmd_grade(args):
             return refuse("--badge needs a file name; a link or a folder is not written over")
         if not os.path.isdir(os.path.dirname(os.path.abspath(badge))):
             return refuse("the folder for --badge does not exist")
+    report = getattr(args, "report", None)
+    if report is not None:
+        if os.path.lexists(report):
+            return refuse("--report names a file that already exists; it is never written over")
+        if not os.path.isdir(os.path.dirname(os.path.abspath(report))):
+            return refuse("the folder for --report does not exist")
     floor = None
     if args.fail_below is not None:
         floor = args.fail_below.strip().upper()
@@ -4867,7 +4925,23 @@ def cmd_grade(args):
             return refuse(f"the badge could not be written ({exc.__class__.__name__})")
         shown = os.path.basename(badge) if os.path.isabs(badge) else badge
         readme_line = _grade.badge_markdown(doc, shown)
-    sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
+    paid, paid_lines = (None, [])
+    if report is not None:
+        paid, paid_lines = _paid_report(report, doc)
+        if paid is not None:
+            try:
+                _write_report_file(report, paid)
+            except OSError as exc:
+                return refuse(f"the report could not be written ({exc.__class__.__name__})")
+    if paid is not None:
+        from . import paid_view as _paid_view
+        sys.stdout.write(json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n" if args.json
+                         else _paid_view.render_text(paid))
+    else:
+        sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
+    if paid_lines:
+        print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {report}" if paid is not None else ""),
+              file=sys.stderr if args.json else sys.stdout)
     if readme_line is not None:
         # One JSON document on stdout under --json, so the README line goes to stderr there.
         print(("README line: " + readme_line) if args.json else ("\nBadge written to " + shown + "\nREADME line: " + readme_line),
