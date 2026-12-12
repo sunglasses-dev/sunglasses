@@ -146,13 +146,19 @@ def test_the_machine_never_changes_the_letter_or_the_score(machine):
 
 def test_the_machine_block_holds_one_plain_state_and_one_command_each():
     doc = _grade(CLEAN, {"guard": "none", "evidence": "no_log"})
-    assert doc["machine"]["runtime_guard"] == {"state": "none", "line": grade.MACHINE_GUARD["none"][0], "command": "sunglasses install <server name>"}
-    assert doc["machine"]["evidence"]["command"] == "sunglasses init"
+    assert doc["machine"]["runtime_guard"] == {"state": "none", "line": grade.MACHINE_GUARD["none"][0],
+                                               "command": "sunglasses install <server name>", "command_kind": "change"}
+    assert doc["machine"]["evidence"]["command"] == "sunglasses init" and doc["machine"]["evidence"]["command_kind"] == "change"
     good = _grade(CLEAN, GOOD_MACHINE)["machine"]
     assert good["runtime_guard"]["command"] is None and good["evidence"]["command"] is None
     assert _grade(CLEAN, None)["machine"] is None
     text = grade.render_text(_grade(CLEAN, {"guard": "none", "evidence": "no_log"}))
     assert "This machine  (not part of the letter)" in text and "To change it: sunglasses install <server name>" in text
+    seen = grade.render_text(_grade(CLEAN, {"guard": "unverified", "evidence": "limit"}))
+    assert "To see why: sunglasses doctor" in seen and "To see why: sunglasses receipts --verify" in seen and "To change it" not in seen
+    for table in (grade.MACHINE_GUARD, grade.MACHINE_EVIDENCE):
+        for state, (_line, command, kind) in table.items():
+            assert (command is None) == (kind is None) and kind in (None, "change", "see")
     assert "(not part of the letter)" not in grade.render_text(_grade(CLEAN, None))
 
 

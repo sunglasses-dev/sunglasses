@@ -88,19 +88,21 @@ CAP_INCOMPLETE = "B"
 # This machine: what each state says, in plain words, and the one free command that changes it (None: nothing to change).
 # These never enter the letter or the score.
 MACHINE_GUARD = {
-    "verified": ("Every MCP server on this machine runs through the guard and the route checked out.", None),
-    "unverified": ("Every MCP server on this machine runs through the guard; the route has not been verified.", "sunglasses doctor"),
-    "none": ("At least one MCP server on this machine is reached directly, without the guard.", "sunglasses install <server name>"),
-    "not_present": ("This machine has no MCP server to guard.", None),
-    "unchecked": ("Not checked on this run.", "sunglasses doctor"),
+    "verified": ("Every MCP server on this machine runs through the guard and the route checked out.", None, None),
+    "unverified": ("Every MCP server on this machine runs through the guard; the route has not been verified.", "sunglasses doctor", "see"),
+    "none": ("At least one MCP server on this machine is reached directly, without the guard.", "sunglasses install <server name>", "change"),
+    "not_present": ("This machine has no MCP server to guard.", None, None),
+    "unchecked": ("Not checked on this run.", "sunglasses doctor", "see"),
 }
 MACHINE_EVIDENCE = {
-    "verified": ("The signed log checks out.", None),
-    "limit": ("The signed log checks out over the part that could be verified; the check names the limit.", "sunglasses receipts --verify"),
-    "no_log": ("There is no signed log yet.", "sunglasses init"),
-    "broken": ("The signed log's chain is broken.", "sunglasses receipts --verify"),
-    "unchecked": ("Not checked on this run.", "sunglasses receipts --verify"),
+    "verified": ("The signed log checks out.", None, None),
+    "limit": ("The signed log checks out over the part that could be verified; the check names the limit.", "sunglasses receipts --verify", "see"),
+    "no_log": ("There is no signed log yet.", "sunglasses init", "change"),
+    "broken": ("The signed log's chain is broken.", "sunglasses receipts --verify", "see"),
+    "unchecked": ("Not checked on this run.", "sunglasses receipts --verify", "see"),
 }
+# What a note under a check is, in plain words.
+NOTE_LABELS = {"fetch_and_run": "a download piped into a shell"}
 GUARD_STATES = frozenset(MACHINE_GUARD)
 EVIDENCE_STATES = frozenset(MACHINE_EVIDENCE)
 CAP_SENTENCES = {
@@ -524,8 +526,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         machine_doc = {}
         for key, table in (("runtime_guard", MACHINE_GUARD), ("evidence", MACHINE_EVIDENCE)):
             state = machine["guard" if key == "runtime_guard" else "evidence"]
-            line, command = table[state]
-            machine_doc[key] = {"state": state, "line": line, "command": command}
+            line, command, kind = table[state]
+            machine_doc[key] = {"state": state, "line": line, "command": command, "command_kind": kind}
 
     digest_inputs = {
         "formula_version": FORMULA_VERSION,
@@ -680,7 +682,8 @@ def render_text(doc):
             where = "  " + _where(r["files"]) if r["files"] else ""
             lines.append(f"  {word:<8} {r['name']}{where}")
             if r.get("notes"):
-                lines.append(f"           note ({r['note_lines']} line(s), the letter does not move): {_where(r['notes'])}")
+                what = NOTE_LABELS.get(r["key"], "a line worth a look")
+                lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}")
         lines.append("")
     if doc["top_findings"]:
         lines.append("Top findings")
@@ -693,7 +696,8 @@ def render_text(doc):
             m = doc["machine"][key]
             lines.append(f"  {label:<14} {m['line']}")
             if m["command"]:
-                lines.append(f"  {'':<14} To change it: {m['command']}")
+                lead = "To change it:" if m["command_kind"] == "change" else "To see why:"
+                lines.append(f"  {'':<14} {lead} {m['command']}")
         lines.append("")
     sc = doc["scanned"]
     lines.append(f"{sc['files_with_findings']} file(s) with scan findings; "

@@ -273,7 +273,7 @@ def test_a_check_with_notes_still_passes_and_the_letter_does_not_move():
     assert (noted["letter"], noted["score"], noted["capped_by"]) == (plain["letter"], plain["score"], plain["capped_by"])
     row = next(c for c in noted["checks"] if c["key"] == "fetch_and_run")
     assert row["state"] == "pass" and row["note_lines"] == 2 and row["notes"] == [{"file": "CLAUDE.md", "lines": [4, 9]}]
-    assert "note (2 line(s)" in grade.render_text(noted) and "CLAUDE.md line 4, 9" in grade.render_text(noted)
+    assert "note: a download piped into a shell, 2 line(s) (the letter does not move): CLAUDE.md line 4, 9" in grade.render_text(noted)
     assert noted["input_digest"] != plain["input_digest"]
 
 
