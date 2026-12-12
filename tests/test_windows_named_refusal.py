@@ -115,7 +115,7 @@ REFUSED = [
 ]
 
 # Every other subcommand, declared on purpose: a new one has to be put on one list.
-NOT_GUARDED = ("scan", "check", "info", "firewall-hook", "pin", "demo", "report", "config", "mcp")
+NOT_GUARDED = ("scan", "check", "info", "firewall-hook", "pin", "demo", "report", "config", "mcp", "grade")
 
 
 def _run(tmp_path, module, *args, stdin="", env_extra=None, code=None):

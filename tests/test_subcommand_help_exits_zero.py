@@ -17,7 +17,7 @@ from sunglasses.proxy import commands
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SUBCOMMANDS = ["scan", "check", "info", "firewall-hook", "pin", "init", "receipts", "demo", "report",
-               "install", "uninstall", "doctor", "config", "proxy", "mcp"]
+               "install", "uninstall", "doctor", "config", "proxy", "mcp", "grade"]
 
 
 def _run(args, tmp_path):

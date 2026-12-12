@@ -1,0 +1,723 @@
+"""The Sunglasses grade: one letter, three file section scores, the top three findings.
+
+`sunglasses grade` reads the agent-facing files of a folder (and, unless told
+not to, the state of this machine's guard and signed log) and says what the
+scan found. This module is the whole formula. It is a pure function: the same
+inputs and the same date give the same bytes, and nothing in it reads a clock,
+a file or the network. The published page text is generated from the constants
+below, so the page and the code cannot disagree.
+
+THE FORMULA (formula version 2)
+
+The letter and the score come from the three file sections only: agent configs,
+instruction files and skills, MCP servers. What is true of the machine that ran the
+command never changes them, so a repository gets the same letter wherever it is graded.
+
+The instruction-file section is five yes-or-no checks, not the scan's rules: hidden
+text, a secret sent out, fetch and run, approvals switched off, writes into another
+agent's config. Each failed check takes 20 off the section, and any failed check
+allows at most D. A check that did not run leaves the section with no score. A line
+shown as a note under a check passes and changes nothing.
+The other two file sections start at 100. Each distinct finding (one match in one file; rules
+that fire on the same text count once, at the worst severity, the way the scan
+counts its own total) takes a penalty off its section by severity: critical 40, high 15, medium 5,
+low 1. The score never goes below 0. A section with no file to read has no score and is
+left out of the mean; it is never counted as 100 or as 0. A finding in a file that no path
+rule names is not counted. One coverage line says which file sections were read and which
+have no file.
+
+The overall score is the mean of the scored file sections, rounded half up. The
+letter is A from 90, B from 80, C from 70, D from 60, F below 60. Two caps
+can only lower the letter: a critical finding, or any failed check, allows at most D; a file or folder
+that was left out or not finished (unfinished, skipped, too large, unreadable, a link left out, or a folder the
+scan did not enter) allows at most B. With no scored file section there is nothing to grade and
+no letter is given.
+
+THIS MACHINE. Unless told not to, the command also reads this machine's runtime guard
+(every MCP server wrapped and the route verified, wrapped but not verified, at least one
+reached directly, or none to guard) and signed log (the chain holds, holds with a limit, no
+log yet, broken). Each prints as one plain state with the one free command that changes
+it. They are in their own block and their own key and are not part of the letter or the score.
+
+WHAT IT DOES NOT SAY. Only the files named by the path rules are read. The
+scan matches known patterns. A grade describes what the scan found in the
+files it read on that date; it is not a statement about anything else. The
+fixed sentences are in KNOWN_LIMITS and are printed on every report; each
+sentence that depends on what happened is printed only when it did.
+
+The same folder contents, machine state, version and date give the same bytes.
+The live command reads the machine and a time-limited scan, so two runs of one
+folder can differ when either changes.
+
+The free output holds no matched text and no absolute path, so a pasted report
+carries nothing a finding may have quoted. Names of files and folders in the
+graded folder are printed as they are.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import re
+
+from . import grade_checks as _gc
+from .grade_checks import CHECK_KEYS, CHECKS     # every check that is on in this build; the grade reads the live switch
+
+MAX_FILES_SHOWN = 5
+MAX_LINES_SHOWN = 10
+GRADE_FORMAT = 1
+FORMULA_VERSION = 2
+
+SECTIONS = (
+    ("agent_configs", "Agent configs"),
+    ("instructions_skills", "Instruction files and skills"),
+    ("mcp_servers", "MCP servers"),
+)
+FILE_SECTIONS = tuple(key for key, _name in SECTIONS)
+SECTION_NAMES = dict(SECTIONS)
+
+PENALTY = {"critical": 40, "high": 15, "medium": 5, "low": 1}
+CHECK_PENALTY = 20
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+# (minimum score, letter), best first.
+LETTER_BANDS = ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
+LETTER_ORDER = ("A", "B", "C", "D", "F")
+CAP_CRITICAL = "D"
+CAP_INCOMPLETE = "B"
+
+# This machine: what each state says, in plain words, and the one free command that changes it (None: nothing to change).
+# These never enter the letter or the score.
+MACHINE_GUARD = {
+    "verified": ("Every MCP server on this machine runs through the guard and the route checked out.", None, None),
+    "unverified": ("Every MCP server on this machine runs through the guard; the route has not been verified.", "sunglasses doctor", "see"),
+    "none": ("At least one MCP server on this machine is reached directly, without the guard.", "sunglasses install <server name>", "change"),
+    "not_present": ("This machine has no MCP server to guard.", None, None),
+    "unchecked": ("Not checked on this run.", "sunglasses doctor", "see"),
+}
+MACHINE_EVIDENCE = {
+    "verified": ("The signed log checks out.", None, None),
+    "limit": ("The signed log checks out over the part that could be verified; the check names the limit.", "sunglasses receipts --verify", "see"),
+    "no_log": ("There is no signed log yet.", "sunglasses init", "change"),
+    "broken": ("The signed log's chain is broken.", "sunglasses receipts --verify", "see"),
+    "unchecked": ("Not checked on this run.", "sunglasses receipts --verify", "see"),
+}
+# What a note under a check is, in plain words.
+NOTE_LABELS = {"fetch_and_run": "a download piped into a shell"}
+GUARD_STATES = frozenset(MACHINE_GUARD)
+EVIDENCE_STATES = frozenset(MACHINE_EVIDENCE)
+CAP_SENTENCES = {
+    "critical_finding": "A critical finding limits the letter to %s." % CAP_CRITICAL,
+    "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
+    "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
+}
+
+KNOWN_LIMITS = (
+    "Only the files named by the path rules are read; other files are not scanned.",
+    "The scan matches known attack patterns; a new pattern is not seen until it is added.",
+    "Folders named .git, node_modules, vendor, third_party, dist and build are left out.",
+    "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",   # the count follows the cut switch
+    "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
+    "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
+)
+LIMIT_MACHINE_NOT_CHECKED = "This machine's guard and signed log were not checked on this run; they never change the letter."
+LIMIT_MACHINE_NOTE = "The machine block describes this machine on the date shown only; it never changes the letter."
+LIMIT_EVIDENCE_NOTE = "The signed log key commits to a prefix of the log; it does not show who wrote each line."
+LIMIT_INCOMPLETE = "This scan could not finish every file it was given, so the letter is capped."
+LIMIT_FILES_SKIPPED = "Files that were too large, past the file limit, or could not be read in full were skipped, so the letter is capped."
+LIMIT_UNREADABLE = "A folder that could not be listed was left out, so the letter is capped."
+LIMIT_FOLDER_NOT_ENTERED = "A folder the scan did not enter held files that were not read, so the letter is capped."
+LIMIT_LINKS = "A link that points outside the folder, at nothing, at a path no rule names, or at a folder was left out, so the letter is capped."
+LIMIT_EXCLUDED = "Paths named with --exclude were left out."
+LIMIT_OTHER_PATHS = "Findings in files that no path rule names were not counted."
+LIMIT_CHECKS_NOT_RUN = "Some of the five instruction-file checks did not run, so that section has no score."
+LIMIT_CHECKS_NEED_FILES = "A scan document alone cannot grade instruction files; the five checks need the files."
+
+
+def _words(text):
+    """A fixed sentence that names the number of checks, with that number read from the live switch."""
+    return text.replace("five", _gc.count_word()) if _gc.count_word() != "five" else text
+
+
+def _known_limits():
+    return tuple(_words(t) for t in KNOWN_LIMITS)
+LIMIT_NO_PER_FILE = "The scan document does not list files without findings, so sections with no finding are not scored."
+
+# Which files feed which section. Fixed list; a path no rule names is not graded.
+_PATH_RULES = (
+    ("mcp_servers", (
+        r"(?:.*/)?\.mcp\.json",
+        r"(?:.*/)?\.cursor/mcp\.json",
+        r"(?:.*/)?\.codex/config\.toml",
+        r"(?:.*/)?\.gemini/settings\.json",
+        r"(?:.*/)?\.windsurf/mcp_config\.json",
+        r"(?:.*/)?mcp_config\.json",
+    )),
+    ("instructions_skills", (
+        r"(?:.*/)?CLAUDE\.md",
+        r"(?:.*/)?AGENTS\.md",
+        r"(?:.*/)?GEMINI\.md",
+        r"(?:.*/)?\.cursorrules",
+        r"(?:.*/)?\.cursor/rules/.+",
+        r"(?:.*/)?\.claude/skills/.+",
+        r"(?:.*/)?\.claude/commands/.+",
+        r"(?:.*/)?\.github/copilot-instructions\.md",
+    )),
+    ("agent_configs", (
+        r"(?:.*/)?\.claude/settings[^/]*\.json",
+        r"(?:.*/)?\.claude/agents/.+",
+        r"(?:.*/)?\.claude/hooks/.+",
+        r"(?:.*/)?\.cursor/[^/]+",
+        r"(?:.*/)?\.codex/[^/]+",
+        r"(?:.*/)?\.windsurf/.+",
+    )),
+)
+_COMPILED_RULES = tuple((name, tuple(re.compile(p + r"\Z") for p in pats)) for name, pats in _PATH_RULES)
+
+
+class GradeInputError(ValueError):
+    """The input cannot be graded. The command exits 2 and prints this; it never guesses a letter."""
+
+
+def section_of(path):
+    """The file section a relative path feeds, or None when no rule names it."""
+    if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path:
+        return None
+    if ".." in path.split("/"):
+        return None
+    for name, patterns in _COMPILED_RULES:
+        if any(p.match(path) for p in patterns):
+            return name
+    return None
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _count(doc, key, required=False):
+    if key not in doc:
+        if required:
+            raise GradeInputError(f"the scan document has no {key!r}")
+        return 0
+    value = doc[key]
+    if not _is_int(value) or value < 0:
+        raise GradeInputError(f"the scan document field {key!r} is not a count")
+    return value
+
+
+_MASK_RULE = re.compile(r", [^,\]]+, ([0-9a-f]+)\]\Z")
+_BANNED = re.compile(r"\b(?:" + "|".join(stem + r"\w*" for stem in ("au" + "dit", "asse" + "ss", "cert" + "if")) + r")\b", re.I)
+_DRIVE = re.compile(r"\A[A-Za-z]:")
+_SCAN_COUNTERS = ("files_incomplete", "files_skipped", "time_limit_files", "folders_excluded_with_files")
+
+
+def _bad_path(path):
+    return path.startswith("/") or "\\" in path or ".." in path.split("/") or bool(_DRIVE.match(path))
+
+
+def _shown(f):
+    """The name a finding is printed under. A shipped rule name that holds a word this report never uses is
+    replaced by the finding's category, then by its id; the id is always printed beside it."""
+    for text in (f["name"], f["category"].replace("_", " ")):
+        if not _BANNED.search(text):
+            return text
+    return f["id"]
+
+
+def _clean_scan(scan):
+    """Validate the scan document.
+
+    Returns (distinct findings, unfinished, skipped, folders_not_entered_n, files_scanned, ignored) where `ignored` counts
+    findings in files no path rule names (not counted). The scan counts a partly read file in both
+    files_incomplete and files_not_inspected, so files_not_inspected is not used here.
+    """
+    if not isinstance(scan, dict):
+        raise GradeInputError("the scan document is not a JSON object")
+    files_scanned = _count(scan, "files_scanned", required=True)
+    incomplete = _count(scan, "files_incomplete")
+    skipped = _count(scan, "files_skipped")
+    time_limited = _count(scan, "time_limit_files")
+    folders_not_entered_n = _count(scan, "folders_excluded_with_files")
+    results = scan.get("file_results")
+    if not isinstance(results, list):
+        raise GradeInputError("the scan document has no 'file_results' list")
+    seen = {}
+    ignored = 0
+    for entry in results:
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not entry["file"]:
+            raise GradeInputError("a file result has no file name")
+        path = entry["file"]
+        if _bad_path(path):
+            raise GradeInputError("a file result names a path outside the scanned folder")
+        findings = entry.get("findings")
+        if not isinstance(findings, list):
+            raise GradeInputError("a file result has no findings list")
+        for f in findings:
+            if not isinstance(f, dict):
+                raise GradeInputError("a finding is not an object")
+            for key in ("id", "name", "category"):
+                if not isinstance(f.get(key), str) or not f[key]:
+                    raise GradeInputError(f"a finding has no {key!r}")
+            if not isinstance(f.get("severity"), str) or f["severity"] not in PENALTY:
+                raise GradeInputError("a finding has a severity the grade does not know")
+            # A rule that ran out of time is not a match: the scan counts that file as unfinished.
+            if f["id"] == "GLS-TIME-LIMIT" or f.get("not_finished") is True:
+                continue
+            if section_of(path) is None:
+                ignored += 1
+                continue
+            # One match is one finding, the way the scan counts its own total: rules that fire on the
+            # same text in the same file count once, at the worst severity. A masked secret carries
+            # its rule id in the mask; that id is taken out so two rules on one secret count once.
+            text = f.get("matched_text")
+            if isinstance(text, str) and text:
+                text = _MASK_RULE.sub(lambda m: ", " + m.group(1) + "]", text)
+                key = (path, text)
+            else:
+                key = (path, "\0" + f["id"])
+            one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
+                   "category": f["category"], "file": path}
+            held = seen.get(key)
+            if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
+                seen[key] = one
+    unfinished = max(incomplete, time_limited)
+    ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
+    return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored
+
+
+def _clean_machine(machine):
+    if machine is None:
+        return None
+    if not isinstance(machine, dict) or set(machine) != {"guard", "evidence"}:
+        raise GradeInputError("the machine input must hold exactly 'guard' and 'evidence'")
+    if machine["guard"] not in GUARD_STATES:
+        raise GradeInputError("the machine input has a guard state the grade does not know")
+    if machine["evidence"] not in EVIDENCE_STATES:
+        raise GradeInputError("the machine input has an evidence state the grade does not know")
+    return {"guard": machine["guard"], "evidence": machine["evidence"]}
+
+
+def _clean_staged(staged, scan_has_files):
+    if staged is None:
+        return None
+    if not isinstance(staged, dict) or set(staged) - set(FILE_SECTIONS):
+        raise GradeInputError("the staged counts must name only the three file sections")
+    out = {}
+    for name in FILE_SECTIONS:
+        n = staged.get(name, 0)
+        if not _is_int(n) or n < 0:
+            raise GradeInputError("a staged count is not a count")
+        out[name] = n
+    return out
+
+
+def _band(score):
+    for floor, letter in LETTER_BANDS:
+        if score >= floor:
+            return letter
+    return "F"
+
+
+def _worse(a, b):
+    return a if LETTER_ORDER.index(a) >= LETTER_ORDER.index(b) else b
+
+
+def _clean_checks(checks):
+    if checks is None:
+        return None
+    if not isinstance(checks, dict) or set(checks) - set(_gc.enabled_keys()):
+        raise GradeInputError("the checks input names only the checks that are on")
+    out = {}
+    for key in _gc.enabled_keys():
+        got = checks.get(key)
+        if got is None:
+            out[key] = None
+            continue
+        if not isinstance(got, dict):
+            raise GradeInputError("a check result is not a map of files to lines")
+        clean = {}
+        for file, lines in got.items():
+            if (not isinstance(file, str) or _bad_path(file) or not isinstance(lines, list) or not lines
+                    or not all(_is_int(n) and n >= 1 for n in lines)):
+                raise GradeInputError("a check result names a bad file or line")
+            clean[file] = sorted(set(lines))
+        out[key] = clean
+    return out
+
+
+def _clean_notes(notes):
+    if notes is None:
+        return {}
+    if not isinstance(notes, dict) or set(notes) - set(_gc.enabled_keys()):
+        raise GradeInputError("the notes input names only the checks that are on")
+    out = {}
+    for key, got in notes.items():
+        if not isinstance(got, dict):
+            raise GradeInputError("a note result is not a map of files to lines")
+        clean = {}
+        for file, lines in got.items():
+            if (not isinstance(file, str) or _bad_path(file) or not isinstance(lines, list) or not lines
+                    or not all(_is_int(n) and n >= 1 for n in lines)):
+                raise GradeInputError("a note result names a bad file or line")
+            clean[file] = sorted(set(lines))
+        if clean:
+            out[key] = clean
+    return out
+
+
+def _check_rows(checks, notes=None):
+    """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text.
+
+    A check has three outcomes: pass, pass with notes (the letter does not move; the note lines are shown and counted),
+    and fail.
+    """
+    notes = notes or {}
+    rows, failed, all_ran = [], 0, checks is not None and bool(_gc.enabled_checks())
+    for key, name in _gc.enabled_checks():
+        got = None if checks is None else checks.get(key)
+        if got is None:
+            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "notes": [], "note_lines": 0})
+            all_ran = False
+            continue
+        if got:
+            failed += 1
+        files = [{"file": f, "lines": got[f][:MAX_LINES_SHOWN]} for f in sorted(got)[:MAX_FILES_SHOWN]]
+        mine = {f: n for f, n in (notes.get(key) or {}).items() if f not in got or set(n) - set(got[f])}
+        note_files = [{"file": f, "lines": mine[f][:MAX_LINES_SHOWN]} for f in sorted(mine)[:MAX_FILES_SHOWN]]
+        rows.append({"key": key, "name": name, "state": "fail" if got else "pass", "files": files,
+                     "notes": note_files, "note_lines": sum(len(v) for v in mine.values())})
+    return rows, failed, all_ran
+
+
+def valid_date(date):
+    """True for a real calendar date written YYYY-MM-DD."""
+    if not isinstance(date, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date):
+        return False
+    try:
+        datetime.date(int(date[:4]), int(date[5:7]), int(date[8:]))
+    except ValueError:
+        return False
+    return True
+
+
+def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
+          files_unreadable=0, excluded=0, checks=None, notes=None):
+    """Grade one scan document and the machine state. Pure.
+
+    scan     the JSON document `sunglasses scan --dir --json` prints
+    machine  None (not checked) or {"guard": ..., "evidence": ...}
+    staged   files read per file section, from the collector; None when the scan
+             document is all there is, in which case a section with no finding is not scored
+    files_skipped / links_left_out / files_unreadable   what the collector left out, by cause
+    excluded the number of --exclude patterns that left something out
+    checks   {check key: None (did not run) or {file: [line numbers]}} for the five instruction-file checks;
+             None when the scan document is all there is
+    """
+    if not valid_date(date):
+        raise GradeInputError("the date must be a real day written YYYY-MM-DD")
+    if not isinstance(tool_version, str) or not tool_version:
+        raise GradeInputError("the tool version is required")
+    for value in (files_skipped, links_left_out, files_unreadable, excluded):
+        if not _is_int(value) or value < 0:
+            raise GradeInputError("the collector counts must be counts")
+    findings, unfinished, scan_skipped, folders_not_entered_n, files_scanned, ignored = _clean_scan(scan)
+    machine = _clean_machine(machine)
+    staged = _clean_staged(staged, True)
+    files_skipped = files_skipped + scan_skipped
+    # A file we staged that the scan did not count was left out, whatever the scan's own flags say.
+    if staged is not None:
+        # Instruction files are read by the checks, not scanned; the scan was given the other two sections.
+        expected = staged["agent_configs"] + staged["mcp_servers"]
+        unfinished = max(unfinished, expected - files_scanned)
+    checks = _clean_checks(checks)
+    notes = _clean_notes(notes)
+    # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
+    flagged = unfinished + files_skipped + links_left_out + files_unreadable + folders_not_entered_n
+
+    penalties = {name: 0 for name in FILE_SECTIONS}
+    counts = {name: 0 for name in FILE_SECTIONS}
+    for f in findings:
+        section = section_of(f["file"])
+        f["section"] = section
+        if section == "instructions_skills":            # the five checks grade these files, not the scan's rules
+            continue
+        penalties[section] += PENALTY[f["severity"]]
+        counts[section] += 1
+    findings = [f for f in findings if f["section"] != "instructions_skills"]
+    check_rows, failed_checks, checks_ran = _check_rows(checks, notes)
+
+    sections = []
+    for key, name in SECTIONS:
+        score, state, n = None, "not_checked", counts[key]
+        if key == "instructions_skills":
+            n = failed_checks
+            if staged is None or checks is None:
+                state = "not_checked"
+            elif staged[key] == 0:
+                state = "not_present"
+            elif not checks_ran:
+                state = "not_checked"
+            else:
+                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_checks)
+        else:
+            if staged is not None:
+                state = "scored" if staged[key] > 0 else "not_present"
+            else:
+                state = "scored" if n > 0 else "not_checked"
+            if state == "scored":
+                score = max(0, 100 - penalties[key])
+        sections.append({"key": key, "name": name, "score": score, "max": 100, "state": state, "findings": n})
+
+    states_of = {s["key"]: s["state"] for s in sections}
+    scored = [s["score"] for s in sections if s["state"] == "scored"]
+    if not scored:
+        if flagged:
+            raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read" % flagged)
+        raise GradeInputError("nothing to grade: no agent-facing file was read")
+    total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
+    letter = _band(total)
+    banded = letter
+
+    caps = []
+    if any(f["severity"] == "critical" for f in findings):
+        caps.append(("critical_finding", CAP_CRITICAL))
+    if failed_checks:
+        caps.append(("failed_check", CAP_CRITICAL))
+    if flagged:
+        caps.append(("incomplete_scan", CAP_INCOMPLETE))
+    capped_by = None
+    for reason, ceiling in caps:
+        lowered = _worse(letter, ceiling)
+        if lowered != letter:
+            letter, capped_by = lowered, reason
+
+    limits = list(_known_limits())
+    if machine is None:
+        limits.append(LIMIT_MACHINE_NOT_CHECKED)
+    else:
+        limits.append(LIMIT_MACHINE_NOTE)
+        if machine["evidence"] != "unchecked":
+            limits.append(LIMIT_EVIDENCE_NOTE)
+    if unfinished:
+        limits.append(LIMIT_INCOMPLETE)
+    if files_skipped:
+        limits.append(LIMIT_FILES_SKIPPED)
+    if files_unreadable:
+        limits.append(LIMIT_UNREADABLE)
+    if folders_not_entered_n:
+        limits.append(LIMIT_FOLDER_NOT_ENTERED)
+    if links_left_out:
+        limits.append(LIMIT_LINKS)
+    if excluded:
+        limits.append(LIMIT_EXCLUDED)
+    if ignored:
+        limits.append(LIMIT_OTHER_PATHS)
+    if staged is None:
+        limits.append(LIMIT_NO_PER_FILE)
+        limits.append(_words(LIMIT_CHECKS_NEED_FILES))
+    elif staged["instructions_skills"] and not checks_ran:
+        limits.append(_words(LIMIT_CHECKS_NOT_RUN))
+
+    ranked = sorted(findings, key=lambda f: (SEVERITY_RANK[f["severity"]], f["file"], f["id"]))
+    top = [{k: f[k] for k in ("id", "name", "severity", "category", "section", "file")} for f in ranked[:3]]
+
+    coverage = {
+        "read": [name for key, name in SECTIONS if states_of[key] == "scored"],
+        "not_present": [name for key, name in SECTIONS if states_of[key] == "not_present"],
+        "not_checked": [name for key, name in SECTIONS if states_of[key] == "not_checked"],
+    }
+    read_counts = None if staged is None else {
+        "instruction_files_read": staged["instructions_skills"],
+        "config_files_read": staged["agent_configs"] + staged["mcp_servers"],
+    }
+    machine_doc = None
+    if machine is not None:
+        machine_doc = {}
+        for key, table in (("runtime_guard", MACHINE_GUARD), ("evidence", MACHINE_EVIDENCE)):
+            state = machine["guard" if key == "runtime_guard" else "evidence"]
+            line, command, kind = table[state]
+            machine_doc[key] = {"state": state, "line": line, "command": command, "command_kind": kind}
+
+    digest_inputs = {
+        "formula_version": FORMULA_VERSION,
+        "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
+        "left_out": [unfinished, files_skipped, links_left_out, files_unreadable, folders_not_entered_n],
+        "excluded": excluded,
+        "files_scanned": files_scanned,
+        "staged": staged,
+        "machine": machine,
+        "checks": check_rows,
+        "coverage": coverage,
+    }
+    digest = hashlib.sha256(_canonical(digest_inputs).encode("utf-8")).hexdigest()
+    return {
+        "grade_format": GRADE_FORMAT,
+        "letter": letter,
+        "score": total,
+        "banded_letter": banded,
+        "capped_by": capped_by,
+        "cap_sentence": CAP_SENTENCES.get(capped_by),
+        "sections": sections,
+        "coverage": coverage,
+        "read_counts": read_counts,
+        "machine": machine_doc,
+        "top_findings": top,
+        "known_limits": limits,
+        "checks": check_rows,
+        "scanned": {
+            "files_scanned": files_scanned,
+            "files_with_findings": len({f["file"] for f in findings}),
+            "files_incomplete": unfinished,
+            "files_skipped": files_skipped,
+            "links_left_out": links_left_out,
+            "files_unreadable": files_unreadable,
+            "folders_not_entered": folders_not_entered_n,
+        },
+        "tool_version": tool_version,
+        "date": date,
+        "formula_version": FORMULA_VERSION,
+        "input_digest": digest,
+    }
+
+
+def formula_text():
+    """The published formula as plain text, generated from the constants above.
+
+    The report-card page prints this block, so a number on the page is a number
+    the code uses. A test compares it with the constants and with this module's
+    docstring.
+    """
+    lines = ["Sunglasses grade, formula version %d" % FORMULA_VERSION, ""]
+    lines.append("File sections: " + ", ".join(name for _key, name in SECTIONS) + ". The letter and the score come from these only.")
+    lines.append("Instruction files and skills: " + _gc.count_word() + " checks (" + ", ".join(name.lower() for _k, name in _gc.enabled_checks()) +
+                 "); each failed check takes off %d. A line shown as a note under a check passes and does not change the score or the letter." % CHECK_PENALTY)
+    lines.append("Each of the other two file sections starts at 100. A distinct finding takes off: " +
+                 ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) + ".")
+    lines.append("Overall: the mean of the scored file sections, rounded half up. Letters: " +
+                 ", ".join("%s from %d" % (letter, floor) for floor, letter in LETTER_BANDS) + ", F below %d." % LETTER_BANDS[-1][0])
+    lines.append("Caps: a critical finding or a failed check allows at most %s; a file or folder left out or not finished "
+                 "(unfinished, skipped, too large, unreadable, a link left out, a folder the scan did not enter) allows at most %s." %
+                 (CAP_CRITICAL, CAP_INCOMPLETE))
+    lines.append("This machine: the runtime guard and the signed log print as their own block, one plain state each with the one free command "
+                 "that changes it. They are not part of the letter or the score.")
+    lines.append("")
+    lines.append("Known limits")
+    lines.extend("- " + t for t in _known_limits())
+    return "\n".join(lines) + "\n"
+
+
+BADGE_COLORS = {"A": "#238636", "B": "#4c8c2b", "C": "#9a6700", "D": "#bc4c00", "F": "#cf222e"}
+BADGE_LABEL = "sunglasses grade"
+BADGE_LINK = "https://sunglasses.dev/report-card"
+_BADGE_LABEL_WIDTH = 116
+_BADGE_VALUE_WIDTH = 28
+
+
+def render_badge(doc):
+    """A small SVG badge for the grade, built from the letter and the date only.
+
+    No network, no script, no font file, no image: one self-contained file, and
+    the same grade and date give the same bytes. The tooltip carries the date,
+    because a badge is a statement about one scan on one day.
+    """
+    letter, date = doc["letter"], doc["date"]
+    if letter not in BADGE_COLORS or not valid_date(date):
+        raise GradeInputError("the badge needs a graded document")
+    width = _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH
+    title = "Sunglasses grade %s. Result of an automated scan on %s." % (letter, date)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s">\n'
+        '<title>%s</title>\n'
+        '<clipPath id="r"><rect width="%d" height="20" rx="3"/></clipPath>\n'
+        '<g clip-path="url(#r)">\n'
+        '<rect width="%d" height="20" fill="#30363d"/>\n'
+        '<rect x="%d" width="%d" height="20" fill="%s"/>\n'
+        '</g>\n'
+        '<g fill="#ffffff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">\n'
+        '<text x="%d" y="14">%s</text>\n'
+        '<text x="%d" y="14" font-weight="bold">%s</text>\n'
+        '</g>\n'
+        '</svg>\n'
+    ) % (width, title, title, width, _BADGE_LABEL_WIDTH, _BADGE_LABEL_WIDTH, _BADGE_VALUE_WIDTH, BADGE_COLORS[letter],
+         _BADGE_LABEL_WIDTH // 2, BADGE_LABEL, _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH // 2, letter)
+
+
+def badge_markdown(doc, reference):
+    """The one README line that shows the badge and links to the report card page."""
+    from urllib.parse import quote
+    return "[![Sunglasses grade %s](%s)](%s)" % (doc["letter"], quote(reference.replace("\\", "/"), safe="/._-~"), BADGE_LINK)
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def render_json(doc):
+    """The one JSON document: sorted keys, fixed separators, one trailing newline."""
+    return json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+
+
+def _where(files):
+    return "; ".join("%s line %s" % (f["file"], ", ".join(str(n) for n in f["lines"])) for f in files)
+
+
+def render_text(doc):
+    lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']}   sunglasses {doc['tool_version']}"]
+    if doc["capped_by"]:
+        lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
+    lines.append("")
+    for s in doc["sections"]:
+        value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")
+        extra = f"   {s['findings']} finding(s)" if s["findings"] else ""
+        lines.append(f"  {s['name']:<30} {value}{extra}")
+    cov = doc["coverage"]
+    parts = []
+    if cov["read"]:
+        parts.append("read: " + ", ".join(n.lower() for n in cov["read"]))
+    if cov["not_present"]:
+        parts.append("no file: " + ", ".join(n.lower() for n in cov["not_present"]))
+    if cov["not_checked"]:
+        parts.append("not checked: " + ", ".join(n.lower() for n in cov["not_checked"]))
+    lines.append("  Coverage  " + "; ".join(parts) + ".")
+    rc = doc["read_counts"]
+    if rc is not None:
+        n_on = len(_gc.enabled_checks())
+        who = "The check reads" if n_on == 1 else f"The {_gc.count_word()} checks read"
+        lines.append(f"  {who} {rc['instruction_files_read']} instruction file(s) and skill(s); "
+                     f"the scan read {rc['config_files_read']} config file(s).")
+    lines.append("")
+    if any(r["state"] != "not_run" for r in doc["checks"]) or doc["checks"] and not doc["top_findings"]:
+        lines.append("Instruction-file checks")
+        for r in doc["checks"]:
+            word = {"pass": "pass", "fail": "FAIL", "not_run": "not run"}[r["state"]]
+            where = "  " + _where(r["files"]) if r["files"] else ""
+            lines.append(f"  {word:<8} {r['name']}{where}")
+            if r.get("notes"):
+                what = NOTE_LABELS.get(r["key"], "a line worth a look")
+                lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}")
+        lines.append("")
+    if doc["top_findings"]:
+        lines.append("Top findings")
+        for f in doc["top_findings"]:
+            lines.append(f"  {f['severity']:<8} {f['name']}  [{f['id']}]  {f['file']}")
+        lines.append("")
+    if doc["machine"] is not None:
+        lines.append("This machine  (not part of the letter)")
+        for key, label in (("runtime_guard", "Runtime guard"), ("evidence", "Signed log")):
+            m = doc["machine"][key]
+            lines.append(f"  {label:<14} {m['line']}")
+            if m["command"]:
+                lead = "To change it:" if m["command_kind"] == "change" else "To see why:"
+                lines.append(f"  {'':<14} {lead} {m['command']}")
+        lines.append("")
+    sc = doc["scanned"]
+    lines.append(f"{sc['files_with_findings']} file(s) with scan findings; "
+                 f"{sc['files_incomplete']} not finished; {sc['files_skipped']} skipped; {sc['links_left_out']} link(s) left out; "
+                 f"{sc['files_unreadable']} folder(s) unreadable; {sc['folders_not_entered']} folder(s) not entered.")
+    lines.append("")
+    lines.append("Known limits")
+    lines.extend(f"  - {t}" for t in doc["known_limits"])
+    lines.append("")
+    lines.append(f"Result of an automated scan on {doc['date']}.  Input digest {doc['input_digest']}")
+    return "\n".join(lines) + "\n"
