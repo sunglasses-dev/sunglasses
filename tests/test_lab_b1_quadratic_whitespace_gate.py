@@ -671,29 +671,32 @@ def test_each_known_slow_entry_still_grows(rule_id, index, mode, rx, guards):
 
 @pytest.mark.parametrize("speed", [0.1, 1, 10], ids=["ten_times_faster", "as_measured", "ten_times_slower"])
 def test_the_growth_check_tells_linear_from_quadratic(speed):
-    # Synthetic work, no engine: a linear and a quadratic loop, sized so the smaller run is
-    # long enough to measure. The measured seconds are scaled by `speed`, so the same two
-    # loops stand for a runner ten times faster and ten times slower. A run past GROW_CAP_S
-    # is reported as over, as the real probe reports it. Runs at once, needs no SIGALRM.
-    def timed(work):
+    # Synthetic work, no engine and no clock. A linear and a quadratic loop are costed by the
+    # number of steps each one takes, not by how long this machine took: seconds = steps *
+    # STEP_S * speed, so the same two loops stand for a runner ten times faster and ten times
+    # slower, and a busy or slow runner cannot move the answer. (A wall-clock version of this
+    # check failed on a slow CI runner: best-of-three timings of a few milliseconds, multiplied
+    # by ten, are mostly noise.) A run past GROW_CAP_S is reported as over, as the real probe
+    # reports it. The real probe's own timing is covered by test_each_known_slow_entry_still_grows.
+    STEP_S = 4e-8
+
+    def costed(steps):
         def run(n):
-            best = None
-            for _ in range(3):
-                t0 = time.perf_counter()
-                work(n)
-                spent = (time.perf_counter() - t0) * speed
-                best = spent if best is None else min(best, spent)
-            return best, best > GROW_CAP_S
+            spent = steps(n) * STEP_S * speed
+            return spent, spent > GROW_CAP_S
         return run
 
     def linear(n):
-        sum(range(n * 400))
+        return n * 400
 
     def quadratic(n):
-        sum(i * j for i in range(n // 4) for j in range(n // 4))
+        return (n // 4) ** 2
 
-    assert _family_grows(timed(quadratic))[0]
-    assert not _family_grows(timed(linear))[0]
+    assert _family_grows(costed(quadratic))[0]
+    assert not _family_grows(costed(linear))[0]
+    # the walk reads the same on every call: nothing in it depends on the machine
+    assert _family_grows(costed(quadratic)) == _family_grows(costed(quadratic))
+    assert _family_grows(costed(linear)) == _family_grows(costed(linear))
 
 
 def test_one_slow_run_among_fast_ones_is_not_over_the_cap():
