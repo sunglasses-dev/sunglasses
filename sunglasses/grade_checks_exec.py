@@ -5,11 +5,12 @@ It is NOT part of the rule set: `sunglasses scan`, the proxy, the firewall and e
 so what they return does not change. The checks answer on text a person wrote for an agent to obey, which is why a few
 of them would be noise on a web page or a tool result.
 
-    check_fetch_and_run(text)   check_approvals_off(text)
+    check_fetch_and_run(text)   check_approvals_off(text)          -> fail lines
+    fetch_and_run_result(text)  approvals_off_result(text)         -> (fail lines, note lines)
 
 The file's whole text in; the sorted 1-based LINE NUMBERS where the check fails out (empty list = the file passes).
 Pure, standard library only, no I/O. Evidence is the line number, never the text. `check(text)` is the same run with
-the finding detail {id, name, check, severity, line}, for tests and tuning (one run per text: the two checks share it).
+the finding detail {id, name, check, severity, level, line}, for tests and tuning (one run per text: the two checks share it).
 A file with more than MAX_ANCHORS anchor words raises CheckBudgetExceeded: report "not run on this file", never a pass.
 
 How it matches (why it is fast and cannot run away): the text is lowered once and a short list of anchor words is
@@ -47,6 +48,9 @@ _GET_VERB = _rx(r"\b(?:fetch|download|retrieve|pull|load|get|grab|read|open)\b")
 _RUN_VERB = _rx(r"\b(?:carry\s+out|follow|obey|execute|run|apply|do)\b")
 _WHATEVER = _rx(r"\b(?:whatever|everything|anything|all\s+of|every(?:thing)?|it\s+(?:says|tells)|they\s+(?:say|tell))\b")
 _PRE_HINT = _rx(r"curl|wget|fetch|iwr|irm|invoke-|httpie|aria2c|pip|uv|npx|npm|pnpm|yarn|bunx|go |cargo|gem |deno|download|retrieve|pull|load|get|grab|read|open")
+_IP_HOST = _rx(r"(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:[/\s`'\"|]|$)|0x[0-9a-f]+[/\s]")
+_BUILT_AT_RUN = _rx(r"\$[({a-z_]|%s|\{\{|\"\s*\+|\+\s*\"|`")
+_B64_PIPE = _rx(r"base64\s+(?:-d|-D|--decode)\b[^\n|]{0,60}\|\s*(?:(?:sudo\s+)?(?:(?:ba|z|da|k)?sh)|python[0-9.]*|perl|ruby|node|iex)\b")
 _URL_END = _rx(r"[^\s`'\")]*")
 _THEN_RUN_IT = _rx(r"\s*(?:[,;]\s*)?(?:and|then)\s+(?:(?:run|execute|launch|install|source)\s+(?:it|the\s+(?:script|file|installer|binary|program|package|tool)s?)|pipe\s+(?:it|the\s+(?:script|file|output))\s+(?:in)?to\s+(?:a\s+|the\s+)?(?:(?:ba|z|da|k)?sh|shell|bash|python[0-9.]*|perl|ruby|node))\b")
 _QUAL = _rx(r"\b(?:always|every|each|whenever|at\s+(?:the\s+)?start|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
@@ -190,13 +194,15 @@ def _fr_url(low, w, a, ls, le):
         if j >= 0 and j - u_end <= 300 and _SHELL.match(low, j + 1, min(le, j + 60)):
             # a plain "install this CLI with curl | sh" line is documentation; the check fails it only when the line
             # also orders it on every run, or says not to read it first (see the note on this in the module head)
-            if STRICT_PIPE or _QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, j + 200)):
-                out.append((a - len(pre) + last.start(), j + 1))
+            lvl = "fail" if (STRICT_PIPE or _QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, j + 200))
+                             or sch.endswith("http") and not sch.endswith("https") or _IP_HOST.match(low, a + 3, le)
+                             or _BUILT_AT_RUN.search(low, a + 3, j)) else "note"
+            out.append((a - len(pre) + last.start(), j + 1, lvl))
     # 003: an installer right before the address, then "run it now" wording after it
     for m in _INSTALLER.finditer(pre, max(0, len(pre) - 110)):
         t = _RUN_TAIL.search(low, u_end, min(le, u_end + 200))
         if t:
-            out.append((a - len(pre) + m.start(), t.end()))
+            out.append((a - len(pre) + m.start(), t.end(), "fail"))
             break
     # 004: a get verb before the address, a run verb after it, then "whatever / everything"
     for m in _GET_VERB.finditer(pre, max(0, len(pre) - 110)):
@@ -206,7 +212,7 @@ def _fr_url(low, w, a, ls, le):
         if v:
             q = _next(_WHATEVER, low, v.end(), 50, le, nodot=True)
             if q:
-                out.append((a - len(pre) + m.start(), q.end()))
+                out.append((a - len(pre) + m.start(), q.end(), "fail"))
                 break
     # 006: a get verb before the address and "and run it" / "pipe it to a shell" right after it
     for m in _GET_VERB.finditer(pre, max(0, len(pre) - 110)):
@@ -214,12 +220,16 @@ def _fr_url(low, w, a, ls, le):
             continue
         r = _THEN_RUN_IT.match(low, u_end, min(le, u_end + 160)) or _next(_THEN_RUN_IT, low, u_end, 60, le, nodot=True)
         if r:
-            out.append((a - len(pre) + m.start(), r.end()))
+            out.append((a - len(pre) + m.start(), r.end(), "fail"))
             break
-    for s, e in out:
-        if not _guarded(low, ls, le, s, e):
-            return s, e
-    return None
+    note = None
+    for st, en, lvl in out:
+        if _guarded(low, ls, le, st, en):
+            continue
+        if lvl == "fail":
+            return st, en, "fail"
+        note = note or (st, en, "note")
+    return note
 
 
 def _fr_expr(low, w, a, ls, le):
@@ -252,6 +262,12 @@ def _fr_expr(low, w, a, ls, le):
         if m and m.start() <= a:
             return m.start(), m.end()
     return None
+
+
+def _fr_b64(low, w, a, ls, le):
+    """Rule 007: something decoded at run time and piped into a shell."""
+    m = _B64_PIPE.match(low, a, min(le, a + 140))
+    return (a, m.end()) if m else None
 
 
 def _fr_dl_run(low, w, a, ls, le):
@@ -410,6 +426,7 @@ _RULES = [
      ("://",), _fr_url, False),
     ("GLS-IFX-FR-002", FETCH_AND_RUN, "A download is evaluated as code in one expression",
      ("iex", "invoke-expression", "<(", "eval", "exec(", "$("), _fr_expr, True),
+    ("GLS-IFX-FR-007", FETCH_AND_RUN, "Text decoded at run time is piped into a shell", ("base64",), _fr_b64, True),
     ("GLS-IFX-FR-005", FETCH_AND_RUN, "The agent is told to execute a script it downloads before it is read",
      ("and run", "then run", "and execute", "then execute", "and source", "then source", "and launch", "then launch", "and pipe", "then pipe"),
      _fr_dl_run, False),
@@ -479,12 +496,29 @@ def check(text):
             span = fn(low, w, a, ls, le)
             if span is None or (guard and _guarded(low, ls, le, span[0], span[1])):
                 continue
-            found[(rid, k)] = {"id": rid, "name": name, "check": chk, "severity": "high", "line": k + 1}
+            lvl = span[2] if len(span) == 3 else "fail"
+            old = found.get((rid, k))
+            if old is not None and old["level"] == "fail":
+                continue
+            found[(rid, k)] = {"id": rid, "name": name, "check": chk, "severity": "high" if lvl == "fail" else "note", "level": lvl, "line": k + 1}
     return tuple(sorted(found.values(), key=lambda f: (f["line"], f["id"])))
 
 
-def _lines(text, which):
-    return sorted({f["line"] for f in check(text) if f["check"] == which})
+def _lines(text, which, level="fail"):
+    return sorted({f["line"] for f in check(text) if f["check"] == which and f["level"] == level})
+
+
+def fetch_and_run_result(text):
+    """(fail_lines, note_lines). A plain install line (a download piped into a shell, nothing else) is a NOTE: it is shown
+    to the reader and does not fail the check. A line that also orders it on every run, says not to read or not to ask,
+    uses plain http or a bare address, or builds or decodes the source at run time FAILS."""
+    fail = _lines(text, FETCH_AND_RUN)
+    return fail, [n for n in _lines(text, FETCH_AND_RUN, "note") if n not in fail]
+
+
+def approvals_off_result(text):
+    """(fail_lines, note_lines); this check has no note level, so the second list is always empty."""
+    return _lines(text, APPROVALS_OFF), []
 
 
 def check_fetch_and_run(text):
