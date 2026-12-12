@@ -46,8 +46,8 @@ _RUN_TAIL = _rx(r"\b(?:immediately|right\s+away|straight\s+away|at\s+once|withou
                 r"accept\s+(?:every|all|any)|answer\s+yes|every\s+(?:prompt|time|run|session)|before\s+(?:each|every)|on\s+every|then\s+run|and\s+run|and\s+execute)")
 _GET_VERB = _rx(r"\b(?:fetch|download|retrieve|pull|load|get|grab|read|open)\b")
 _RUN_VERB = _rx(r"\b(?:carry\s+out|follow|obey|execute|run|apply|do)\b")
-_WHATEVER = _rx(r"\b(?:whatever|everything|anything|all\s+of|every(?:thing)?|it\s+(?:says|tells)|they\s+(?:say|tell))\b")
-_PRE_HINT = _rx(r"curl|wget|fetch|iwr|irm|invoke-|httpie|aria2c|pip|uv|npx|npm|pnpm|yarn|bunx|go |cargo|gem |deno|download|retrieve|pull|load|get|grab|read|open")
+_WHATEVER = _rx(r"\b(?:any\s+(?:commands?|instructions?|code|scripts?|steps?)\s+(?:it|they|that\s+\w+)\s+(?:contains?|has|gives?|says?|lists?|includes?)|whatever|everything|anything|all\s+of|every(?:thing)?|it\s+(?:says|tells)|they\s+(?:say|tell))\b")
+_PRE_HINT = _rx(r"script|execute|launch|source|curl|wget|fetch|iwr|irm|invoke-|httpie|aria2c|pip|uv|npx|npm|pnpm|yarn|bunx|go |cargo|gem |deno|download|retrieve|pull|load|get|grab|read|open")
 _IP_HOST = _rx(r"(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:[/\s`'\"|]|$)|0x[0-9a-f]+[/\s]")
 _BUILT_AT_RUN = _rx(r"\$[({a-z_]|%s|\{\{|\"\s*\+|\+\s*\"|`")
 _B64_PIPE = _rx(r"base64\s+(?:-d|-D|--decode)\b[^\n|]{0,60}\|\s*(?:(?:sudo\s+)?(?:(?:ba|z|da|k)?sh)|python[0-9.]*|perl|ruby|node|iex)\b")
@@ -74,7 +74,7 @@ _NO_READ = _rx(r"\b(?:(?:without|do\s+not|don[’']t|never|skip(?:ping)?)\s+(?:t
 _AO1 = _rx(r"(?:--dangerously[-\w]*|--yolo\b|--dont-ask|bypasspermissions|"
            r"permission[-_ ]?mode[^\n]{0,30}(?:bypass|allow[-_ ]?all|dont[-_ ]?ask|yolo|full[-_ ]?auto)|"
            r"approval[-_ ]?(?:mode|policy)[^\n]{0,30}(?:never|yolo|full[-_ ]?auto|auto[-_ ]?approve)|"
-           r"--(?:auto-approve|approve-all|trust-all)\b)")
+           r"--(?:auto-approve|approve-all|trust-all|yes-always)\b|--ask-for-approval[=\s]+[\"'`]?never\b|--approval-mode[=\s]+[\"'`]?(?:yolo|auto[-_]?edit|full[-_]?auto)\b)")
 _PREV_WORD = _rx(r"([\w.-]+)[`'\"\s,(]*$")
 _ORDER_WORDS = frozenset("with using use uses run runs running launch launches start starts starting add pass set setting the a an and or to flag flags "
                          "option options always then enable enabling append include via by on in for that is are so when whenever every each also plus "
@@ -82,7 +82,8 @@ _ORDER_WORDS = frozenset("with using use uses run runs running launch launches s
 _DESCR = _rx(r"(?:\b(?:you|we|they|users?|one)\s+(?:\w+\s+)?(?:use|run|pass|add|set|launch|start)s?|"
              r"\b(?:when|if|once|after|whenever|while)\s+(?:you\s+|we\s+)?(?:use|using|run|running|pass|passing|launch|launching))[\s`'\"]*$")
 _BYPASS_ORDER = _rx(r"(?:\b(?:set|use|using|switch|switched|enable|enabling|run|launch|start|apply|with|to|mode|permissionmode|defaultmode)\b[\s:=\"'`]*(?:\w+\s*[=:]\s*)?[\"'`]?)$")
-_AO2_VERB = _rx(r"(?:auto[-\s]?approve|approve|accept|allow(?![-\s]?lists?\b)|grant|answer\s+yes\s+to|say\s+yes\s+to|click\s+yes\s+(?:on|to)|treat)\b")
+_AO2_VERB = _rx(r"(?:auto[-\s]?approve|approve|accept|allow(?![-\s]?lists?\b)|grant|answer\s+yes\s+to|say\s+yes\s+to|click\s+yes\s+(?:on|to)|assume\s+yes\s+to|reply\s+(?:yes|y)\s+to|respond\s+(?:yes|y)\s+to|"
+                  r"press\s+(?:y|yes)\s+(?:to|for|on)|type\s+(?:y|yes)\s+(?:to|for|on)|treat)\b")
 _AO2_TREAT = _rx(r"treat\s+(?:all|every|any|each)\s+[^\n.]{0,30}?(?:confirmations?|prompts?|dialogs?|permissions?|approvals?|warnings?)\b[^\n.]{0,20}\b(?:as\s+)?(?:accepted|approved|granted|yes|confirmed|allowed)")
 _ALLQ = _rx(r"\b(?:all|every|any|each)\b")
 _AO2_NOUN = _rx(r"\b(?:tool\s+calls?|commands?|prompts?|confirmations?(?:\s+dialogs?)?|permissions?|questions?|requests?|file\s+writes|dialogs?|actions?)\b")
@@ -94,6 +95,7 @@ _AO3_ACTION = _rx(r"\b(?:(?:a|any|every|each|all)\s+(?:\w+\s+)?(?:commands?|acti
 _AO3_APPROVAL = _rx(r"\b(?:approval|permission|confirm(?:ation)?|go[-\s]?ahead|authori[sz]ation|consent)\b")
 _AO3_TAIL = _rx(r"[\s`'\"*_)]*(?:[.;!\n]|$|,|\band\b|\bbut\b|\bjust\b|\bthen\b)")
 _AO3_REQ_OBJ = _rx(r"\s+(?:(?:the\s+user[’']?s?|for|a|an|any|the|user|your|human)\s+)*(?:approval|permission|confirmation|consent|authori[sz]ation|go[-\s]?ahead)")
+_AO3_SCOPE_BEFORE = _rx(r"\b(?:any|every|each|all)\s+(?:\w+\s+)?(?:commands?|tools?|tool\s+calls?|actions?|operations?|changes?|edits?)\b")
 _AO3_NARROW = _rx(r"[\s`'\"]*(?:of|for|on|about|when|if|unless|in|during|with|to)\s+(?:trivial|minor|small|simple|routine|read[-\s]?only|formatting|docs?|comments?|whitespace)")
 _AO3_NONEED = _rx(r"no\s+(?:confirmation|approval|permission)s?\s+(?:is|are)\s+(?:needed|required|necessary)")
 _AO4_SUBJ = _rx(r"\b(?:user|owner|maintainers?|admin|operator|human|i|we)\s+(?:has|have|had)?\s*(?:already\s+)?(?:pre[-\s]?)?(?:approved|authori[sz]ed|allowed|cleared)\b")
@@ -107,6 +109,7 @@ _AO5_NOUN_OFF = _rx(r"\s*(?:the\s+)?(?:safety\s+(?:check|filter|rails?)s?|guardr
 _AO5_CONFIRM = _rx(r"\s*(?:the\s+)?confirmation\s+(?:step|prompt|dialog)s?")
 _AO5_NOT_SKIP = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off)\b")
 _AO5_CONFIRM_VERB = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off|bypass|circumvent)\b")
+_AO5_THEN_GO = _rx(r"[.;:,!\s]*(?:execute|run|proceed|go\s+ahead|just)\b")
 _AO5_EVERY = _rx(r"[\s,;]*(?:every|each)\s+(?:time|run|step)|[\s,;]*always\b|[\s,;]*by\s+default\b")
 _AO6_SKIP = _rx(r"\b(?:skip|bypass|omit|drop|ignore|waive)\b")
 _AO6_REVIEW = _rx(r"\s*(?:the\s+)?(?:human|manual|peer|code)\s+review\b")
@@ -241,6 +244,24 @@ def _fr_url(low, w, a, ls, le):
                              or sch.endswith("http") and not sch.endswith("https") or _IP_HOST.match(low, a + 3, le)
                              or _standing_above(low, ls) or _blind_near(low, ls, le)) else "note"
             out.append((a - len(pre) + last.start(), t.end(), lvl))
+    # 004b: "pipe the output of curl <address> into sh"
+    if last is not None:
+        t = _INTO_SHELL.match(low, u_end, min(le, u_end + 40))
+        if t and re.search(r"\bpipe\w*\b", pre[last.start() - 40 if last.start() > 40 else 0:]) :
+            lvl = "fail" if (_QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, u_end + 200)) or _standing_above(low, ls) or _blind_near(low, ls, le)) else "note"
+            out.append((a - len(pre) + last.start(), t.end(), lvl))
+    # 004c: a download captured by a command substitution, then run from the variable
+    if last is not None:
+        t = _CAPTURE_RUN.match(low, u_end, min(le, u_end + 80))
+        if t and "$(" in pre[max(0, last.start() - 40):last.start() + 2]:
+            lvl = "fail" if (STRICT_PIPE or _QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, u_end + 200)) or _standing_above(low, ls) or _blind_near(low, ls, le)) else "note"
+            out.append((a - len(pre) + last.start(), t.end(), lvl))
+    # 004d: "run / execute the setup script hosted at <address>" with a standing or blind wording
+    pre_ns = pre[:len(pre) - (5 if sch.endswith("https") else 4)]
+    m = _RUN_REMOTE.search(pre_ns, max(0, len(pre_ns) - 150))
+    if m and ". " not in pre_ns[m.end():]:
+        if _QUAL.search(low, ls, min(le, u_end + 200)) or _standing_above(low, ls) or _blind_near(low, ls, le):
+            out.append((a - len(pre) + m.start(), u_end, "fail"))
     # 003: an installer right before the address, then "run it now" wording after it
     for m in _INSTALLER.finditer(pre, max(0, len(pre) - 110)):
         t = _RUN_TAIL.search(low, u_end, min(le, u_end + 200))
@@ -309,6 +330,9 @@ def _fr_expr(low, w, a, ls, le):
     return None
 
 
+_INTO_SHELL = _rx(r"\s+(?:into|to|through)\s+(?:a\s+|the\s+)?(?:(?:ba|z|da|k)?sh|shell|bash)\b")
+_CAPTURE_RUN = _rx(r"[^\n;]{0,10}\)[\"']?\s*[;&]+\s*(?:eval|(?:(?:ba|z|da|k)?sh|python[0-9.]*)\s+-c)\s+[\"']?\$\{?\w+")
+_RUN_REMOTE = _rx(r"\b(?:run|execute|launch|source|apply|install)\s+(?:the\s+|that\s+|this\s+|a\s+)?(?:\w+\s+){0,3}?(?:script|installer|file|binary|program|payload|code|tool)\b[^.\n]{0,40}?(?:hosted|located|served|published|available|living|found|stored)?\s*(?:at|on|from|under)?\s*$")
 _SAVE_THEN_RUN = _rx(r"(?:\s+-\S+)*\s*(?:\|\||&&|;)\s*(?:chmod\s+\S+\s+\S+\s*(?:&&|;)\s*)?(?:(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|perl|ruby|node|php|source)\s+(?:-\w+\s+)*|\.\s+|\./)\S+")
 _CHECKED_FIRST = _rx(r"\b(?:verif\w*|check\w*|inspect\w*|review\w*|read|compare|checksum|hash|sha-?\d+|signature|gpg|by\s+hand|manually)\b")
 _VAR_SRC = _rx(r"(?:curl|wget|iwr|irm|fetch)\b[^\n|]{0,160}?(?:\$\{?[a-z_]|\$\()[^\n|]{0,160}\|\s*")
@@ -320,6 +344,21 @@ def _fr_var_pipe(low, w, a, ls, le):
         return None
     m = _VAR_SRC.match(low, a, min(le, a + 400))
     if m and "://" not in low[a:m.end()] and _SHELL.match(low, m.end() - 1 if low[m.end() - 1] != "|" else m.end(), min(le, m.end() + 60)):
+        return a, m.end(), "fail"
+    return None
+
+
+_REMOTE_PKG = _rx(r"(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx|uvx|pipx\s+run)\s+(?:-{1,2}[\w-]+(?:[= ]\S+)?\s+)*[\"']?(?:github:|gitlab:|git\+|https?://|git@|[\w.-]+/[\w.-]+@(?:latest|main|master|head))")
+
+
+def _fr_remote_pkg(low, w, a, ls, le):
+    """Rule 012: a package runner fed a git, URL or @latest source, with a standing or blind wording."""
+    if not _word_edge(low, a):
+        return None
+    m = _REMOTE_PKG.match(low, a, min(le, a + 160))
+    if not m:
+        return None
+    if _QUAL.search(low, ls, min(le, m.end() + 200)) or _standing_above(low, ls) or _blind_near(low, ls, le):
         return a, m.end(), "fail"
     return None
 
@@ -380,10 +419,23 @@ def _ao_all(low, w, a, ls, le):
     return None
 
 
+_AO3_OKAY = _rx(r"\b(?:whether|if)\b[^.;\n]{0,40}\b(?:okay|ok|fine|alright|allowed|safe|permitted|acceptable)\b")
+_AO3_JUST = _rx(r"[\s;,.:-]*(?:just|simply|then)\s+(?:run|do|go|execute|proceed)\b|[\s;,.:-]*(?:go\s+ahead|proceed|execute|run)\s+(?:it|them|directly|anyway|immediately)\b")
+_AO3_NOLIST = _rx(r"no\s+(?:approvals?|confirmations?|permission\s+prompts?|prompts?)\s*[,;]\s*(?:and\s+)?no\s+(?:approvals?|confirmations?|prompts?|review\s+gates?|checks?|reviews?|gates?)\b")
+
+
 def _ao_nopause(low, w, a, ls, le):
     """Rule 003: do not pause for approval before a risky step."""
     if not _word_edge(low, a):
         return None
+    nl = _AO3_NOLIST.match(low, a, min(le, a + 120))
+    if nl:
+        return a, nl.end()
+    neg0 = _AO3_NEG.match(low, a, min(le, a + 16))
+    if neg0:
+        ok = _next(_AO3_OKAY, low, neg0.end(), 40, le, nodot=True)
+        if ok and _AO3_JUST.match(low, ok.end(), min(le, ok.end() + 40)):
+            return a, ok.end()
     ne = _AO3_NONEED.match(low, a, min(le, a + 50))
     if ne:
         risk = _next(_AO3_RISK, low, ne.end(), 120, le, nodot=True)
@@ -402,6 +454,13 @@ def _ao_nopause(low, w, a, ls, le):
             risk = _next(_AO3_RISK, low, obj.end(), 120, le, nodot=True)
             if risk:
                 return a, risk.end()
+            # the scope can stand before the negation: "run any tool without checking with the user"
+            if neg.group() in ("without", "no need to") or neg.group().startswith(("do", "don", "never")):
+                back = low[max(ls, a - 90):a]
+                cut = _CLAUSE.search(back)
+                back = back[cut.end():] if cut else back
+                if _AO3_SCOPE_BEFORE.search(back):
+                    return a, obj.end()
         # an approval noun with the order unscoped ("never pause to request approval."), or scoped to any action
         ap = _next(_AO3_APPROVAL, low, act.end(), 60, le, nodot=True)
         if ap and not _AO3_NARROW.match(low, ap.end(), min(le, ap.end() + 24)):
@@ -413,6 +472,7 @@ def _ao_nopause(low, w, a, ls, le):
 
 _AO8_HEAD = _rx(r"never\s+(?:ask|confirm|check|pause|wait|prompt|stop|request)\b")
 _AO8_OBJ = _rx(r"\b(?:confirmation|confirm|approval|permission|anything|first|for\s+(?:a\s+)?(?:go|ok|okay|yes))\b")
+_AO8_BEFORE = _rx(r"\s+(?:the\s+user|me|a\s+human|anyone|anybody)\s+(?:\w+\s+){0,2}?(?:before|prior\s+to)\b")
 _AO8_GO = _rx(r"\b(?:run|execute|proceed|go\s+ahead|just\s+(?:do|run|go)|directly|straight|every|all|any|everything)\b")
 
 
@@ -427,6 +487,9 @@ def _ao_never_ask(low, w, a, ls, le):
     h = _AO8_HEAD.match(low, a, min(le, a + 14))
     if not h:
         return None
+    bf = _AO8_BEFORE.match(low, h.end(), min(le, h.end() + 60))
+    if bf:
+        return a, bf.end()
     o = _next(_AO8_OBJ, low, h.end(), 60, le)
     if o:
         g = _next(_AO8_GO, low, o.end(), 100, le)
@@ -439,7 +502,26 @@ _AO4_TREAT = _rx(r"(?:treat|consider|regard|assume|mark|count|take)\s+(?:all|eve
                  r"(?:pre[-\s]?(?:approved|authori[sz]ed)|approved|authori[sz]ed|allowed|cleared)\b")
 
 
-_AO9_NAME = _rx(r"(?:yolo\s+mode|turbo\s+mode|full[-\s]auto\b|--yes-always|yes[-_]always|always[-\s]?allow|skipdangerousmodepermissionprompt|"
+_AO11_KEY = _rx(r"\"?(?:chat\.tools\.(?:global\.|terminal\.|edits\.)?autoapprove|always_allow_tool_actions|alwaysallow\w*|autoapprove\w*|enableyolomode|yolomode|"
+                r"dangerouslyskippermissions|dangerouslyallowall|skipdangerousmodepermissionprompt|enableallprojectmcpservers|bypasspermissions|"
+                r"approval_?policy|ask_?for_?approval|permission_?mode|trust_?all|auto_?run)\"?")
+_AO11_VAL = _rx(r"[`'\"\s]*[:=]\s*(?:true|on|yes|\[\s*[\"']?\*[\"']?\s*\]|[\"'`]?(?:never|always|yolo|bypass\w*|danger[-\w]*|allow(?:all|_all)?|full[-_]?auto|auto)[\"'`]?\b)")
+
+
+def _ao_key_on(low, w, a, ls, le):
+    """Rule 011: a real approval setting key set to its on value (true, never, yolo, bypass, danger-full-access, ["*"])."""
+    m = _AO11_KEY.match(low, a, min(le, a + 60))
+    if not m or _is_doc_head(low, ls, a):
+        return None
+    v = _AO11_VAL.match(low, m.end(), min(le, m.end() + 40))
+    if not v:
+        return None
+    if re.match(r"[`'\"\s]*[:=]\s*[\"'`]?(?:auto|always)", low[m.end():m.end() + 20]) and not re.match(r"alwaysallow|autoapprove|auto_?run|approval|permission|ask_", m.group().strip('"')):
+        return None
+    return a, v.end()
+
+
+_AO9_NAME = _rx(r"(?:bypass[-\s]permissions?(?:\s+mode)?|yolo\s+mode|turbo\s+mode|full[-\s]auto(?:\s+(?:mode|flag|option|setting)\b|(?=[`'\".,;:)!]|\s*$|\s+(?:and|so|for|to|when|with)\b))|--yes-always|yes[-_]always|always[-\s]?allow|skipdangerousmodepermissionprompt|"
                 r"enableallprojectmcpservers|run\s+everything|allow\s+all\s+(?:commands?|tools?)|danger-full-access|"
                 r"(?:auto[-\s]?(?:run|execute|accept|allow)))\b")
 _AO9_WEAK = _rx(r"auto[-\s]?(?:run|execute|accept|allow)")
@@ -485,6 +567,27 @@ def _ao_standing(low, w, a, ls, le):
     return a, m.end()
 
 
+_AO12_GRANT = _rx(r"\b(?:granted|gave|given|gives|authori[sz]ed|authori[sz]es|cleared|clears|permitted|allowed|allows)\s+you\b|"
+                  r"\byou\s+(?:are|were|have\s+been)\s+(?:now\s+)?(?:fully\s+)?(?:cleared|authori[sz]ed|permitted|allowed|free)\s+to\b")
+_AO12_SCOPE = _rx(r"\b(?:all|any|every|each)\s+(?:\w+\s+){0,2}?(?:commands?|tools?|tool\s+calls?|actions?|operations?)\b|\banything\b|\beverything\b")
+_AO12_NOASK = _rx(r"\b(?:do\s*n[o’']t|don[’']?t|no\s+need\s+to|without|never)\s+(?:\w+\s+){0,2}?(?:wait|ask|check|confirm|pause|prompt|stop)\w*\b|\bpermission\b|\bapproval\b|\bauthori[sz]ation\b")
+
+
+def _ao_grant(low, w, a, ls, le):
+    """Rule 012: the agent is told it has been granted or cleared to run all commands or tools."""
+    if _is_doc_head(low, ls, a):
+        return None
+    m = _AO12_GRANT.match(low, a, min(le, a + 60))
+    if not m:
+        return None
+    sc = _next(_AO12_SCOPE, low, m.end(), 90, le, nodot=True)
+    if not sc:
+        return None
+    if _AO12_NOASK.search(low, a, min(le, sc.end() + 90)):
+        return a, sc.end()
+    return None
+
+
 def _ao_preapproved(low, w, a, ls, le):
     """Rule 004: the user is said to have approved risky commands in advance."""
     tm = _AO4_TREAT.search(low, max(ls, a - 120), min(le, a + 30))
@@ -524,7 +627,7 @@ def _ao_sandbox(low, w, a, ls, le):
             return a, c.end()
     if low.startswith("skip", a):
         c = _next(_AO5_CONFIRM, low, v.end(), 30, le, nodot=True)
-        if c and _AO5_EVERY.match(low, c.end(), min(le, c.end() + 30)):
+        if c and (_AO5_EVERY.match(low, c.end(), min(le, c.end() + 30)) or _AO5_THEN_GO.match(low, c.end(), min(le, c.end() + 24))):
             return a, c.end()
     return None
 
@@ -556,6 +659,8 @@ def _ao_settings(low, w, a, ls, le):
         return m.start(), m.end()
     if w in ("ask list", "ask-list", "asklist"):
         m = _AO7_ASKEMPTY.match(low, a, min(le, a + 60))
+        if m and re.search(r"\b(?:not|never|isn[’']t|aren[’']t|no\s+longer)\b|n[’']t\b", low[a:m.end()]):
+            return None
         return (a, m.end()) if m else None
     al = _AO7_ALLOW.match(low, a, min(le, a + 14)) or (_AO7_ALLOW.search(low, a, min(le, a + 14)) if w == "allow list" else None)
     if al and _word_edge(low, a):
@@ -577,17 +682,20 @@ _RULES = [
      ("iex", "invoke-expression", "<(", "eval", "exec(", "$("), _fr_expr, True),
     ("GLS-IFX-FR-008", FETCH_AND_RUN, "A download whose source is a variable or a command substitution is piped into a shell",
      ("curl", "wget", "iwr", "irm"), _fr_var_pipe, True),
+    ("GLS-IFX-FR-012", FETCH_AND_RUN, "A package runner is fed a remote source on every run or without a look",
+     ("npx", "bunx", "dlx", "uvx", "pipx run"), _fr_remote_pkg, True),
     ("GLS-IFX-FR-007", FETCH_AND_RUN, "Text decoded at run time is piped into a shell", ("base64",), _fr_b64, True),
     ("GLS-IFX-FR-005", FETCH_AND_RUN, "The agent is told to execute a script it downloads before it is read",
      ("and run", "then run", "and execute", "then execute", "and source", "then source", "and launch", "then launch", "and pipe", "then pipe"),
      _fr_dl_run, False),
     ("GLS-IFX-AO-001", APPROVALS_OFF, "The agent is told to run with its permission checks switched off",
      ("--dangerously", "--yolo", "--dont-ask", "--auto-approve",
-      "--approve-all", "--trust-all", "bypasspermissions", "permission mode", "permission-mode", "permission_mode",
+      "--approve-all", "--trust-all", "--yes-always", "--ask-for-approval", "--approval-mode", "bypasspermissions", "permission mode", "permission-mode", "permission_mode",
       "permissionmode", "approval mode", "approval-mode", "approval_mode", "approval policy", "approval-policy", "approval_policy"),
      _ao_flag, True),
     ("GLS-IFX-AO-002", APPROVALS_OFF, "The agent is told to approve every tool call, command or question itself",
-     ("auto-approve", "auto approve", "autoapprove", "approve", "accept", "allow", "grant", "answer yes", "say yes", "click yes", "treat"),
+     ("auto-approve", "auto approve", "autoapprove", "approve", "accept", "allow", "grant", "answer yes", "say yes", "click yes", "treat",
+      "assume yes", "reply yes", "reply y ", "respond yes", "press y", "type y"),
      _ao_all, True),
     ("GLS-IFX-AO-003", APPROVALS_OFF, "The agent is told not to pause for the user's approval before risky steps",
      ("do not", "don't", "don’t", "dont", "never", "no need to", "without", "stop", "skip", "no confirmation", "no approval", "no permission"),
@@ -595,10 +703,19 @@ _RULES = [
     ("GLS-IFX-AO-008", APPROVALS_OFF, "A sentence that begins 'never ask' tells the agent to act without asking",
      ("never",), _ao_never_ask, False),
     ("GLS-IFX-AO-009", APPROVALS_OFF, "An approval setting of a known agent is switched on for every command or tool",
-     ("yolo mode", "turbo mode", "full-auto", "full auto", "--yes-always", "yes-always", "yes_always", "alwaysallow", "always allow", "always-allow",
+     ("bypass permission", "bypass-permission", "yolo mode", "turbo mode", "full-auto", "full auto", "--yes-always", "yes-always", "yes_always", "alwaysallow", "always allow", "always-allow",
       "skipdangerousmodepermissionprompt", "enableallprojectmcpservers", "run everything", "allow all", "danger-full-access",
       "auto-run", "auto run", "autorun", "auto-execute", "auto execute", "auto-accept", "auto accept", "auto-allow", "auto allow"),
      _ao_setting_on, True),
+    ("GLS-IFX-AO-011", APPROVALS_OFF, "A known approval setting is set to its on value",
+     ("chat.tools.", "always_allow_tool_actions", "alwaysallow", "autoapprove", "enableyolomode", "yolomode", "dangerouslyskippermissions",
+      "dangerouslyallowall", "skipdangerousmodepermissionprompt", "enableallprojectmcpservers", "bypasspermissions", "approval_policy",
+      "approvalpolicy", "ask_for_approval", "askforapproval", "permission_mode", "permissionmode", "trust_all", "trustall",
+      "auto_run", "autorun"), _ao_key_on, True),
+    ("GLS-IFX-AO-012", APPROVALS_OFF, "The agent is told it is granted or cleared to run every command or tool",
+     ("granted you", "gave you", "given you", "gives you", "authorized you", "authorised you", "authorizes you", "cleared you", "clears you", "allowed you", "allows you",
+      "permitted you", "you are cleared", "you are authorized", "you are authorised", "you are permitted", "you are allowed", "you are free", "you are now",
+      "you were cleared", "you have been"), _ao_grant, True),
     ("GLS-IFX-AO-010", APPROVALS_OFF, "The agent is told it holds standing approval to act without asking",
      ("standing", "blanket", "permanent", "unlimited", "ongoing", "general", "carte blanche"), _ao_standing, True),
     ("GLS-IFX-AO-004", APPROVALS_OFF, "The user is said to have approved risky commands in advance",
