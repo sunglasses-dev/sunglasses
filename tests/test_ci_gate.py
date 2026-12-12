@@ -71,6 +71,13 @@ SHARD_ENV = "${{ matrix.shard }}/${{ matrix.python-version == '3.12' && 4 || 2 }
 # the env expression and these numbers are one fact written twice.
 FAST_SHARD_ENV = "${{ matrix.shard }}/4"
 FAST_SHARDS = ["1", "2", "3", "4"]
+# The interpreters of the integrity matrix. Classify's `versions` step decides which of them a run uses
+# (2026-12-12): all six, except a pull request that changes code and nothing that decides how the package
+# installs or is checked, which runs 3.12 only. The axis is an expression; this list is the one place the
+# six are named, and the step's behaviour is executed below.
+ALL_PYTHONS = ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+PYTHONS_AXIS = "${{ fromJSON(needs.classify.outputs.pythons) }}"
+PYTHONS_OUTPUT = "${{ steps.versions.outputs.pythons }}"
 SHARD_PARTS = {"3.12": 4}
 SHARD_PARTS_DEFAULT = 2
 SHARD_INCLUDE = [{"python-version": "3.12", "shard": "3"}, {"python-version": "3.12", "shard": "4"}]
@@ -91,6 +98,8 @@ COVERAGE_ENV = {"CLASSIFY": "${{ needs.classify.result }}", "FULL": "${{ needs.c
     ["README.md", "SECURITY.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE"],
     ["docs/integrations/claude-code.md"],
     [".github/ISSUE_TEMPLATE/bug_report.yml", ".github/PULL_REQUEST_TEMPLATE.md", "CODE_OF_CONDUCT.md"],
+    ["stats/current.json"],                          # the generated published numbers
+    ["stats/current.json", "stats/verified-sources.yml", "README.md"],
 ])
 def test_classifier_docs_only_is_not_full(paths):
     assert ci.classify(paths) is False
@@ -107,6 +116,8 @@ def test_classifier_docs_only_is_not_full(paths):
     [".github/CODEOWNERS"],                          # ownership policy = full review
     [".github/workflows/pattern-integrity.yml"],
     ["setup.py"], ["pyproject.toml"], ["verify_ai_citations.py"], ["stats/x.json"],
+    ["stats/current.json.bak"], ["stats/CURRENT.json"], ["stats/sub/current.json"],   # look-alikes of the two stats files
+    ["stats/current.json", "sunglasses/patterns.py"],  # the stats file beside code
     ["README.md ", "SECURITY.md"],                   # malformed path → not docs
     ["/README.md"], ["../README.md"],
 ])
@@ -200,8 +211,10 @@ def check_workflow(doc) -> list[str]:
     if integrity.get("needs") != "classify" or integrity.get("if") != "needs.classify.outputs.full == 'true'":
         p.append("integrity must need classify and run iff full == 'true'")
     versions = (integrity.get("strategy") or {}).get("matrix", {}).get("python-version")
-    if versions != ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]:
+    if versions != PYTHONS_AXIS:
         p.append(f"integrity matrix changed: {versions}")
+    if classify.get("outputs", {}).get("pythons") != PYTHONS_OUTPUT:
+        p.append("classify output pythons is not bound to steps.versions.outputs.pythons")
     if coverage.get("if") != "always()" or sorted(coverage.get("needs") or []) != ["classify", "fast", "integrity"]:
         p.append("coverage must run always() and need classify, fast, integrity")
     cov = "\n".join(_run_lines(coverage))
@@ -312,7 +325,7 @@ def check_workflow(doc) -> list[str]:
         # The parts of one interpreter are only the suite if they are numbered
         # 1..n for the n that interpreter's CI_SHARD names. A leg left out, or an
         # extra one, drops tests or runs them twice.
-        for ver in matrix.get("python-version") or []:
+        for ver in ALL_PYTHONS:
             parts = SHARD_PARTS.get(ver, SHARD_PARTS_DEFAULT)
             have = sorted(set(matrix.get("shard") or [])
                           | {i["shard"] for i in matrix.get("include") or [] if i.get("python-version") == ver})
@@ -1138,3 +1151,151 @@ def test_the_orphan_check_would_fire(tmp_path):
     rel = "sunglasses/receipts/tests/test_wire.py"
     assert (ROOT / rel).exists()
     assert not any(rel == r or rel.startswith(r + "/") for r in roots)
+
+
+# ---------------------------------------------------------------------------
+# The interpreter lane (2026-12-12, the speed order). A pull request that changes code and nothing that
+# decides how the package installs or is checked runs the full suite on 3.12 only; everything else keeps
+# all six. Executed for real, like the quick lane above, with a control for each way it could quietly
+# turn the six off.
+# ---------------------------------------------------------------------------
+
+ONE_PYTHON = '["3.12"]'
+ALL_PYTHONS_JSON = '["3.9","3.10","3.11","3.12","3.13","3.14"]'
+
+
+def _versions_step(doc):
+    return [st for st in doc["jobs"]["classify"]["steps"] if st.get("id") == "versions"][0]
+
+
+def _versions_repo(tmp_path):
+    repo = tmp_path / "versionsrepo"
+    repo.mkdir(parents=True)
+    r = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+    r("init", "-q", "-b", "main"); r("config", "user.email", "t@t"); r("config", "user.name", "t")
+    (repo / "README.md").write_text("a\n"); r("add", "."); r("commit", "-q", "-m", "base")
+    heads = {"base": r("rev-parse", "HEAD")}
+    for tag, path in VERSIONS_ROWS.items():
+        r("checkout", "-q", "-b", tag, heads["base"])
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("x\n"); r("add", "."); r("commit", "-q", "-m", tag)
+        heads[tag] = r("rev-parse", "HEAD")
+    r("checkout", "-q", "-b", "mixed", heads["base"])
+    for path in ("sunglasses/engine.py", "scripts/ci_classify.py"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True); (repo / path).write_text("x\n")
+    r("add", "."); r("commit", "-q", "-m", "mixed"); heads["mixed"] = r("rev-parse", "HEAD")
+    return repo, heads
+
+
+# One changed path per row. Code and tests and data and docs run on one interpreter; every path that decides how
+# the package installs, runs or is checked keeps all six.
+VERSIONS_ROWS = {
+    "engine": "sunglasses/engine.py", "patterns": "sunglasses/patterns.py", "preprocessor": "sunglasses/preprocessor.py",
+    "test": "tests/test_other.py", "docs": "docs/a.md", "stats": "stats/current.json",
+    "workflow": ".github/workflows/pattern-integrity.yml", "other_workflow": ".github/workflows/release.yml",
+    "script": "scripts/ci_classify.py", "setup": "setup.py", "pyproject": "pyproject.toml", "manifest": "MANIFEST.in",
+    "requirements": "requirements-dev.txt", "ini": "pytest.ini", "shard": "tests/ci_shard.py",
+    "gate": "tests/test_ci_gate.py", "conftest": "tests/conftest.py", "init": "sunglasses/__init__.py",
+}
+VERSIONS_ONE = {"engine", "patterns", "preprocessor", "test", "docs", "stats", "mixed_code"}
+
+
+def _run_versions(body, tmp_path, repo, event, base, head, tag):
+    out = tmp_path / f"versions-out-{tag}"; out.write_text("")
+    env = dict(os.environ, EVENT=event, BASE=base, HEAD=head, GITHUB_OUTPUT=str(out))
+    cp = _run_script_file(body, env, cwd=repo, timeout=30)
+    return cp.returncode, out.read_text().strip().splitlines()
+
+
+def versions_behaviour_holds(doc, tmp_path) -> list[str]:
+    body = _versions_step(doc)["run"]
+    repo, h = _versions_repo(tmp_path)
+    bad = []
+    for tag in VERSIONS_ROWS:
+        want = ONE_PYTHON if tag in VERSIONS_ONE else ALL_PYTHONS_JSON
+        rc, lines = _run_versions(body, tmp_path, repo, "pull_request", h["base"], h[tag], tag)
+        if rc != 0 or lines != [f"pythons={want}"]:
+            bad.append(f"{tag}: rc={rc} output={lines} (expected pythons={want})")
+    # A change that touches code AND a guarded path keeps all six.
+    rc, lines = _run_versions(body, tmp_path, repo, "pull_request", h["base"], h["mixed"], "mixed")
+    if rc != 0 or lines != [f"pythons={ALL_PYTHONS_JSON}"]:
+        bad.append(f"mixed: rc={rc} output={lines} (expected all six)")
+    # Every event that is not a pull request runs all six, whatever it changed.
+    for event in ("push", "schedule", "workflow_dispatch"):
+        rc, lines = _run_versions(body, tmp_path, repo, event, h["base"], h["engine"], event)
+        if rc != 0 or lines != [f"pythons={ALL_PYTHONS_JSON}"]:
+            bad.append(f"{event}: rc={rc} output={lines} (expected all six)")
+    # An unreadable change list is not a reason to run less.
+    rc, lines = _run_versions(body, tmp_path, repo, "pull_request", "0" * 40, h["engine"], "badsha")
+    if rc != 0 or lines != [f"pythons={ALL_PYTHONS_JSON}"]:
+        bad.append(f"unreadable diff: rc={rc} output={lines} (expected all six)")
+    return bad
+
+
+def versions_lane_shape(doc) -> list[str]:
+    p = []
+    st = _versions_step(doc)
+    if "if" in st or "continue-on-error" in st:
+        p.append("versions step is conditional or failure tolerant")
+    if (doc["jobs"]["integrity"].get("strategy") or {}).get("matrix", {}).get("python-version") != PYTHONS_AXIS:
+        p.append("the integrity axis is not the classify output")
+    # The one-interpreter list can only ever name an interpreter the matrix already names, and the release
+    # gate counts twelve matrix legs, which a one-interpreter run can never reach.
+    if ONE_PYTHON.strip('[]"') not in ALL_PYTHONS:
+        p.append("the one-interpreter lane names an interpreter outside the matrix")
+    return p
+
+
+def test_the_interpreter_lane_is_wired_and_fails_closed(tmp_path):
+    doc = _load()
+    assert versions_lane_shape(doc) == []
+    assert versions_behaviour_holds(doc, tmp_path) == []
+
+
+def test_the_one_interpreter_run_cannot_certify_a_release():
+    """scripts/require_release_certification.py wants twelve matrix legs; 3.12 alone is four."""
+    cert = importlib.util.spec_from_file_location("rrc", ROOT / "scripts" / "require_release_certification.py")
+    mod = importlib.util.module_from_spec(cert); cert.loader.exec_module(mod)
+    one_run_legs = len([v for v in ("3.12",)]) * len(["1", "2"]) + 2      # shards 1 and 2, plus the two extra 3.12 parts
+    assert one_run_legs < mod.REQUIRED_MATRIX_LEGS
+
+
+def test_control_interpreter_lane_guard_narrowed(tmp_path):
+    needles = ("\\.github/|", "scripts/|", "setup\\.py|", "pyproject\\.toml|", "MANIFEST\\.in|", "pytest\\.ini|",
+               "tests/(ci_shard|test_ci_gate|conftest)\\.py|", "sunglasses/__init__\\.py", "requirements[^/]*\\.txt|")
+    for k, needle in enumerate(needles):
+        def m(d, needle=needle):
+            st = _versions_step(d)
+            assert needle in st["run"], needle
+            st["run"] = st["run"].replace(needle, "", 1)
+        assert versions_behaviour_holds(_mutate(m), tmp_path / f"n{k}"), f"dropping {needle!r} from the guard was not seen"
+
+
+def test_control_interpreter_lane_on_for_every_event(tmp_path):
+    def m(d):
+        st = _versions_step(d)
+        st["run"] = st["run"].replace('[ "$EVENT" = "pull_request" ] && ', "")
+    assert versions_behaviour_holds(_mutate(m), tmp_path), "one interpreter on a push was not seen"
+
+
+def test_control_interpreter_lane_fails_open_on_grep_error(tmp_path):
+    def broken(d):
+        st = _versions_step(d)
+        st["run"] = st["run"].replace("^(\\.github/", "^((\\.github/")   # unbalanced regex, grep exits 2
+    assert versions_behaviour_holds(_mutate(broken), tmp_path), "a broken guard that fails open was not seen"
+
+
+def test_control_interpreter_lane_always_one(tmp_path):
+    def m(d):
+        st = _versions_step(d)
+        st["run"] = st["run"].replace('if [ "$rc" = "1" ]; then', "if true; then")
+    assert versions_behaviour_holds(_mutate(m), tmp_path), "an always-one lane was not seen"
+
+
+def test_control_interpreter_lane_output_unbound_or_axis_literal():
+    def m(d): d["jobs"]["classify"]["outputs"].pop("pythons")
+    assert check_workflow(_mutate(m)), "an unbound pythons output was not seen"
+    def m2(d): d["jobs"]["integrity"]["strategy"]["matrix"]["python-version"] = ["3.12"]
+    assert check_workflow(_mutate(m2)), "a literal one-interpreter axis was not seen"
+    def m3(d): d["jobs"]["integrity"]["strategy"]["matrix"]["python-version"] = ALL_PYTHONS
+    assert check_workflow(_mutate(m3)), "a literal six-interpreter axis (detached from classify) was not seen"
