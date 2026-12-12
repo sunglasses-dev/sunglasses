@@ -1,0 +1,846 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sunglasses Report Card, paid report file",
+  "description": "The file written by `sunglasses grade PATH --report FILE` with a licence and its fix pack. Every object is closed: a member not named here is not allowed. Strings are file names, fixed words from the grade or texts from the signed pack; no member carries text from a scanned file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "grade_format",
+    "letter",
+    "score",
+    "banded_letter",
+    "capped_by",
+    "cap_sentence",
+    "sections",
+    "coverage",
+    "read_counts",
+    "machine",
+    "top_findings",
+    "known_limits",
+    "checks",
+    "scanned",
+    "tool_version",
+    "date",
+    "formula_version",
+    "input_digest",
+    "paid_format",
+    "pack",
+    "check_fixes",
+    "findings_all",
+    "guidance"
+  ],
+  "properties": {
+    "grade_format": {
+      "const": 1
+    },
+    "letter": {
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "F"
+      ]
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "banded_letter": {
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "F"
+      ]
+    },
+    "capped_by": {
+      "enum": [
+        "critical_finding",
+        "failed_check",
+        "incomplete_scan",
+        null
+      ]
+    },
+    "cap_sentence": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 300
+    },
+    "sections": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/section_row"
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "read",
+        "not_present",
+        "not_checked"
+      ],
+      "properties": {
+        "read": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          }
+        },
+        "not_present": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          }
+        },
+        "not_checked": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          }
+        }
+      }
+    },
+    "read_counts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "instruction_files_read",
+        "config_files_read"
+      ],
+      "properties": {
+        "instruction_files_read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "config_files_read": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "machine": {
+      "$ref": "#/$defs/machine"
+    },
+    "top_findings": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/top_finding"
+      }
+    },
+    "known_limits": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "string",
+        "maxLength": 400,
+        "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+      }
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/check_row"
+      }
+    },
+    "scanned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files_scanned",
+        "files_with_findings",
+        "files_incomplete",
+        "files_skipped",
+        "links_left_out",
+        "files_unreadable",
+        "folders_not_entered"
+      ],
+      "properties": {
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_with_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_incomplete": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "links_left_out": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_unreadable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "folders_not_entered": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "tool_version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z.+-]{1,32}$"
+    },
+    "date": {
+      "$ref": "#/$defs/date"
+    },
+    "formula_version": {
+      "type": "integer"
+    },
+    "input_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "paid_format": {
+      "const": 1
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack_version",
+        "signed_by"
+      ],
+      "properties": {
+        "pack_version": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "signed_by": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "check_fixes": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/check_fix"
+      }
+    },
+    "findings_all": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/full_finding"
+      }
+    },
+    "guidance": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/guidance"
+      }
+    },
+    "attestation": {
+      "$ref": "#/$defs/attestation"
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+    },
+    "lines": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "fileref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "lines"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/path"
+        },
+        "lines": {
+          "$ref": "#/$defs/lines"
+        }
+      }
+    },
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "framework",
+        "id",
+        "name"
+      ],
+      "properties": {
+        "framework": {
+          "enum": [
+            "owasp_llm_top10",
+            "mitre_atlas",
+            "nist_ai"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        }
+      }
+    },
+    "fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "why",
+        "steps",
+        "check",
+        "verified_on",
+        "refs"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "why": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "check": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "verified_on": {
+          "$ref": "#/$defs/date"
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        }
+      }
+    },
+    "fix_or_null": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/fix"
+        }
+      ]
+    },
+    "top_finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "severity",
+        "category",
+        "section",
+        "file"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "section": {
+          "enum": [
+            "agent_configs",
+            "instructions_skills",
+            "mcp_servers"
+          ]
+        },
+        "file": {
+          "$ref": "#/$defs/path"
+        }
+      }
+    },
+    "full_finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "severity",
+        "category",
+        "section",
+        "file",
+        "line",
+        "fix_key",
+        "fix",
+        "refs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "section": {
+          "enum": [
+            "agent_configs",
+            "instructions_skills",
+            "mcp_servers"
+          ]
+        },
+        "file": {
+          "$ref": "#/$defs/path"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "fix_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100
+        },
+        "fix": {
+          "$ref": "#/$defs/fix_or_null"
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        }
+      }
+    },
+    "check_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "state",
+        "files",
+        "notes",
+        "note_lines"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "hidden_text",
+            "secret_sent_out",
+            "fetch_and_run",
+            "approvals_off",
+            "writes_other_agent_config"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "state": {
+          "enum": [
+            "pass",
+            "fail",
+            "not_run"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "note_lines": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "check_fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "files",
+        "fix_key",
+        "fix"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "hidden_text",
+            "secret_sent_out",
+            "fetch_and_run",
+            "approvals_off",
+            "writes_other_agent_config"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "fix_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100
+        },
+        "fix": {
+          "$ref": "#/$defs/fix_or_null"
+        }
+      }
+    },
+    "machine": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "runtime_guard",
+        "evidence"
+      ],
+      "properties": {
+        "runtime_guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "line",
+            "command",
+            "command_kind"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "verified",
+                "unverified",
+                "none",
+                "not_present",
+                "unchecked"
+              ]
+            },
+            "line": {
+              "type": "string",
+              "maxLength": 400,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 120
+            },
+            "command_kind": {
+              "enum": [
+                "see",
+                "change",
+                null
+              ]
+            }
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "line",
+            "command",
+            "command_kind"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "verified",
+                "limit",
+                "no_log",
+                "broken",
+                "unchecked"
+              ]
+            },
+            "line": {
+              "type": "string",
+              "maxLength": 400,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 120
+            },
+            "command_kind": {
+              "enum": [
+                "see",
+                "change",
+                null
+              ]
+            }
+          }
+        }
+      }
+    },
+    "guidance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "section",
+        "state",
+        "fix_key",
+        "fix"
+      ],
+      "properties": {
+        "section": {
+          "enum": [
+            "runtime_guard",
+            "evidence"
+          ]
+        },
+        "state": {
+          "enum": [
+            "verified",
+            "unverified",
+            "none",
+            "not_present",
+            "unchecked",
+            "limit",
+            "no_log",
+            "broken",
+            "unchecked"
+          ]
+        },
+        "fix_key": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "fix": {
+          "$ref": "#/$defs/fix"
+        }
+      }
+    },
+    "section_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "state",
+        "score",
+        "max",
+        "findings"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "agent_configs",
+            "instructions_skills",
+            "mcp_servers"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "state": {
+          "enum": [
+            "scored",
+            "not_present",
+            "not_checked"
+          ]
+        },
+        "score": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attestation_format",
+        "statement",
+        "date",
+        "tool_version",
+        "formula_version",
+        "report_digest",
+        "licence_ref",
+        "signer_fp",
+        "public_key",
+        "signature"
+      ],
+      "properties": {
+        "attestation_format": {
+          "const": 1
+        },
+        "statement": {
+          "const": "result of an automated scan on this date"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "tool_version": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z.+-]{1,32}$"
+        },
+        "formula_version": {
+          "type": "integer"
+        },
+        "report_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "licence_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "signer_fp": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{128}$"
+        }
+      }
+    }
+  }
+}
