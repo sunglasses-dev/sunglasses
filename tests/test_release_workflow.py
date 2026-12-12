@@ -1067,6 +1067,10 @@ def check_registry(doc):
         problems.append(f"{REGISTRY} runs the tool before the archive is checked")
     if pin_at is not None and "tar xzf" in runs[pin_at] and runs[pin_at].index("tar xzf") < runs[pin_at].index("sha256sum -c"):
         problems.append(f"{REGISTRY} unpacks the archive before it is checked")
+    if pin_at is not None:
+        pin_lines = [ln.strip() for ln in runs[pin_at].split("\n") if ln.strip() and not ln.strip().startswith("#")]
+        if not pin_lines or pin_lines[0] != "set -euo pipefail" or re.search(r"\|\|\s*(true|:)|;\s*true|set \+e", runs[pin_at]):
+            problems.append(f"{REGISTRY} checksum step can pass when the check fails: it must start with set -euo pipefail and never swallow the result")
     login = [i for i, r in enumerate(runs) if re.search(r"\./mcp-publisher\s+login\b", r)]
     if not login or not all(re.search(r"\./mcp-publisher\s+login\s+github-oidc\b", runs[i]) for i in login):
         problems.append(f"{REGISTRY} must log in with `login github-oidc` and no other way")
@@ -1098,6 +1102,8 @@ def check_registry(doc):
     trigger = doc.get("on", doc.get(True)) or {}
     if not isinstance(trigger, dict) or set(trigger) != {"push"} or set(trigger["push"] or {}) != {"tags"}:
         problems.append(f"the workflow must start only on a push of a version tag, so {REGISTRY} never runs on a branch or a pull request, found {trigger}")
+    elif (trigger["push"] or {}).get("tags") != ["v[0-9]+.[0-9]+.[0-9]+"]:
+        problems.append(f"the tag filter must admit only three-part version tags, found {(trigger['push'] or {}).get('tags')}")
 
     # no step may override the success condition of the one before it, except the closing report
     closing = steps[-1] if steps else {}
@@ -1137,28 +1143,19 @@ def _registry_step(doc, needle):
     return next(s for s in doc["jobs"][REGISTRY]["steps"] if needle in (s.get("run") or ""))
 
 
-@pytest.mark.parametrize("name,fn", [
-    ("an absent job", lambda d: d["jobs"].pop(REGISTRY)),
-    ("no wait for the upload", lambda d: d["jobs"][REGISTRY].update(needs="build")),
-    ("a wider permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"contents": "write"})),
-    ("an extra permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"pull-requests": "write"})),
-    ("no identity token", lambda d: d["jobs"][REGISTRY]["permissions"].pop("id-token")),
-    ("the job can fail quietly", lambda d: d["jobs"][REGISTRY].pop("continue-on-error")),
-    ("a step can fail quietly", lambda d: d["jobs"][REGISTRY]["steps"][2].update({"continue-on-error": True})),
-    ("another job waits for it", lambda d: d["jobs"]["release-assets"].update(needs=["build", "sbom", REGISTRY])),
-    ("an unpinned tool version", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_VERSION="latest")),
-    ("no sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].pop("MCP_PUBLISHER_SHA256")),
-    ("a short sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_SHA256="a06c9096")),
-    ("a moving release", lambda d: _registry_step(d, "releases/download").update(run=_registry_step(d, "releases/download")["run"].replace("download/${MCP_PUBLISHER_VERSION}", "latest/download"))),
-    ("an archive that is never checked", lambda d: _registry_step(d, "sha256sum -c").update(run="tar xzf x")),
-    ("a stored token", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github --token ${{ secrets.T }}")),
-    ("the device login", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github")),
-    ("an unpinned action", lambda d: d["jobs"][REGISTRY]["steps"][0].update(uses="actions/checkout@v5")),
-    ("no tag check", lambda d: d["jobs"][REGISTRY]["steps"].pop(1)),
-    ("the id-token on another job", lambda d: d["jobs"]["sbom"]["permissions"].update({"id-token": "write"})),
-], ids=lambda v: v if isinstance(v, str) else None)
-def test_the_checker_catches(name, fn):
-    assert check_registry(_mut(fn)) != [] or check_release(_mut(fn)) != [], name
+def _swap_lines(step, first, second):
+    lines = step["run"].split("\n")
+    a = next(i for i, ln in enumerate(lines) if first in ln)
+    b = next(i for i, ln in enumerate(lines) if second in ln)
+    lines[a], lines[b] = lines[b], lines[a]
+    step["run"] = "\n".join(lines)
+
+
+def _swap_steps(doc, first, second):
+    steps = doc["jobs"][REGISTRY]["steps"]
+    a = next(i for i, st in enumerate(steps) if first in (st.get("run") or ""))
+    b = next(i for i, st in enumerate(steps) if second in (st.get("run") or ""))
+    steps[a], steps[b] = steps[b], steps[a]
 
 
 def _problems(fn):
@@ -1183,6 +1180,36 @@ def test_the_closing_step_tells_the_run_page_about_a_failure_of_any_earlier_step
 
 
 @pytest.mark.parametrize("name,fn,needle", [
+    ("an absent job", lambda d: d["jobs"].pop(REGISTRY), "job is absent"),
+    ("the PyPI prerequisite is changed to another job", lambda d: d["jobs"][REGISTRY].update(needs="build"), "the registry checks that the version is on PyPI"),
+    ("the PyPI prerequisite is dropped", lambda d: d["jobs"][REGISTRY].pop("needs"), "the registry checks that the version is on PyPI"),
+    ("a wider permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"contents": "write"}), "must ask for id-token: write and contents: read and nothing else"),
+    ("an extra permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"pull-requests": "write"}), "must ask for id-token: write and contents: read and nothing else"),
+    ("no identity token", lambda d: d["jobs"][REGISTRY]["permissions"].pop("id-token"), "must ask for id-token: write and contents: read and nothing else"),
+    ("the job can fail quietly", lambda d: d["jobs"][REGISTRY].pop("continue-on-error"), "must set continue-on-error: true on the job"),
+    ("a step can fail quietly", lambda d: d["jobs"][REGISTRY]["steps"][2].update({"continue-on-error": True}), "has a step with continue-on-error"),
+    ("another job waits for it", lambda d: d["jobs"]["release-assets"].update(needs=["build", "sbom", REGISTRY]), "the upload and the evidence must not wait for the registry"),
+    ("an unpinned tool version", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_VERSION="latest"), "must pin the publisher tool to a release tag"),
+    ("no sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].pop("MCP_PUBLISHER_SHA256"), "must pin the publisher archive by sha256"),
+    ("a short sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_SHA256="a06c9096"), "must pin the publisher archive by sha256"),
+    ("a moving release", lambda d: _registry_step(d, "releases/download").update(run=_registry_step(d, "releases/download")["run"].replace("download/${MCP_PUBLISHER_VERSION}", "latest/download")), "downloads a moving release"),
+    ("an archive that is never checked", lambda d: _registry_step(d, "sha256sum -c").update(run="tar xzf x"), "never checks the downloaded archive"),
+    ("the checksum result is swallowed", lambda d: _registry_step(d, "sha256sum -c").update(run=_registry_step(d, "sha256sum -c")["run"].replace("sha256sum -c -", "sha256sum -c - || true")), "can pass when the check fails"),
+    ("the checksum step does not stop on an error", lambda d: _registry_step(d, "sha256sum -c").update(run=_registry_step(d, "sha256sum -c")["run"].replace("set -euo pipefail\n", "")), "can pass when the check fails"),
+    ("the checksum step turns the stop off", lambda d: _registry_step(d, "sha256sum -c").update(run=_registry_step(d, "sha256sum -c")["run"].replace("set -euo pipefail\n", "set -euo pipefail\nset +e\n")), "can pass when the check fails"),
+    ("the unpack comes before the check", lambda d: _swap_lines(_registry_step(d, "sha256sum -c"), 'tar xzf "$archive" mcp-publisher', 'echo "${MCP_PUBLISHER_SHA256}  ${archive}" | sha256sum -c -'), "unpacks the archive before it is checked"),
+    ("the tool is run before the check", lambda d: d["jobs"][REGISTRY]["steps"].insert(2, {"name": "x", "run": "./mcp-publisher --help"}), "runs the tool before the archive is checked"),
+    ("the login method is lost", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login"), "must log in with `login github-oidc`"),
+    ("the login is not there", lambda d: _registry_step(d, "login github-oidc").update(run="echo skipped"), "must log in with `login github-oidc`"),
+    ("the device login", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github"), "must log in with `login github-oidc`"),
+    ("the publish comes before the login", lambda d: _swap_steps(d, "login github-oidc", "mcp-publisher publish"), "must publish after it has logged in"),
+    ("a stored token", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github --token ${{ secrets.T }}"), "stored token or any secret"),
+    ("an unpinned action", lambda d: d["jobs"][REGISTRY]["steps"][0].update(uses="actions/checkout@v5"), "uses an unpinned action"),
+    ("the whole server.json check is gone", lambda d: d["jobs"][REGISTRY]["steps"].pop(1), "does not check that server.json describes the tag"),
+    ("the id-token on another job", lambda d: d["jobs"]["sbom"]["permissions"].update({"id-token": "write"}), "has id-token: write, which only"),
+    ("the tag pattern is widened to every tag starting with v", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"]}}), "the tag filter must admit only three-part version tags"),
+    ("the tag pattern is widened to every tag", lambda d: d.__setitem__("on", {"push": {"tags": ["*"]}}), "the tag filter must admit only three-part version tags"),
+    ("a second tag pattern is added", lambda d: d.__setitem__("on", {"push": {"tags": ["v[0-9]+.[0-9]+.[0-9]+", "release-*"]}}), "the tag filter must admit only three-part version tags"),
     ("the annotation step is removed", lambda d: d["jobs"][REGISTRY]["steps"].pop(), "must end with a step"),
     ("the annotation step runs on success only", lambda d: d["jobs"][REGISTRY]["steps"][-1].update({"if": "success()"}), "must end with a step"),
     ("the annotation step has no if", lambda d: d["jobs"][REGISTRY]["steps"][-1].pop("if"), "must end with a step"),
