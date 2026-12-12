@@ -583,6 +583,9 @@ def test_links_left_out_cap_the_letter_and_have_their_own_line():
     doc = _grade(CLEAN, links_left_out=1)
     assert (doc["capped_by"], doc["scanned"]["links_left_out"]) == ("incomplete_scan", 1)
     assert grade.LIMIT_LINKS in doc["known_limits"] and grade.LIMIT_FILES_SKIPPED not in doc["known_limits"]
+    assert grade.LIMIT_INCOMPLETE not in doc["known_limits"]          # nothing was left unfinished, only a link left out
+    big = _grade(CLEAN, files_skipped=1)
+    assert grade.LIMIT_FILES_SKIPPED in big["known_limits"] and grade.LIMIT_INCOMPLETE not in big["known_limits"]
     with pytest.raises(grade.GradeInputError):
         _grade(CLEAN, links_left_out=-1)
     with pytest.raises(grade.GradeInputError):
