@@ -39,41 +39,120 @@ _PRUNE = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".to
 
 
 def _excluded(rel, patterns):
-    """True when `rel` or any folder above it matches one --exclude pattern (shell-style, '/' separated)."""
+    """The patterns that name `rel` or a folder above it (shell-style, '/' separated); empty when none does."""
+    hit = set()
     parts = rel.split("/")
     for i in range(1, len(parts) + 1):
         head = "/".join(parts[:i])
-        if any(fnmatch.fnmatchcase(head, pat) or (("/" not in pat) and fnmatch.fnmatchcase(parts[i - 1], pat))
-               for pat in patterns):
-            return True
-    return False
+        for pat in patterns:
+            if fnmatch.fnmatchcase(head, pat) or (("/" not in pat) and fnmatch.fnmatchcase(parts[i - 1], pat)):
+                hit.add(pat)
+    return hit
+
+
+class Staged:
+    """What the staging step read and what it left out, by cause.
+
+    counts      files copied, per file section
+    skipped     files left out because they were too large, past the file limit, or could not be read in full
+    links       links left out: out of the folder, to nothing, to a path no rule names, or a folder link
+    unreadable  folders the walk could not list
+    excluded    --exclude patterns that actually left something out
+    """
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded")
+
+    def __init__(self):
+        self.counts = {name: 0 for name in _grade.FILE_SECTIONS}
+        self.skipped = 0
+        self.links = 0
+        self.unreadable = 0
+        self.excluded = 0
+
+    def __iter__(self):
+        return iter((self.counts, self.skipped, self.links))
+
+
+def _read_bounded(source, limit):
+    """Open `source` once without following a final link, check the opened file, read at most limit+1 bytes.
+
+    Returns (data, (device, inode)) or None when it is not a plain file or is over the limit.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(source, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        chunks, total = [], 0
+        while total <= limit:
+            chunk = os.read(fd, min(1 << 20, limit + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > limit:
+            return None
+        return b"".join(chunks), (st.st_dev, st.st_ino)
+    finally:
+        os.close(fd)
+
+
+def _write_new(target, data):
+    """Create `target` (new, never through a link) and write `data`; a failed write leaves no partial file."""
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(target, flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+    except BaseException:
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
+        raise
+
+
+def _inside(real, root_real):
+    return real == root_real or real.startswith(root_real.rstrip(os.sep) + os.sep)
 
 
 def stage_files(root, dest, exclude=()):
-    """Copy the files the path rules name from `root` into `dest`.
+    """Copy the files the path rules name from `root` into `dest`; returns a Staged.
 
-    Returns (counts per file section, files_skipped, links_left_out).
-    A link is followed only for a plain file whose real path stays inside the
-    folder; it is staged under the link's own name. A link that leaves the folder,
-    or points at nothing, is counted in links_left_out, not in files_skipped, so
-    the report can say which of the two happened. Paths matching `exclude` are
-    left out and are not counted: the caller said so.
+    Each file is opened once without following a final link, checked on the opened file
+    (plain file, size), read, and checked again against the folder afterwards, so a file
+    or a parent swapped during the read is left out unread. A link is followed only for
+    a plain file whose real path stays inside the folder, whose own path a rule names, and
+    that is not under a pruned folder; it is staged under the link's own name. Every other
+    link, and every folder link, is counted in `links`. Paths matching `exclude` are left
+    out; only a pattern that left something out is counted.
     """
-    counts = {name: 0 for name in _grade.FILE_SECTIONS}
-    skipped = 0
-    links = 0
-    taken = 0
+    st_out = Staged()
     root = os.fspath(root)
     root_real = os.path.realpath(root)
     exclude = tuple(exclude)
-    for here, dirs, files in os.walk(root, followlinks=False):
+    used = set()
+    taken = 0
+
+    def on_error(_exc):
+        st_out.unreadable += 1
+
+    for here, dirs, files in os.walk(root, followlinks=False, onerror=on_error):
         rel_here = os.path.relpath(here, root).replace(os.sep, "/")
         keep = []
         for d in sorted(dirs):
-            if d in _PRUNE or os.path.islink(os.path.join(here, d)):
+            full_d = os.path.join(here, d)
+            if d in _PRUNE:
                 continue
             rel_d = d if rel_here == "." else rel_here + "/" + d
-            if exclude and _excluded(rel_d, exclude):
+            if exclude:
+                hit = _excluded(rel_d, exclude)
+                if hit:
+                    used |= hit
+                    continue
+            if os.path.islink(full_d):
+                st_out.links += 1
                 continue
             keep.append(d)
         dirs[:] = keep
@@ -81,47 +160,74 @@ def stage_files(root, dest, exclude=()):
             full = os.path.join(here, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             section = _grade.section_of(rel)
-            if section is None or (exclude and _excluded(rel, exclude)):
+            if section is None:
                 continue
-            try:
-                st = os.lstat(full)
-            except OSError:
-                skipped += 1
-                continue
-            source = full
-            if stat.S_ISLNK(st.st_mode):
-                real = os.path.realpath(full)
-                if not (real == root_real or real.startswith(root_real + os.sep)):
-                    links += 1
+            if exclude:
+                hit = _excluded(rel, exclude)
+                if hit:
+                    used |= hit
                     continue
-                try:
-                    st = os.stat(real)
-                except OSError:
-                    links += 1
+            source = full
+            try:
+                lst = os.lstat(full)
+            except OSError:
+                st_out.skipped += 1
+                continue
+            if stat.S_ISLNK(lst.st_mode):
+                real = os.path.realpath(full)
+                if not _inside(real, root_real):
+                    st_out.links += 1
+                    continue
+                rel_real = os.path.relpath(real, root_real).replace(os.sep, "/")
+                if (_grade.section_of(rel_real) is None or any(part in _PRUNE for part in rel_real.split("/")[:-1])
+                        or (exclude and _excluded(rel_real, exclude))):
+                    st_out.links += 1
                     continue
                 source = real
-            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES or taken >= MAX_FILES:
-                skipped += 1
+            if taken >= MAX_FILES:
+                st_out.skipped += 1
                 continue
-            target = os.path.join(dest, *rel.split("/"))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
             try:
-                shutil.copyfile(source, target)
+                got = _read_bounded(source, MAX_FILE_BYTES)
             except OSError:
-                skipped += 1
+                st_out.skipped += 1
                 continue
-            counts[section] += 1
+            if got is None:
+                st_out.skipped += 1
+                continue
+            data, ident = got
+            try:
+                again = os.stat(os.path.realpath(source))
+            except OSError:
+                st_out.skipped += 1
+                continue
+            if (again.st_dev, again.st_ino) != ident or not _inside(os.path.realpath(source), root_real):
+                st_out.skipped += 1
+                continue
+            try:
+                _write_new(os.path.join(dest, *rel.split("/")), data)
+            except OSError:
+                st_out.skipped += 1
+                continue
+            st_out.counts[section] += 1
             taken += 1
-    return counts, skipped, links
+    st_out.excluded = len(used)
+    return st_out
 
 
 def _run(cmd, timeout):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
 
 
+def _child(*args):
+    """argv for a child we start: this interpreter, with the folder it runs in kept off the import path."""
+    from . import _launch
+    return _launch.child_argv("sunglasses") + list(args)
+
+
 def run_scan(stage_dir, runner=_run):
     """The scan document for the staged folder."""
-    cmd = [sys.executable, "-m", "sunglasses", "scan", "--dir", os.fspath(stage_dir), "--json"]
+    cmd = _child("scan", "--dir", os.fspath(stage_dir), "--json")
     try:
         cp = runner(cmd, SCAN_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -138,32 +244,45 @@ def run_scan(stage_dir, runner=_run):
 
 
 def guard_state(doctor_doc):
-    """Map a `doctor --json` document to a guard state."""
+    """Map a `doctor --json` document to a guard state.
+
+    A source that doctor could not open is not a server and not a guard: it never counts as one. With nothing
+    readable the state is 'unchecked'. Every readable server wrapped: 'verified' when the route passed its
+    live check, else 'unverified'. Any server reached directly: 'none'.
+    """
     if not isinstance(doctor_doc, dict):
         return "unchecked"
     inventory = doctor_doc.get("inventory")
     aggregate = doctor_doc.get("aggregate")
     if not isinstance(inventory, list) or not isinstance(aggregate, str):
         return "unchecked"
-    if not inventory:
-        return "not_present"
-    if aggregate == "ROUTE_VERIFIED":
-        return "verified"
-    states = {e.get("state") for e in inventory if isinstance(e, dict)}
-    if "WRAPPED" in states:
-        return "unverified"
+    entries = [e for e in inventory if isinstance(e, dict) and not (e.get("name") is None and e.get("detail") == "source could not be read")]
+    unread = len(inventory) - len(entries)
+    if not entries:
+        return "unchecked" if unread else "not_present"
+    states = {e.get("state") for e in entries}
+    if states == {"WRAPPED"}:
+        return "verified" if aggregate == "ROUTE_VERIFIED" and not unread else "unverified"
     return "none"
 
 
+# The receipts exit codes that mean the chain itself failed, as opposed to a log we could not open.
+_CHAIN_FAIL_CODES = frozenset({
+    "HASH_LINK_MISMATCH", "SEQUENCE_GAP", "SIGNATURE_INVALID", "TRUNCATED_RECORD", "NONCANONICAL_BYTES",
+    "CONTEXT_MISMATCH", "CHECKPOINT_MISMATCH", "EXPECTED_CHECKPOINT_MISSING", "MISSING_GENESIS",
+    "SEGMENT_MISSING", "LOG_MISSING"})
+
+
 def evidence_state(returncode, stdout):
-    """Map `receipts --verify` to an evidence state."""
-    if "NO_LOG" in (stdout or ""):
+    """Map `receipts --verify` to an evidence state. Exit 1 is 'broken' only when a chain code is named."""
+    text = stdout or ""
+    if "NO_LOG" in text:
         return "no_log"
     if returncode == 0:
         return "verified"
     if returncode == 3:
         return "limit"
-    if returncode == 1:
+    if returncode == 1 and "PATH_UNREADABLE" not in text and any(c in text for c in _CHAIN_FAIL_CODES):
         return "broken"
     return "unchecked"
 
@@ -172,13 +291,13 @@ def collect_machine(runner=_run):
     """{"guard": ..., "evidence": ...}; each is 'unchecked' when its check does not finish."""
     guard = "unchecked"
     try:
-        cp = runner([sys.executable, "-m", "sunglasses", "doctor", "--json"], DOCTOR_TIMEOUT_S)
+        cp = runner(_child("doctor", "--json"), DOCTOR_TIMEOUT_S)
         guard = guard_state(json.loads(cp.stdout))
     except (subprocess.TimeoutExpired, OSError, ValueError):
         guard = "unchecked"
     evidence = "unchecked"
     try:
-        cp = runner([sys.executable, "-m", "sunglasses", "receipts", "--verify"], RECEIPTS_TIMEOUT_S)
+        cp = runner(_child("receipts", "--verify"), RECEIPTS_TIMEOUT_S)
         evidence = evidence_state(cp.returncode, cp.stdout)
     except (subprocess.TimeoutExpired, OSError):
         evidence = "unchecked"

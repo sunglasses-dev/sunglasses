@@ -186,10 +186,33 @@ def test_a_file_the_scan_could_not_finish_allows_at_most_a_B():
     assert grade.LIMIT_INCOMPLETE in doc["known_limits"]
 
 
-@pytest.mark.parametrize("key", ["files_not_inspected", "time_limit_files", "folders_excluded_with_files"])
-def test_every_unfinished_count_of_the_scan_caps_the_letter(key):
+@pytest.mark.parametrize("key,limit", [("time_limit_files", "LIMIT_INCOMPLETE"), ("files_skipped", "LIMIT_FILES_SKIPPED"),
+                                       ("folders_excluded_with_files", "LIMIT_FOLDER_NOT_ENTERED")])
+def test_every_left_out_count_of_the_scan_caps_the_letter_with_its_own_sentence(key, limit):
     doc = _grade(_scan(**{key: 2}))
     assert doc["letter"] == "B" and doc["capped_by"] == "incomplete_scan"
+    mine = getattr(grade, limit)
+    others = {grade.LIMIT_INCOMPLETE, grade.LIMIT_FILES_SKIPPED, grade.LIMIT_FOLDER_NOT_ENTERED, grade.LIMIT_LINKS, grade.LIMIT_UNREADABLE} - {mine}
+    assert mine in doc["known_limits"] and not others & set(doc["known_limits"])
+
+
+def test_a_partly_read_file_is_one_unfinished_file_not_two():
+    # The scan counts a partly read file in files_incomplete and again in files_not_inspected.
+    doc = _grade(_scan(incomplete=1, files_not_inspected=1))
+    assert doc["scanned"]["files_incomplete"] == 1 and doc["scanned"]["files_skipped"] == 0
+
+
+def test_a_staged_file_the_scan_did_not_count_is_unfinished():
+    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"instructions_skills": 3})
+    assert doc["scanned"]["files_incomplete"] == 3 and grade.LIMIT_INCOMPLETE in doc["known_limits"]
+    ok = grade.grade({"files_scanned": 3, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"instructions_skills": 3})
+    assert ok["scanned"]["files_incomplete"] == 0
+
+
+def test_a_time_limit_record_is_not_a_content_match():
+    scan = _scan((FILE_OF["instructions_skills"], [("GLS-TIME-LIMIT", "critical")]))
+    doc = _grade(scan)
+    assert doc["top_findings"] == [] and doc["letter"] == "A"
 
 
 def test_a_file_left_out_of_the_read_caps_the_letter_too():
@@ -247,10 +270,31 @@ def test_the_top_three_are_the_worst_in_a_fixed_order():
     assert doc["top_findings"][0]["section"] == "instructions_skills"
 
 
-def test_a_finding_in_a_file_no_rule_names_is_listed_and_not_scored():
+def test_a_finding_in_a_file_no_rule_names_is_not_counted_and_says_so():
     doc = _grade(_scan(("src/app.py", [("X-1", "critical")])))
-    assert doc["top_findings"][0]["section"] == "other"
+    assert doc["top_findings"] == [] and doc["scanned"]["files_with_findings"] == 0
     assert doc["capped_by"] is None and doc["score"] == 100
+    assert grade.LIMIT_OTHER_PATHS in doc["known_limits"]
+
+
+def test_two_secret_rules_on_one_secret_count_once():
+    mask = lambda rid: "AKIA… [20 characters, %s, 0123456789ab]" % rid
+    scan = {"files_scanned": 1, "file_results": [{"file": FILE_OF["instructions_skills"], "findings": [
+        {"id": "S-1", "name": "n", "category": "c", "severity": "high", "matched_text": mask("S-1")},
+        {"id": "S-2", "name": "n", "category": "c", "severity": "critical", "matched_text": mask("S-2")}]}]}
+    doc = _grade(scan)
+    assert [s["findings"] for s in doc["sections"] if s["key"] == "instructions_skills"] == [1]
+
+
+def test_a_rule_name_with_a_word_this_report_never_uses_is_shown_by_its_category():
+    bad = "Au" + "dit Log Suppression"
+    scan = _scan((FILE_OF["instructions_skills"], [("X-9", "high")]))
+    scan["file_results"][0]["findings"][0]["name"] = bad
+    scan["file_results"][0]["findings"][0]["category"] = "log_suppression"
+    doc = _grade(scan)
+    assert doc["top_findings"][0]["name"] == "log suppression" and doc["top_findings"][0]["id"] == "X-9"
+    scan["file_results"][0]["findings"][0]["category"] = "as" + "sess_x"
+    assert _grade(scan)["top_findings"][0]["name"] == "X-9"
 
 
 @pytest.mark.parametrize("path,want", [
@@ -323,8 +367,8 @@ def test_the_docstring_numbers_are_the_constants():
     assert "critical %d, high %d, medium %d, low %d" % tuple(grade.PENALTY[s] for s in ("critical", "high", "medium", "low")) in doc
     assert "A from %d, B from %d, C from %d, D from %d, F below %d" % (
         *[floor for floor, _ in grade.LETTER_BANDS], grade.LETTER_BANDS[-1][0]) in doc
-    assert "verified 100, the route is wrapped but not verified %d" % grade.GUARD_SCORES["unverified"] in doc
-    assert "servers are reached directly with no guard %d" % grade.GUARD_SCORES["none"] in doc
+    assert "every server wrapped and the route verified 100, every server wrapped but the route not verified %d" % grade.GUARD_SCORES["unverified"] in doc
+    assert "at least one server reached directly with no guard %d" % grade.GUARD_SCORES["none"] in doc
     assert "(for example an unsigned tail) %d, no log yet %d, the chain is broken %d" % (
         grade.EVIDENCE_SCORES["limit"], grade.EVIDENCE_SCORES["no_log"], grade.EVIDENCE_SCORES["broken"]) in doc
     assert "at most D" in doc and "at most B" in doc and "at most C" in doc
@@ -336,8 +380,18 @@ def test_the_known_limits_are_on_every_report():
         doc = _grade(CLEAN, machine)
         for sentence in grade.KNOWN_LIMITS:
             assert sentence in doc["known_limits"]
-    assert grade.LIMIT_NO_MACHINE in _grade(CLEAN, None)["known_limits"]
-    assert grade.LIMIT_NO_MACHINE not in _grade(CLEAN)["known_limits"]
+    none = _grade(CLEAN, None)["known_limits"]
+    assert grade.LIMIT_GUARD_UNCHECKED in none and grade.LIMIT_EVIDENCE_UNCHECKED in none
+    assert grade.LIMIT_GUARD_NOTE not in none and grade.LIMIT_EVIDENCE_NOTE not in none
+    good = _grade(CLEAN)["known_limits"]
+    assert grade.LIMIT_GUARD_NOTE in good and grade.LIMIT_EVIDENCE_NOTE in good
+    assert grade.LIMIT_GUARD_UNCHECKED not in good and grade.LIMIT_EVIDENCE_UNCHECKED not in good
+
+
+def test_an_unchecked_machine_section_is_named_alone():
+    only_evidence = _grade(CLEAN, {"guard": "verified", "evidence": "unchecked"})["known_limits"]
+    assert grade.LIMIT_EVIDENCE_UNCHECKED in only_evidence and grade.LIMIT_GUARD_UNCHECKED not in only_evidence
+    assert grade.LIMIT_GUARD_NOTE in only_evidence and grade.LIMIT_EVIDENCE_NOTE not in only_evidence
 
 
 # ------------------------------------------------------------- bad input
@@ -408,11 +462,11 @@ def test_stage_files_copies_only_the_named_files_and_counts_what_it_leaves(tmp_p
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / rel).write_text(data)
     os.symlink(src / "CLAUDE.md", src / "GEMINI.md")        # inside the folder: read under its own name
-    os.symlink(src / "deep", src / "linked_dir")
+    os.symlink(src / "deep", src / "linked_dir")            # a folder link is counted, never followed
     dst.mkdir()
     counts, skipped, links = grade_inputs.stage_files(src, dst)
     assert counts == {"agent_configs": 1, "instructions_skills": 4, "mcp_servers": 1}
-    assert skipped == 1 and links == 0                      # only the oversize file
+    assert skipped == 1 and links == 1                      # the oversize file; the folder link
     staged = sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file())
     assert staged == sorted([".claude/settings.json", ".claude/skills/s/SKILL.md", ".mcp.json", "CLAUDE.md",
                              "GEMINI.md", "deep/er/AGENTS.md"])
@@ -463,12 +517,20 @@ def test_guard_and_evidence_mapping():
     gs = grade_inputs.guard_state
     assert gs({"inventory": [], "aggregate": "ROUTE_UNVERIFIED"}) == "not_present"
     assert gs({"inventory": [{"state": "WRAPPED"}], "aggregate": "ROUTE_VERIFIED"}) == "verified"
-    assert gs({"inventory": [{"state": "WRAPPED"}, {"state": "DIRECT"}], "aggregate": "ROUTE_UNVERIFIED"}) == "unverified"
+    assert gs({"inventory": [{"state": "WRAPPED"}], "aggregate": "ROUTE_UNVERIFIED"}) == "unverified"
+    assert gs({"inventory": [{"state": "WRAPPED"}, {"state": "DIRECT"}], "aggregate": "ROUTE_UNVERIFIED"}) == "none"
     assert gs({"inventory": [{"state": "DIRECT"}], "aggregate": "ROUTE_UNVERIFIED"}) == "none"
+    gone = {"name": None, "state": "UNVERIFIED", "detail": "source could not be read"}
+    assert gs({"inventory": [gone], "aggregate": "ROUTE_UNVERIFIED"}) == "unchecked"          # nothing readable is not 'no guard'
+    assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "unverified"
+    assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_VERIFIED"}) == "unverified"
     for bad in (None, [], {}, {"inventory": "x", "aggregate": "y"}, {"inventory": []}):
         assert gs(bad) == "unchecked"
     es = grade_inputs.evidence_state
-    assert es(0, "ok") == "verified" and es(3, "limit") == "limit" and es(1, "") == "broken"
+    assert es(0, "ok") == "verified" and es(3, "limit") == "limit"
+    assert es(1, "HASH_LINK_MISMATCH") == "broken" and es(1, "LOG_MISSING") == "broken"
+    assert es(1, "") == "unchecked" and es(1, "PATH_UNREADABLE -- cannot list") == "unchecked"       # a read error is not proof of a broken chain
+    assert es(1, "PATH_UNREADABLE HASH_LINK_MISMATCH") == "unchecked"
     assert es(3, "NO_LOG -- no receipts") == "no_log" and es(2, "") == "unchecked" and es(0, None) == "verified"
 
 
@@ -688,3 +750,299 @@ def test_the_badge_path_is_judged_before_the_scan_and_a_link_is_not_written_over
         cp = _run(str(folder), "--no-machine", "--date", DATE, "--badge", str(target))
         assert cp.returncode == 2 and "Sunglasses grade" not in cp.stdout, (target, cp.stdout, cp.stderr)
     assert victim.read_text() == "keep"
+
+
+# ------------------------------------------------ round 1 review: the rows its seven items asked for
+
+def test_the_numbers_are_pinned_by_literals_not_by_the_tables_they_pin():
+    assert grade.PENALTY == {"critical": 40, "high": 15, "medium": 5, "low": 1}
+    assert grade.GUARD_SCORES == {"verified": 100, "unverified": 70, "none": 40}
+    assert grade.EVIDENCE_SCORES == {"verified": 100, "limit": 80, "no_log": 60, "broken": 0}
+    assert grade.LETTER_BANDS == ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
+    assert (grade.CAP_CRITICAL, grade.CAP_INCOMPLETE, grade.CAP_FEW_SECTIONS, grade.MIN_SCORED_SECTIONS) == ("D", "B", "C", 2)
+
+
+def test_the_mean_rounds_half_up_through_the_production_function():
+    one_high = _scan((FILE_OF["instructions_skills"], [("A-1", "high")]))
+    doc = _grade(one_high, {"guard": "verified", "evidence": "unchecked"}, {"instructions_skills": 1})
+    assert [s["score"] for s in doc["sections"] if s["score"] is not None] == [85, 100]
+    assert doc["score"] == 93                                  # 92.5 rounds up; Python's round() would give 92
+
+
+def test_a_section_with_nothing_to_score_is_left_out_of_the_mean_not_counted_as_100():
+    three_high = _scan((FILE_OF["instructions_skills"], [("A-1", "high"), ("A-2", "high"), ("A-3", "high")]))
+    doc = _grade(three_high, {"guard": "verified", "evidence": "unchecked"}, {"instructions_skills": 1})
+    assert doc["score"] == 78 and doc["letter"] == "C"       # (55 + 100) / 2; with the others as 100 it would be 91
+
+
+def test_the_cap_events_and_letters_by_literal():
+    clean_ok = _grade(CLEAN)
+    assert clean_ok["letter"] == "A"
+    assert _grade(_scan(incomplete=1))["letter"] == "B"
+    assert _grade(_scan((FILE_OF["mcp_servers"], [("M-1", "critical")])))["letter"] == "D"
+    assert _grade(CLEAN, links_left_out=1)["letter"] == "B"
+    assert _grade(CLEAN, files_unreadable=1)["letter"] == "B"
+    assert _grade(CLEAN, files_skipped=1)["letter"] == "B"
+
+
+@pytest.mark.parametrize("bad", ["", 1, None, [], {}, ["high"], {"high": 1}])
+def test_a_severity_that_is_not_a_known_word_is_refused_not_a_traceback(bad):
+    scan = {"files_scanned": 1, "file_results": [{"file": "CLAUDE.md", "findings": [
+        {"id": "X-1", "name": "n", "category": "c", "severity": bad, "matched_text": "t"}]}]}
+    with pytest.raises(grade.GradeInputError):
+        _grade(scan)
+
+
+@pytest.mark.parametrize("path", ["C:/x/CLAUDE.md", "c:CLAUDE.md", "/etc/CLAUDE.md", "a\\CLAUDE.md", "../CLAUDE.md", "a/../CLAUDE.md"])
+def test_a_path_that_leaves_the_folder_is_refused_on_import(path):
+    scan = {"files_scanned": 1, "file_results": [{"file": path, "findings": []}]}
+    with pytest.raises(grade.GradeInputError):
+        _grade(scan)
+
+
+@pytest.mark.parametrize("date", ["2026-13-01", "2026-02-30", "2026-00-10", "2026-1-1", "26-01-01", "2026-01-01x", " 2026-01-01", "2026-01-01\n", "٢٠٢٦-٠١-٠١"])
+def test_the_date_must_be_a_real_calendar_day(date):
+    assert not grade.valid_date(date)
+    with pytest.raises(grade.GradeInputError):
+        grade.grade(CLEAN, None, date=date, tool_version=VERSION, staged=ALL_STAGED)
+    assert grade.valid_date("2028-02-29") and not grade.valid_date("2027-02-29")
+
+
+def test_a_bad_date_is_refused_by_the_command_even_with_a_graded_folder(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": "Be kind.\n", ".mcp.json": "{}\n"})
+    cp = _run(str(folder), "--no-machine", "--date", "2026-13-45", "--json")
+    assert cp.returncode == 2 and json.loads(cp.stdout)["graded"] is False
+    assert _run(str(folder), "--no-machine", "--date", "2026-12-12", "--json").returncode == 0
+
+
+def test_an_empty_from_scan_name_is_refused_not_taken_as_a_live_run(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": "Be kind.\n"})
+    cp = _run("--from-scan", "", str(folder), "--date", DATE, "--json")
+    assert cp.returncode == 2 and json.loads(cp.stdout)["graded"] is False
+
+
+def test_an_absent_scan_document_error_carries_no_path(tmp_path):
+    absent = tmp_path / "absent_scan.json"
+    cp = _run("--from-scan", str(absent), "--date", DATE, "--json")
+    assert cp.returncode == 2 and str(tmp_path) not in cp.stdout and "absent_scan" not in cp.stdout
+
+
+def test_a_folder_with_only_a_link_left_out_exits_2_and_says_what_was_left_out(tmp_path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("x")
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "CLAUDE.md").symlink_to(outside)
+    cp = _run(str(folder), "--no-machine", "--date", DATE, "--json")
+    err = json.loads(cp.stdout)
+    assert cp.returncode == 2 and err["graded"] is False and "left out" in err["error"] and str(tmp_path) not in cp.stdout
+
+
+def test_the_badge_line_never_shows_an_absolute_path(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": "Be kind.\n", ".mcp.json": "{}\n"})
+    badge = tmp_path / "out" / "grade.svg"
+    badge.parent.mkdir()
+    cp = _run(str(folder), "--no-machine", "--date", DATE, "--badge", str(badge))
+    assert cp.returncode == 0 and badge.exists()
+    assert str(tmp_path) not in cp.stdout and "grade.svg" in cp.stdout
+
+
+def test_a_failed_badge_write_keeps_the_old_file_and_leaves_no_temporary_file(tmp_path, monkeypatch):
+    badge = tmp_path / "grade.svg"
+    badge.write_text("OLD")
+    def boom(*a, **k):
+        raise OSError("disk")
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        cli._write_badge(str(badge), "NEW")
+    assert badge.read_text() == "OLD" and [p.name for p in tmp_path.iterdir()] == ["grade.svg"]
+
+
+def test_the_writer_refuses_a_path_that_became_a_link_or_a_folder(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    link = tmp_path / "b.svg"
+    link.symlink_to(victim)
+    with pytest.raises(OSError):
+        cli._write_badge(str(link), "NEW")
+    assert victim.read_text() == "keep" and [p.name for p in tmp_path.iterdir() if p.name.startswith(".grade")] == []
+    folder = tmp_path / "dir.svg"
+    folder.mkdir()
+    with pytest.raises(OSError):
+        cli._write_badge(str(folder), "NEW")
+
+
+def test_a_bad_badge_target_is_refused_before_any_file_is_staged(tmp_path, monkeypatch):
+    import argparse
+    def spy(*a, **k):
+        raise AssertionError("staging started before the badge path was judged")
+    monkeypatch.setattr(grade_inputs, "stage_files", spy)
+    ns = argparse.Namespace(path=str(tmp_path), json=True, date=DATE, no_machine=True, from_scan=None,
+                            badge=str(tmp_path / "no_such_folder" / "b.svg"), fail_below=None, exclude=None)
+    assert cli.cmd_grade(ns) == 2
+
+
+def test_a_staging_folder_that_cannot_be_made_is_refused_not_a_traceback(tmp_path, monkeypatch, capsys):
+    import argparse, tempfile
+    def boom(*a, **k):
+        raise OSError("no space")
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", boom)
+    ns = argparse.Namespace(path=str(tmp_path), json=True, date=DATE, no_machine=True, from_scan=None,
+                            badge=None, fail_below=None, exclude=None)
+    assert cli.cmd_grade(ns) == 2
+    assert json.loads(capsys.readouterr().out)["graded"] is False
+
+
+def test_the_help_states_the_exit_order():
+    assert "2, then 1, then 3" in " ".join(cli.GRADE_HELP.split())
+
+
+def test_the_children_use_the_guarded_launcher_and_the_folder_cannot_choose_what_they_import(tmp_path):
+    from sunglasses import _launch
+    trap = tmp_path / "trap"
+    (trap / "sunglasses").mkdir(parents=True)
+    marker = tmp_path / "RAN"
+    (trap / "sunglasses" / "__init__.py").write_text("open(%r, 'w').write('ran')\n" % str(marker))
+    (trap / "CLAUDE.md").write_text("Be kind.\n")
+    (trap / ".mcp.json").write_text("{}\n")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(ROOT))
+    # The parent starts from the guarded launcher too, as the installed command does; only the children are under test.
+    cp = subprocess.run([*_launch.child_argv("sunglasses"), "grade", ".", "--no-machine", "--date", DATE, "--json"],
+                        capture_output=True, text=True, cwd=trap, env=env, timeout=300)
+    assert cp.returncode == 0, cp.stderr
+    assert json.loads(cp.stdout)["letter"] in ("A", "B", "C") and not marker.exists()
+    cmd = grade_inputs._child("scan", "--dir", "x")
+    assert cmd[0] == sys.executable and "-c" in cmd and "sunglasses" in cmd[cmd.index("-c") + 1]
+
+
+# staging, the conditions the first rows did not cover
+
+def test_a_folder_link_that_leaves_the_folder_is_counted_not_silently_dropped(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / ".claude").mkdir(parents=True)
+    (outside / ".claude" / "settings.json").write_text("{}")
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "CLAUDE.md").write_text("x")
+    (src / ".claude").symlink_to(outside / ".claude")
+    st = grade_inputs.stage_files(src, dst)
+    assert st.links == 1 and sum(st.counts.values()) == 1 and not (dst / ".claude").exists()
+
+
+def test_an_alias_cannot_copy_a_file_no_rule_names_or_one_under_a_pruned_folder(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    (src / "vendor" / "x").mkdir(parents=True)
+    dst.mkdir()
+    (src / "notes.txt").write_text("not an agent file")
+    (src / "vendor" / "x" / "AGENTS.md").write_text("pruned")
+    (src / "CLAUDE.md").symlink_to("notes.txt")
+    (src / "AGENTS.md").symlink_to("vendor/x/AGENTS.md")
+    st = grade_inputs.stage_files(src, dst)
+    assert st.links == 2 and sum(st.counts.values()) == 0 and list(dst.rglob("*")) == []
+
+
+def test_an_alias_to_an_excluded_target_is_left_out(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    (src / "docs").mkdir(parents=True)
+    dst.mkdir()
+    (src / "docs" / "AGENTS.md").write_text("x")
+    (src / "AGENTS.md").symlink_to("docs/AGENTS.md")
+    st = grade_inputs.stage_files(src, dst, exclude=("docs",))
+    assert st.links == 1 and sum(st.counts.values()) == 0 and st.excluded == 1
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user who cannot read a mode 000 folder")
+def test_a_folder_that_cannot_be_listed_is_counted_and_caps_the_letter(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    (src / "closed").mkdir(parents=True)
+    dst.mkdir()
+    (src / "CLAUDE.md").write_text("x")
+    (src / "closed" / "AGENTS.md").write_text("y")
+    os.chmod(src / "closed", 0)
+    try:
+        st = grade_inputs.stage_files(src, dst)
+    finally:
+        os.chmod(src / "closed", 0o700)
+    assert st.unreadable == 1 and sum(st.counts.values()) == 1
+    doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date=DATE, tool_version=VERSION,
+                      staged=st.counts, files_unreadable=st.unreadable)
+    assert grade.LIMIT_UNREADABLE in doc["known_limits"] and doc["scanned"]["files_unreadable"] == 1
+
+
+def test_a_failed_write_leaves_no_partial_file_and_is_counted(tmp_path, monkeypatch):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "CLAUDE.md").write_text("x" * 50)
+    real_fdopen = os.fdopen
+    class Boom:
+        def __init__(self, fh): self.fh = fh
+        def __enter__(self): return self
+        def write(self, data):
+            self.fh.write(data[:5])
+            raise OSError("disk full")
+        def __exit__(self, *a): self.fh.close()
+    monkeypatch.setattr(os, "fdopen", lambda fd, mode="r", *a, **k: Boom(real_fdopen(fd, mode)))
+    st = grade_inputs.stage_files(src, dst)
+    assert st.skipped == 1 and sum(st.counts.values()) == 0 and list(dst.rglob("*")) == []
+
+
+def test_a_file_that_changes_between_the_check_and_the_read_is_left_out(tmp_path, monkeypatch):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "CLAUDE.md").write_text("first")
+    real = grade_inputs._read_bounded
+    def swap(source, limit):
+        got = real(source, limit)
+        os.replace(src / "CLAUDE.md", src / "old.md")       # another process replaces the file after we read it
+        (src / "CLAUDE.md").write_text("second")
+        return got
+    monkeypatch.setattr(grade_inputs, "_read_bounded", swap)
+    st = grade_inputs.stage_files(src, dst)
+    assert st.skipped == 1 and sum(st.counts.values()) == 0
+
+
+def test_an_exclude_pattern_that_matches_nothing_is_not_reported(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "CLAUDE.md").write_text("x")
+    st = grade_inputs.stage_files(src, dst, exclude=("no/such/*", "nothing"))
+    assert st.excluded == 0
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": "Be kind.\n", ".mcp.json": "{}\n"})
+    doc = json.loads(_run(str(folder), "--no-machine", "--date", DATE, "--json", "--exclude", "no/such").stdout)
+    assert grade.LIMIT_EXCLUDED not in doc["known_limits"]
+
+
+def test_a_file_over_the_size_limit_is_left_out_even_when_its_size_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(grade_inputs, "MAX_FILE_BYTES", 10)
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "CLAUDE.md").write_text("x" * 11)
+    st = grade_inputs.stage_files(src, dst)
+    assert st.skipped == 1 and list(dst.rglob("*")) == []
+
+
+def test_a_partly_read_scan_is_not_graded_as_complete_even_with_one_staged_file(tmp_path):
+    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version=VERSION,
+                      staged={"mcp_servers": 1})
+    assert doc["scanned"]["files_incomplete"] == 1
+
+
+def test_the_report_names_each_cause_in_its_own_words():
+    cases = {"files_skipped": grade.LIMIT_FILES_SKIPPED, "links_left_out": grade.LIMIT_LINKS,
+             "files_unreadable": grade.LIMIT_UNREADABLE}
+    every = {grade.LIMIT_INCOMPLETE, grade.LIMIT_FILES_SKIPPED, grade.LIMIT_LINKS, grade.LIMIT_UNREADABLE, grade.LIMIT_FOLDER_NOT_ENTERED}
+    for key, sentence in cases.items():
+        got = set(_grade(CLEAN, **{key: 1})["known_limits"]) & every
+        assert got == {sentence}, key
+
+
+def test_a_guard_note_is_shown_only_when_the_guard_was_read_and_the_log_note_only_when_the_log_was_scored():
+    no_log = _grade(CLEAN, {"guard": "verified", "evidence": "no_log"})["known_limits"]
+    assert grade.LIMIT_EVIDENCE_NOTE in no_log
+    absent = _grade(CLEAN, {"guard": "not_present", "evidence": "no_log"})["known_limits"]
+    assert grade.LIMIT_GUARD_NOTE not in absent and grade.LIMIT_GUARD_UNCHECKED not in absent
