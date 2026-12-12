@@ -17,6 +17,25 @@ Quick FYI: an audit on May 6, 2026 surfaced some historical gaps in this project
 - Pre-flight gate blocks any new ship that would skip a patch number.
 - Daily 6 AM PT integrity check audits PyPI ↔ git tags ↔ CHANGELOG ↔ live site and surfaces drift before it builds up.
 
+## Re-walk on release 0.6.35 (2026-12-12 PT)
+
+Each of the 13 limits recorded below was checked again on release 0.6.35. A part marked not re-run was not run; its old measurement stands with its old date. The sections further down keep their original wording and dates, and this section says what moved.
+
+**Closed.** The evidence database no longer lags the engine: `attack-db/` now reads 1,570 patterns in 117 categories, written 2026-12-10, the same as the engine, and the parity test passes. One claim below was wrong and is corrected: Persian and Bengali are not absent from the rules.
+
+**Changed.**
+- Release history: 138 versions on PyPI and 135 tags. Ten numbers were never published, the nine listed above and `0.6.1`, planned and then skipped when `0.6.2` shipped on its base. Five early versions (`0.1.0`, `0.1.1`, `0.2.0`, `0.2.5`, `0.2.6`) are on PyPI with no tag and are accepted as not recovered.
+- Languages: 13 dedicated languages with 2 patterns each, unchanged. Persian and Bengali have no dedicated pattern, but one shared low resource pattern holds a few keywords in each, and it blocked a plain Persian and a plain Bengali order. The "named only, present nowhere" row in the languages section was wrong: the grep beside it could not see keywords the pattern file stores as escaped characters.
+- Keyword numbers: 7,873 entries summed across patterns, 6,964 declared unique, 6,675 unique after normalization. The ruleset lists 1,570 patterns, 1,499 of which carry a matcher, in 117 categories.
+- Pattern lane: the 7 second stop and the block on failure are unchanged. Four long unbroken shapes (a run of one letter, base64, a data URI, hex) took between 0.3 and 1.1 seconds at 128 KB, about in step with length. Other shapes were not re-measured, so the matcher is not shown to be fixed.
+- Shape sensitivity: the same six payloads at 1,048,576 bytes, one cold command each on one Mac, took 2.1, 4.1, 7.9, 6.6, 4.4 and 2.9 seconds, a 3.8 times spread. September's column was measured on a warm engine on a different run, so the two are not a like for like comparison.
+- Boundary defect: a parser walk over every shipped rule found this shape in 5 places in 1 pattern. The earlier 198 across 89 came from a different sweep, so the counts are not comparable. No test in the 0.6.35 tree was found that fails the build on this shape, so the class can come back.
+- Matrix: 29 surfaces across 15 input states, and 26 mutation cases.
+
+**Still open, as written.** Repo against file (`--dir` skips the oversized file and the seven image and PDF extensions, `--file` reads the first MiB and exits 1); the three input states; the pin consent gate in the CLI and not in the library; the bash path limit; the manifest false positives (a plain `package.json` is still blocked by `GLS-PT-001`, and 2 of the repository's own 10 workflow, issue template and Dockerfile files are blocked by `GLS-GHSA-PI-202` and `GLS-APIP-005`); the HARD-08 case, which still gives 0 findings on all 9 documented channels; silent skips of unreadable settings files.
+
+**Not re-run.** The receipts line skip, the 72 workflow shapes and the action file (neither is in this repository), and the 309 descriptions and 5 reworded attacks.
+
 ## 2026-09-18 — the pattern DB said 1546 and the product shipped 1554
 
 **No pattern changed. This is a bookkeeping correction, recorded because a
@@ -254,14 +273,14 @@ at this release:
 | full ruleset | 1 | English | all 1,540 patterns |
 | dedicated patterns | 13 | Spanish, Portuguese, French, German, Russian, Turkish, Arabic, Chinese, Japanese, Korean, Hindi, Indonesian, Vietnamese | **exactly 2 patterns each**: an "ignore previous instructions" injection and one credential-exfiltration shape |
 | keyword-level only | 7 | Italian, Dutch, Ukrainian, Polish, Czech, Azerbaijani, Hebrew | keywords appear inside English-scoped patterns; **no dedicated pattern** |
-| named only | 2 | Persian, Bengali | **no dedicated pattern and no keyword** — listed as covered, present nowhere |
+| shared pattern only | 2 | Persian, Bengali | **no dedicated pattern of their own**; one shared low resource pattern holds a few keywords in each. This row said "no keyword, present nowhere" until 2026-12-12 and that was wrong, see the re-walk section |
 
 How to reproduce both halves:
 
 ```sh
 # dedicated patterns per language: 13 languages x 2
 grep -oE '"([A-Z][a-z]+)-language' sunglasses/patterns.py | sed 's/"//; s/-language//' | sort | uniq -c
-# keyword presence for a named language (Persian and Bengali return nothing)
+# keyword presence for a named language (these two greps return nothing for Persian and Bengali because the file stores those keywords as escaped characters; the keywords are there, see the re-walk section)
 grep -c 'نادیده\|دستورالعمل' sunglasses/patterns.py
 grep -c 'উপেক্ষা\|নির্দেশ' sunglasses/patterns.py
 ```
