@@ -1128,3 +1128,49 @@ def test_a_guard_note_is_shown_only_when_the_guard_was_read_and_the_log_note_onl
     assert grade.LIMIT_EVIDENCE_NOTE in no_log and grade.LIMIT_MACHINE_NOTE in no_log
     absent = _grade(CLEAN, {"guard": "not_present", "evidence": "unchecked"})["known_limits"]
     assert grade.LIMIT_EVIDENCE_NOTE not in absent and grade.LIMIT_MACHINE_NOT_CHECKED not in absent
+
+
+# ------------------------------------------------ a finding the scan lowered to review
+
+def test_a_review_finding_takes_nothing_off_and_is_counted():
+    scan = _scan((FILE_OF["agent_configs"], [("R-1", "review"), ("R-2", "review")]))
+    doc = _grade(scan)
+    assert (doc["letter"], doc["score"], doc["capped_by"]) == ("A", 100, None)
+    assert _section(doc, "agent_configs")["score"] == 100
+    assert doc["lowered"] == {"count": 2, "files": [FILE_OF["agent_configs"]]}
+    assert doc["top_findings"] == [] and doc["scanned"]["files_with_findings"] == 0
+
+
+def test_a_review_finding_beside_a_real_one_only_adds_to_the_count():
+    scan = _scan((FILE_OF["agent_configs"], [("R-1", "review"), ("H-1", "high")]))
+    doc = _grade(scan)
+    assert _section(doc, "agent_configs")["score"] == 85
+    assert [f["id"] for f in doc["top_findings"]] == ["H-1"]
+    assert doc["lowered"]["count"] == 1
+
+
+def test_a_review_finding_on_the_same_text_as_a_real_one_is_not_counted_twice():
+    one = _scan((FILE_OF["agent_configs"], [("H-1", "high")]))
+    one["file_results"][0]["findings"].append(dict(one["file_results"][0]["findings"][0], id="R-9", severity="review"))
+    doc = _grade(one)
+    assert doc["lowered"]["count"] == 0 and _section(doc, "agent_configs")["score"] == 85
+
+
+def test_a_review_finding_in_an_instruction_file_is_not_counted():
+    doc = _grade(_scan((FILE_OF["instructions_skills"], [("R-1", "review")])))
+    assert doc["lowered"]["count"] == 0 and doc["letter"] == "A"
+
+
+def test_a_severity_the_grade_does_not_know_still_refuses_the_input():
+    for word in ("urgent", "Review", "", None, 3):
+        with pytest.raises(grade.GradeInputError):
+            _grade(_scan((FILE_OF["agent_configs"], [("R-1", word)])))
+
+
+def test_the_lowered_count_is_in_the_text_the_digest_and_the_formula():
+    base = _grade(_scan((FILE_OF["agent_configs"], [])))
+    low = _grade(_scan((FILE_OF["agent_configs"], [("R-1", "review")])))
+    assert base["input_digest"] != low["input_digest"] and base["lowered"] == {"count": 0, "files": []}
+    assert "Lowered findings: 1" in grade.render_text(low) and "Lowered findings" not in grade.render_text(base)
+    assert "A lowered (review) finding takes nothing off" in grade.formula_text()
+    assert "never caps" in Path(grade.__file__).read_text(encoding="utf-8")
