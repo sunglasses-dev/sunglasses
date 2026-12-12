@@ -24,6 +24,7 @@ git" from failing.
 """
 from __future__ import annotations
 
+import bisect
 import re
 
 ALL_CHECKS = (
@@ -171,10 +172,15 @@ def check_hidden_text(text, path=""):
         before = body[max(0, m.start() - 1):m.start()]
         if before != "\U0001f3f4":                       # a flag emoji is a tag run after the black flag
             found.add(body.count("\n", 0, m.start()) + 1)
+    cuts = None
     for m in _HIDDEN_MARKUP.finditer(body):
+        if len(found) >= MAX_EVIDENCE:
+            break                                           # the first lines are all that is shown
         inner = m.group("comment") or m.group("link") or m.group("hidden") or ""
         if _directive(inner):
-            found.add(body.count("\n", 0, m.start()) + 1)
+            if cuts is None:
+                cuts = [i for i, ch in enumerate(body) if ch == "\n"]
+            found.add(bisect.bisect_left(cuts, m.start()) + 1)
     return sorted(found)[:MAX_EVIDENCE]
 
 
