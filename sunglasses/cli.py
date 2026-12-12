@@ -3095,8 +3095,8 @@ def cmd_verify(args):
         else:
             with open(args.report, "rb") as handle:
                 raw = handle.read(cap)
-    except OSError as exc:
-        print(f"\n  {RED}Cannot read the report:{RESET} {_display(exc.strerror or type(exc).__name__, limit=80)}\n")
+    except OSError:
+        print(f"\n  {RED}Cannot read the report{RESET} (no such file, a folder, or no permission).\n")
         return 2
     try:
         verdict = attest.verify_report(raw, key_fp=args.key_fp)
