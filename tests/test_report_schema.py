@@ -108,3 +108,13 @@ def test_a_changed_statement_or_format_is_refused(report):
 def test_every_member_the_report_has_is_named_in_the_schema(report):
     assert set(report) <= set(SCHEMA["properties"])
     assert set(SCHEMA["required"]) <= set(report)
+
+
+def test_a_report_with_a_note_fix_validates_and_a_stray_member_in_it_does_not(report):
+    fix = report["check_fixes"][0]["fix"]
+    item = {"key": "fetch_and_run", "name": "Fetch and run", "files": [{"file": "CLAUDE.md", "lines": [7]}],
+            "fix_key": "instructions_skills.note_fetch_and_run", "fix": fix}
+    report["note_fixes"] = [item]
+    assert _errors(report) == []
+    report["note_fixes"] = [{**item, "excerpt": "text from a scanned file"}]
+    assert _errors(report)

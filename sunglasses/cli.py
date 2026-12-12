@@ -4820,7 +4820,7 @@ def _paid_report(path, doc):
         lines.append("Signed with your receipts key. Check it with: sunglasses verify " + path
                      + " --key-fp <your fingerprint>")
     except _attest.NoKey:
-        lines.append("Not signed: you have no receipts key yet. Run `sunglasses receipts init` once, then run this again.")
+        lines.append("Not signed: there is no receipts key on this machine. Run `sunglasses receipts init`, write the fingerprint it prints down somewhere else, then run this again.")
     except ImportError:
         lines.append("Not signed: signing needs the receipts extra: " + _RECEIPTS_EXTRA)
     except Exception as exc:                      # a key the owner alone must read, or a key that cannot sign

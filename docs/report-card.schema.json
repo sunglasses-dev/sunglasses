@@ -27,7 +27,8 @@
     "pack",
     "check_fixes",
     "findings_all",
-    "guidance"
+    "guidance",
+    "note_fixes"
   ],
   "properties": {
     "grade_format": {
@@ -265,6 +266,13 @@
     },
     "attestation": {
       "$ref": "#/$defs/attestation"
+    },
+    "note_fixes": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/note_fix"
+      }
     }
   },
   "$defs": {
@@ -839,6 +847,44 @@
         "signature": {
           "type": "string",
           "pattern": "^[0-9a-f]{128}$"
+        }
+      }
+    },
+    "note_fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "files",
+        "fix_key",
+        "fix"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "fetch_and_run",
+            "approvals_off"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "fix_key": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "fix": {
+          "$ref": "#/$defs/fix"
         }
       }
     }

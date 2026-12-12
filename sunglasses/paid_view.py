@@ -81,7 +81,7 @@ def _sort_key(finding):
 def build(free_doc: dict, pack, *, findings_all=None) -> dict:
     """The paid document. `free_doc` and `findings_all` are not changed."""
     doc = copy.deepcopy(free_doc)
-    for reserved in ("paid_format", "pack", "check_fixes", "findings_all", "guidance", "attestation"):
+    for reserved in ("paid_format", "pack", "check_fixes", "note_fixes", "findings_all", "guidance", "attestation"):
         if reserved in doc:
             raise ValueError(f"the free document already has a {reserved!r} member")
 
@@ -93,6 +93,14 @@ def build(free_doc: dict, pack, *, findings_all=None) -> dict:
         fix = pack.fixes.get(key)
         check_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["files"]),
                             "fix_key": key if fix is not None else None, "fix": copy.deepcopy(fix)})
+
+    note_fixes = []
+    for row in free_doc.get("checks", []):
+        key = f"instructions_skills.note_{row['key']}"
+        fix = pack.fixes.get(key)
+        if row.get("notes") and fix is not None:      # a note with no row in the pack stays a free-view line
+            note_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["notes"]),
+                               "fix_key": key, "fix": copy.deepcopy(fix)})
 
     findings = [_finding(f, pack) for f in (findings_all or [])[:MAX_FINDINGS]]
     findings.sort(key=_sort_key)
@@ -109,7 +117,8 @@ def build(free_doc: dict, pack, *, findings_all=None) -> dict:
 
     doc.update({"paid_format": PAID_FORMAT,
                 "pack": {"pack_version": pack.version, "signed_by": pack.signed_by},
-                "check_fixes": check_fixes, "findings_all": findings, "guidance": guidance})
+                "check_fixes": check_fixes, "note_fixes": note_fixes, "findings_all": findings,
+                "guidance": guidance})
     return doc
 
 
@@ -136,7 +145,7 @@ def _ref_lines(refs, indent):
 
 def _fix_sections(doc: dict) -> list:
     lines = [f"Fix texts from pack {doc['pack']['pack_version']}", ""]
-    if doc["check_fixes"] or doc["findings_all"]:
+    if doc["check_fixes"] or doc["note_fixes"] or doc["findings_all"]:
         lines += ["In the commands below, FILE is the file named on the line above them.", ""]
     if doc["check_fixes"]:
         lines.append("Failed checks")
@@ -144,6 +153,13 @@ def _fix_sections(doc: dict) -> list:
             where = "; ".join(f"{f['file']} line {', '.join(str(n) for n in f['lines'])}" for f in item["files"])
             lines.append(f"  {item['name']}: {where}" if where else f"  {item['name']}")
             lines += _fix_lines(item["fix"]) if item["fix"] else ["    No fix text in this pack for this check."]
+        lines.append("")
+    if doc["note_fixes"]:
+        lines.append("Notes (the letter does not move)")
+        for item in doc["note_fixes"]:
+            where = "; ".join(f"{f['file']} line {', '.join(str(n) for n in f['lines'])}" for f in item["files"])
+            lines.append(f"  {item['name']}: {where}")
+            lines += _fix_lines(item["fix"])
         lines.append("")
     if doc["findings_all"]:
         lines.append("Findings")

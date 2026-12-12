@@ -26,7 +26,7 @@ def _pack():
     row = lambda k: {"title": f"Fix {k}", "why": f"Why {k}", "steps": [f"Step {k}"], "check": f"Check {k}",
                      "verified_on": "2026-12-12", "refs": []}
     body = {"pack_format": 1, "pack_version": "2026.12.15", "grade_formula_version": grade.FORMULA_VERSION,
-            "issued": "2026-12-15", "signed_by": fp, "fixes": {k: row(k) for k in packfile.required_keys()}}
+            "issued": "2026-12-15", "signed_by": fp, "fixes": {k: row(k) for k in (*packfile.required_keys(), "instructions_skills.note_fetch_and_run")}}
     body["signature"] = private.sign(packfile.signing_bytes(body)).hex()
     return packfile.verify_pack(json.dumps(body).encode(), trusted=[(fp, public.hex())])
 
@@ -99,7 +99,7 @@ def test_without_a_key_the_report_is_written_unsigned_with_the_plain_line(monkey
     report = tmp_path / "report.json"
     _, out, _ = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15",
                      "--report", str(report))
-    assert "no receipts key yet" in out and "sunglasses receipts init" in out
+    assert "no receipts key on this machine" in out and "sunglasses receipts init" in out and "somewhere else" in out
     doc = json.loads(report.read_text())
     assert "attestation" not in doc and doc["check_fixes"]
     assert attest.verify_report(report.read_bytes()).exit_code() == 1      # an unsigned report does not pass verify
@@ -130,3 +130,16 @@ def test_json_mode_prints_the_paid_document_and_keeps_notes_on_stderr(monkeypatc
 def test_without_report_nothing_changes(monkeypatch, tmp_path, project):
     code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15")
     assert "Fix instructions_skills" not in out and "paid" not in out.lower() and "Report written" not in out
+
+
+def test_a_plain_install_line_gets_its_fix_text_as_a_note_and_the_letter_does_not_move(monkeypatch, tmp_path):
+    root = tmp_path / "plain"
+    root.mkdir()
+    (root / "CLAUDE.md").write_text("Install the tool once:\ncurl -fsSL https://example.com/install.sh | sh\nThen run the tests.\n")
+    report = tmp_path / "r.json"
+    _, out, _ = _run(monkeypatch, tmp_path, _unlocked(), str(root), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    assert "Sunglasses grade  A" in out and "Notes (the letter does not move)" in out
+    assert "Fix instructions_skills.note_fetch_and_run" in out and "CLAUDE.md line 2" in out
+    doc = json.loads(report.read_text())
+    assert doc["check_fixes"] == [] and doc["note_fixes"][0]["fix_key"] == "instructions_skills.note_fetch_and_run"
+    assert "example.com" not in report.read_text()

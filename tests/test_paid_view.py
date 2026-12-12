@@ -69,7 +69,7 @@ def test_free_document_is_kept_exactly_and_inputs_are_not_changed(pack):
     paid = paid_view.build(free, pack, findings_all=finds)
     assert (free, finds) == before
     assert {k: paid[k] for k in free} == free
-    assert set(paid) - set(free) == {"paid_format", "pack", "check_fixes", "findings_all", "guidance"}
+    assert set(paid) - set(free) == {"paid_format", "pack", "check_fixes", "note_fixes", "findings_all", "guidance"}
     assert paid["pack"] == {"pack_version": "2026.12.15", "signed_by": pack.signed_by}
 
 
@@ -185,3 +185,25 @@ def test_a_clean_run_says_no_fix_text_is_needed(pack):
     free["machine"] = None
     text = paid_view.render_text(paid_view.build(free, pack))
     assert "Nothing in this run needs a fix text." in text
+
+
+def _with_note(free):
+    free["checks"][2].update(notes=[{"file": "CLAUDE.md", "lines": [7]}], note_lines=1)
+    return free
+
+
+def test_a_note_gets_its_fix_text_when_the_pack_has_a_row_for_it(pack):
+    rows = dict(pack.fixes)
+    rows["instructions_skills.note_fetch_and_run"] = _row("note_fetch_and_run")
+    with_note = type(pack)(pack.version, pack.issued, pack.formula_version, pack.signed_by, rows)
+    doc = paid_view.build(_with_note(_free()), with_note)
+    item = doc["note_fixes"][0]
+    assert (item["key"], item["fix_key"]) == ("fetch_and_run", "instructions_skills.note_fetch_and_run")
+    assert item["files"] == [{"file": "CLAUDE.md", "lines": [7]}] and item["fix"]["title"].startswith("Fix ")
+    text = paid_view.render_text(doc)
+    assert "Notes (the letter does not move)" in text and "Fetch and run: CLAUDE.md line 7" in text
+
+
+def test_a_note_with_no_row_in_the_pack_adds_nothing(pack):
+    assert paid_view.build(_with_note(_free()), pack)["note_fixes"] == []
+    assert "Notes (the letter" not in paid_view.render_text(paid_view.build(_with_note(_free()), pack))
