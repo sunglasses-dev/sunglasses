@@ -154,7 +154,7 @@ jobs:
           GUARD='^(sunglasses/(cli|__main__|sarif|result)\.py|tests/(test_v056_matrix|v056_matrix|test_ci_gate)\.py|pytest\.ini|\.github/)'
           if [ "$EVENT" = "pull_request" ] && files=$(git diff -z --name-only --no-renames "$BASE" "$HEAD" | tr '\0' '\n'; exit "${PIPESTATUS[0]}"); then
             rc=0
-            grep -Eq "$GUARD" <<<"$files" || rc=$?
+            LC_ALL=C grep -Eq "$GUARD" <<<"$files" || rc=$?
             if [ "$rc" = "1" ]; then quick=true; fi
           fi
           echo "quick=$quick"
@@ -168,8 +168,9 @@ jobs:
       # tox.ini, pyproject.toml, MANIFEST.in), the shard helper, the gate test, pytest.ini, a conftest.py at
       # any depth, a requirements file or folder at any depth, or the package's __init__. The change list is
       # read with --no-renames, so a guarded file moved to an unguarded path still shows under its old name. The list is read
-      # NUL-separated and turned into lines, so a path with a non-ASCII character or a quote is matched as written, and
-      # the exit status stays the change list's own. The release gate
+      # NUL-separated and turned into lines, so a path with a non-ASCII character or a quote is matched as written, the
+      # exit status stays the change list's own, and grep runs in the C locale so a byte that is not valid UTF-8 still
+      # falls inside a bracket in the pattern. The release gate
       # (scripts/require_release_certification.py) counts twelve matrix legs on the release commit's own
       # run, so a one-interpreter pull request run can never certify a release. Fail closed: anything
       # but a clean "no match" is all six.
@@ -184,7 +185,7 @@ jobs:
           GUARD='^(\.github/|scripts/|setup\.py|setup\.cfg|tox\.ini|pyproject\.toml|MANIFEST\.in|pytest\.ini|tests/(ci_shard|test_ci_gate)\.py|sunglasses/__init__\.py)|(^|/)(conftest\.py|requirements[^/]*\.txt)$|(^|/)requirements[^/]*/'
           if [ "$EVENT" = "pull_request" ] && files=$(git diff -z --name-only --no-renames "$BASE" "$HEAD" | tr '\0' '\n'; exit "${PIPESTATUS[0]}"); then
             rc=0
-            grep -Eq "$GUARD" <<<"$files" || rc=$?
+            LC_ALL=C grep -Eq "$GUARD" <<<"$files" || rc=$?
             if [ "$rc" = "1" ]; then pythons='["3.12"]'; fi
           fi
           echo "pythons=$pythons"

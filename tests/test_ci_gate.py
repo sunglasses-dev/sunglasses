@@ -1180,8 +1180,12 @@ def _versions_repo(tmp_path):
     heads = {"base": r("rev-parse", "HEAD")}
     for tag, path in VERSIONS_ROWS.items():
         r("checkout", "-q", "-b", tag, heads["base"])
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text("x\n"); r("add", "."); r("commit", "-q", "-m", tag)
+        try:
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text("x\n")
+        except OSError:
+            continue                    # a file system that cannot hold this name (macOS refuses bytes that are not UTF-8)
+        r("add", "."); r("commit", "-q", "-m", tag)
         heads[tag] = r("rev-parse", "HEAD")
     r("checkout", "-q", "-b", "mixed", heads["base"])
     for path in ("sunglasses/engine.py", "scripts/ci_classify.py"):
@@ -1217,6 +1221,7 @@ VERSIONS_ROWS = {
     # Paths git prints inside double quotes with escapes unless the list is read NUL-separated.
     "workflow_nonascii": ".github/workflows/caf\u00e9.yml", "conftest_nonascii": "tests/\u00fcnicode/conftest.py",
     "workflow_quote": '.github/workflows/a"b.yml',
+    "requirements_badbyte": "requirements-\udcff.txt",
 }
 VERSIONS_ONE = {"engine", "patterns", "preprocessor", "test", "docs", "stats", "mixed_code"}
 
@@ -1233,6 +1238,8 @@ def versions_behaviour_holds(doc, tmp_path) -> list[str]:
     repo, h = _versions_repo(tmp_path)
     bad = []
     for tag in VERSIONS_ROWS:
+        if tag not in h:
+            continue
         want = ONE_PYTHON if tag in VERSIONS_ONE else ALL_PYTHONS_JSON
         rc, lines = _run_versions(body, tmp_path, repo, "pull_request", h["base"], h[tag], tag)
         if rc != 0 or lines != [f"pythons={want}"]:
@@ -1296,6 +1303,26 @@ def test_control_interpreter_lane_guard_narrowed(tmp_path):
             assert needle in st["run"], needle
             st["run"] = st["run"].replace(needle, "", 1)
         assert versions_behaviour_holds(_mutate(m), tmp_path / f"n{k}"), f"dropping {needle!r} from the guard was not seen"
+
+
+def _fs_holds_bad_byte_names(tmp_path):
+    try:
+        (tmp_path / "requirements-\udcff.txt").write_text("x\n")
+        return True
+    except OSError:
+        return False
+
+
+def test_control_the_guard_reads_in_the_c_locale(tmp_path):
+    """A name holding a byte that is not valid UTF-8 must still match the bracket in the pattern (a UTF-8 grep skips it)."""
+    if not _fs_holds_bad_byte_names(tmp_path):
+        pytest.skip("this file system cannot hold a name that is not valid UTF-8")
+    def m(d):
+        for st in (_versions_step(d), _lane_step(d)):
+            assert "LC_ALL=C grep" in st["run"]
+            st["run"] = st["run"].replace("LC_ALL=C grep", "grep")
+    bad = versions_behaviour_holds(_mutate(m), tmp_path / "v")
+    assert bad, "the guard read in a UTF-8 locale was not seen"
 
 
 def test_control_quick_lane_reads_paths_unquoted(tmp_path):
