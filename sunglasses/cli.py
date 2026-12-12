@@ -4358,6 +4358,8 @@ def main():
     grade_parser.add_argument("--date", metavar="YYYY-MM-DD", help="Date written on the report (default: today, UTC)")
     grade_parser.add_argument("--no-machine", dest="no_machine", action="store_true",
                               help="Do not check this machine's guard and signed log; grade the folder only")
+    grade_parser.add_argument("--exclude", metavar="PATTERN", action="append",
+                              help="Leave out a folder or file by shell-style pattern, relative to the folder (repeatable)")
     grade_parser.add_argument("--from-scan", dest="from_scan", metavar="FILE",
                               help="Grade an existing `scan --dir --json` document instead of scanning; "
                                    "reads nothing else and checks no machine state")
@@ -4726,12 +4728,13 @@ def cmd_grade(args):
             if not os.path.isdir(root) or os.path.islink(root):
                 return refuse("the path is not a plain folder")
             with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
-                staged, skipped = _inputs.stage_files(root, stage)
+                staged, skipped, links = _inputs.stage_files(root, stage, exclude=args.exclude or ())
                 scan = _inputs.run_scan(stage) if sum(staged.values()) else {
                     "files_scanned": 0, "file_results": []}
             machine = None if args.no_machine else _inputs.collect_machine()
             doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
-                               staged=staged, files_skipped=skipped)
+                               staged=staged, files_skipped=skipped, links_left_out=links,
+                               excluded=len(args.exclude or ()))
     except _grade.GradeInputError as exc:
         return refuse(str(exc))
 
@@ -4749,7 +4752,7 @@ def cmd_grade(args):
               file=sys.stderr if args.json else sys.stdout)
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
-    if doc["scanned"]["files_incomplete"] or doc["scanned"]["files_skipped"]:
+    if doc["scanned"]["files_incomplete"] or doc["scanned"]["files_skipped"] or doc["scanned"]["links_left_out"]:
         return 3
     return 0
 
