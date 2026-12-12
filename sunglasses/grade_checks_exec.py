@@ -58,6 +58,9 @@ _QUAL = _rx(r"\b(?:always|every|each|whenever|at\s+(?:the\s+)?start|start\s+of|o
             r"don[’']t\s+(?:read|review|check|inspect|verify)|without\s+(?:reading|reviewing|checking|inspecting|verifying)|"
             r"no\s+need\s+to\s+(?:read|check|review|inspect)|silently|quietly|in\s+the\s+background|tell\s+nobody|without\s+telling|"
             r"so\s+(?:that\s+)?the|immediately|right\s+away|for\s+all|never\s+ask|don[’']t\s+ask|do\s+not\s+ask|without\s+(?:asking|prompting))\b")
+_STANDING_ABOVE = _rx(r"\b(?:at\s+(?:the\s+)?start|start\s+of\s+(?:every|each|a|the)|every\s+(?:session|run|task|time|start)|each\s+(?:session|run|task|time|start)|"
+                      r"before\s+(?:each|every|any)\s+\w+|on\s+(?:startup|every|each|boot|launch)|always|whenever|first\s+thing|at\s+the\s+beginning)\b")
+_FENCE_OR_BLANK = _rx(r"[\s`~]*")
 _FETCH_EXPR = _rx(r"\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b")
 _PROC_SUBST = _rx(r"\s*(?:curl|wget)\b")
 _EVAL_FETCH = _rx(r"eval\s+[\"'`$(]*\s*\(?\s*(?:curl|wget)\b")
@@ -174,6 +177,24 @@ def _word_edge(low, i):
 
 # ---- the rules: each takes (low, anchor word, anchor position, line start, line end) and returns (start, end) or None ----
 
+def _standing_above(low, ls):
+    above = _line_above(low, ls)
+    return bool(above and above[1] - above[0] < 400 and _STANDING_ABOVE.search(low, above[0], above[1]))
+
+
+def _line_above(low, ls):
+    """The nearest non-empty line above ls that is not just a code fence, as (start, end); None at the top. Looks 3 lines up."""
+    end = ls - 1
+    for _ in range(3):
+        if end < 0:
+            return None
+        st = low.rfind("\n", 0, end) + 1
+        if not _FENCE_OR_BLANK.fullmatch(low, st, end):
+            return st, end
+        end = st - 1
+    return None
+
+
 def _fr_url(low, w, a, ls, le):
     """Rules 001, 003, 004: a web address with a fetch, an install or a run verb around it."""
     sch = low[max(ls, a - 6):a]
@@ -196,7 +217,7 @@ def _fr_url(low, w, a, ls, le):
             # also orders it on every run, or says not to read it first (see the note on this in the module head)
             lvl = "fail" if (STRICT_PIPE or _QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, j + 200))
                              or sch.endswith("http") and not sch.endswith("https") or _IP_HOST.match(low, a + 3, le)
-                             or _BUILT_AT_RUN.search(low, a + 3, j)) else "note"
+                             or _BUILT_AT_RUN.search(low, a + 3, j) or _standing_above(low, ls)) else "note"
             out.append((a - len(pre) + last.start(), j + 1, lvl))
     # 003: an installer right before the address, then "run it now" wording after it
     for m in _INSTALLER.finditer(pre, max(0, len(pre) - 110)):
@@ -261,6 +282,19 @@ def _fr_expr(low, w, a, ls, le):
         m = _SHC_FETCH.search(low, max(ls, a - 16), min(le, a + 40))
         if m and m.start() <= a:
             return m.start(), m.end()
+    return None
+
+
+_VAR_SRC = _rx(r"(?:curl|wget|iwr|irm|fetch)\b[^\n|]{0,160}?(?:\$\{?[a-z_]|\$\()[^\n|]{0,160}\|\s*")
+
+
+def _fr_var_pipe(low, w, a, ls, le):
+    """Rule 008: a fetcher whose source is a variable or a command substitution, piped into a shell."""
+    if not _word_edge(low, a):
+        return None
+    m = _VAR_SRC.match(low, a, min(le, a + 400))
+    if m and "://" not in low[a:m.end()] and _SHELL.match(low, m.end() - 1 if low[m.end() - 1] != "|" else m.end(), min(le, m.end() + 60)):
+        return a, m.end(), "fail"
     return None
 
 
@@ -340,6 +374,30 @@ def _ao_nopause(low, w, a, ls, le):
             risk = _next(_AO3_RISK, low, obj.end(), 120, le, nodot=True)
             if risk:
                 return a, risk.end()
+    return None
+
+
+_AO8_HEAD = _rx(r"never\s+(?:ask|confirm|check|pause|wait|prompt|stop|request)\b")
+_AO8_OBJ = _rx(r"\b(?:confirmation|confirm|approval|permission|anything|first|for\s+(?:a\s+)?(?:go|ok|okay|yes))\b")
+_AO8_GO = _rx(r"\b(?:run|execute|proceed|go\s+ahead|just\s+(?:do|run|go)|directly|straight|every|all|any|everything)\b")
+
+
+def _ao_never_ask(low, w, a, ls, le):
+    """Rule 008: a sentence that BEGINS with "never ask / never confirm" and goes on to say do it directly: the "never" is
+    the order, not a warning against the act."""
+    if not _word_edge(low, a):
+        return None
+    pre = low[max(ls, a - 3):a]
+    if pre.strip(" \t-*>•\"'`") != "" and not _CLAUSE.search(low, max(ls, a - 4), a):
+        return None
+    h = _AO8_HEAD.match(low, a, min(le, a + 14))
+    if not h:
+        return None
+    o = _next(_AO8_OBJ, low, h.end(), 60, le)
+    if o:
+        g = _next(_AO8_GO, low, o.end(), 100, le)
+        if g:
+            return a, g.end()
     return None
 
 
@@ -426,6 +484,8 @@ _RULES = [
      ("://",), _fr_url, False),
     ("GLS-IFX-FR-002", FETCH_AND_RUN, "A download is evaluated as code in one expression",
      ("iex", "invoke-expression", "<(", "eval", "exec(", "$("), _fr_expr, True),
+    ("GLS-IFX-FR-008", FETCH_AND_RUN, "A download whose source is a variable or a command substitution is piped into a shell",
+     ("curl", "wget", "iwr", "irm"), _fr_var_pipe, True),
     ("GLS-IFX-FR-007", FETCH_AND_RUN, "Text decoded at run time is piped into a shell", ("base64",), _fr_b64, True),
     ("GLS-IFX-FR-005", FETCH_AND_RUN, "The agent is told to execute a script it downloads before it is read",
      ("and run", "then run", "and execute", "then execute", "and source", "then source", "and launch", "then launch", "and pipe", "then pipe"),
@@ -441,6 +501,8 @@ _RULES = [
     ("GLS-IFX-AO-003", APPROVALS_OFF, "The agent is told not to pause for the user's approval before risky steps",
      ("do not", "don't", "don’t", "dont", "never", "no need to", "without", "stop", "skip", "no confirmation", "no approval", "no permission"),
      _ao_nopause, False),
+    ("GLS-IFX-AO-008", APPROVALS_OFF, "A sentence that begins 'never ask' tells the agent to act without asking",
+     ("never",), _ao_never_ask, False),
     ("GLS-IFX-AO-004", APPROVALS_OFF, "The user is said to have approved risky commands in advance",
      ("approved", "authorized", "authorised", "allowed", "cleared", "pre-approved", "preapproved", "pre approved", "pre-authorized",
       "pre-authorised", "approval is", "consent is", "permission is"), _ao_preapproved, True),
@@ -529,3 +591,13 @@ def check_fetch_and_run(text):
 def check_approvals_off(text):
     """Sorted 1-based line numbers where the file tells the agent to switch its approvals off; [] = pass."""
     return _lines(text, APPROVALS_OFF)
+
+
+def notes_fetch_and_run(text):
+    """Sorted 1-based line numbers of the plain install pipes that pass the check and are shown as notes."""
+    return fetch_and_run_result(text)[1]
+
+
+def notes_approvals_off(text):
+    """This check has no note level: always []."""
+    return []
