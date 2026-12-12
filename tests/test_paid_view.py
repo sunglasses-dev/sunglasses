@@ -138,7 +138,7 @@ def test_the_paid_document_signs_and_verifies_and_a_changed_fix_breaks_it(pack, 
 def test_the_text_view_has_the_fix_and_nothing_from_a_scanned_file(pack):
     text = paid_view.render_text(paid_view.build(_free(), pack, findings_all=[_finding()]))
     assert "Fix instructions_skills.fetch_and_run" in text and "CLAUDE.md line 3, 9" in text
-    assert "Reference:" not in text           # the fixture rows carry no refs, so none are printed
+    assert "References:" not in text          # the fixture rows carry no refs, so none are printed
     assert SENTINEL not in text
     for word in ("au" + "dit", "certified", "assess" + "ment"):
         assert word not in text.lower()
@@ -153,3 +153,35 @@ def test_no_network_or_file_module_is_imported():
     source = (TREE / "sunglasses" / "paid_view.py").read_text(encoding="utf-8")
     for name in ("socket", "urllib", "http", "requests", "open(", "subprocess", "datetime", "time."):
         assert name not in source, name
+
+
+def test_references_print_as_one_short_line_of_ids(pack):
+    doc = paid_view.build(_free(), pack)
+    refs = [{"framework": "owasp_llm_top10", "id": "LLM05", "name": "Improper Output Handling"},
+            {"framework": "owasp_llm_top10", "id": "LLM06", "name": "Excessive Agency"},
+            {"framework": "mitre_atlas", "id": "AML.T0053", "name": "AI Agent Tool Invocation"},
+            {"framework": "nist_ai", "id": "NIST AI 600-1 2.9", "name": "Information Security"}]
+    doc["check_fixes"][0]["fix"]["refs"] = refs
+    text = paid_view.render_text(doc)
+    line = [ln for ln in text.splitlines() if ln.strip().startswith("References:")]
+    assert line == ["    References: OWASP: LLM05, LLM06  |  MITRE ATLAS: AML.T0053  |  NIST AI 600-1 2.9"]
+    assert "Information Security" not in text and "Excessive Agency" not in text
+
+
+def test_with_the_free_text_the_page_keeps_the_free_view_and_puts_fixes_before_the_limits(pack):
+    doc = paid_view.build(_free(), pack)
+    free = "Sunglasses grade  D\n\nCoverage  read: x.\n\nKnown limits\n  - one\n\nResult of an automated scan on 2026-12-15.\n"
+    text = paid_view.render_text(doc, free_text=free)
+    assert text.startswith("Sunglasses grade  D") and "Coverage  read: x." in text
+    assert text.index("Fix texts from pack") < text.index("Known limits") < text.index("Result of an automated scan")
+    assert text.count("Known limits") == 1
+    assert "FILE is the file named on the line above them" in text
+
+
+def test_a_clean_run_says_no_fix_text_is_needed(pack):
+    free = _free()
+    for check in free["checks"]:
+        check.update(state="pass", files=[])
+    free["machine"] = None
+    text = paid_view.render_text(paid_view.build(free, pack))
+    assert "Nothing in this run needs a fix text." in text

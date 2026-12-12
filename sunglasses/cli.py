@@ -4936,7 +4936,7 @@ def cmd_grade(args):
     if paid is not None:
         from . import paid_view as _paid_view
         sys.stdout.write(json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n" if args.json
-                         else _paid_view.render_text(paid))
+                         else _paid_view.render_text(paid, free_text=_grade.render_text(doc)))
     else:
         sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
     if paid_lines:

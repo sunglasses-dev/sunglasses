@@ -117,16 +117,27 @@ def _fix_lines(fix, indent="    "):
     lines = [f"{indent}{fix['title']}", f"{indent}{fix['why']}"]
     lines += [f"{indent}{n}. {step}" for n, step in enumerate(fix["steps"], 1)]
     lines.append(f"{indent}Check: {fix['check']}")
-    for ref in fix.get("refs", []):
-        lines.append(f"{indent}Reference: {ref['framework']} {ref['id']} {ref['name']}")
+    lines += _ref_lines(fix.get("refs", []), indent)
     return lines
 
 
-def render_text(doc: dict) -> str:
-    """Plain lines for the terminal. File names, line numbers and the pack's own
-    texts only; no text from a scanned file."""
-    lines = [f"Report Card, paid view. Result of an automated scan on {doc['date']}.",
-             f"Letter {doc['letter']}. Fix texts from pack {doc['pack']['pack_version']}.", ""]
+_REF_LABELS = (("owasp_llm_top10", "OWASP"), ("mitre_atlas", "MITRE ATLAS"), ("nist_ai", ""))
+
+
+def _ref_lines(refs, indent):
+    """One short line: the ids only, grouped by framework. The names stay in the JSON report."""
+    parts = []
+    for framework, label in _REF_LABELS:
+        ids = [r["id"] for r in refs if r["framework"] == framework]
+        if ids:
+            parts.append((label + ": " if label else "") + ", ".join(ids))
+    return [f"{indent}References: " + "  |  ".join(parts)] if parts else []
+
+
+def _fix_sections(doc: dict) -> list:
+    lines = [f"Fix texts from pack {doc['pack']['pack_version']}", ""]
+    if doc["check_fixes"] or doc["findings_all"]:
+        lines += ["In the commands below, FILE is the file named on the line above them.", ""]
     if doc["check_fixes"]:
         lines.append("Failed checks")
         for item in doc["check_fixes"]:
@@ -148,5 +159,24 @@ def render_text(doc: dict) -> str:
             lines.append(f"  {item['section'].replace('_', ' ')}: {item['state']}")
             lines += _fix_lines(item["fix"])
         lines.append("")
+    if len(lines) == 2:
+        lines += ["Nothing in this run needs a fix text.", ""]
+    return lines
+
+
+def render_text(doc: dict, free_text: str = None) -> str:
+    """Plain lines for the terminal. File names, line numbers and the pack's own
+    texts only; no text from a scanned file. With `free_text` (the free grade's own
+    text) the buyer reads one page: the free view, the fix texts placed before its
+    known limits."""
+    fixes = "\n".join(_fix_sections(doc)) + "\n"
+    if free_text is not None:
+        marker = "\nKnown limits\n"
+        at = free_text.find(marker)
+        if at < 0:
+            return free_text + "\n" + fixes
+        return free_text[:at + 1] + fixes + free_text[at + 1:]
+    lines = [f"Report Card, paid view. Result of an automated scan on {doc['date']}.", f"Letter {doc['letter']}.", ""]
+    lines += _fix_sections(doc)
     lines += ["Known limits"] + [f"  - {t}" for t in doc.get("known_limits", [])]
     return "\n".join(lines) + "\n"
