@@ -21,7 +21,7 @@ shown as a note under a check passes and changes nothing.
 The other two file sections start at 100. Each distinct finding (one match in one file; rules
 that fire on the same text count once, at the worst severity, the way the scan
 counts its own total) takes a penalty off its section by severity: critical 40, high 15, medium 5,
-low 1. The score never goes below 0. A section with no file to read has no score and is
+low 1. A finding the scan lowered to review takes nothing off and never caps; it is counted and shown. The score never goes below 0. A section with no file to read has no score and is
 left out of the mean; it is never counted as 100 or as 0. A finding in a file that no path
 rule names is not counted. One coverage line says which file sections were read and which
 have no file.
@@ -77,6 +77,7 @@ FILE_SECTIONS = tuple(key for key, _name in SECTIONS)
 SECTION_NAMES = dict(SECTIONS)
 
 PENALTY = {"critical": 40, "high": 15, "medium": 5, "low": 1}
+LOWERED = "review"          # the scan's word for a protective line it still reports; counted, never priced
 CHECK_PENALTY = 20
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
@@ -228,8 +229,9 @@ def _shown(f):
 def _clean_scan(scan):
     """Validate the scan document.
 
-    Returns (distinct findings, unfinished, skipped, folders_not_entered_n, files_scanned, ignored) where `ignored` counts
-    findings in files no path rule names (not counted). The scan counts a partly read file in both
+    Returns (distinct findings, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered) where `ignored`
+    counts findings in files no path rule names (not counted) and `lowered` lists the files of the findings the scan
+    lowered to review (an honest protective line that the scan still reports). The scan counts a partly read file in both
     files_incomplete and files_not_inspected, so files_not_inspected is not used here.
     """
     if not isinstance(scan, dict):
@@ -243,6 +245,7 @@ def _clean_scan(scan):
     if not isinstance(results, list):
         raise GradeInputError("the scan document has no 'file_results' list")
     seen = {}
+    lowered = {}
     ignored = 0
     for entry in results:
         if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not entry["file"]:
@@ -259,7 +262,7 @@ def _clean_scan(scan):
             for key in ("id", "name", "category"):
                 if not isinstance(f.get(key), str) or not f[key]:
                     raise GradeInputError(f"a finding has no {key!r}")
-            if not isinstance(f.get("severity"), str) or f["severity"] not in PENALTY:
+            if not isinstance(f.get("severity"), str) or (f["severity"] not in PENALTY and f["severity"] != LOWERED):
                 raise GradeInputError("a finding has a severity the grade does not know")
             # A rule that ran out of time is not a match: the scan counts that file as unfinished.
             if f["id"] == "GLS-TIME-LIMIT" or f.get("not_finished") is True:
@@ -276,6 +279,10 @@ def _clean_scan(scan):
                 key = (path, text)
             else:
                 key = (path, "\0" + f["id"])
+            if f["severity"] == LOWERED:
+                if section_of(path) != "instructions_skills":
+                    lowered[key] = path                     # counted and shown, takes nothing off and never caps
+                continue
             one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
                    "category": f["category"], "file": path}
             held = seen.get(key)
@@ -283,7 +290,8 @@ def _clean_scan(scan):
                 seen[key] = one
     unfinished = max(incomplete, time_limited)
     ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
-    return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored
+    lowered_files = sorted(path for key, path in lowered.items() if key not in seen)
+    return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
 
 
 def _clean_machine(machine):
@@ -421,7 +429,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     for value in (files_skipped, links_left_out, files_unreadable, excluded):
         if not _is_int(value) or value < 0:
             raise GradeInputError("the collector counts must be counts")
-    findings, unfinished, scan_skipped, folders_not_entered_n, files_scanned, ignored = _clean_scan(scan)
+    findings, unfinished, scan_skipped, folders_not_entered_n, files_scanned, ignored, lowered_files = _clean_scan(scan)
     machine = _clean_machine(machine)
     staged = _clean_staged(staged, True)
     files_skipped = files_skipped + scan_skipped
@@ -542,6 +550,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     digest_inputs = {
         "formula_version": FORMULA_VERSION,
         "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
+        "lowered": lowered_files,
         "left_out": [unfinished, files_skipped, links_left_out, files_unreadable, folders_not_entered_n],
         "excluded": excluded,
         "files_scanned": files_scanned,
@@ -563,6 +572,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "read_counts": read_counts,
         "machine": machine_doc,
         "top_findings": top,
+        "lowered": {"count": len(lowered_files), "files": sorted(set(lowered_files))},
         "known_limits": limits,
         "checks": check_rows,
         "scanned": {
@@ -593,7 +603,8 @@ def formula_text():
     lines.append("Instruction files and skills: " + _gc.count_word() + " checks (" + ", ".join(name.lower() for _k, name in _gc.enabled_checks()) +
                  "); each failed check takes off %d. A line shown as a note under a check passes and does not change the score or the letter." % CHECK_PENALTY)
     lines.append("Each of the other two file sections starts at 100. A distinct finding takes off: " +
-                 ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) + ".")
+                 ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) +
+                 ". A lowered (review) finding takes nothing off.")
     lines.append("Overall: the mean of the scored file sections, rounded half up. Letters: " +
                  ", ".join("%s from %d" % (letter, floor) for floor, letter in LETTER_BANDS) + ", F below %d." % LETTER_BANDS[-1][0])
     lines.append("Caps: a critical finding or a failed check allows at most %s; a file or folder left out or not finished "
@@ -696,6 +707,10 @@ def render_text(doc):
             if r.get("notes"):
                 what = NOTE_LABELS.get(r["key"], "a line worth a look")
                 lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}")
+        lines.append("")
+    if doc["lowered"]["count"]:
+        lines.append(f"Lowered findings: {doc['lowered']['count']} (a protective line the scan still reports; the letter does not move)")
+        lines.append("  " + ", ".join(doc["lowered"]["files"]))
         lines.append("")
     if doc["top_findings"]:
         lines.append("Top findings")
