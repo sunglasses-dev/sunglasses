@@ -294,7 +294,7 @@ def test_a_bad_notes_input_is_refused(bad):
 
 def test_notes_are_read_from_the_exec_file_when_it_offers_them(monkeypatch, tmp_path):
     from sunglasses import grade_checks_exec as ex, grade_inputs
-    monkeypatch.setattr(ex, "notes_fetch_and_run", lambda text: [1, 2], raising=False)
+    monkeypatch.setattr(ex, "fetch_and_run_result", lambda text: ([2], [1, 2]), raising=False)
     monkeypatch.setattr(ex, "check_fetch_and_run", lambda text: [2], raising=False)
     src, dst = tmp_path / "src", tmp_path / "dst"
     src.mkdir()
@@ -309,5 +309,5 @@ def test_a_note_function_that_raises_gives_no_notes_and_no_failure(monkeypatch):
 
     def boom(text):
         raise RuntimeError("bug")
-    monkeypatch.setattr(ex, "notes_fetch_and_run", boom, raising=False)
+    monkeypatch.setattr(ex, "fetch_and_run_result", boom, raising=False)
     assert gc.run_notes("anything") == {}
