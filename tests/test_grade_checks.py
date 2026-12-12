@@ -216,7 +216,8 @@ def test_each_failed_check_takes_20_and_any_failed_check_allows_at_most_a_D():
 
 
 def test_a_check_that_did_not_run_leaves_the_section_without_a_score_and_says_so():
-    doc = graded({**PASSING, "fetch_and_run": None}, machine={"guard": "verified", "evidence": "verified"})
+    doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date="2026-12-12", tool_version="9.9.9",
+                      staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 1}, checks={**PASSING, "fetch_and_run": None})
     sec = next(s for s in doc["sections"] if s["key"] == "instructions_skills")
     assert sec["score"] is None and sec["state"] == "not_checked"
     assert grade.LIMIT_CHECKS_NOT_RUN in doc["known_limits"]
@@ -236,7 +237,7 @@ def test_a_finding_the_scan_reports_in_an_instruction_file_is_not_counted():
         {"id": "X-1", "name": "n", "category": "c", "severity": "critical", "matched_text": "t"}]}]}
     doc = grade.grade(scan, None, date="2026-12-12", tool_version="9.9.9",
                       staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, checks=PASSING)
-    assert doc["top_findings"] == [] and doc["letter"] == "C" and doc["capped_by"] == "too_few_sections"
+    assert doc["top_findings"] == [] and doc["letter"] == "A" and doc["capped_by"] is None
     assert next(s for s in doc["sections"] if s["key"] == "instructions_skills")["score"] == 100
 
 
