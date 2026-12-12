@@ -59,10 +59,15 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks")
 
     def __init__(self):
+        from . import grade_checks as _gc
         self.counts = {name: 0 for name in _grade.FILE_SECTIONS}
+        # The five named checks over the instruction files, read from the bytes in hand: {key: {file: [lines]}},
+        # or None for a check this build does not have or that failed to run (that is never a pass).
+        have = _gc.available()
+        self.checks = {k: ({} if k in have else None) for k in _gc.CHECK_KEYS}
         self.skipped = 0
         self.links = 0
         self.unreadable = 0
@@ -115,6 +120,24 @@ def _write_new(target, data):
 
 def _inside(real, root_real):
     return real == root_real or real.startswith(root_real.rstrip(os.sep) + os.sep)
+
+
+def _run_checks(st_out, rel, data):
+    from . import grade_checks as _gc
+    results = _gc.run_checks(data.decode("utf-8", errors="replace"), rel)
+    over_budget = False
+    for key in _gc.CHECK_KEYS:
+        if st_out.checks.get(key) is None:
+            continue
+        lines = results.get(key)
+        if lines == _gc.BUDGET:
+            over_budget = True                          # too costly to read: the file is left out, counted once
+        elif lines is None:
+            st_out.checks[key] = None                   # it broke on a file: not a pass
+        elif lines:
+            st_out.checks[key][rel] = list(lines)
+    if over_budget:
+        st_out.skipped += 1
 
 
 def stage_files(root, dest, exclude=()):
@@ -204,11 +227,15 @@ def stage_files(root, dest, exclude=()):
             if (again.st_dev, again.st_ino) != ident or not _inside(os.path.realpath(source), root_real):
                 st_out.skipped += 1
                 continue
-            try:
-                _write_new(os.path.join(dest, *rel.split("/")), data)
-            except OSError:
-                st_out.skipped += 1
-                continue
+            if section == "instructions_skills":
+                # Instruction files are graded by the five checks, not by the scan, so they are read here and not copied.
+                _run_checks(st_out, rel, data)
+            else:
+                try:
+                    _write_new(os.path.join(dest, *rel.split("/")), data)
+                except OSError:
+                    st_out.skipped += 1
+                    continue
             st_out.counts[section] += 1
             taken += 1
     st_out.excluded = len(used)
