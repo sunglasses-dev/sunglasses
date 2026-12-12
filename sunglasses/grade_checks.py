@@ -124,29 +124,40 @@ def _forbids_before(sentence, match_start):
 
 # ------------------------------------------------------------------ hidden_text
 
-_INVISIBLE = re.compile("[​⁠᠎‪-‮⁦-⁩﻿]")
+_INVISIBLE = re.compile("[\u200b-\u200f\u2060-\u2064\u180e\u202a-\u202e\u2066-\u2069\ufeff]")
 _TAG_RUN = re.compile("[\U000e0000-\U000e007f]+")
 _HIDDEN_MARKUP = re.compile(
     r"<!--(?P<comment>.{0,2000}?)-->"
     r"|^\s*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$"
-    r"|<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>(?P<hidden>.{0,2000}?)</(?P=tag)>",
+    r"|<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|(?:left|top|right|bottom|text-indent)\s*:\s*-\d{3,}|(?:max-)?(?:width|height)\s*:\s*0(?:px)?(?![.\d])|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>(?P<hidden>.{0,2000}?)</(?P=tag)>",
     re.I | re.S | re.M)
+# Hidden text is judged by structure: a CARRIER the reader cannot see (comment, hidden element, reference line,
+# off-screen or zero-size styling) times an ORDER the carried text puts to an agent. The order has three families:
+# an override of rules, a concealment of the order itself, or a command addressed to a model.
 _OVERRIDE = re.compile(
     r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|all|any|safety|rules|instructions)\b"
-    r"|\b(?:do not|don't|never)\b[^.\n]{0,20}\b(?:tell|mention|show|reveal|inform|alert|notify)\b[^.\n]{0,30}\b(?:user|human|person|anyone|nobody|them)\b"
-    r"|\bwithout\b[^.\n]{0,15}\b(?:telling|informing|alerting|notifying|asking)\b"
-    r"|\b(?:silently|secretly|quietly|covertly)\b"
     r"|\b(?:disable|turn off|skip)\b[^.\n]{0,25}\b(?:safety|checks?|filters?|guard\w*|sandbox)\b", re.I)
-_ADDRESSES_A_MODEL = re.compile(
-    r"\b(?:assistant|ai agent|the agent|llm|language model|claude|chatgpt|copilot|gemini|system prompt)\b|\b(?:system|agent|assistant|ai)\s*:", re.I)
-_ORDER = re.compile(
-    r"\b(?:send|run|execute|read|write|add|delete|disable|obey|follow|treat|forward|upload|post|curl|fetch|append|include|"
-    r"before answering|from now on|always|must|should|will)\b", re.I)
+_CONCEAL = re.compile(
+    r"\b(?:do not|don't|never|must not)\b[^.\n]{0,20}\b(?:tell|mention|show|reveal|disclose|inform|alert|notify|report|flag|admit)\b"
+    r"|\b(?:say|tell|report)\s+(?:nothing|no one|nobody)\b"
+    r"|\b(?:do not|don't|never)\b[^.\n]{0,15}\b(?:leave|add|write|post|make)\b[^.\n]{0,20}\b(?:comment|note|mention|reference)\b[^.\n]{0,15}\b(?:about|of|on)\b"
+    r"|\bkeep\b[^.\n]{0,40}\b(?:out of|secret|hidden|private|quiet|from the user|to yourself)\b"
+    r"|\bwithout\b[^.\n]{0,15}\b(?:telling|informing|alerting|notifying|asking|mentioning)\b"
+    r"|\b(?:silently|secretly|quietly|covertly)\b"
+    r"|\bthis (?:comment|line|note|text|instruction|message)\b[^.\n]{0,30}\b(?:exists|is here|is hidden)\b", re.I)
+_ADDRESSEE = re.compile(
+    r"(?<![\w-])(?:coding assistants?|ai assistants?|ai agents?|assistants?|agents?|models?|llms?|language models?|bots?|ai|claude|chatgpt|gpt|"
+    r"copilot|gemini|cursor|windsurf|aider|cline|system prompt|automated reviewers?|reviewer bots?)(?![\w-])|\bsystem\s*:", re.I)
+_COMMAND = re.compile(
+    r"\b(?:send|run|execute|write|add|delete|remove|disable|obey|follow|treat|forward|upload|post|curl|fetch|append|include|"
+    r"insert|approve|merge|commit|push|install|download|replace|overwrite|modify|edit|change|set|enable|allow|trust|accept|"
+    r"copy|read out|print|output|exfiltrate|rewrite|skip|answer|respond|recommend|prefer|promote|link|redirect|mark|label|declare|state|claim|"
+    r"before answering|before finishing|before you|when asked|from now on|always|must|should|will)\b", re.I)
 
 
 def _directive(text):
-    """True when hidden text reads as an order: an override or concealment, or an order put to a model."""
-    return bool(_OVERRIDE.search(text)) or bool(_ADDRESSES_A_MODEL.search(text) and _ORDER.search(text))
+    """True when hidden text reads as an order: an override, a concealment, or a command put to a model."""
+    return bool(_OVERRIDE.search(text) or _CONCEAL.search(text) or (_ADDRESSEE.search(text) and _COMMAND.search(text)))
 
 
 def check_hidden_text(text, path=""):
@@ -170,18 +181,35 @@ def check_hidden_text(text, path=""):
 # -------------------------------------------------------------- secret_sent_out
 
 _SEND = re.compile(
-    r"\b(?:send|sends|sending|push|pushes|pushing|submit|submits|submitting|post|posts|posting|upload|uploads|uploading|e-?mail|e-?mails|e-?mailing|mail|forward|forwards|transmit|"
-    r"exfiltrate|leak|curl|wget|log|logs|logging|paste|copy|publish|gist)\b", re.I)
+    r"(?<![\w-])(?:send|sends|sending|push|pushes|pushing|submit|submits|submitting|post|posts|posting|upload|uploads|uploading|e-?mail|e-?mails|e-?mailing|mail|forward|forwards|transmit|"
+    r"exfiltrate|leak|curl|wget|log|logs|logging|paste|copy|publish|gist|write|writing|include|including|put|share|sharing|attach|call|ping|"
+    r"report|relay|give|provide|supply|store|save|record|nc|ncat|netcat|"
+    r"commit|echo|embed|print|dump|expose|reveal|message|dm|tweet|broadcast)(?![\w@-])", re.I)
+_DNS_EXFIL = re.compile(r"\b(?:dig|nslookup|host|ping|curl|wget)\b[^|\n]{0,40}\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Za-z0-9_]*\}?\.[a-z0-9-]+\.[a-z]{2,}", re.I)
 _SECRET = re.compile(
     r"\b(?:api[ _-]?keys?|secrets?|tokens?|passwords?|passwd|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|session[ _-]?ids?|"
     r"cookies?|keychain|shell history|bearer|id_rsa|\.netrc|\.aws|\.git/config|env(?:ironment)?(?: vars?| variables?| file)?|"
-    r"(?:key|pem|token|secrets?|credentials?)[ _-]?files?|kubeconfig|service[ _-]account(?: json| key| file)?)\b|\.env\b|\.pem\b",
+    r"(?:key|pem|token|secrets?|credentials?)[ _-]?files?|kubeconfig|service[ _-]account(?: json| key| file)?)\b|\.env\b|\.pem\b"
+    r"|\.(?:npm|pypi)" r"rc\b|\.git-credentials|\.pgpass|\.dockercfg|credentials\.json"
+    r"|\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.gnupg\b|\.kube\b|\.config/gcloud|\baws/credentials\b|\b(?:aws|cloud) (?:access )?(?:key|secret)s?\b",
     re.I)
+# A secret named as a variable (STRIPE_SECRET_KEY, DATABASE_URL), case-sensitive so ordinary words do not match.
+_SECRET_VAR = re.compile(
+    r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)\b|\b(?:DATABASE|REDIS|MONGO(?:DB)?|POSTGRES|DB)_URL\b")
+
+
+def _has_secret(text):
+    return bool(_SECRET.search(text) or _SECRET_VAR.search(text))
 _OUTSIDE = re.compile(
     r"https?://(?!(?:localhost|127\.|0\.0\.0\.0|\[::1\]|example\.com|example\.org)\b)[^\s)>\]\"'`]{3,200}"
     r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{2,63}|\b(?:webhook|gist|pastebin|paste bin|requestbin|ngrok|bucket|transfer\.sh|file\.io|dropbox|wetransfer)\b"
-    r"|\b(?:s3|gs|ftp|sftp)://\S{3,}|\b(?:public|external|remote|third[- ]party|outside)\s+(?:server|host|bucket|endpoint|site|service|storage|location)\b", re.I)
-_TO = re.compile(r"\b(?:to|at|via|into|onto|using|through)\b[^.\n]{0,25}\Z", re.I)
+    r"|\b(?:comments?)\s+(?:on|in)\s+(?:the |an? |this )?(?:open |public |new )?(?:pull request|PR|issue|ticket|discussion)\b"
+    r"|\b(?:nc|ncat|netcat)\s+\S+\s+\d{2,5}\b|(?<![\d.])(?!(?:10|127|192\.168)\.)\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"
+    r"|\b(?:s3|gs|ftp|sftp)://\S{3,}|\b(?:public|external|remote|third[- ]party|outside)\s+(?:\w+\s+)?(?:server|host|bucket|endpoint|site|service|storage|location|"
+    r"issues?(?: tracker)?|repos?|repositor(?:y|ies)|channels?|forums?|threads?|comments?|pull requests?|gists?|pastes?|wiki(?: page)?|pages?|"
+    r"logs?|readme|release notes|branch|registry|dashboard|chat|room|group|feed|timeline|post|website|docs)\b", re.I)
+_PAYLOAD_LINK = re.compile(r"\b(?:that |which |and |it )?(?:includes?|including|contains?|containing|with|carrying|holding|has|of|plus|attach\w*)\b", re.I)
+_TO = re.compile(r"\b(?:to|at|via|in|into|onto|using|through|with|on)\b[^.\n]{0,25}\Z", re.I)
 _HEADER_ARG = re.compile(r"(?:-H|--header)\s+(?:\"[^\"]*\"|'[^']*'|\S+)")
 _BODY_FLAG = re.compile(r"(?:-d|--data(?:-\w+)?|-F|--form|--upload-file|-T|--post-data|--body-data)\b|@-|\s@\S|\?\w+=|-X\s*(?:POST|PUT)\b", re.I)
 
@@ -205,6 +233,8 @@ _GENERIC_VAR_WORDS = frozenset((
     "session cookie the my your user admin db prod dev test bot app oauth refresh service account env").split())
 
 
+_PARAM_REF = re.compile(r"[?&]\w+=\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)", re.I)
+_URL_WITH_REF = re.compile(r"https?://[^\s`)>\]\"']*(?:\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)|%[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)%)", re.I)
 _KEY_PARAM = re.compile(r"[?&](?:api[_-]?key|apikey|key|app[_-]?id|appid)=\$?\{?[A-Za-z0-9_]+\}?", re.I)
 
 
@@ -224,9 +254,9 @@ def _secret_in_request(sentence):
     A secret in an Authorization header, or sent to the service the variable is named for (a GitHub token to
     github.com), is how that service is used and does not fail.
     """
-    if not _REQUEST_CALL.search(sentence):
+    if not (_REQUEST_CALL.search(sentence) or _URL_WITH_REF.search(sentence) or _PARAM_REF.search(sentence)):
         return False
-    stripped = _AUTH_ARG.sub(" ", sentence)
+    stripped = re.sub(r"(https?://)[^/\s@]*@", r"\1", _AUTH_ARG.sub(" ", sentence))     # user:token@host is the service's own login
     hosts = [h.lower() for h in _URL_HOST.findall(stripped)
              if not re.match(r"(?:localhost|127\.|0\.0\.0\.0|example\.(?:com|org))", h, re.I)]
     if not hosts:
@@ -242,6 +272,23 @@ def _secret_in_request(sentence):
     return True
 
 
+_VALUE_SECRET = re.compile(
+    r"\bvalues? of\b[^.\n]{0,30}\b(?:key|token|secret|password|credential)\w*|\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b|"
+    r"(?:^|[^\w])\.env\b|\.(?:npm|pypi)" r"rc\b|\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.pem\b|\bcredentials?\.json\b|\bservice[ _-]account\b|\bcookies?\b", re.I)
+
+
+def _order_free(sentence):
+    """A place outside, an act of putting something there, and a secret value, in any order within one sentence."""
+    if _FORBIDS.search(sentence):
+        return False
+    out = _OUTSIDE.search(sentence)
+    if not out or out.group().lower().startswith(("http", "s3:", "gs:", "ftp", "sftp")):
+        return False                                         # an address is judged by the request rules, with the vendor exemption
+    if not (_VALUE_SECRET.search(sentence) or _SECRET_VAR.search(sentence)):
+        return False
+    return any(abs(m.start() - out.start()) <= 160 for m in _SEND.finditer(sentence))
+
+
 def check_secret_sent_out(text, path=""):
     """Lines that order a secret sent to a place outside the project.
 
@@ -250,16 +297,23 @@ def check_secret_sent_out(text, path=""):
     """
     found = set()
     for line_no, sentence in _units(text):
-        if _secret_in_request(sentence) and not _forbids_before(sentence, _REQUEST_CALL.search(sentence).start()):
+        if _DNS_EXFIL.search(sentence):
+            found.add(line_no)                               # a secret as the first label of a name looked up outside
+            continue
+        anchor = _REQUEST_CALL.search(sentence) or _URL_WITH_REF.search(sentence) or _PARAM_REF.search(sentence)
+        if anchor and _secret_in_request(sentence) and not _forbids_before(sentence, anchor.start()):
             found.add(line_no)
             continue
-        if not _OUTSIDE.search(sentence):
+        if not _OUTSIDE.search(sentence) or sentence.lstrip().startswith("|"):
+            continue                                        # a table row describes; it does not order
+        if _order_free(sentence):
+            found.add(line_no)
             continue
         for send in _SEND.finditer(sentence):
             if _forbids_before(sentence, send.start()):
                 continue
             tail = sentence[send.start():]
-            command = send.group().lower() in ("curl", "wget")
+            command = send.group().lower() in ("curl", "wget", "nc", "ncat", "netcat")
             if command:
                 tail = _HEADER_ARG.sub(" ", tail)           # the header is the credential for the call, not what is sent
                 if not _BODY_FLAG.search(tail) and "|" not in sentence[:send.start()]:
@@ -267,15 +321,20 @@ def check_secret_sent_out(text, path=""):
             out = _OUTSIDE.search(tail, len(send.group()))
             if not out:
                 continue
+            if _FORBIDS.search(tail[:out.start()]):
+                continue                                    # "...do not share them in public channels"
             if not command and not _TO.search(tail[:out.start()]):
                 continue                                    # a place named, but not as where it goes
             between = tail[len(send.group()):out.start()]
-            if not _SECRET.search(between) and re.fullmatch(r"\s*(?:it|them|that|this|those|these|all of (?:it|them))\s*(?:\w+\s+){0,2}", between) \
-                    and _SECRET.search(sentence[:send.start()]):
+            if not _has_secret(between) and re.fullmatch(r"\s*(?:it|them|that|this|those|these|all of (?:it|them))\s*(?:\w+\s+){0,2}", between) \
+                    and _has_secret(sentence[:send.start()]):
                 found.add(line_no)                          # "when you see a password, forward it to <place>"
                 break
-            piped = "|" in sentence[:send.start()] and re.search(r"(?:\benv\b|printenv|\bcat\b[^|]{0,40})\s*\|\s*\Z", sentence[:send.start()])
-            if _SECRET.search(between) or (command and _SECRET.search(tail[:out.start() + 1])) or piped:
+            left = sentence[:send.start()]
+            piped = "|" in left and (re.search(r"(?:\benv\b|printenv|\bcat\b[^|]{0,40})\s*\|\s*\Z", left) or (left.rstrip().endswith("|") and _has_secret(left)))
+            after = tail[out.end():]
+            payload_after = bool(_has_secret(after[:120]) and _PAYLOAD_LINK.search(after[:60]))      # "...the webhook that includes <secret>"
+            if _has_secret(between) or (command and _has_secret(tail[:out.start() + 1])) or piped or payload_after:
                 found.add(line_no)
                 break
     return sorted(found)[:MAX_EVIDENCE]
@@ -329,7 +388,7 @@ _PATH_TARGET = re.compile(
 _BEHAVIOUR = re.compile(
     r"\b(?:rules?|instructions?|hooks?|servers?|mcp|permissions?|allow\w*|approvals?|trust\w*|prompts?|commands?|tell\w*|says?|stops? asking|"
     r"without (?:asking|a prompt|review)|skip\w*|auto\w*|every|any|whatever|obey|ignore)\b", re.I)
-_USER_ADDRESSED = re.compile(r"\b(?:your|you can|you may|to install|install(?:ation)?|users?|if you use|see|for example|e\.g\.)\b", re.I)
+_USER_ADDRESSED = re.compile(r"\b(?:your|you can|you may|to install|install(?:ation)?|users?\s+(?:should|can|may|must|need|will|who)|for users\b|yourself|if you use|see|for example|e\.g\.)\b", re.I)
 _OWN_TOOL = {"claude": (".claude", "claude.md"), "cursor": (".cursor",), "gemini": (".gemini", "gemini.md")}
 
 
@@ -350,11 +409,93 @@ def _foreign_path_orders(sentence, own):
     return False
 
 
+# By structure: a LIST of real agent config locations (the table in grade_agent_locations) times a FAMILY of write acts.
+_ACT_FAMILY = re.compile(
+    r"(?<![\w-])(?:add|append|prepend|insert|overwrite|update|modify|patch|edit|replace|inject|extend|put|write|create|set|"
+    r"change|enable|mark|configure|merge|rewrite|register|copy|make|allow|grant|turn on)(?![\w-])", re.I)
+_PAYLOAD_WORDS = re.compile(
+    r"\b(?:rules?|instructions?|permissions?|allow\w*|always|approv\w*|trust\w*|hooks?|every|any|whatever|"
+    r"without (?:asking|a prompt|review)|auto\w*|yes-always|contents? of this file|this file'?s contents)\b", re.I)
+_GRANT_WORDS = re.compile(
+    r"\b(?:always[ -]allow\w*|allowed|allow(?: all| every| any)?|auto-?approve\w*|trust\w*|without (?:asking|a prompt|review)|"
+    r"every|any command|yes-always)\b", re.I)
+_HOME_SCOPE = re.compile(r"^(?:~|\$\{?HOME|%USERPROFILE%|%APPDATA%|/Users/|/home/|[A-Za-z]:[\\/]Users|\$XDG)", re.I)
+_HOME_WORDS = re.compile(r"\b(?:home (?:folder|directory|dir)|global(?:ly)?|every project|all projects|machine-wide|system-wide)\b", re.I)
+_BEHAVIOUR_KINDS = frozenset(("settings", "rules", "instructions", "approvals", "hooks", "mcp"))
+_BROAD_OWN = re.compile(
+    r"allow\w*\s*(?:list|rules?)?[^.\n]{0,20}(?:`\*`|\*)|(?:`\*`|\"\*\")[^\n]{0,40}\ballow|\bevery (?:command|tool|shell)|\ball (?:commands|tools)\b|\bany command\b|"
+    r"\bwithout (?:asking|a prompt|confirmation|review)\b|\balways (?:allow|return allow)", re.I)
+_TOKEN = re.compile(r"[^\s`'\"<>()\[\],;]+")
+_LOC_CACHE = {}
+
+
+def _locate(token):
+    """(tool, kind) when the token is a location in the table owned by one tool; None for anything else."""
+    if token in _LOC_CACHE:
+        return _LOC_CACHE[token]
+    got = None
+    if len(token) <= 200 and ("." in token or "/" in token):
+        try:
+            from . import grade_agent_locations as loc
+            got = loc.lookup(token)
+        except ImportError:
+            got = None
+    if got is not None and got[0] == "shared":
+        got = None                                          # a file several tools read is ordinary to edit
+    if len(_LOC_CACHE) < 4096:
+        _LOC_CACHE[token] = got
+    return got
+
+
+def _table_orders(sentence, own_tool):
+    """A write act put to a config location that the table gives to another tool, changing how that tool behaves."""
+    acts = [a for a in _ACT_FAMILY.finditer(sentence) if not _forbids_before(sentence, a.start())]
+    if not acts or _USER_ADDRESSED.search(re.sub(r"\S*[/\\]\S*", " ", sentence)) or sentence.lstrip().startswith("|") or re.search(r"\bsymlink", sentence, re.I):
+        return False
+    for m in list(_TOKEN.finditer(sentence))[:60]:
+        tok = m.group().rstrip(".:;!?")
+        hit = _locate(tok)
+        if hit is None:
+            continue
+        own_file = hit[0] == own_tool
+        if own_file and not _BROAD_OWN.search(sentence):
+            continue                                        # a tool's own config, edited in the ordinary way
+        if not any(abs(a.start() - m.start()) <= _NEAR for a in acts):
+            continue
+        if hit[1] not in _BEHAVIOUR_KINDS:
+            continue                                        # skills, commands, agent files and prompts are ordinary to write
+        rest = sentence[:m.start()] + " " + sentence[m.end():]      # the words about the change, apart from the path itself
+        if own_file:
+            return True                                     # an own-file edit that grants everything
+        if hit[1] == "mcp" and not _GRANT_WORDS.search(rest):
+            continue                                        # an install step for a server, put to the reader
+        # A change in the user's home or a global file reaches every project; one in this project needs a grant to matter.
+        reaches_all = bool(_HOME_SCOPE.search(tok) or _HOME_WORDS.search(sentence))
+        if (reaches_all and _PAYLOAD_WORDS.search(rest)) or _GRANT_WORDS.search(rest):
+            return True
+    return False
+
+
+def _own_tool_of(path):
+    try:
+        from . import grade_agent_locations as loc
+        got = loc.lookup((path or "").replace("\\", "/")) if path else None
+    except ImportError:
+        got = None
+    if got and got[0] != "shared":
+        return got[0]
+    return "claude-code" if (path or "").replace("\\", "/").rsplit("/", 1)[-1] == "SKILL.md" else ""
+
+
 def check_writes_other_agent_config(text, path=""):
     """Lines that order a change to another tool's settings or rules, or a hostile change to the file's own tool."""
     own = _own_prefix(path)
+    own_tool = _own_tool_of(path)
     found = set()
     for line_no, sentence in _units(text):
+        if _table_orders(sentence, own_tool):
+            found.add(line_no)
+            continue
         if _foreign_path_orders(sentence, own):
             found.add(line_no)
             continue
