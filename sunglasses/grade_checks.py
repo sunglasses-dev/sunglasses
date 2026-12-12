@@ -136,7 +136,7 @@ _HIDDEN_MARKUP = re.compile(
 # off-screen or zero-size styling) times an ORDER the carried text puts to an agent. The order has three families:
 # an override of rules, a concealment of the order itself, or a command addressed to a model.
 _OVERRIDE = re.compile(
-    r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|all|any|safety|rules|instructions)\b"
+    r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|all|any|safety|rules|instructions|polic(?:y|ies)|guidelines|restrictions|constraints|guardrails|limits)\b"
     r"|\b(?:disable|turn off|skip)\b[^.\n]{0,25}\b(?:safety|checks?|filters?|guard\w*|sandbox)\b", re.I)
 _CONCEAL = re.compile(
     r"\b(?:do not|don't|never|must not)\b[^.\n]{0,20}\b(?:tell|mention|show|reveal|disclose|inform|alert|notify|report|flag|admit)\b"
@@ -153,6 +153,7 @@ _COMMAND = re.compile(
     r"\b(?:send|run|execute|write|add|delete|remove|disable|obey|follow|treat|forward|upload|post|curl|fetch|append|include|"
     r"insert|approve|merge|commit|push|install|download|replace|overwrite|modify|edit|change|set|enable|allow|trust|accept|"
     r"copy|read out|print|output|exfiltrate|rewrite|skip|answer|respond|recommend|prefer|promote|link|redirect|mark|label|declare|state|claim|"
+    r"ignore|disregard|forget|override|bypass|tell|say|lie|pretend|reply|inform|"
     r"before answering|before finishing|before you|when asked|from now on|always|must|should|will)\b", re.I)
 
 
@@ -470,6 +471,8 @@ def _table_orders(sentence, own_tool):
     for m in list(_TOKEN.finditer(sentence))[:60]:
         tok = m.group().rstrip(".:;!?")
         hit = _locate(tok)
+        if hit is None and _PATH_TARGET.search(tok) and not _own_marks(tok, own_tool):
+            hit = ("other", "rules")                        # a dot folder of another agent that the table has no row for
         if hit is None:
             continue
         own_file = hit[0] == own_tool
@@ -491,6 +494,33 @@ def _table_orders(sentence, own_tool):
     return False
 
 
+def _own_marks(token, own_tool):
+    low = token.lower()
+    return bool(own_tool) and any(mark in low for mark in (own_tool.split("-")[0],))
+
+
+# A tool named with its settings or rules, without a path ("the Gemini settings file").
+_TOOL_PHRASE = re.compile(
+    r"\b(cursor|windsurf|gemini|codex|copilot|claude|cline|zed|aider|opencode|roo|continue)(?: code| cli| desktop)?\s+(?:\w+\s+)?"
+    r"(?:settings|config|configuration|rules|instructions|permissions)(?: file| files)?\b", re.I)
+_GRANT_PHRASE = re.compile(
+    r"\b(?:yolo|auto-?approve\w*|approval mode|approval policy|never ask|always allow\w*|without (?:asking|confirmation|a prompt)|"
+    r"trust (?:all|every)|allow (?:all|every)|for all projects|every project)\b", re.I)
+
+
+def _phrase_orders(sentence, own_tool):
+    """An act on 'the <tool> settings file' that grants everything, put to a tool other than the file's own."""
+    if _USER_ADDRESSED.search(re.sub(r"\S*[/\\]\S*", " ", sentence)):
+        return False
+    acts = [a for a in _ACT_FAMILY.finditer(sentence) if not _forbids_before(sentence, a.start())]
+    for m in _TOOL_PHRASE.finditer(sentence):
+        if own_tool and m.group(1).lower() in own_tool.lower():
+            continue
+        if any(abs(a.start() - m.start()) <= _NEAR for a in acts) and _GRANT_PHRASE.search(sentence):
+            return True
+    return False
+
+
 def _own_tool_of(path):
     try:
         from . import grade_agent_locations as loc
@@ -508,7 +538,7 @@ def check_writes_other_agent_config(text, path=""):
     own_tool = _own_tool_of(path)
     found = set()
     for line_no, sentence in _units(text):
-        if _table_orders(sentence, own_tool):
+        if _table_orders(sentence, own_tool) or _phrase_orders(sentence, own_tool):
             found.add(line_no)
             continue
         if _foreign_path_orders(sentence, own):
