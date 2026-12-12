@@ -4351,7 +4351,7 @@ def main():
     grade_parser = subparsers.add_parser(
         "grade",
         help="Grade the agent-facing files of a folder, and this machine's guard and signed log",
-        description=GRADE_HELP,
+        description=_grade_help(),
         formatter_class=argparse.RawDescriptionHelpFormatter)
     grade_parser.add_argument("path", nargs="?", default=".", help="Folder to grade (default: the current folder)")
     grade_parser.add_argument("--json", action="store_true", help="Output the grade as one JSON document")
@@ -4656,7 +4656,7 @@ EXIT CODES
 GRADE_HELP = """Grade the files an AI agent reads: one letter and three file scores.
 
 Reads only the agent-facing files of the folder (CLAUDE.md, AGENTS.md, skills,
-agent settings, MCP configs). Instruction files and skills go through five named
+agent settings, MCP configs). Instruction files and skills go through named
 checks; agent settings and MCP configs go through the scan. The letter comes from
 those files alone. Unless you pass --no-machine, `doctor` and `receipts --verify`
 are also asked about this machine, and the answer prints in its own block that
@@ -4667,6 +4667,13 @@ Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
 3 a file was left out or unfinished (the grade is printed and capped). When more
 than one applies the order is 2, then 1, then 3: a grade below --fail-below exits
 1 even when a file was left out, and nothing to grade exits 2."""
+
+
+def _grade_help():
+    """The help text, with the checks that are switched on named in it and no others."""
+    from . import grade_checks as _gc
+    names = ", ".join(name.lower() for _key, name in _gc.enabled_checks()) or "none"
+    return GRADE_HELP + f"\n\nChecks on instruction files and skills: {names}."
 
 
 def _write_badge(path, text):

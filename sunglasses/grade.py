@@ -60,7 +60,8 @@ import hashlib
 import json
 import re
 
-from .grade_checks import CHECK_KEYS, CHECKS
+from . import grade_checks as _gc
+from .grade_checks import CHECK_KEYS, CHECKS     # every check that is on in this build; the grade reads the live switch
 
 MAX_FILES_SHOWN = 5
 MAX_LINES_SHOWN = 10
@@ -115,7 +116,7 @@ KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
     "Folders named .git, node_modules, vendor, third_party, dist and build are left out.",
-    "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",
+    "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
@@ -131,6 +132,15 @@ LIMIT_EXCLUDED = "Paths named with --exclude were left out."
 LIMIT_OTHER_PATHS = "Findings in files that no path rule names were not counted."
 LIMIT_CHECKS_NOT_RUN = "Some of the five instruction-file checks did not run, so that section has no score."
 LIMIT_CHECKS_NEED_FILES = "A scan document alone cannot grade instruction files; the five checks need the files."
+
+
+def _words(text):
+    """A fixed sentence that names the number of checks, with that number read from the live switch."""
+    return text.replace("five", _gc.count_word()) if _gc.count_word() != "five" else text
+
+
+def _known_limits():
+    return tuple(_words(t) for t in KNOWN_LIMITS)
 LIMIT_NO_PER_FILE = "The scan document does not list files without findings, so sections with no finding are not scored."
 
 # Which files feed which section. Fixed list; a path no rule names is not graded.
@@ -316,10 +326,10 @@ def _worse(a, b):
 def _clean_checks(checks):
     if checks is None:
         return None
-    if not isinstance(checks, dict) or set(checks) - set(CHECK_KEYS):
-        raise GradeInputError("the checks input names only the five checks")
+    if not isinstance(checks, dict) or set(checks) - set(_gc.enabled_keys()):
+        raise GradeInputError("the checks input names only the checks that are on")
     out = {}
-    for key in CHECK_KEYS:
+    for key in _gc.enabled_keys():
         got = checks.get(key)
         if got is None:
             out[key] = None
@@ -339,8 +349,8 @@ def _clean_checks(checks):
 def _clean_notes(notes):
     if notes is None:
         return {}
-    if not isinstance(notes, dict) or set(notes) - set(CHECK_KEYS):
-        raise GradeInputError("the notes input names only the five checks")
+    if not isinstance(notes, dict) or set(notes) - set(_gc.enabled_keys()):
+        raise GradeInputError("the notes input names only the checks that are on")
     out = {}
     for key, got in notes.items():
         if not isinstance(got, dict):
@@ -363,8 +373,8 @@ def _check_rows(checks, notes=None):
     and fail.
     """
     notes = notes or {}
-    rows, failed, all_ran = [], 0, checks is not None
-    for key, name in CHECKS:
+    rows, failed, all_ran = [], 0, checks is not None and bool(_gc.enabled_checks())
+    for key, name in _gc.enabled_checks():
         got = None if checks is None else checks.get(key)
         if got is None:
             rows.append({"key": key, "name": name, "state": "not_run", "files": [], "notes": [], "note_lines": 0})
@@ -482,7 +492,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         if lowered != letter:
             letter, capped_by = lowered, reason
 
-    limits = list(KNOWN_LIMITS)
+    limits = list(_known_limits())
     if machine is None:
         limits.append(LIMIT_MACHINE_NOT_CHECKED)
     else:
@@ -505,9 +515,9 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         limits.append(LIMIT_OTHER_PATHS)
     if staged is None:
         limits.append(LIMIT_NO_PER_FILE)
-        limits.append(LIMIT_CHECKS_NEED_FILES)
+        limits.append(_words(LIMIT_CHECKS_NEED_FILES))
     elif staged["instructions_skills"] and not checks_ran:
-        limits.append(LIMIT_CHECKS_NOT_RUN)
+        limits.append(_words(LIMIT_CHECKS_NOT_RUN))
 
     ranked = sorted(findings, key=lambda f: (SEVERITY_RANK[f["severity"]], f["file"], f["id"]))
     top = [{k: f[k] for k in ("id", "name", "severity", "category", "section", "file")} for f in ranked[:3]]
@@ -580,7 +590,7 @@ def formula_text():
     """
     lines = ["Sunglasses grade, formula version %d" % FORMULA_VERSION, ""]
     lines.append("File sections: " + ", ".join(name for _key, name in SECTIONS) + ". The letter and the score come from these only.")
-    lines.append("Instruction files and skills: five checks (" + ", ".join(name.lower() for _k, name in CHECKS) +
+    lines.append("Instruction files and skills: " + _gc.count_word() + " checks (" + ", ".join(name.lower() for _k, name in _gc.enabled_checks()) +
                  "); each failed check takes off %d. A line shown as a note under a check passes and does not change the score or the letter." % CHECK_PENALTY)
     lines.append("Each of the other two file sections starts at 100. A distinct finding takes off: " +
                  ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) + ".")
@@ -593,7 +603,7 @@ def formula_text():
                  "that changes it. They are not part of the letter or the score.")
     lines.append("")
     lines.append("Known limits")
-    lines.extend("- " + t for t in KNOWN_LIMITS)
+    lines.extend("- " + t for t in _known_limits())
     return "\n".join(lines) + "\n"
 
 
@@ -672,7 +682,9 @@ def render_text(doc):
     lines.append("  Coverage  " + "; ".join(parts) + ".")
     rc = doc["read_counts"]
     if rc is not None:
-        lines.append(f"  The five checks read {rc['instruction_files_read']} instruction file(s) and skill(s); "
+        n_on = len(_gc.enabled_checks())
+        who = "The check reads" if n_on == 1 else f"The {_gc.count_word()} checks read"
+        lines.append(f"  {who} {rc['instruction_files_read']} instruction file(s) and skill(s); "
                      f"the scan read {rc['config_files_read']} config file(s).")
     lines.append("")
     if any(r["state"] != "not_run" for r in doc["checks"]) or doc["checks"] and not doc["top_findings"]:

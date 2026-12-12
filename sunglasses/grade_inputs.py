@@ -67,8 +67,9 @@ class Staged:
         # The five named checks over the instruction files, read from the bytes in hand: {key: {file: [lines]}},
         # or None for a check this build does not have or that failed to run (that is never a pass).
         have = _gc.available()
-        self.checks = {k: ({} if k in have else None) for k in _gc.CHECK_KEYS}
-        self.notes = {k: {} for k in _gc.CHECK_KEYS}      # lines that pass with a note: {key: {file: [lines]}}
+        keys = _gc.enabled_keys()
+        self.checks = {k: ({} if k in have else None) for k in keys}
+        self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
         self.skipped = 0
         self.links = 0
         self.unreadable = 0
@@ -127,7 +128,7 @@ def _run_checks(st_out, rel, data):
     from . import grade_checks as _gc
     results = _gc.run_checks(data.decode("utf-8", errors="replace"), rel)
     over_budget = False
-    for key in _gc.CHECK_KEYS:
+    for key in _gc.enabled_keys():
         if st_out.checks.get(key) is None:
             continue
         lines = results.get(key)
