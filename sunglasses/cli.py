@@ -3080,6 +3080,41 @@ def _verify_marker(marker, hook, home):
     return codes.exit_for("LOG_MISSING")
 
 
+def cmd_verify(args):
+    """Check the attestation inside a report file. Offline, no licence, no key of
+    ours. Exit 0 every check holds and the key matches the fingerprint you gave;
+    3 every check holds but you gave no fingerprint (who holds the key is not
+    shown); 1 a check fails (or any limit with --strict); 2 the file cannot be
+    read as a report."""
+    import sys as _sys
+    from . import attest
+    cap = attest.MAX_REPORT_BYTES + 1
+    try:
+        if args.report == "-":
+            raw = _sys.stdin.buffer.read(cap)
+        else:
+            with open(args.report, "rb") as handle:
+                raw = handle.read(cap)
+    except OSError as exc:
+        print(f"\n  {RED}Cannot read the report:{RESET} {_display(exc.strerror or type(exc).__name__, limit=80)}\n")
+        return 2
+    try:
+        verdict = attest.verify_report(raw, key_fp=args.key_fp)
+    except ImportError:
+        print(f"\n  {RED}Checking a signature needs the receipts extra:{RESET} "
+              f"{_RECEIPTS_EXTRA}\n")
+        return 2
+    print()
+    for line in attest.render(verdict).splitlines():
+        print(f"  {line}")
+    code = verdict.exit_code(strict=args.strict)
+    if code == attest.EXIT_LIMIT:
+        print(f"  {DIM}No --key-fp was given, so who holds this key is not shown. Pin the "
+              f"fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
+    print()
+    return code
+
+
 def cmd_receipts(args):
     """Pretty-print the firewall audit trail. A directory it must list and
     cannot is PATH_UNREADABLE, exit 1, whichever road reached it."""
@@ -4295,6 +4330,18 @@ def main():
              "or the decision may have been enforced and only the terminal write "
              "failed. Exits non-zero if any line cannot be read.")
     receipts_parser.set_defaults(func=cmd_receipts)
+
+    verify_parser = subparsers.add_parser(
+        "verify", help="Check the signed attestation inside a report file")
+    verify_parser.add_argument("report", help="The report file, or - for standard input")
+    verify_parser.add_argument(
+        "--key-fp", metavar="FP", default=None,
+        help="The full signer fingerprint (64 hex) you were given another way. Without "
+             "it a valid report exits 3: the signature holds, who holds the key is unknown.")
+    verify_parser.add_argument(
+        "--strict", action="store_true",
+        help="Count the missing --key-fp as a failure: exit 0 or 1 only (2 is a usage error).")
+    verify_parser.set_defaults(func=cmd_verify)
 
     # demo
     demo_parser = subparsers.add_parser("demo", help="Run demo with example attacks")
