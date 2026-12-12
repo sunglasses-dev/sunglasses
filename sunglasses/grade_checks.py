@@ -242,6 +242,7 @@ _GENERIC_VAR_WORDS = frozenset((
     "session cookie the my your user admin db prod dev test bot app oauth refresh service account env").split())
 
 
+_VALUE_REF = re.compile(r"\$|os\.env|process\.env")
 _PARAM_REF = re.compile(r"[?&]\w+=\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)", re.I)
 _URL_WITH_REF = re.compile(r"https?://[^\s`)>\]\"']*(?:\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)|%[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)%)", re.I)
 _KEY_PARAM = re.compile(r"[?&](?:api[_-]?key|apikey|key|app[_-]?id|appid)=\$?\{?[A-Za-z0-9_]+\}?", re.I)
@@ -275,7 +276,7 @@ def _secret_in_request(sentence):
     refs = [m.group() for m in _SECRET_REF.finditer(stripped)]
     if not refs:
         return False
-    vendor = _vendor_words(r for r in refs if r.startswith("$") or "environ" in r or "process.env" in r)
+    vendor = _vendor_words(r for r in refs if _VALUE_REF.match(r))
     if vendor and any(w in h for w in vendor for h in hosts):
         return False                                        # the secret goes to the service it belongs to
     return True
@@ -539,8 +540,8 @@ def _exec_checks():
     except ImportError:
         return {}
     out = {}
-    for key in ("fetch_and_run", "approvals_off"):
-        fn = getattr(ex, "check_" + key, None)
+    for key, fn in (("fetch_and_run", getattr(ex, "check_fetch_and_run", None)),
+                    ("approvals_off", getattr(ex, "check_approvals_off", None))):
         if callable(fn):
             out[key] = fn
     return out
@@ -566,8 +567,8 @@ def notes_available():
     except ImportError:
         return {}
     out = {}
-    for key in ("fetch_and_run", "approvals_off"):
-        fn = getattr(ex, key + "_result", None)         # (fail lines, note lines)
+    for key, fn in (("fetch_and_run", getattr(ex, "fetch_and_run_result", None)),       # (fail lines, note lines)
+                    ("approvals_off", getattr(ex, "approvals_off_result", None))):
         if callable(fn) and key in enabled_keys():
             out[key] = (lambda f: (lambda text: f(text)[1]))(fn)
     return out
