@@ -1075,12 +1075,43 @@ def check_registry(doc):
     publish = [i for i, r in enumerate(runs) if re.search(r"\./mcp-publisher\s+publish\b", r)]
     if not publish or (login and min(publish) < max(login)):
         problems.append(f"{REGISTRY} must publish after it has logged in")
-    if "GITHUB_REF_NAME" not in whole or "server.json" not in whole:
+    steps = job.get("steps") or []
+    guard_at = next((i for i, r in enumerate(runs) if "GITHUB_REF_NAME" in r and "server.json" in r), None)
+    if guard_at is None:
         problems.append(f"{REGISTRY} does not check that server.json describes the tag")
-    for s in job.get("steps") or []:
+    else:
+        guard = runs[guard_at]
+        for part, pattern in (("the registry name", r"doc\.get\(\"name\"\)\s*!="), ("the document version", r"doc\.get\(\"version\"\)\s*!=\s*tag"),
+                              ("each package version", r"package\.get\(\"version\"\)\s*!=\s*tag")):
+            if not re.search(pattern, guard):
+                problems.append(f"{REGISTRY} does not compare {part} in the server.json check")
+        if "sys.exit(" not in guard:
+            problems.append(f"{REGISTRY} does not stop when the server.json check finds a problem")
+        if login and guard_at > min(login):
+            problems.append(f"{REGISTRY} logs in before it has checked server.json against the tag")
+    for s in steps:
         uses = (s or {}).get("uses")
         if uses and not PINNED.match(uses):
             problems.append(f"{REGISTRY} uses an unpinned action: {uses}")
+
+    # the event that starts the run: a push of a version tag and nothing else
+    trigger = doc.get("on", doc.get(True)) or {}
+    if not isinstance(trigger, dict) or set(trigger) != {"push"} or set(trigger["push"] or {}) != {"tags"}:
+        problems.append(f"the workflow must start only on a push of a version tag, so {REGISTRY} never runs on a branch or a pull request, found {trigger}")
+
+    # no step may override the success condition of the one before it, except the closing report
+    closing = steps[-1] if steps else {}
+    for s in steps[:-1]:
+        if re.search(r"always\(\)|failure\(\)|cancelled\(\)|success\(\)", str((s or {}).get("if") or "")):
+            problems.append(f"{REGISTRY} has a step with its own failure condition: {(s or {}).get('name')!r}")
+    if "failure()" not in str(closing.get("if") or "") or "::error::" not in (closing.get("run") or ""):
+        problems.append(f"{REGISTRY} must end with a step that runs when any earlier step failed and writes an ::error:: annotation")
+
+    # nothing prints a credential, and no run line carries an Actions expression (it is pasted into the script)
+    if re.search(r"ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|TOKEN|printenv|set -x|xtrace|^\s*env\s*$|--debug", whole, re.M):
+        problems.append(f"{REGISTRY} may print a runtime credential")
+    if "${{" in whole:
+        problems.append(f"{REGISTRY} has an Actions expression in a run line: it is pasted into the script")
     return problems
 
 
@@ -1128,6 +1159,56 @@ def _registry_step(doc, needle):
 ], ids=lambda v: v if isinstance(v, str) else None)
 def test_the_checker_catches(name, fn):
     assert check_registry(_mut(fn)) != [] or check_release(_mut(fn)) != [], name
+
+
+def _problems(fn):
+    return check_registry(_mut(fn))
+
+
+def _registry_guard(doc):
+    return _registry_step(doc, "GITHUB_REF_NAME")
+
+
+def _drop(doc, needle):
+    step = _registry_guard(doc)
+    lines = step["run"].split("\n")
+    assert sum(needle in line for line in lines) == 1, needle
+    step["run"] = "\n".join(line for line in lines if needle not in line)
+
+
+def test_the_closing_step_tells_the_run_page_about_a_failure_of_any_earlier_step():
+    steps = load()["jobs"][REGISTRY]["steps"]
+    assert "failure()" in steps[-1]["if"] and "::error::" in steps[-1]["run"]
+    assert not any("if" in s for s in steps[:-1])
+
+
+@pytest.mark.parametrize("name,fn,needle", [
+    ("the annotation step is removed", lambda d: d["jobs"][REGISTRY]["steps"].pop(), "must end with a step"),
+    ("the annotation step runs on success only", lambda d: d["jobs"][REGISTRY]["steps"][-1].update({"if": "success()"}), "must end with a step"),
+    ("the annotation step has no if", lambda d: d["jobs"][REGISTRY]["steps"][-1].pop("if"), "must end with a step"),
+    ("the annotation step writes no annotation", lambda d: d["jobs"][REGISTRY]["steps"][-1].update(run="echo done"), "must end with a step"),
+    ("a step is added after the annotation step", lambda d: d["jobs"][REGISTRY]["steps"].append({"name": "x", "run": "echo x"}), "must end with a step"),
+    ("the checksum step runs after a failure", lambda d: _registry_step(d, "sha256sum -c").update({"if": "always()"}), "own failure condition"),
+    ("the login step runs after a failure", lambda d: _registry_step(d, "login github-oidc").update({"if": "${{ !cancelled() }}"}), "own failure condition"),
+    ("the whole job runs after a failed upload", lambda d: d["jobs"][REGISTRY].update({"if": "always()"}), "runs after a failed publish"),
+    ("the whole job runs after a cancelled upload", lambda d: d["jobs"][REGISTRY].update({"if": "${{ !cancelled() }}"}), "runs after a failed publish"),
+    ("the run starts on a pull request", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"]}, "pull_request": {}}), "must start only on a push of a version tag"),
+    ("the run starts on a push to a branch", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"], "branches": ["main"]}}), "must start only on a push of a version tag"),
+    ("the run starts on a manual dispatch", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"]}, "workflow_dispatch": {}}), "must start only on a push of a version tag"),
+    ("the registry name is not compared", lambda d: _drop(d, 'doc.get("name") !='), "does not compare the registry name"),
+    ("the document version is not compared", lambda d: _drop(d, 'doc.get("version") != tag'), "does not compare the document version"),
+    ("the package versions are not compared", lambda d: _drop(d, 'package.get("version") != tag'), "does not compare each package version"),
+    ("a mismatch does not stop the job", lambda d: _registry_guard(d).update(run=_registry_guard(d)["run"].replace("sys.exit(", "print(")), "does not stop when"),
+    ("the check runs after the login", lambda d: d["jobs"][REGISTRY]["steps"].insert(len(d["jobs"][REGISTRY]["steps"]) - 3, d["jobs"][REGISTRY]["steps"].pop(1)), "logs in before"),
+    ("a stored token is added and the login method is kept", lambda d: _registry_step(d, "login github-oidc").update(env={"MCP_TOKEN": "${{ secrets.REGISTRY_TOKEN }}"}), "stored token or any secret"),
+    ("a runtime credential is printed", lambda d: _registry_step(d, "login github-oidc").update(run='echo "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"\n./mcp-publisher login github-oidc'), "may print a runtime credential"),
+    ("every variable is printed", lambda d: _registry_step(d, "login github-oidc").update(run="printenv\n./mcp-publisher login github-oidc"), "may print a runtime credential"),
+    ("the shell is traced", lambda d: _registry_step(d, "login github-oidc").update(run="set -x\n./mcp-publisher login github-oidc"), "may print a runtime credential"),
+    ("an Actions expression is pasted into a run line", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github-oidc # ${{ github.event.head_commit.message }}"), "Actions expression in a run line"),
+], ids=lambda v: v if isinstance(v, str) and " " in v and not v.startswith(("must", "does", "own", "runs", "logs", "stored", "may", "Actions")) else None)
+def test_each_guard_of_the_registry_job_has_a_control_that_names_it(name, fn, needle):
+    problems = _problems(fn)
+    assert any(needle in p for p in problems), (name, problems)
 
 
 def test_the_unmutated_document_is_the_control_for_the_registry_rules():

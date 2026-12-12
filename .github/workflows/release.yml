@@ -235,7 +235,8 @@ jobs:
     # runs only after the upload to PyPI (the registry checks the version is there), and is not a
     # dependency of any other job. `continue-on-error` is on the JOB (never on a step), as in `stats`: a
     # registry problem must not make a good upload read as a failed release; the failing job still shows
-    # red on the run page and the final step carries an `::error::` annotation.
+    # red on the run page, and the last step (it runs only when an earlier step of this job failed, so a
+    # refused checksum or login is told as well as a refused publish) carries an `::error::` annotation.
     # mcp-publisher is pinned by version and by the sha256 of its linux amd64 archive, read from the
     # release page of that version (the archive's `digest` and registry_1.8.1_checksums.txt agree). To
     # move to a newer release, change both lines together after reading that release's page.
@@ -299,6 +300,10 @@ jobs:
             echo "attempt $attempt refused, retrying in 30s"
             sleep 30
           done
+      - name: Say on the run page that the registry did not take the entry
+        if: failure()
+        run: |
+          echo "::error::the registry job failed and the PyPI release is complete and unaffected; re-run this job or publish the entry by hand with mcp-publisher"
 
   postcondition:
     name: PyPI holds what this tag builds, compared by content
