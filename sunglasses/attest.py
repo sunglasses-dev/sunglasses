@@ -1,0 +1,245 @@
+"""Sign a report, and check a signed report. The check needs no licence, no key
+of ours and no network.
+
+An attested report is the report's own fields plus one top-level member,
+`attestation`. That member holds a fixed sentence, the date, the tool and
+formula versions, the sha256 of the report without the member, and an Ed25519
+signature by a key. The key is the buyer's own receipts key
+(`sunglasses receipts init`); no secret of ours ever sits on a buyer machine.
+
+THE SENTENCE. STATEMENT is the whole claim and `verify` refuses any other.
+
+WHAT A PASS SAYS. The report is, byte for byte in its content, what the holder
+of the key with the printed fingerprint signed, and the date written inside is
+the one the signer put there. It does NOT say who holds the key (unless you
+pinned the fingerprint you were given another way, `--key-fp`), that the date
+came from a correct clock, or what sits in files outside the scan's path list; the
+report's own known-limits lines say that part. There is no single "valid"
+word: the checks print one by one, and a run with no pinned fingerprint ends
+with exit code 3, not 0.
+
+Signature bytes = ATTEST_DOMAIN + the canonical encoding of the `attestation`
+member without its `signature`. A different domain from receipts and packs, so
+a signature made for one is never accepted as another.
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import re
+
+from . import signed_json
+from .receipts import wire
+
+ATTESTATION_FORMAT = 1
+STATEMENT = "result of an automated scan on this date"
+ATTEST_DOMAIN = b"sunglasses-report-attestation/1\x00attestation\x00"
+MEMBER = "attestation"
+MAX_REPORT_BYTES = 4 * 1024 * 1024
+
+# Spelled from parts so this file never carries the words it forbids.
+BANNED_WORDS = ("au" + "dit", "cert" + "ified", "assess" + "ment")
+
+_FIELDS = {"attestation_format", "statement", "date", "tool_version", "formula_version",
+           "report_digest", "licence_ref", "signer_fp", "public_key", "signature"}
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX128 = re.compile(r"^[0-9a-f]{128}$")
+_VERSION = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
+_REF = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_LIMIT = 0, 1, 2, 3
+
+CODES = {
+    "REPORT_UNREADABLE": "the file is not a document this checker will read",
+    "ATTESTATION_MISSING": "the report carries no attestation",
+    "ATTESTATION_SHAPE": "the attestation has a missing, extra or malformed field",
+    "STATEMENT_CHANGED": "the sentence is not the one this tool signs",
+    "DIGEST_MISMATCH": "the report no longer matches the digest that was signed",
+    "SIGNATURE_INVALID": "the signature does not hold under the key in the file",
+    "KEY_INCONSISTENT": "the fingerprint in the file is not the fingerprint of its key",
+    "KEY_TRUSTED": "the key matches the fingerprint you supplied",
+    "KEY_UNTRUSTED": "valid under the key in the file; who holds that key is not shown",
+    "EXPECTED_KEY_MISMATCH": "the key does not match the fingerprint you supplied",
+    "STATEMENT_OK": "the sentence is the fixed one",
+    "DIGEST_OK": "the report matches the signed digest",
+    "SIGNATURE_OK": "the signature holds",
+    "FORMAT_OK": "the attestation is well formed",
+    "NOT_RUN": "not run because an earlier check failed",
+}
+
+
+class NoKey(Exception):
+    """No receipt key exists. Signing never makes one; `receipts init` does."""
+
+
+class NotSignable(ValueError):
+    """The report or an argument cannot be attested."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Check:
+    name: str
+    ok: bool
+    code: str
+
+    @property
+    def text(self) -> str:
+        return CODES[self.code]
+
+
+@dataclasses.dataclass(frozen=True)
+class Verdict:
+    checks: tuple
+    readable: bool
+    date: str = ""
+    tool_version: str = ""
+    signer_fp: str = ""
+    trusted: bool = False
+
+    @property
+    def holds(self) -> bool:
+        return self.readable and all(c.ok for c in self.checks)
+
+    def exit_code(self, strict: bool = False) -> int:
+        if not self.readable:
+            return EXIT_USAGE
+        if not self.holds:
+            return EXIT_FAIL
+        if self.trusted:
+            return EXIT_OK
+        return EXIT_FAIL if strict else EXIT_LIMIT
+
+
+def _valid_date(text) -> bool:
+    if not isinstance(text, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", text):
+        return False
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _signing_bytes(block: dict) -> bytes:
+    rest = {k: v for k, v in block.items() if k != "signature"}
+    return ATTEST_DOMAIN + signed_json.encode(rest)
+
+
+def sign_report(body: dict, home, *, date: str, tool_version: str, formula_version: int,
+                licence_ref=None) -> dict:
+    """The report plus its attestation, signed by the receipts key under `home`."""
+    from .receipts import keys
+
+    if not isinstance(body, dict) or MEMBER in body:
+        raise NotSignable("the report must be an object with no attestation member")
+    if not _valid_date(date):
+        raise NotSignable("the date must be YYYY-MM-DD")
+    if not isinstance(tool_version, str) or not _VERSION.match(tool_version):
+        raise NotSignable("the tool version is not a plain version string")
+    if type(formula_version) is not int:
+        raise NotSignable("the formula version must be an integer")
+    if licence_ref is not None and (not isinstance(licence_ref, str)
+                                    or not _REF.match(licence_ref)):
+        raise NotSignable("the licence reference is not a plain id")
+    try:
+        report_digest = signed_json.digest(body)
+    except signed_json.NotEncodable as exc:
+        raise NotSignable(str(exc)) from exc
+    signer = keys.load(home)
+    if signer is None:
+        raise NoKey("no receipt key; run `sunglasses receipts init` first")
+    public = keys.public_path(home, signer.fingerprint).read_bytes()
+    block = {
+        "attestation_format": ATTESTATION_FORMAT,
+        "statement": STATEMENT,
+        "date": date,
+        "tool_version": tool_version,
+        "formula_version": formula_version,
+        "report_digest": report_digest,
+        "licence_ref": licence_ref,
+        "signer_fp": signer.fingerprint,
+        "public_key": public.hex(),
+    }
+    block["signature"] = signer.sign(_signing_bytes(block)).hex()
+    return {**body, MEMBER: block}
+
+
+def _block_problem(block) -> bool:
+    """True when the attestation member is malformed."""
+    if not isinstance(block, dict) or set(block) != _FIELDS:
+        return True
+    ref = block["licence_ref"]
+    return not (
+        block["attestation_format"] == ATTESTATION_FORMAT
+        and type(block["attestation_format"]) is int
+        and isinstance(block["statement"], str)
+        and _valid_date(block["date"])
+        and isinstance(block["tool_version"], str) and _VERSION.match(block["tool_version"])
+        and type(block["formula_version"]) is int
+        and isinstance(block["report_digest"], str) and _HEX64.match(block["report_digest"])
+        and (ref is None or (isinstance(ref, str) and _REF.match(ref)))
+        and isinstance(block["signer_fp"], str) and _HEX64.match(block["signer_fp"])
+        and isinstance(block["public_key"], str) and _HEX64.match(block["public_key"])
+        and isinstance(block["signature"], str) and _HEX128.match(block["signature"])
+    )
+
+
+def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
+    """Check a report file's attestation. Never raises on a bad file."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    try:
+        doc = signed_json.parse(raw, max_bytes=MAX_REPORT_BYTES)
+    except signed_json.NotCanonical:
+        return Verdict((Check("document", False, "REPORT_UNREADABLE"),), readable=False)
+    if MEMBER not in doc:
+        return Verdict((Check("document", False, "ATTESTATION_MISSING"),), readable=True)
+    block = doc[MEMBER]
+    if _block_problem(block):
+        return Verdict((Check("document", False, "ATTESTATION_SHAPE"),), readable=True)
+
+    body = {k: v for k, v in doc.items() if k != MEMBER}
+    public = bytes.fromhex(block["public_key"])
+    checks = [Check("document", True, "FORMAT_OK")]
+    if block["statement"] == STATEMENT:
+        checks.append(Check("statement", True, "STATEMENT_OK"))
+    else:
+        checks.append(Check("statement", False, "STATEMENT_CHANGED"))
+    if signed_json.digest(body) == block["report_digest"]:
+        checks.append(Check("digest", True, "DIGEST_OK"))
+    else:
+        checks.append(Check("digest", False, "DIGEST_MISMATCH"))
+    try:
+        ed25519.Ed25519PublicKey.from_public_bytes(public).verify(
+            bytes.fromhex(block["signature"]), _signing_bytes(block))
+        checks.append(Check("signature", True, "SIGNATURE_OK"))
+    except (InvalidSignature, ValueError):
+        checks.append(Check("signature", False, "SIGNATURE_INVALID"))
+
+    trusted = False
+    if wire.key_fingerprint(public) != block["signer_fp"]:
+        checks.append(Check("key", False, "KEY_INCONSISTENT"))
+    elif key_fp is None:
+        checks.append(Check("key", True, "KEY_UNTRUSTED"))
+    elif str(key_fp).strip().lower() == block["signer_fp"]:
+        checks.append(Check("key", True, "KEY_TRUSTED"))
+        trusted = True
+    else:
+        checks.append(Check("key", False, "EXPECTED_KEY_MISMATCH"))
+    return Verdict(tuple(checks), readable=True, date=block["date"],
+                   tool_version=block["tool_version"], signer_fp=block["signer_fp"],
+                   trusted=trusted)
+
+
+def render(verdict: Verdict) -> str:
+    """Plain lines. Names and codes only: no finding text is ever reprinted."""
+    lines = []
+    for check in verdict.checks:
+        lines.append(f"{check.name:<10} {'ok  ' if check.ok else 'FAIL'} {check.code}  {check.text}")
+    if verdict.readable and verdict.signer_fp:
+        lines.append(f"signer     {verdict.signer_fp[:16]}  date {verdict.date}  tool {verdict.tool_version}")
+    if verdict.holds:
+        lines.append("This shows the report is unchanged since the holder of that key signed it. "
+                     "It does not show who holds the key or that the date came from a true clock.")
+    return "\n".join(lines)
