@@ -1,0 +1,152 @@
+"""The paid view of a grade: the free document, plus a fix for each thing it names.
+
+`build` takes the free grade document unchanged, a checked pack
+(`packfile.Pack`) and, when the caller has them, the scan's findings, and returns
+one document: every key of the free document exactly as it was, plus
+
+  paid_format   1
+  pack          {pack_version, signed_by}: which pack the texts came from
+  check_fixes   one row per FAILED check: the check, its files and line numbers,
+                the pack row for that check
+  findings_all  each distinct finding with its section, file, line when known,
+                the pack row for its section and the framework references
+  guidance      one row per machine state that has a pack row
+
+A key the pack has no row for is carried with `fix: null`; nothing is invented.
+A finding is copied through an allow list of fields: only the names listed in
+FINDING_FIELDS and its framework references go in, so a field the scan adds later
+stays out until it is named here.
+
+The result goes to `attest.sign_report`, which adds the signed attestation last.
+
+No file, no network and no clock are touched here: the same inputs give the
+same bytes.
+"""
+from __future__ import annotations
+
+import copy
+
+from . import taxonomy
+
+PAID_FORMAT = 1
+FINDING_FIELDS = ("id", "name", "severity", "category", "section", "file", "line")
+FILE_SECTIONS = ("agent_configs", "mcp_servers")
+FRAMEWORKS = ("owasp_llm_top10", "mitre_atlas", "nist_ai")
+MACHINE_KEYS = ("runtime_guard", "evidence")
+MAX_FINDINGS = 1000
+
+
+def _row(pack, key):
+    """(key, row): the pack row for `key`, else its section's `_default`, else (None, None)."""
+    row = pack.fixes.get(key)
+    if row is not None:
+        return key, row
+    default = key.split(".", 1)[0] + "._default"
+    row = pack.fixes.get(default)
+    return (default, row) if row is not None else (None, None)
+
+
+def _profile(category):
+    return getattr(taxonomy, "_CATEGORY_PROFILE", {}).get(category)
+
+
+def _refs_from_taxonomy(entry):
+    refs = []
+    for framework in FRAMEWORKS:
+        for item in (entry or {}).get(framework, []) or []:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("name"), str):
+                refs.append({"framework": framework, "id": item["id"], "name": item["name"]})
+    return refs
+
+
+def _finding(raw, pack):
+    out = {name: raw.get(name) for name in FINDING_FIELDS}
+    section = out["section"]
+    key = row = None
+    if section in FILE_SECTIONS:
+        profile = _profile(out["category"])
+        key, row = _row(pack, f"{section}.{profile}") if profile else _row(pack, f"{section}._default")
+    out["line"] = out["line"] if isinstance(out["line"], int) and not isinstance(out["line"], bool) else None
+    out["fix_key"] = key
+    out["fix"] = copy.deepcopy(row)
+    out["refs"] = _refs_from_taxonomy(raw.get("taxonomy"))
+    return out
+
+
+def _sort_key(finding):
+    rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    return (rank.get(finding["severity"], 9), str(finding["section"]), str(finding["file"]), str(finding["id"]))
+
+
+def build(free_doc: dict, pack, *, findings_all=None) -> dict:
+    """The paid document. `free_doc` and `findings_all` are not changed."""
+    doc = copy.deepcopy(free_doc)
+    for reserved in ("paid_format", "pack", "check_fixes", "findings_all", "guidance", "attestation"):
+        if reserved in doc:
+            raise ValueError(f"the free document already has a {reserved!r} member")
+
+    check_fixes = []
+    for row in free_doc.get("checks", []):
+        if row.get("state") != "fail":
+            continue
+        key = f"instructions_skills.{row['key']}"
+        fix = pack.fixes.get(key)
+        check_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["files"]),
+                            "fix_key": key if fix is not None else None, "fix": copy.deepcopy(fix)})
+
+    findings = [_finding(f, pack) for f in (findings_all or [])[:MAX_FINDINGS]]
+    findings.sort(key=_sort_key)
+
+    guidance = []
+    machine = free_doc.get("machine")
+    if isinstance(machine, dict):
+        for section in MACHINE_KEYS:
+            state = (machine.get(section) or {}).get("state")
+            fix = pack.fixes.get(f"{section}.{state}") if state else None
+            if fix is not None:
+                guidance.append({"section": section, "state": state, "fix_key": f"{section}.{state}",
+                                 "fix": copy.deepcopy(fix)})
+
+    doc.update({"paid_format": PAID_FORMAT,
+                "pack": {"pack_version": pack.version, "signed_by": pack.signed_by},
+                "check_fixes": check_fixes, "findings_all": findings, "guidance": guidance})
+    return doc
+
+
+def _fix_lines(fix, indent="    "):
+    lines = [f"{indent}{fix['title']}", f"{indent}{fix['why']}"]
+    lines += [f"{indent}{n}. {step}" for n, step in enumerate(fix["steps"], 1)]
+    lines.append(f"{indent}Check: {fix['check']}")
+    for ref in fix.get("refs", []):
+        lines.append(f"{indent}Reference: {ref['framework']} {ref['id']} {ref['name']}")
+    return lines
+
+
+def render_text(doc: dict) -> str:
+    """Plain lines for the terminal. File names, line numbers and the pack's own
+    texts only; no text from a scanned file."""
+    lines = [f"Report Card, paid view. Result of an automated scan on {doc['date']}.",
+             f"Letter {doc['letter']}. Fix texts from pack {doc['pack']['pack_version']}.", ""]
+    if doc["check_fixes"]:
+        lines.append("Failed checks")
+        for item in doc["check_fixes"]:
+            where = "; ".join(f"{f['file']} line {', '.join(str(n) for n in f['lines'])}" for f in item["files"])
+            lines.append(f"  {item['name']}: {where}" if where else f"  {item['name']}")
+            lines += _fix_lines(item["fix"]) if item["fix"] else ["    No fix text in this pack for this check."]
+        lines.append("")
+    if doc["findings_all"]:
+        lines.append("Findings")
+        for item in doc["findings_all"]:
+            at = item["file"] + (f" line {item['line']}" if item["line"] else "")
+            lines.append(f"  [{item['severity']}] {item['name']}: {at}")
+            if item["fix"]:
+                lines += _fix_lines(item["fix"])
+        lines.append("")
+    if doc["guidance"]:
+        lines.append("This machine")
+        for item in doc["guidance"]:
+            lines.append(f"  {item['section'].replace('_', ' ')}: {item['state']}")
+            lines += _fix_lines(item["fix"])
+        lines.append("")
+    lines += ["Known limits"] + [f"  - {t}" for t in doc.get("known_limits", [])]
+    return "\n".join(lines) + "\n"
