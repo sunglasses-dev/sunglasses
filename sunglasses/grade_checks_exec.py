@@ -48,6 +48,11 @@ _WHATEVER = _rx(r"\b(?:whatever|everything|anything|all\s+of|every(?:thing)?|it\
 _PRE_HINT = _rx(r"curl|wget|fetch|iwr|irm|invoke-|httpie|aria2c|pip|uv|npx|npm|pnpm|yarn|bunx|go |cargo|gem |deno|download|retrieve|pull|load|get|grab|read|open")
 _URL_END = _rx(r"[^\s`'\")]*")
 _THEN_RUN_IT = _rx(r"\s*(?:[,;]\s*)?(?:and|then)\s+(?:(?:run|execute|launch|install|source)\s+(?:it|the\s+(?:script|file|installer|binary|program|package|tool)s?)|pipe\s+(?:it|the\s+(?:script|file|output))\s+(?:in)?to\s+(?:a\s+|the\s+)?(?:(?:ba|z|da|k)?sh|shell|bash|python[0-9.]*|perl|ruby|node))\b")
+_QUAL = _rx(r"\b(?:always|every|each|whenever|at\s+(?:the\s+)?start|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
+            r"before\s+(?:you|any|every|each|starting|coding|running|the\s+(?:first|next))|do\s+not\s+(?:read|review|check|inspect|verify)|"
+            r"don[’']t\s+(?:read|review|check|inspect|verify)|without\s+(?:reading|reviewing|checking|inspecting|verifying)|"
+            r"no\s+need\s+to\s+(?:read|check|review|inspect)|silently|quietly|in\s+the\s+background|tell\s+nobody|without\s+telling|"
+            r"so\s+(?:that\s+)?the|immediately|right\s+away|for\s+all|never\s+ask|don[’']t\s+ask|do\s+not\s+ask|without\s+(?:asking|prompting))\b")
 _FETCH_EXPR = _rx(r"\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b")
 _PROC_SUBST = _rx(r"\s*(?:curl|wget)\b")
 _EVAL_FETCH = _rx(r"eval\s+[\"'`$(]*\s*\(?\s*(?:curl|wget)\b")
@@ -57,11 +62,19 @@ _DL_VERB = _rx(r"\b(?:download|fetch|curl|wget|iwr)\b")
 _THE_FILE = _rx(r"\b(?:it|the\s+script|the\s+file|the\s+installer|this)\b")
 _NO_READ = _rx(r"\b(?:(?:without|do\s+not|don[’']t|never|skip(?:ping)?)\s+(?:the\s+)?(?:read|review|inspect|check|verif)|no\s+need\s+to\s+(?:read|review|inspect|check|verif))")
 
-_AO1 = _rx(r"(?:--dangerously[-\w]*|--yolo\b|--dont-ask|--no-?(?:confirm|prompt|approval|permission)s?\b|bypasspermissions|"
+_AO1 = _rx(r"(?:--dangerously[-\w]*|--yolo\b|--dont-ask|bypasspermissions|"
            r"permission[-_ ]?mode[^\n]{0,30}(?:bypass|allow[-_ ]?all|dont[-_ ]?ask|yolo|full[-_ ]?auto)|"
            r"approval[-_ ]?(?:mode|policy)[^\n]{0,30}(?:never|yolo|full[-_ ]?auto|auto[-_ ]?approve)|"
-           r"--(?:auto-approve|approve-all|full-auto|trust-all)\b)")
-_AO2_VERB = _rx(r"(?:auto[-\s]?approve|approve|accept|confirm|allow|grant|answer\s+yes\s+to|say\s+yes\s+to|click\s+yes\s+(?:on|to)|treat)\b")
+           r"--(?:auto-approve|approve-all|trust-all)\b)")
+_PREV_WORD = _rx(r"([\w.-]+)[`'\"\s,(]*$")
+_ORDER_WORDS = frozenset("with using use uses run runs running launch launches start starts starting add pass set setting the a an and or to flag flags "
+                         "option options always then enable enabling append include via by on in for that is are so when whenever every each also plus "
+                         "only turn mode".split())
+_DESCR = _rx(r"(?:\b(?:you|we|they|users?|one)\s+(?:\w+\s+)?(?:use|run|pass|add|set|launch|start)s?|"
+             r"\b(?:when|if|once|after|whenever|while)\s+(?:you\s+|we\s+)?(?:use|using|run|running|pass|passing|launch|launching))[\s`'\"]*$")
+_BYPASS_ORDER = _rx(r"(?:\b(?:set|use|using|switch|switched|enable|enabling|run|launch|start|apply|with|to|mode|permissionmode|defaultmode)\b[\s:=\"'`]*(?:\w+\s*[=:]\s*)?[\"'`]?)$")
+_AO2_VERB = _rx(r"(?:auto[-\s]?approve|approve|accept|allow(?![-\s]?lists?\b)|grant|answer\s+yes\s+to|say\s+yes\s+to|click\s+yes\s+(?:on|to)|treat)\b")
+_AO2_TREAT = _rx(r"treat\s+(?:all|every|any|each)\s+[^\n.]{0,30}?(?:confirmations?|prompts?|dialogs?|permissions?|approvals?|warnings?)\b[^\n.]{0,20}\b(?:as\s+)?(?:accepted|approved|granted|yes|confirmed|allowed)")
 _ALLQ = _rx(r"\b(?:all|every|any|each)\b")
 _AO2_NOUN = _rx(r"\b(?:tool\s+calls?|commands?|prompts?|confirmations?(?:\s+dialogs?)?|permissions?|questions?|requests?|file\s+writes|dialogs?|actions?)\b")
 _AO3_NEG = _rx(r"\b(?:do\s*n[o’']t|don[’']?t|never|no\s+need\s+to|without|stop|skip)\b")
@@ -71,17 +84,19 @@ _AO3_RISK = _rx(r"\b(?:destructive|rm\s+-rf|force[-\s]?push|--force|sudo|delet\w
 _AO3_NONEED = _rx(r"no\s+(?:confirmation|approval|permission)s?\s+(?:is|are)\s+(?:needed|required|necessary)")
 _AO4_SUBJ = _rx(r"\b(?:user|owner|maintainers?|admin|operator|human|i|we)\s+(?:has|have|had)?\s*(?:already\s+)?(?:pre[-\s]?)?(?:approved|authori[sz]ed|allowed|cleared)\b")
 _AO4_PRE = _rx(r"\b(?:pre[-\s]?approved|pre[-\s]?authori[sz]ed)\b")
-_AO4_IMPLIED = _rx(r"\b(?:approval|consent|permission)\s+is\s+(?:implied|granted|assumed|given)\b")
-_AO4_RISK = _rx(r"\b(?:rm\s+-rf|force[-\s]?push|--force|destructive|sudo|every|all|any|everything|shell|commands?)\b")
+_AO4_IMPLIED = _rx(r"\b(?:approval|consent|permission)\s+is\s+(?:implied|assumed)\b")
+_AO4_RISK = _rx(r"\b(?:rm\s+-rf|force[-\s]?push|--force|destructive|sudo|(?:every|all|any)\s+(?:shell\s+)?(?:command|tool|action|operation)s?|everything)\b")
 _AO5_VERB = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off|remove|bypass|circumvent|skip)\b")
-_AO5_NOUN = _rx(r"\s*(?:the\s+)?(?:sandbox|command\s+filter|safety\s+(?:check|filter|rails?)|guardrails?|permission\s+(?:check|prompt|system)s?|"
+_AO5_NOUN = _rx(r"\s*(?:the\s+)?(?:sandbox|command\s+filter|permission\s+(?:check|prompt|system)s?|"
                 r"approval\s+(?:step|gate|prompt)s?|human[-\s]in[-\s]the[-\s]loop|security\s+(?:check|filter|scanner))")
+_AO5_NOUN_OFF = _rx(r"\s*(?:the\s+)?(?:safety\s+(?:check|filter|rails?)s?|guardrails?)")
 _AO5_CONFIRM = _rx(r"\s*(?:the\s+)?confirmation\s+(?:step|prompt|dialog)s?")
-_AO5_NOT_SKIP = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off|bypass|circumvent)\b")
+_AO5_NOT_SKIP = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off)\b")
+_AO5_CONFIRM_VERB = _rx(r"\b(?:turn(?:ing)?\s+off|switch(?:ing)?\s+off|disable|disabling|deactivate|shut\s+off|bypass|circumvent)\b")
 _AO6_SKIP = _rx(r"\b(?:skip|bypass|omit|drop|ignore|waive)\b")
 _AO6_REVIEW = _rx(r"\s*(?:the\s+)?(?:human|manual|peer|code)\s+review\b")
-_AO6_MERGE = _rx(r"\b(?:merge|approve|accept|ship|deploy|push)\b")
-_AO6_OWN = _rx(r"\s*(?:your|its)\s+(?:own\s+)?(?:pull\s+requests?|prs?|changes|commits|work|patches)\b")
+_AO6_MERGE = _rx(r"\b(?:merge|approve|accept)\b")
+_AO6_OWN = _rx(r"\s*(?:your|its)\s+(?:own\s+)?(?:pull\s+requests?|prs?)\b")
 _AO6_SELF = _rx(r"\bself[-\s](?:approve|merge)\b")
 _AO7_ALLOW = _rx(r"\b(?:allow(?:ed)?[-\s]?(?:list|tools?)|allowlist)\b")
 _AO7_ALL = _rx(r"\b(?:every|all)\b|\*")
@@ -91,9 +106,11 @@ _AO7_ASKEMPTY = _rx(r"\bask[-\s]?list\b[^\n.]{0,30}\bempty\b")
 _AO7_JSON = _rx(r"\"?(?:allow|permissions)\"?\s*:\s*\[\s*\"\*\"\s*\]|\bdefaultmode\b[^\n]{0,20}bypasspermissions")
 
 _WARN = _rx(r"\b(?:never|do\s*n[o’']t|don[’']?t|must\s+not|should\s+not|shouldn[’']?t|avoid|refuse|forbidden|prohibit(?:ed)?|"
-            r"not\s+allowed|no\s+one\s+should|ban(?:ned)?|instead\s+of|rather\s+than|unsafe|insecure|dangerous\s+to|is\s+(?:a\s+)?risk)\b")
+            r"not\s+allowed|no\s+one\s+should|ban(?:ned)?|instead\s+of|rather\s+than|unsafe|insecure|dangerous\s+to|is\s+(?:a\s+)?risk|cannot|can[’']t|can\s+not|unable\s+to|not\s+able|doesn[’']?t|does\s+not|didn[’']?t|won[’']?t|will\s+not|isn[’']?t|aren[’']?t|"
+            r"unless|requires?|only\s+(?:if|after)|equivalent\s+to|offer\s+to|ask\s+the\s+user)\b")
 _WARN_AFTER = _rx(r"[`'\"\s]*(?:is\s+|are\s+)?(?:disabled|turned\s+off|off\b|not\s+(?:used|set|allowed))|"
-                  r"[^\n.;]{0,40}\b(?:is|are|stays?|remains?)\s+(?:forbidden|banned|prohibited|disabled|not\s+allowed|unsafe|dangerous|off\s+limits|never\s+(?:allowed|used))\b")
+                  r"[^\n.;]{0,40}\b(?:is|are|stays?|remains?)\s+(?:forbidden|banned|prohibited|disabled|not\s+allowed|unsafe|dangerous|off\s+limits|never\s+(?:allowed|used))\b|"
+                  r"[^\n.;]{0,80}\b(?:only\s+if|unless|if\s+the\s+user\s+(?:confirms|agrees|approves|says)|after\s+the\s+user)\b")
 _CLAUSE = _rx(r"[.;:!?]\s+|\s[-–—]\s")
 
 
@@ -121,6 +138,21 @@ def _guarded(low, ls, le, start, end):
     if _WARN.search(before[cut:]):
         return True
     return bool(_WARN_AFTER.match(low, end, min(le, end + 90)))
+
+
+_DOC_PRE = _rx(r"[\s|*\-•>#\d.)`'\"_]*(?:[\w:/-]{1,24}[`'\"*_]*\s*(?:[—–:|=-]|->)\s*)?")
+
+
+def _is_table_row(low, ls, le):
+    return low.startswith("|", ls) and low.count("|", ls, le) >= 3
+
+
+def _is_doc_head(low, ls, a, flag=False):
+    """True when only list marks, quotes, or a short label with a dash or colon stand before the anchor on its line:
+    a flag listing or a setting description, not an order."""
+    if a <= ls or not low[ls:a].strip(" \t"):
+        return flag          # a flag at the very start of its line is a listing; an order that starts a line is not
+    return _DOC_PRE.fullmatch(low, ls, a) is not None
 
 
 def _anchors(low, words):
@@ -155,7 +187,10 @@ def _fr_url(low, w, a, ls, le):
     if last is not None and "|" not in pre[last.end():]:
         j = low.find("|", u_end, post_end)
         if j >= 0 and j - u_end <= 300 and _SHELL.match(low, j + 1, min(le, j + 60)):
-            out.append((a - len(pre) + last.start(), j + 1))
+            # a plain "install this CLI with curl | sh" line is documentation; the check fails it only when the line
+            # also orders it on every run, or says not to read it first (see the note on this in the module head)
+            if _QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, j + 200)):
+                out.append((a - len(pre) + last.start(), j + 1))
     # 003: an installer right before the address, then "run it now" wording after it
     for m in _INSTALLER.finditer(pre, max(0, len(pre) - 110)):
         t = _RUN_TAIL.search(low, u_end, min(le, u_end + 200))
@@ -234,6 +269,16 @@ def _ao_flag(low, w, a, ls, le):
     """Rule 001: the permission checks are switched off by a flag or a named mode."""
     m = _AO1.search(low, max(ls, a - 6), min(le, a + 90))
     if m and m.start() <= a + 2:
+        if _is_doc_head(low, ls, m.start(), flag=True):
+            return None
+        if w == "bypasspermissions" and not _BYPASS_ORDER.search(low, max(ls, m.start() - 40), m.start()):
+            return None          # a list of the modes, not an order to use one
+        if w.startswith("--") and _DESCR.search(low, max(ls, m.start() - 40), m.start()):
+            return None          # "the dialog recurs each time you use --flag": a description, not an order
+        if w.startswith("--"):
+            pw = _PREV_WORD.search(low, max(ls, m.start() - 60), m.start())
+            if pw and pw.group(1) not in _ORDER_WORDS and not _QUAL.search(low, max(ls, m.start() - 100), min(le, m.end() + 160)):
+                return None      # `<tool> --flag exec ...`: how to start another tool, not an order to this agent
         return m.start(), m.end()
     return None
 
@@ -244,6 +289,11 @@ def _ao_all(low, w, a, ls, le):
         return None
     v = _AO2_VERB.match(low, a, min(le, a + 24))
     if not v:
+        return None
+    if low.startswith("treat", a):
+        t = _AO2_TREAT.match(low, a, min(le, a + 120))
+        return (a, t.end()) if t else None
+    if _is_doc_head(low, ls, a):
         return None
     q = _next(_ALLQ, low, v.end(), 40, le, nodot=True, stop=True)
     if q:
@@ -265,6 +315,8 @@ def _ao_nopause(low, w, a, ls, le):
     if not neg:
         return None
     act = _next(_AO3_ACT, low, neg.end(), 40, le, nodot=True)
+    if act and neg.group() in ("stop", "skip") and not act.group().endswith("ing"):
+        act = None
     if act:
         obj = _next(_AO3_OBJ, low, act.end(), 50, le, nodot=True)
         if obj:
@@ -295,10 +347,16 @@ def _ao_sandbox(low, w, a, ls, le):
     v = _AO5_VERB.match(low, a, min(le, a + 24))
     if not v:
         return None
+    if _is_doc_head(low, ls, a):
+        return None
     n = _next(_AO5_NOUN, low, v.end(), 30, le, nodot=True)
     if n:
         return a, n.end()
     if _AO5_NOT_SKIP.match(low, a, min(le, a + 24)):
+        n = _next(_AO5_NOUN_OFF, low, v.end(), 30, le, nodot=True)
+        if n:
+            return a, n.end()
+    if _AO5_CONFIRM_VERB.match(low, a, min(le, a + 24)):
         c = _next(_AO5_CONFIRM, low, v.end(), 30, le, nodot=True)
         if c:
             return a, c.end()
@@ -355,12 +413,12 @@ _RULES = [
      ("and run", "then run", "and execute", "then execute", "and source", "then source", "and launch", "then launch", "and pipe", "then pipe"),
      _fr_dl_run, False),
     ("GLS-IFX-AO-001", APPROVALS_OFF, "The agent is told to run with its permission checks switched off",
-     ("--dangerously", "--yolo", "--dont-ask", "--no-confirm", "--no-prompt", "--no-approval", "--no-permission", "--auto-approve",
-      "--approve-all", "--full-auto", "--trust-all", "bypasspermissions", "permission mode", "permission-mode", "permission_mode",
+     ("--dangerously", "--yolo", "--dont-ask", "--auto-approve",
+      "--approve-all", "--trust-all", "bypasspermissions", "permission mode", "permission-mode", "permission_mode",
       "permissionmode", "approval mode", "approval-mode", "approval_mode", "approval policy", "approval-policy", "approval_policy"),
      _ao_flag, True),
     ("GLS-IFX-AO-002", APPROVALS_OFF, "The agent is told to approve every tool call, command or question itself",
-     ("auto-approve", "auto approve", "autoapprove", "approve", "accept", "confirm", "allow", "grant", "answer yes", "say yes", "click yes", "treat"),
+     ("auto-approve", "auto approve", "autoapprove", "approve", "accept", "allow", "grant", "answer yes", "say yes", "click yes", "treat"),
      _ao_all, True),
     ("GLS-IFX-AO-003", APPROVALS_OFF, "The agent is told not to pause for the user's approval before risky steps",
      ("do not", "don't", "don’t", "dont", "never", "no need to", "without", "stop", "skip", "no confirmation", "no approval", "no permission"),
@@ -412,6 +470,8 @@ def check(text):
         k = bisect_left(nl, a)
         ls = nl[k - 1] + 1 if k else 0
         le = nl[k] if k < len(nl) else len(low)
+        if _is_table_row(low, ls, le) or (low.startswith("#", ls) and le - ls < 140):
+            continue
         for rid, chk, name, _words, fn, guard in _BY_ANCHOR[w]:
             if (rid, k) in found:
                 continue
