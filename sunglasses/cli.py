@@ -4662,7 +4662,9 @@ formula is published in sunglasses/grade.py. Nothing leaves your machine and no
 key is needed. The same input and date give the same bytes.
 
 Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
-3 a file was skipped or left unfinished (the grade is printed and capped)."""
+3 a file was left out or unfinished (the grade is printed and capped). When more
+than one applies the order is 2, then 1, then 3: a grade below --fail-below exits
+1 even when a file was left out, and nothing to grade exits 2."""
 
 
 def _write_badge(path, text):
@@ -4672,6 +4674,8 @@ def _write_badge(path, text):
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
+        if os.path.islink(path) or os.path.isdir(path):
+            raise OSError("the badge path became a link or a folder")
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -4696,7 +4700,9 @@ def cmd_grade(args):
             print(f"sunglasses grade: {message}", file=sys.stderr)
         return 2
 
-    date = args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    date = args.date if args.date is not None else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    if not _grade.valid_date(date):
+        return refuse("--date must be a real day written YYYY-MM-DD")
     badge = args.badge
     if badge is not None:
         # Judged before anything is scanned: a badge that cannot be written is not found out at the end.
@@ -4710,12 +4716,12 @@ def cmd_grade(args):
         if floor not in _grade.LETTER_ORDER:
             return refuse("--fail-below takes a letter from A to F")
     try:
-        if args.from_scan:
+        if args.from_scan is not None:
             try:
                 with open(args.from_scan, "rb") as fh:
                     raw = fh.read(50 * 1024 * 1024 + 1)
-            except OSError as exc:
-                return refuse(f"cannot read {args.from_scan} ({exc.__class__.__name__})")
+            except (OSError, ValueError) as exc:
+                return refuse(f"cannot read the scan document ({exc.__class__.__name__})")
             if len(raw) > 50 * 1024 * 1024:
                 return refuse("the scan document is over 50 MB")
             try:
@@ -4727,14 +4733,17 @@ def cmd_grade(args):
             root = args.path
             if not os.path.isdir(root) or os.path.islink(root):
                 return refuse("the path is not a plain folder")
-            with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
-                staged, skipped, links = _inputs.stage_files(root, stage, exclude=args.exclude or ())
-                scan = _inputs.run_scan(stage) if sum(staged.values()) else {
-                    "files_scanned": 0, "file_results": []}
+            try:
+                with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
+                    staged = _inputs.stage_files(root, stage, exclude=args.exclude or ())
+                    scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {
+                        "files_scanned": 0, "file_results": []}
+            except OSError as exc:
+                return refuse(f"the working folder for the scan could not be made or read ({exc.__class__.__name__})")
             machine = None if args.no_machine else _inputs.collect_machine()
             doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
-                               staged=staged, files_skipped=skipped, links_left_out=links,
-                               excluded=len(args.exclude or ()))
+                               staged=staged.counts, files_skipped=staged.skipped, links_left_out=staged.links,
+                               files_unreadable=staged.unreadable, excluded=staged.excluded)
     except _grade.GradeInputError as exc:
         return refuse(str(exc))
 
@@ -4744,15 +4753,17 @@ def cmd_grade(args):
             _write_badge(badge, _grade.render_badge(doc))
         except OSError as exc:
             return refuse(f"the badge could not be written ({exc.__class__.__name__})")
-        readme_line = _grade.badge_markdown(doc, badge)
+        shown = os.path.basename(badge) if os.path.isabs(badge) else badge
+        readme_line = _grade.badge_markdown(doc, shown)
     sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
     if readme_line is not None:
         # One JSON document on stdout under --json, so the README line goes to stderr there.
-        print(("README line: " + readme_line) if args.json else ("\nBadge written to " + badge + "\nREADME line: " + readme_line),
+        print(("README line: " + readme_line) if args.json else ("\nBadge written to " + shown + "\nREADME line: " + readme_line),
               file=sys.stderr if args.json else sys.stdout)
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
-    if doc["scanned"]["files_incomplete"] or doc["scanned"]["files_skipped"] or doc["scanned"]["links_left_out"]:
+    sc = doc["scanned"]
+    if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")):
         return 3
     return 0
 
