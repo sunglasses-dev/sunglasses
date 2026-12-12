@@ -119,6 +119,49 @@ def test_wrong_and_unknown_keys(kit):
     _refused("PACK_KEY_UNKNOWN", data, [(fp, other_pub.hex())])
 
 
+def test_an_unknown_key_is_named_in_fixed_words_and_carries_nothing_from_the_file(kit):
+    private, fp, _ = kit
+    _, other_pub, other_fp = _key()
+    refused = _refused("PACK_KEY_UNKNOWN", _bytes(_signed(private, fp)), [(other_fp, other_pub.hex())])
+    assert "names a key this version does not trust" in str(refused)
+    assert refused.detail == "" and fp[:8] not in str(refused)
+
+
+def test_the_module_says_content_not_bytes_about_what_is_signed():
+    text = (packfile.__doc__ or "").lower().replace("\n", " ")
+    assert "byte for byte" not in text and "byte-for-byte" not in text
+    assert "the content is what the holder of a pack key signed" in text
+    assert "these bytes" not in " ".join(packfile.CODES.values())
+
+
+_ANY_JSON = [None, True, False, 0, 7, "", "x", [], [1], ["owasp_llm_top10"], {}, {"a": 1}]
+
+
+@pytest.mark.parametrize("where", ["top", "row", "ref"])
+def test_whatever_json_a_field_holds_the_loader_raises_only_a_pack_refusal(kit, where):
+    _, fp, trusted = kit
+    for field in list(_body()) if where == "top" else (list(_row("x")) if where == "row" else ["framework", "id", "name"]):
+        for value in _ANY_JSON:
+            body = _body(signed_by="0" * 64, signature="0" * 128)
+            container = {"top": body, "row": body["fixes"]["evidence.limit"],
+                         "ref": body["fixes"]["evidence.limit"]["refs"][0]}[where]
+            container[field] = value
+            try:
+                packfile.verify_pack(json.dumps(body).encode(), trusted=trusted)
+            except packfile.PackRefused:
+                pass                                          # a refusal, with a pack code
+            else:
+                pytest.fail(f"{where}.{field} = {value!r} was accepted")
+
+
+@pytest.mark.parametrize("framework", [[], {}, ["owasp_llm_top10"]])
+def test_a_framework_that_is_not_text_is_a_shape_refusal(kit, framework):
+    _, _, trusted = kit
+    body = _body(signed_by="0" * 64, signature="0" * 128)
+    body["fixes"]["evidence.limit"]["refs"] = [{"framework": framework, "id": "a", "name": "b"}]
+    assert _refused("PACK_SHAPE", json.dumps(body).encode(), trusted).code == "PACK_SHAPE"
+
+
 def test_with_no_vendor_key_configured_nothing_is_accepted(kit, monkeypatch):
     private, fp, _ = kit
     monkeypatch.setattr(packfile, "VENDOR_PACK_KEYS", ())

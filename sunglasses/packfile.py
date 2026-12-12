@@ -20,8 +20,8 @@ text to print. A pack with more rows is fine (a newer pack beside an older
 tool); a pack with fewer is refused whole, so the problem shows at load time and
 not as an empty line in a report.
 
-WHAT THE SIGNATURE SAYS. The file is byte for byte what the holder of a pack
-key signed. It does not say the texts are right for every machine; each row
+WHAT THE SIGNATURE SAYS. The content is what the holder of a pack key signed
+(spacing and key order are not part of it). It does not say the texts are right for every machine; each row
 carries the date of the one real run it was checked on (`verified_on`).
 
 Needs the `receipts` extra (the Ed25519 code lives there).
@@ -64,8 +64,8 @@ CODES = {
     "PACK_FORMAT_UNKNOWN": "a pack format this version does not know",
     "PACK_SHAPE": "a field is missing, extra or of the wrong kind",
     "PACK_NO_TRUSTED_KEY": "no pack key is configured, so no pack can be trusted",
-    "PACK_KEY_UNKNOWN": "signed by a key this version does not trust",
-    "PACK_SIGNATURE_INVALID": "the signature does not hold over these bytes",
+    "PACK_KEY_UNKNOWN": "names a key this version does not trust",
+    "PACK_SIGNATURE_INVALID": "the signature does not hold over this content",
     "PACK_FORMULA_MISMATCH": "written for a different grade formula",
     "PACK_INCOMPLETE": "a row the grade needs is missing",
 }
@@ -140,8 +140,8 @@ def _shape(doc: dict) -> None:
             raise PackRefused("PACK_SHAPE", f"{key}.refs")
         for ref in refs:
             if (not isinstance(ref, dict) or set(ref) != _REF_FIELDS
-                    or ref["framework"] not in _FRAMEWORKS
-                    or not all(isinstance(ref[f], str) and ref[f] for f in _REF_FIELDS)):
+                    or not all(isinstance(ref[f], str) and ref[f] for f in _REF_FIELDS)
+                    or ref["framework"] not in _FRAMEWORKS):
                 raise PackRefused("PACK_SHAPE", f"{key}.refs entry")
 
 
@@ -170,12 +170,15 @@ def verify_pack(data: bytes, *, trusted=None, formula_version=None) -> Pack:
         doc = signed_json.parse(data, max_bytes=MAX_PACK_BYTES)
     except signed_json.NotCanonical as exc:
         raise PackRefused("PACK_UNREADABLE", str(exc)[:80]) from exc
-    _shape(doc)
+    try:
+        _shape(doc)
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError) as exc:
+        raise PackRefused("PACK_SHAPE", "a field of the wrong kind") from exc      # whatever its type, a bad field is one pack code
     keys = _trusted_map(trusted)
     if not keys:
         raise PackRefused("PACK_NO_TRUSTED_KEY")
     if doc["signed_by"] not in keys:
-        raise PackRefused("PACK_KEY_UNKNOWN", doc["signed_by"][:16])
+        raise PackRefused("PACK_KEY_UNKNOWN")
     try:
         signature = bytes.fromhex(doc["signature"])
         ed25519.Ed25519PublicKey.from_public_bytes(keys[doc["signed_by"]]).verify(
