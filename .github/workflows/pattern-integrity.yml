@@ -38,6 +38,16 @@ name: pattern-integrity
 #               `coverage` never deadlocks a docs PR and never lets code skip
 #               the matrix.
 #
+# 2026-12-12 (the speed order, one interpreter on a code pull request): a pull request measured at
+# 107 minutes for its slowest leg (3.9, run 48848113238) because every code change ran all six
+# interpreters. classify now also says which interpreters the run uses. A pull request that changes
+# code and nothing that decides how the package installs, runs or is checked runs the full suite on 3.12
+# only, 52 minutes for the slowest of its four parts in that run. A pull request that touches this
+# workflow, the scripts, the packaging files, pytest.ini, the shard helper, the gate test or the
+# package's __init__ keeps all six, and so does every push to main, tag, schedule and manual run. The
+# six therefore still run on main after every merge, and the release gate counts them on the release
+# commit's own run (twelve matrix legs), so a one-interpreter run can never certify a release.
+# Documentation and the two generated stats files keep the existing docs lane (fast parts only).
 # The release ship stays bound to the main-branch run of this workflow:
 # SHIP_MANUAL "WATCH CI TO GREEN" waits on it after the scanner merge.
 # tests/test_ci_gate.py loads this file as YAML and asserts the structure above
@@ -96,6 +106,7 @@ jobs:
     outputs:
       full: ${{ steps.decide.outputs.full }}
       quick: ${{ steps.lane.outputs.quick }}
+      pythons: ${{ steps.versions.outputs.pythons }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,6 +159,32 @@ jobs:
           fi
           echo "quick=$quick"
           echo "quick=$quick" >> "$GITHUB_OUTPUT"
+
+      # Which interpreters a pull request must run itself (2026-12-12, the speed order). A pull request
+      # that changes code and nothing that decides how the package installs, runs or is checked runs the
+      # full suite on 3.12 only, the interpreter that already carries the fast lane; the other five wait
+      # for main. Every push to main, every tag, the schedule and a manual run get all six, and so does
+      # a pull request that touches this workflow, the scripts, the packaging files, the shard helper,
+      # the gate test, pytest.ini, a requirements file or the package's __init__. The release gate
+      # (scripts/require_release_certification.py) counts twelve matrix legs on the release commit's own
+      # run, so a one-interpreter pull request run can never certify a release. Fail closed: anything
+      # but a clean "no match" is all six.
+      - name: Decide which interpreters a pull request must run (fail-closed)
+        id: versions
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pythons='["3.9","3.10","3.11","3.12","3.13","3.14"]'
+          GUARD='^(\.github/|scripts/|setup\.py|pyproject\.toml|MANIFEST\.in|requirements[^/]*\.txt|pytest\.ini|tests/(ci_shard|test_ci_gate|conftest)\.py|sunglasses/__init__\.py)'
+          if [ "$EVENT" = "pull_request" ] && files=$(git diff --name-only "$BASE" "$HEAD"); then
+            rc=0
+            grep -Eq "$GUARD" <<<"$files" || rc=$?
+            if [ "$rc" = "1" ]; then pythons='["3.12"]'; fi
+          fi
+          echo "pythons=$pythons"
+          echo "pythons=$pythons" >> "$GITHUB_OUTPUT"
 
   fast:
     runs-on: ubuntu-24.04
@@ -425,7 +462,9 @@ jobs:
         # specifically about Pillow frame-iterator behaviour. Five green lanes that
         # EXCLUDE the graded interpreter prove compatibility, not reproduction.
         # 3.14 is fully blocking here — never informational, never continue-on-error.
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ${{ fromJSON(needs.classify.outputs.pythons) }}
+        # The list is decided by classify's `versions` step: all six everywhere except a pull request that
+        # changes code and nothing that decides how it installs or is checked, which runs 3.12 only.
         # Each interpreter runs the full suite as jobs that together are
         # exactly the suite (tests/ci_shard.py), because the slowest
         # interpreter's single job outgrew GitHub's six-hour job limit.
@@ -699,6 +738,7 @@ jobs:
       FAST: ${{ needs.fast.result }}
       INTEGRITY: ${{ needs.integrity.result }}
       COVERAGE: ${{ needs.coverage.result }}
+      PYTHONS: ${{ needs.classify.outputs.pythons }}
     steps:
       - name: Every required leg ran and succeeded
         run: |
@@ -720,8 +760,16 @@ jobs:
           case "$FULL" in
             true)
               [ "$INTEGRITY" = "success" ] || fail "full matrix required, integrity=$INTEGRITY"
-              echo "CERTIFY LEVEL: full"
-              echo "CERTIFY OK: every leg ran and succeeded on $GITHUB_SHA"
+              if [ "$PYTHONS" = '["3.12"]' ]; then
+                # A pull request that changed code only. Merging is fine; the other five
+                # interpreters run on main, and the release gate counts them there.
+                echo "CERTIFY LEVEL: one interpreter (pull request, 3.12)"
+                echo "CERTIFY OK for merge: fast lane and the full suite on 3.12 green on $GITHUB_SHA"
+                echo "NOT RELEASE CERTIFIED: the other five interpreters did not run on this tree"
+              else
+                echo "CERTIFY LEVEL: full"
+                echo "CERTIFY OK: every leg ran and succeeded on $GITHUB_SHA"
+              fi
               ;;
             false)
               # The docs lane. Merging is fine; publishing from this tree is not.

@@ -16,6 +16,8 @@ Fail-closed by construction (outside review, 2026-09-10, F1/F3):
 Documentation allowance — anything not matched here is code:
   * root:   README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md CODE_OF_CONDUCT.md
             KNOWN_VERSION_GAPS.md V056_ACCEPTANCE_MATRIX.md LICENSE
+  * stats/current.json and stats/verified-sources.yml (the generated published numbers and their sources;
+    the fast lane's suite checks them against the tree, so a change to only these runs on the fast lane)
   * docs/** but ONLY *.md files (docs/reader.py is code)
   * .github/ISSUE_TEMPLATE/*.yml | *.md   and   .github/PULL_REQUEST_TEMPLATE.md
   CODEOWNERS, demo/, sunglasses/, tests/, workflows, anything else → FULL.
@@ -38,6 +40,7 @@ DOCS_ROOT = {
     "README.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
     "CODE_OF_CONDUCT.md", "KNOWN_VERSION_GAPS.md", "V056_ACCEPTANCE_MATRIX.md",
     "LICENSE",
+    "stats/current.json", "stats/verified-sources.yml",
 }
 DOCS_PATTERNS = (
     re.compile(r"^docs/(?:[^/]+/)*[^/]+\.md$"),
