@@ -80,6 +80,7 @@ KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
     "A file the scan could not finish is counted and lowers the letter.",
+    "Folders named .git, node_modules, vendor, third_party, dist and build are left out.",
     "MCP servers are listed by name and how they are reached; their code is not opened.",
     "The runtime guard and evidence sections describe this machine on this date only.",
     "The signed log key commits to a prefix of the log; it does not show who wrote each line.",
@@ -88,6 +89,8 @@ KNOWN_LIMITS = (
 LIMIT_NO_MACHINE = "The runtime guard and evidence sections were not checked on this run."
 LIMIT_INCOMPLETE = "This scan could not finish every file it was given, so the letter is capped."
 LIMIT_FILES_SKIPPED = "Files over the size or count limit were skipped."
+LIMIT_LINKS = "A link that points outside the folder, or at nothing, was left out, so the letter is capped."
+LIMIT_EXCLUDED = "Paths named with --exclude were left out."
 LIMIT_NO_PER_FILE = "The scan document does not list files without findings, so sections with no finding are not scored."
 
 # Which files feed which section. Fixed list; a path no rule names is not graded.
@@ -235,7 +238,7 @@ def _worse(a, b):
     return a if LETTER_ORDER.index(a) >= LETTER_ORDER.index(b) else b
 
 
-def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0):
+def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0, excluded=0):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -249,13 +252,15 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0):
         raise GradeInputError("the tool version is required")
     if not _is_int(files_skipped) or files_skipped < 0:
         raise GradeInputError("files_skipped is not a count")
+    if not _is_int(links_left_out) or links_left_out < 0 or not _is_int(excluded) or excluded < 0:
+        raise GradeInputError("links_left_out and excluded are counts")
     findings, unfinished, scan_skipped, files_scanned = _clean_scan(scan)
     machine = _clean_machine(machine)
     staged = _clean_staged(staged, True)
     files_skipped = files_skipped + scan_skipped
     # A file the scan could not finish and a file left out of the read are the same
     # fact for the reader: something was not looked at. Both cap the letter.
-    flagged = unfinished + files_skipped
+    flagged = unfinished + files_skipped + links_left_out
 
     penalties = {name: 0 for name in FILE_SECTIONS}
     counts = {name: 0 for name in FILE_SECTIONS}
@@ -313,6 +318,10 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0):
         limits.append(LIMIT_INCOMPLETE)
     if files_skipped:
         limits.append(LIMIT_FILES_SKIPPED)
+    if links_left_out:
+        limits.append(LIMIT_LINKS)
+    if excluded:
+        limits.append(LIMIT_EXCLUDED)
     if staged is None:
         limits.append(LIMIT_NO_PER_FILE)
 
@@ -322,7 +331,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0):
     digest_inputs = {
         "formula_version": FORMULA_VERSION,
         "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
-        "incomplete": [unfinished, files_skipped],
+        "incomplete": [unfinished, files_skipped, links_left_out],
+        "excluded": excluded,
         "files_scanned": files_scanned,
         "staged": staged,
         "machine": machine,
@@ -342,6 +352,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0):
             "files_with_findings": len({f["file"] for f in findings}),
             "files_incomplete": unfinished,
             "files_skipped": files_skipped,
+            "links_left_out": links_left_out,
         },
         "tool_version": tool_version,
         "date": date,
@@ -441,7 +452,7 @@ def render_text(doc):
         lines.append("")
     sc = doc["scanned"]
     lines.append(f"Scanned {sc['files_scanned']} file(s); {sc['files_with_findings']} with findings; "
-                 f"{sc['files_incomplete']} not finished; {sc['files_skipped']} skipped.")
+                 f"{sc['files_incomplete']} not finished; {sc['files_skipped']} skipped; {sc['links_left_out']} link(s) left out.")
     lines.append("")
     lines.append("Known limits")
     lines.extend(f"  - {t}" for t in doc["known_limits"])
