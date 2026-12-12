@@ -1470,10 +1470,13 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
     # right up until one of them drifted, so the duplicate goes too. Only the exit
     # code is this function's own.
     from .engine import new_event_id as _new_event_id
-    from .result import normalize as _normalize
+    from .result import normalize as _normalize, worst_decision as _worst_decision
     summary.update(_normalize(
         {
             "threat_found": bool(total_threats),
+            # The folder says what its worst file says (allow_redacted < quarantine < block), not block for any finding.
+            **({"decision": _worst_decision(entry["decision"] for entry in file_results if entry["threats"])}
+               if total_threats else {}),
             "extraction_complete": not incomplete,
             "warnings": ([f"{path}: {reason}" for path, reason in unread_skips]
                          + [f"{path}: {reason}" for path, reason in folder_gaps]
