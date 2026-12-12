@@ -1,0 +1,435 @@
+"""The paid-report licence: signed file, checked offline, anything else = free.
+
+Keys are made inside each test run. No private key is stored anywhere.
+"""
+import ast
+import datetime
+import json
+import os
+import pathlib
+import socket
+
+import pytest
+
+pytest.importorskip("cryptography")
+from cryptography.hazmat.primitives import serialization          # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ed25519      # noqa: E402
+
+from sunglasses import licence                                      # noqa: E402
+from sunglasses.receipts import wire                                # noqa: E402
+
+TODAY = "2026-12-20"
+BANNED = ("audit", "certified", "assessment")
+
+
+def _raw(private):
+    return private.public_key().public_bytes(serialization.Encoding.Raw,
+                                             serialization.PublicFormat.Raw)
+
+
+@pytest.fixture
+def vendor():
+    return ed25519.Ed25519PrivateKey.generate()
+
+
+def _body(vendor, **over):
+    body = {"v": 1, "licence_id": "L-0001", "org": "Example Org", "plan": "report-card-annual",
+            "issued": "2026-12-17", "expires": "2027-12-17",
+            "key_id": wire.key_fingerprint(_raw(vendor))}
+    body.update(over)
+    return body
+
+
+def _signed(vendor, **over):
+    body = _body(vendor, **over)
+    body["signature"] = vendor.sign(licence.signing_bytes(body)).hex()
+    return body
+
+
+def _drop(home, record, name="licence.json"):
+    folder = pathlib.Path(home) / "paid"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text(json.dumps(record, indent=2) if isinstance(record, dict) else record)
+    return path
+
+
+def _check(home, vendor, today=TODAY, trusted=None):
+    keys = [_raw(vendor)] if trusted is None else trusted
+    return licence.check_licence(home, today=today, trusted_keys=keys)
+
+
+def test_valid_licence_is_ok_even_when_pretty_printed(tmp_path, vendor):
+    _drop(tmp_path, _signed(vendor))
+    result = _check(tmp_path, vendor)
+    assert result.status == licence.OK and result.ok
+    assert result.org == "Example Org" and result.expires == "2027-12-17"
+
+
+def test_red_control_a_check_that_skips_the_signature_would_accept_these(tmp_path, vendor):
+    # Proves the tamper rows below are testing the signature and nothing else:
+    # the edited file is perfectly well formed and in date.
+    record = _signed(vendor)
+    record["org"] = "Someone Else"
+    _drop(tmp_path, record)
+    assert licence._shape_ok(record) is True
+    assert _check(tmp_path, vendor).status == licence.TAMPERED
+
+
+@pytest.mark.parametrize("field,value", [
+    ("org", "Other Org"), ("plan", "other-plan"), ("expires", "2099-01-01"),
+    ("issued", "2020-01-01"), ("licence_id", "L-9999")])
+def test_any_edited_field_is_tampered(tmp_path, vendor, field, value):
+    record = _signed(vendor)
+    record[field] = value
+    _drop(tmp_path, record)
+    assert _check(tmp_path, vendor).status == licence.TAMPERED
+
+
+def test_flipped_signature_byte_is_tampered(tmp_path, vendor):
+    record = _signed(vendor)
+    sig = record["signature"]
+    record["signature"] = ("0" if sig[0] != "0" else "1") + sig[1:]
+    _drop(tmp_path, record)
+    assert _check(tmp_path, vendor).status == licence.TAMPERED
+
+
+def test_signature_hex_not_hex_is_malformed_or_tampered_never_ok(tmp_path, vendor):
+    record = _signed(vendor)
+    record["signature"] = "zz" * 64
+    _drop(tmp_path, record)
+    assert _check(tmp_path, vendor).status == licence.TAMPERED
+
+
+def test_wrong_key_valid_signature_is_unknown_key(tmp_path, vendor):
+    other = ed25519.Ed25519PrivateKey.generate()
+    _drop(tmp_path, _signed(other))
+    assert _check(tmp_path, vendor).status == licence.UNKNOWN_KEY
+
+
+def test_key_id_claiming_a_trusted_key_but_signed_by_another_is_tampered(tmp_path, vendor):
+    other = ed25519.Ed25519PrivateKey.generate()
+    body = _body(vendor)
+    body["signature"] = other.sign(licence.signing_bytes(body)).hex()
+    _drop(tmp_path, body)
+    assert _check(tmp_path, vendor).status == licence.TAMPERED
+
+
+def test_no_trusted_key_fails_closed(tmp_path, vendor):
+    _drop(tmp_path, _signed(vendor))
+    assert licence.VENDOR_LICENCE_KEYS == ()
+    assert licence.check_licence(tmp_path, today=TODAY).status == licence.UNKNOWN_KEY
+
+
+def test_domain_separation_a_receipt_style_signature_is_refused(tmp_path, vendor):
+    body = _body(vendor)
+    body["signature"] = vendor.sign(wire.encode(body)).hex()      # no licence domain
+    _drop(tmp_path, body)
+    assert _check(tmp_path, vendor).status == licence.TAMPERED
+
+
+@pytest.mark.parametrize("today,expected", [
+    ("2027-12-16", licence.OK), ("2027-12-17", licence.OK),
+    ("2027-12-18", licence.EXPIRED), ("2030-01-01", licence.EXPIRED),
+    ("2026-12-16", licence.OK), ("2026-12-15", licence.NOT_YET)])
+def test_expiry_and_start_boundaries(tmp_path, vendor, today, expected):
+    _drop(tmp_path, _signed(vendor))
+    assert _check(tmp_path, vendor, today=today).status == expected
+
+
+def test_today_accepts_date_and_datetime(tmp_path, vendor):
+    _drop(tmp_path, _signed(vendor))
+    assert _check(tmp_path, vendor, today=datetime.date(2027, 12, 17)).ok
+    assert not _check(tmp_path, vendor, today=datetime.datetime(2027, 12, 18, 1)).ok
+
+
+def test_absent_licence(tmp_path, vendor):
+    assert _check(tmp_path, vendor).status == licence.ABSENT
+
+
+@pytest.mark.parametrize("text", [
+    "", "not json", "[]", "null", "{}", '{"v":1}', "\x00\xff", "{" * 5000,
+    '{"v":1,"v":1}'])
+def test_malformed_files(tmp_path, vendor, text):
+    _drop(tmp_path, text)
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+
+
+def test_duplicate_key_is_malformed(tmp_path, vendor):
+    record = _signed(vendor)
+    text = json.dumps(record)[:-1] + ', "org": "Second"}'
+    _drop(tmp_path, text)
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+
+
+@pytest.mark.parametrize("over", [
+    {"v": 2}, {"v": True}, {"issued": "2026-13-01"}, {"issued": "26-12-17"},
+    {"expires": "2026-01-01"}, {"org": ""}, {"org": "x" * 121},
+    {"plan": 5}, {"key_id": "abc"}])
+def test_bad_shape_is_malformed(tmp_path, vendor, over):
+    _drop(tmp_path, _signed(vendor, **over))
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+
+
+def test_extra_and_absent_members_are_malformed(tmp_path, vendor):
+    record = _signed(vendor)
+    record["extra"] = "x"
+    _drop(tmp_path, record)
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+    record = _signed(vendor)
+    del record["plan"]
+    _drop(tmp_path, record)
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+
+
+def test_oversize_file_is_malformed(tmp_path, vendor):
+    _drop(tmp_path, " " * (licence.MAX_LICENCE_BYTES + 1) + json.dumps(_signed(vendor)))
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+
+
+def test_symlink_and_folder_are_malformed(tmp_path, vendor):
+    real = tmp_path / "elsewhere.json"
+    real.write_text(json.dumps(_signed(vendor)))
+    folder = tmp_path / "paid"
+    folder.mkdir()
+    (folder / "licence.json").symlink_to(real)
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+    (folder / "licence.json").unlink()
+    (folder / "licence.json").mkdir()
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+
+
+def test_every_line_is_plain_and_free_of_banned_words(tmp_path, vendor):
+    lines = list(licence._LINES.values())
+    assert len(lines) == 8
+    for line in lines:
+        assert "\n" not in line and line.endswith(".")
+        assert not any(word in line.lower() for word in BANNED)
+        assert "Traceback" not in line
+    for state in (licence.PACK_ABSENT, licence.PACK_TOO_NEW, licence.PACK_NOT_CHECKED,
+                  licence.PACK_OK):
+        assert not any(w in licence._pack_line(state).lower() for w in BANNED)
+
+
+def test_same_input_same_result(tmp_path, vendor):
+    _drop(tmp_path, _signed(vendor))
+    assert _check(tmp_path, vendor) == _check(tmp_path, vendor)
+
+
+# ---------------------------------------------------------------- the pack loader
+
+def _pack(issued="2026-12-15"):
+    return {"pack_format": 1, "pack_version": "2026.12.15", "issued": issued}
+
+
+def _verify_ok(raw):
+    return json.loads(raw)
+
+
+def _setup(tmp_path, vendor, pack=True, **over):
+    _drop(tmp_path, _signed(vendor, **over))
+    if pack:
+        _drop(tmp_path, json.dumps(_pack()), name="report-card-pack-2026.12.15.sgpack")
+
+
+def _state(tmp_path, vendor, verify=_verify_ok, today=TODAY):
+    return licence.paid_state(tmp_path, today=today, trusted_keys=[_raw(vendor)],
+                              verify_pack=verify)
+
+
+def test_licence_and_pack_unlock(tmp_path, vendor):
+    _setup(tmp_path, vendor)
+    state = _state(tmp_path, vendor)
+    assert state.unlocked and state.pack["pack_version"] == "2026.12.15"
+
+
+def test_absent_pack_with_good_licence_is_free_with_one_line(tmp_path, vendor):
+    _setup(tmp_path, vendor, pack=False)
+    state = _state(tmp_path, vendor)
+    assert not state.unlocked and state.pack_status == licence.PACK_ABSENT
+    assert "no pack file" in state.line
+
+
+@pytest.mark.parametrize("make", ["expired", "absent", "tampered"])
+def test_bad_licence_never_reads_the_pack(tmp_path, vendor, make):
+    calls = []
+    _setup(tmp_path, vendor, pack=True)
+    if make == "expired":
+        today = "2030-01-01"
+    else:
+        today = TODAY
+    if make == "absent":
+        (tmp_path / "paid" / "licence.json").unlink()
+    if make == "tampered":
+        path = tmp_path / "paid" / "licence.json"
+        path.write_text(path.read_text().replace("Example Org", "Other Org"))
+    state = _state(tmp_path, vendor, verify=lambda raw: calls.append(raw), today=today)
+    assert not state.unlocked and calls == []
+    assert state.pack_status == licence.PACK_NOT_CHECKED
+
+
+def test_pack_checker_refusal_is_free_and_names_only_the_class(tmp_path, vendor):
+    class BadSignature(Exception):
+        pass
+
+    def refuse(raw):
+        raise BadSignature("secret text that must not be printed")
+
+    _setup(tmp_path, vendor)
+    state = _state(tmp_path, vendor, verify=refuse)
+    assert not state.unlocked and state.pack_status == licence.PACK_REFUSED
+    assert "BadSignature" in state.line and "secret text" not in state.line
+
+
+def test_pack_issued_after_licence_end_is_refused(tmp_path, vendor):
+    _setup(tmp_path, vendor)
+    state = _state(tmp_path, vendor, verify=lambda raw: _pack(issued="2028-01-01"))
+    assert state.pack_status == licence.PACK_TOO_NEW and not state.unlocked
+
+
+def test_pack_without_issue_date_is_refused(tmp_path, vendor):
+    _setup(tmp_path, vendor)
+    assert _state(tmp_path, vendor, verify=lambda raw: {}).pack_status == licence.PACK_REFUSED
+
+
+def test_two_pack_files_is_refused(tmp_path, vendor):
+    _setup(tmp_path, vendor)
+    _drop(tmp_path, json.dumps(_pack()), name="old.sgpack")
+    assert _state(tmp_path, vendor).pack_status == licence.PACK_REFUSED
+
+
+def test_pack_symlink_and_oversize_refused(tmp_path, vendor):
+    _setup(tmp_path, vendor, pack=False)
+    real = tmp_path / "real.bin"
+    real.write_text("{}")
+    (tmp_path / "paid" / "x.sgpack").symlink_to(real)
+    assert _state(tmp_path, vendor).pack_status == licence.PACK_REFUSED
+    (tmp_path / "paid" / "x.sgpack").unlink()
+    (tmp_path / "paid" / "x.sgpack").write_bytes(b"0" * (licence.MAX_PACK_BYTES + 1))
+    assert _state(tmp_path, vendor).pack_status == licence.PACK_REFUSED
+
+
+def test_loader_reads_only_the_drop_folder(tmp_path, vendor):
+    # A pack file next to the licence folder (not in it) is never found.
+    _setup(tmp_path, vendor, pack=False)
+    (tmp_path / "report-card-pack-1.sgpack").write_text(json.dumps(_pack()))
+    assert _state(tmp_path, vendor).pack_status == licence.PACK_ABSENT
+
+
+def test_default_home_follows_the_sunglasses_home_variable(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path))
+    assert licence.drop_dir() == tmp_path / "paid"
+
+
+# ---------------------------------------------------------------- no network
+
+def test_no_socket_is_opened_by_any_check(tmp_path, vendor, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("network used")
+    monkeypatch.setattr(socket, "socket", boom)
+    monkeypatch.setattr(socket, "create_connection", boom)
+    monkeypatch.setattr(socket, "getaddrinfo", boom)
+    _setup(tmp_path, vendor)
+    assert _state(tmp_path, vendor).unlocked
+    assert _check(tmp_path / "nowhere", vendor).status == licence.ABSENT
+
+
+def test_module_imports_no_network_or_process_library():
+    tree = ast.parse(pathlib.Path(licence.__file__).read_text())
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module.split(".")[0])
+    banned = {"socket", "urllib", "http", "requests", "httpx", "ssl", "subprocess",
+              "ftplib", "smtplib", "asyncio", "aiohttp", "webbrowser"}
+    assert not (names & banned), names & banned
+    source = pathlib.Path(licence.__file__).read_text().lower()
+    assert "exec(" not in source and "eval(" not in source
+
+
+def test_no_private_key_or_signing_function_ships_in_the_module():
+    source = pathlib.Path(licence.__file__).read_text()
+    assert ".sign(" not in source and "generate()" not in source
+    assert "private" not in source.lower().replace("private key anywhere", "")
+
+
+def test_control_character_in_a_field_is_malformed(tmp_path, vendor):
+    record = _body(vendor, org="a\nb")
+    record["signature"] = "0" * 128
+    _drop(tmp_path, record)
+    assert _check(tmp_path, vendor).status == licence.MALFORMED
+
+
+def test_refusal_shows_the_checkers_code_not_its_message(tmp_path, vendor):
+    class Refused(Exception):
+        code = "PACK_SIGNATURE_INVALID"
+
+    def refuse(raw):
+        raise Refused("PACK_SIGNATURE_INVALID: detail with file text")
+
+    _setup(tmp_path, vendor)
+    state = _state(tmp_path, vendor, verify=refuse)
+    assert "PACK_SIGNATURE_INVALID" in state.line and "detail" not in state.line
+
+
+def test_checker_returning_an_object_and_the_formula_version_pass_through(tmp_path, vendor):
+    seen = {}
+
+    class Checked:
+        issued = "2026-12-15"
+
+    def check(raw, formula_version=None):
+        seen["fv"] = formula_version
+        return Checked()
+
+    _setup(tmp_path, vendor)
+    state = licence.paid_state(tmp_path, today=TODAY, trusted_keys=[_raw(vendor)],
+                               verify_pack=check, formula_version=1)
+    assert state.unlocked and seen["fv"] == 1 and isinstance(state.pack, Checked)
+
+
+# ---------------------------------------------------------------- the real pack checker
+
+def _real_pack(private, fingerprint, **over):
+    import copy
+    from sunglasses import packfile
+    row = {"title": "Fix", "why": "Why", "steps": ["Step one"], "check": "Check",
+           "verified_on": "2026-12-14",
+           "refs": [{"framework": "owasp_llm_top10", "id": "LLM01", "name": "Prompt Injection"}]}
+    body = {"pack_format": 1, "pack_version": "2026.12.15", "grade_formula_version": 1,
+            "issued": "2026-12-15", "signed_by": fingerprint,
+            "fixes": {k: copy.deepcopy(row) for k in packfile.required_keys()}}
+    body.update(over)
+    body["signature"] = private.sign(packfile.signing_bytes(body)).hex()
+    return json.dumps(body, indent=1)
+
+
+def test_licence_and_the_real_pack_checker_unlock_and_refuse_with_the_checkers_codes(tmp_path, vendor):
+    import functools
+    packfile = pytest.importorskip("sunglasses.packfile")
+    pack_key = ed25519.Ed25519PrivateKey.generate()
+    pack_public = _raw(pack_key)
+    fingerprint = wire.key_fingerprint(pack_public)
+    verify = functools.partial(packfile.verify_pack, trusted=[(fingerprint, pack_public.hex())])
+    _drop(tmp_path, _signed(vendor))
+    pack = _drop(tmp_path, _real_pack(pack_key, fingerprint), name="report-card-pack-2026.12.15.sgpack")
+
+    state = _state(tmp_path, vendor, verify=verify)
+    assert state.unlocked and state.pack.version == "2026.12.15"
+
+    pack.write_text(pack.read_text().replace('"Fix"', '"Edited"', 1))
+    state = _state(tmp_path, vendor, verify=verify)
+    assert not state.unlocked and "PACK_SIGNATURE_INVALID" in state.line
+
+    pack.write_text(_real_pack(pack_key, fingerprint, issued="2028-01-01"))
+    assert _state(tmp_path, vendor, verify=verify).pack_status == licence.PACK_TOO_NEW
+
+    pack.write_text(_real_pack(pack_key, fingerprint))
+    other = functools.partial(packfile.verify_pack, trusted=[])
+    assert "PACK_NO_TRUSTED_KEY" in _state(tmp_path, vendor, verify=other).line
+    wrong_formula = functools.partial(packfile.verify_pack, trusted=[(fingerprint, pack_public.hex())])
+    state = licence.paid_state(tmp_path, today=TODAY, trusted_keys=[_raw(vendor)],
+                               verify_pack=wrong_formula, formula_version=2)
+    assert "PACK_FORMULA_MISMATCH" in state.line
