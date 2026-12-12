@@ -231,8 +231,9 @@ def test_the_quote_floors_still_hold_with_a_line_break(engine, quote):
 @pytest.mark.parametrize("value", REPORTED_NOW)
 @pytest.mark.parametrize("name", NAMES)
 def test_every_name_reports_what_is_not_a_whole_placeholder_word(engine, name, value, channel):
-    # The grid goes through the engine for each name: the leetspeak fold reads a dollar sign as the
-    # letter s, so each name is checked through the real engine instead of by a string match.
+    # Each name goes through the engine, not through the rule's expression alone: the rule reads the
+    # engine's view of the text, and the engine's folds change how a name and its value look, so only the
+    # engine shows what the rule is given for every one of the nine names.
     if len(value.split()[0]) >= 4:   # a bare value ends at the first blank; under 4 characters it is under the floor
         assert RULE in _ids(engine, f"{name}={value}", channel)[1], (name, value, channel)
     assert RULE in _ids(engine, f"{name}='{value}'", channel)[1], (name, value, channel)
@@ -383,3 +384,27 @@ def test_a_key_alone_in_a_sentence_is_not_a_finding_of_the_twin(engine, key, cha
 def test_two_keys_alone_are_not_a_finding_of_the_twin(engine, channel):
     text = "The template lists " + ", ".join(KEYWORDS[:4]) + " and " + KEYWORDS[-1] + " as the names to fill in."
     assert RULE not in _ids(engine, text, channel)[1]
+
+
+# ── 8. the written forms of the sign ─────────────────────────────────────────
+#
+# The plain line is reported, and so is the same line with the `=` written as a character reference, a
+# percent escape or a backslash escape: the engine reads those forms before it matches. The rows below hold
+# that for this rule on every channel it reads, one row for each listed form of the equals sign.
+
+SIGN_FORMS = {
+    "decimal reference": "&#61;", "hex reference": "&#x3d;", "hex reference, capital": "&#x3D;",
+    "padded decimal": "&#0061;", "padded hex": "&#x003d;", "decimal, no semicolon": "&#61",
+    "named reference": "&equals;", "percent": "%3D", "percent, small": "%3d",
+    "backslash x": "\\x3d", "backslash u": "\\u003d",
+}
+
+
+def test_the_plain_sign_is_the_answer_every_written_form_is_held_to(engine):
+    assert _fires(engine, "TOKEN=" + VALUE)
+
+
+@pytest.mark.parametrize("channel", RESULT_CHANNELS)
+@pytest.mark.parametrize("form", sorted(SIGN_FORMS))
+def test_a_written_form_of_the_sign_answers_like_the_plain_line(engine, form, channel):
+    assert RULE in _ids(engine, "TOKEN" + SIGN_FORMS[form] + VALUE, channel)[1]

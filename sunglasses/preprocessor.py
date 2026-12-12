@@ -352,18 +352,59 @@ _IGNORABLE_BETWEEN_WORDS = re.compile(
     f"(?<=[{_WORD_CHAR}])[{_IGNORABLE_CLASS}]+(?=[{_WORD_CHAR}])")
 WORD_CHAR = re.compile(f"[{_WORD_CHAR}]")
 
-# A numeric character reference that spells an ASCII letter or digit. Markup
-# escapes (&lt; &#60; &#39; ...) are left alone on purpose: decoding them would
-# turn every escaped code sample in a web page into live markup.
+# A numeric character reference that spells an ASCII letter or digit, or one of
+# the two signs that join a name to its value (= and :). Markup escapes
+# (&lt; &#60; &#39; ...) are left alone on purpose: decoding them would turn
+# every escaped code sample in a web page into live markup.
 _LETTER_REFERENCE = re.compile(r"&#(?:[xX]0*([0-9A-Fa-f]{1,6})|0*([0-9]{1,7}));?")
 _REFERENCE_TAIL = frozenset("0123456789abcdefABCDEFxX;")
+_NAME_VALUE_SIGNS = (58, 61)
+
+# The same two signs written as a named reference, a percent code or a backslash
+# escape. Each form is the whole escape: two hex digits after % and \x, four
+# after \u, so the start of a longer escape stays as written.
+_SIGN_FORM = re.compile(r"&equals;|&colon;|%3[dDaA]|\\x3[dDaA]|\\u003[dDaA]")
+_DECODED_FORM = re.compile(_LETTER_REFERENCE.pattern + "|" + _SIGN_FORM.pattern)
 
 
 def _letter_reference(match):
     value = int(match.group(1), 16) if match.group(1) else int(match.group(2))
-    if value < 128 and chr(value).isalnum():
+    if value < 128 and (chr(value).isalnum() or value in _NAME_VALUE_SIGNS):
         return chr(value)
     return match.group(0)
+
+
+def _sign_form(text: str) -> str:
+    """The sign a written form stands for: = for &equals; %3d \\x3d \\u003d, : for the rest."""
+    return "=" if text.lower() in ("&equals;", "%3d", "\\x3d", "\\u003d") else ":"
+
+
+def has_written_sign(text: str) -> bool:
+    """True when the text holds a named reference, a percent code or a backslash escape that
+    decode_letter_references turns into = or :. (A numeric reference is read through the
+    `&#` check the caller already makes.)"""
+    if "&" not in text and "%" not in text and "\\" not in text:
+        return False
+    return _SIGN_FORM.search(text) is not None
+
+
+def first_written_sign(text: str) -> int:
+    """Index of the first place in the text that decode_letter_references turns into = or :
+    (a named reference, a percent code, a backslash escape, or a numeric reference to one of
+    the two), or -1 when there is none."""
+    best = -1
+    if "&" in text or "%" in text or "\\" in text:
+        found = _SIGN_FORM.search(text)
+        if found:
+            best = found.start()
+    if "&#" in text:
+        for found in _LETTER_REFERENCE.finditer(text):
+            if best != -1 and found.start() > best:
+                break
+            if _letter_reference(found) in ("=", ":"):
+                best = found.start()
+                break
+    return best
 
 
 def decoded_before(text: str, pos: int) -> str:
@@ -390,12 +431,18 @@ def decoded_at(text: str, pos: int) -> str:
     return text[pos] if pos < len(text) else ""
 
 
+def _decoded_form(match):
+    text = match.group(0)
+    return _letter_reference(match) if text.startswith("&#") else _sign_form(text)
+
+
 def decode_letter_references(text: str) -> str:
     """Decode the numeric character references that spell ASCII letters or digits
-    (&#105; &#x69; -> i). Anything else, markup escapes included, is kept."""
-    if "&#" not in text:
+    (&#105; &#x69; -> i), and the written forms of the signs = and : (&#61; &equals;
+    %3d \\x3d \\u003d). Anything else, markup escapes included, is kept."""
+    if "&" not in text and "%" not in text and "\\" not in text:
         return text
-    return _LETTER_REFERENCE.sub(_letter_reference, text)
+    return _DECODED_FORM.sub(_decoded_form, text)
 
 
 # An ignorable run between two Braille cells. Braille words are written cell
@@ -609,8 +656,9 @@ NORMALIZATION_STEPS = (
      ("replace_homoglyphs", "replace_lookalikes")),
     ("html_references", "HTML character references such as &#105;",
      ("decode_html_entities", "decode_letter_references")),
-    ("url_encoding", "URL percent-encoding such as %69", ("decode_url_encoding",)),
-    ("hex_escapes", "hex escapes such as \\x69", ("decode_hex_escapes",)),
+    ("url_encoding", "URL percent-encoding such as %69",
+     ("decode_url_encoding", "decode_letter_references")),
+    ("hex_escapes", "hex escapes such as \\x69", ("decode_hex_escapes", "decode_letter_references")),
     ("base64", "base64 blobs, up to three nested layers with the decoders above",
      ("decode_base64_segments",)),
     ("leetspeak", "digits and symbols standing in for letters, such as 1gn0r3", ("decode_leetspeak",)),

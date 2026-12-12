@@ -56,7 +56,7 @@ from .preprocessor import (CONTROL_CHARS, ENRICH_MAX_LEN, HOMOGLYPHS, HTML_FALLB
                            space_ignorable_between_words, keyword_view_between_words,
                            paragraph_offsets_in_keyword_view, strip_ignorable, strip_invisible,
                            BLANKS, IGNORABLE_CHARS, PUNCT_LOOKALIKES, WORD_CHAR, decoded_at,
-                           decoded_before)
+                           decoded_before, has_written_sign, first_written_sign)
 
 # The lead-in that six shipped regexes (GLS-IP-006 and GLS-EX-030) begin with: a sentence
 # boundary character and then any whitespace, newlines included. The twin differs in one
@@ -942,6 +942,10 @@ def _compact_spaced_text(text: str) -> str:
     return replace_lookalikes(strip_ignorable(_spaced_text(text)))
 
 
+# The builders of the widened views, the ones whose view the regex lane reads with a written sign decoded.
+_WIDENED_BUILDERS = (_wide_fold_text, _wide_compact_text, _fold_spaced_text, _compact_spaced_text)
+
+
 def _normal_text(text: str) -> str:
     """The normalized view, built the way scan() builds it."""
     return normalize_with_length(text)[0]
@@ -977,7 +981,7 @@ class _Walk:
 
     __slots__ = ("raw", "low", "view", "held", "limit", "i", "j", "dead", "changed", "cuts", "active", "cursor",
                  "leftover", "vcursor", "guards", "gcursor", "guarded", "stops", "scursor", "record", "soft", "hard",
-                 "mark_i", "mark_j", "run", "brk")
+                 "mark_i", "mark_j", "run", "brk", "cut", "made")
 
     def __init__(self, raw: str, low: str, view: str, record=None):
         self.raw = raw
@@ -1008,6 +1012,8 @@ class _Walk:
         self.scursor = 0    # index into stops of the first offset not yet passed
         self.leftover = None  # view offsets where an escape the pipeline decodes begins
         self.vcursor = 0      # index into leftover of the first offset not yet passed
+        self.cut = None       # raw index from which the widened fold changed the text (see _fold_cut)
+        self.made = None      # the builder the scan says made this view, or None (see _RawAlign.note)
 
     @staticmethod
     def _variants(text: str):
@@ -1290,8 +1296,47 @@ class _Walk:
             return done + k
         return done
 
+    _NEVER = 1 << 60
+
+    def _fold_cut(self) -> int:
+        """The raw index from which the regex lane's widened fold has changed the text, where this
+        view is a widened view: the first place the raw text writes an = or a : as a reference, a
+        percent code or a backslash escape, which the widened builders read as the sign and the
+        base walk never saw decoded. From there the walk answers unknown. Any other view, and any
+        raw text with no such place, is walked as it always was. The scan reports which builder made the
+        view (see _RawAlign.note), and then the builder decides: a widened builder's view, whole or cut at
+        the input limit, is a widened view. A view nobody reported is told from the text: one that is only
+        the start of a widened view counts as a widened view, unless another builder gives it too."""
+        at = first_written_sign(self.raw)
+        if at < 0:
+            return self._NEVER
+        if self.made is not None:
+            # The scan says which builder made this view, so the text is not asked. A view from any other
+            # builder is walked once, as that builder's view. A view from a widened builder is a widened view,
+            # whole or cut short at the input limit, whatever another builder's longer first field looks like.
+            return at if self.made in _WIDENED_BUILDERS else self._NEVER
+        sep = " " + VIEW_SEP + " "
+        first = self.view[:self.limit]
+
+        def starts(build) -> bool:
+            made = build(self.raw)
+            if made is None:
+                return False
+            k = made.find(sep)
+            return (made if k == -1 else made[:k]).startswith(first)
+
+        # A view that a builder other than the widened ones also gives (the pipeline's own view, the
+        # folds that leave escapes as written, the shadow views) is walked once, as that builder's view, as it always was.
+        if any(starts(build) for build in (_normal_text, _fold_text, _compact_text, _shadow_fold_text, decode_shadow_ascii)):
+            return self._NEVER
+        if any(starts(build) for build in _WIDENED_BUILDERS):
+            return at
+        return self._NEVER
+
     def advance(self, target: int) -> None:
         raw, view = self.raw, self.view
+        if self.cut is None:
+            self.cut = self._fold_cut()
         while self.i < target and not self.dead:
             run = self._equal_run(target)
             if run:
@@ -1302,6 +1347,9 @@ class _Walk:
                 self.dead = True
                 break
             i, j = self.i, self.j
+            if j >= self.cut:
+                self.dead = True
+                break
             c = raw[j]
             if self._next_stop(j) == j:
                 self.dead = True
@@ -1612,11 +1660,29 @@ class _RawAlign(_ViewEnds):
         # What normalize_with_length reported for this input; None to ask the pipeline.
         self._record = record
         self._moved = {}
+        self._made = {}
         _ViewEnds.__init__(self)
 
     @property
     def raw(self) -> str:
         return self._raw
+
+    def note(self, view: str, build) -> None:
+        """Say which builder made `view` from the raw text. The walk of the view reads this before its first
+        step (see _Walk._fold_cut). A view that is never noted is judged from the text: it is cut in the same
+        way when it is only the start of a widened view and no other builder gives it too."""
+        self._made[id(view)] = (view, build)
+
+    def _walk_of(self, view: str):
+        walk = self._walks.get(id(view))
+        if walk is None or walk.view is not view:
+            if self._low is None:
+                self._low = _ascii_lower(self._raw)
+            walk = self._walks[id(view)] = _Walk(self._raw, self._low, view, self._record)
+            made = self._made.get(id(view))
+            if made is not None and made[0] is view:
+                walk.made = made[1]
+        return walk
 
     def moved(self, view: str, pos: int) -> bool:
         """Whether view[pos] stands in a reversed view: a view behind the plain one that
@@ -1640,30 +1706,18 @@ class _RawAlign(_ViewEnds):
         return any(lo <= pos < hi for lo, hi in cached[1])
 
     def holds(self, view: str, lo: int, hi: int, spaced=None, breaks=None) -> bool:
-        walk = self._walks.get(id(view))
-        if walk is None or walk.view is not view:
-            if self._low is None:
-                self._low = _ascii_lower(self._raw)
-            walk = self._walks[id(view)] = _Walk(self._raw, self._low, view, self._record)
+        walk = self._walk_of(view)
         return walk.holds(lo, hi, spaced, breaks)
 
     def origin(self, view: str, pos: int):
         """Raw index of view[pos] (see _Walk.origin), or None."""
-        walk = self._walks.get(id(view))
-        if walk is None or walk.view is not view:
-            if self._low is None:
-                self._low = _ascii_lower(self._raw)
-            walk = self._walks[id(view)] = _Walk(self._raw, self._low, view, self._record)
+        walk = self._walk_of(view)
         return walk.origin(pos)
 
     def covers(self, view: str, pos: int) -> bool:
         """Whether the walk of `view` got past view[pos] before it ended. False
         means the raw text does not say where that character came from."""
-        walk = self._walks.get(id(view))
-        if walk is None or walk.view is not view:
-            if self._low is None:
-                self._low = _ascii_lower(self._raw)
-            walk = self._walks[id(view)] = _Walk(self._raw, self._low, view, self._record)
+        walk = self._walk_of(view)
         walk.advance(pos + 1)
         return walk.i > pos
 
@@ -4203,6 +4257,7 @@ class SunglassesEngine:
         the same place and takes that place's origin, but only after the view is
         found to hold exactly that rewrite of the plain text at that point, and
         never for a character the rewrite changed."""
+        align.note(view, build)
         sep = " " + VIEW_SEP + " "
         seps = []
         at = view.find(sep) if shape else -1
@@ -6227,9 +6282,9 @@ class SunglassesEngine:
         # covers, as it would be in the twin. A rule that also carries a regex becomes a candidate of
         # this view and is corroborated on this view's own normalized text (step 3.5), the text its
         # keyword stood in. Nothing else about a finding that stands changes. A text
-        # without such a run (every ASCII text with no control character or letter
-        # reference) gets no second reading.
-        wide_input = not text.isascii() or "&#" in text or bool(CONTROL_CHARS.search(text))
+        # without such a run (every ASCII text with no control character, letter
+        # reference or written sign) gets no second reading.
+        wide_input = not text.isascii() or "&#" in text or bool(CONTROL_CHARS.search(text)) or has_written_sign(text)
         decoded = spaced = keyword_view = None
         spaced_candidates = {}
         if wide_input:
@@ -6288,7 +6343,9 @@ class SunglassesEngine:
         # sequences and expands some code points), look-alike letters and
         # punctuation mapped to their ASCII character, a blank-drawn character
         # read as a space, and a numeric character reference that spells an
-        # ASCII letter or digit decoded (preprocessor.IGNORABLE_RANGES,
+        # ASCII letter or digit decoded, and an = or a : written as a reference,
+        # a named reference, a percent code or a backslash escape
+        # (preprocessor.IGNORABLE_RANGES,
         # PUNCT_LOOKALIKES, BLANKS, decode_letter_references). Without them a
         # TAG-block code point, a Hangul filler, a bidi control or a variation
         # selector in each word, a minus sign for a hyphen or one character
@@ -6299,9 +6356,11 @@ class SunglassesEngine:
         # decoding, leet, whitespace-collapse and ROT13 / reversed steps
         # change length and meaning, and on a long document they re-create
         # the spread-text false positives the co-occurrence window exists to
-        # prevent (see step 3.5). Two of them change ASCII: the letter
-        # reference, and deleting an ASCII control character (a NUL, a bell, a
-        # delete byte). ASCII input without "&#" or a control (the common case)
+        # prevent (see step 3.5). Two of them change ASCII: the reference
+        # fold (a letter or a digit written as a character reference, and an = or a
+        # : written as a reference, a named reference, a percent code or a
+        # backslash escape), and deleting an ASCII control character (a NUL, a
+        # bell, a delete byte). ASCII input without "&#", a written sign or a control (the common case)
         # is therefore never folded and never pays a second pass; input that
         # folds to itself does not either.
         #
