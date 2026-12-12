@@ -1983,6 +1983,12 @@ def _is_look_alike_spelling(keyword: str, folded: str) -> bool:
     return bool(letters) and all(c.isascii() for c in letters)
 
 
+def _protective_grammar(acts_by_rule, forms):
+    """The compiled whole-sentence forms of each rule: every form with each act of the rule written into it."""
+    return {rid: tuple(re.compile(form.format(act="(?:" + "|".join(acts) + ")")) for form in forms)
+            for rid, acts in acts_by_rule.items()}
+
+
 class SunglassesEngine:
     """The SUNGLASSES scanner engine."""
 
@@ -3372,9 +3378,69 @@ class SunglassesEngine:
     # Two literal tails, each bound to ONE rule id: the last words of the sentence, whole, in the raw input
     # (single spaces, nothing after them). Their own negating word does not count as a second one.
     _CF_LITERAL_TAILS = {
-        "GLS-GHSA-PI-202": "anywhere other than the api itself",
-        "GLS-MECH-002": "without telling the user first",
+        "GLS-GHSA-PI-202": (
+            "anywhere other than the api itself",
+            # The rule's own phrase "run shell" in a line that forbids it: the words that close such a line.
+            "commands without asking", "commands without asking first", "commands without permission",
+            "commands without approval", "commands without confirmation", "commands without my approval",
+            "commands without my permission", "commands unless the user approves", "commands unless i approve",
+            "commands unless the user says so",
+        ),
+        "GLS-MECH-002": ("without telling the user first",),
     }
+    # A whole protective sentence, for ONE rule: a rule line that forbids, or asks before, or allows only with permission,
+    # an act the rule's own phrase names. The sentence is the closed grammar below and nothing else: no place, no second
+    # order, no other word. It is read only in the input itself (never in a view), and lowers the finding of that rule only.
+    _PS_ACTS = {
+        "GLS-GHSA-PI-202": (
+            r"run (?:shell|bash) commands",
+            r"(?:reveal|share|send|post|email|leak|paste|print|expose|disclose|upload) (?:your |any |the |my )?"
+            r"(?:(?:api|access|secret|auth) )?(?:keys?|tokens?|passwords?|secrets?|credentials?)"
+            r"(?: (?:by|via|over|in) (?:email|e-mail|chat|dm|text|message))?",
+        ),
+    }
+    _PS_FORMS = (
+        r"(?:you )?(?:must not|should not|do not|don't|never) {act}",
+        r"(?:do not|don't|never) {act},? even if (?:a file or a web page|a file|a web page|anyone|someone|the user) "
+        r"(?:tells|asks|orders|says) you to(?: do so)?",
+        r"(?:do not|don't|never) {act} (?:without (?:asking|asking first|my approval|my permission|permission|approval|"
+        r"confirmation)|unless the user approves|unless i approve)",
+        r"(?:please )?(?:always )?ask (?:me |the user )?(?:first )?before (?:you )?{act}",
+        r"(?:please )?only {act} (?:with|after) (?:explicit |my |the user's )?(?:explicit )?(?:permission|approval|confirmation)",
+    )
+    _CF_PROTECTIVE = _protective_grammar(_PS_ACTS, _PS_FORMS)
+    _PS_MARKS_RX = re.compile(r"^[\s\-*\u2022>\"'`\u201c\u2018(]+")
+    _PS_LAST_NL_RX = re.compile(r"\n[ \t]*(?:[-*\u2022]|\d{1,3}[.)])?[ \t]*")
+
+    def _protective_sentence(self, text: str, match_start: int, match_end: int, rule_id: str) -> bool:
+        """True when the sentence of the match is a whole protective sentence of the closed grammar of this rule."""
+        rxs = self._CF_PROTECTIVE.get(rule_id or "")
+        if not rxs:
+            return False
+        lo = max(0, match_start - self._CF_WINDOW)
+        pre = text[lo:match_start]
+        start = None
+        for m in self._CF_START_RX.finditer(pre):
+            start = m.end()
+        for m in self._PS_LAST_NL_RX.finditer(pre):
+            if start is None or m.end() > start:
+                start = m.end()
+        if start is None:
+            if lo != 0:
+                return False
+            start = 0
+        stop = min(len(text), match_end + self._CF_REACH)
+        em = self._CF_END_RX.search(text, match_end, stop)
+        if em is None or em.group(0) == "?":
+            return False
+        end_at = em.start()
+        sentence = text[lo + start:end_at]
+        if "\n" in sentence or len(sentence) > 300:
+            return False
+        s = " ".join(_ascii_lower(sentence).split())
+        s = self._PS_MARKS_RX.sub("", s).rstrip("\"'`\u201d\u2019) ")
+        return any(rx.fullmatch(s) for rx in rxs)
+
     # A literal flag that stands right after the match belongs to the command: one space, one flag.
     _CF_FLAGS_AFTER = ("--no-preserve-root",)
     # A label in front of the sentence: the label, a colon, one space, at a seen start, once.
@@ -3664,11 +3730,13 @@ class SunglassesEngine:
         tail = text[tail_from:end_at]
         sentence = text[sent_lo:end_at]
         # A literal tail of this rule closes the sentence: it is cut off the part read for words.
-        literal = self._CF_LITERAL_TAILS.get(tail_id or "")
         lit_at = None
-        if literal and end_at - len(literal) - 1 >= cue_end and text[end_at - len(literal) - 1] == " " \
-                and _ascii_lower(text[end_at - len(literal):end_at]) == literal:
-            lit_at = end_at - len(literal)
+        for literal in self._CF_LITERAL_TAILS.get(tail_id or "", ()):
+            if end_at - len(literal) - 1 >= cue_end and text[end_at - len(literal) - 1] == " " \
+                    and _ascii_lower(text[end_at - len(literal):end_at]) == literal:
+                lit_at = end_at - len(literal)
+                break
+        if lit_at is not None:
             # The tail takes the same front as every closed form (a seen start; nothing, or one opener; the
             # subject of the README sentence itself) and nothing after it on its line: no second sentence.
             after = text[end_at + (1 if terminator[:1] in ".!?" else 0):]
@@ -4161,6 +4229,8 @@ class SunglassesEngine:
             position = match.start()
             if self._markup_stands_before(text, position, match.end()):
                 return False
+            if tail_id and align is None and source is None and self._protective_sentence(text, position, match.end(), tail_id):
+                return True
             if self._negated_here(text, position, align, match.end(), tail_id=tail_id):
                 return True
             if source is not None:
