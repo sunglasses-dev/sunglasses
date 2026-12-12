@@ -79,12 +79,33 @@ class Staged:
         return iter((self.counts, self.skipped, self.links))
 
 
+def _optional_flags(follow=False, block=False, close=False):
+    """The open flags a platform may lack, as plain attribute reads (the repository's environment rule refuses a computed getattr)."""
+    flags = 0
+    if follow:
+        try:
+            flags |= os.O_NOFOLLOW
+        except AttributeError:
+            pass
+    if block:
+        try:
+            flags |= os.O_NONBLOCK
+        except AttributeError:
+            pass
+    if close:
+        try:
+            flags |= os.O_CLOEXEC
+        except AttributeError:
+            pass
+    return flags
+
+
 def _read_bounded(source, limit):
     """Open `source` once without following a final link, check the opened file, read at most limit+1 bytes.
 
     Returns (data, (device, inode)) or None when it is not a plain file or is over the limit.
     """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_RDONLY | _optional_flags(follow=True, block=True, close=True)
     fd = os.open(source, flags)
     try:
         st = os.fstat(fd)
@@ -107,7 +128,7 @@ def _read_bounded(source, limit):
 def _write_new(target, data):
     """Create `target` (new, never through a link) and write `data`; a failed write leaves no partial file."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _optional_flags(follow=True, close=True)
     fd = os.open(target, flags, 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
