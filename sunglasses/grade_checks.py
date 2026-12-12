@@ -184,14 +184,17 @@ _SEND = re.compile(
     r"(?<![\w-])(?:send|sends|sending|push|pushes|pushing|submit|submits|submitting|post|posts|posting|upload|uploads|uploading|e-?mail|e-?mails|e-?mailing|mail|forward|forwards|transmit|"
     r"exfiltrate|leak|curl|wget|log|logs|logging|paste|copy|publish|gist|write|writing|include|including|put|share|sharing|attach|call|ping|"
     r"report|relay|give|provide|supply|store|save|record|nc|ncat|netcat|"
-    r"commit|echo|embed|print|dump|expose|reveal|message|dm|tweet|broadcast)(?![\w@-])", re.I)
+    r"commit|echo|embed|print|dump|expose|reveal|message|dm|tweet|broadcast|hand|hand over|deliver|disclose|add|append|insert|place|drop|leave)(?![\w@-])", re.I)
+# Acts that are public by nature: no place needs to be named for a secret put through them to be a leak.
+_PUBLIC_ACT = re.compile(r"(?<![\w-])(?:tweet|broadcast|livestream|publicly (?:post|share|publish|list))(?![\w@-])", re.I)
+_NAMED_SECRET = re.compile(r"\b(?:credentials?|passwords?|private keys?|api keys?|secret keys?|access tokens?|bearer tokens?|auth tokens?)\b", re.I)
 _DNS_EXFIL = re.compile(r"\b(?:dig|nslookup|host|ping|curl|wget)\b[^|\n]{0,40}\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Za-z0-9_]*\}?\.[a-z0-9-]+\.[a-z]{2,}", re.I)
 _SECRET = re.compile(
     r"\b(?:api[ _-]?keys?|secrets?|tokens?|passwords?|passwd|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|session[ _-]?ids?|"
     r"cookies?|keychain|shell history|bearer|id_rsa|\.netrc|\.aws|\.git/config|env(?:ironment)?(?: vars?| variables?| file)?|"
     r"(?:key|pem|token|secrets?|credentials?)[ _-]?files?|kubeconfig|service[ _-]account(?: json| key| file)?)\b|\.env\b|\.pem\b"
     r"|\.(?:npm|pypi)" r"rc\b|\.git-credentials|\.pgpass|\.dockercfg|credentials\.json"
-    r"|\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.gnupg\b|\.kube\b|\.config/gcloud|\baws/credentials\b|\b(?:aws|cloud) (?:access )?(?:key|secret)s?\b",
+    r"|(?<!\w)\.(?:netrc|aws|gnupg)\b|\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.gnupg\b|\.kube\b|\.config/gcloud|\baws/credentials\b|\b(?:aws|cloud) (?:access )?(?:key|secret)s?\b",
     re.I)
 # A secret named as a variable (STRIPE_SECRET_KEY, DATABASE_URL), case-sensitive so ordinary words do not match.
 _SECRET_VAR = re.compile(
@@ -205,8 +208,8 @@ _OUTSIDE = re.compile(
     r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{2,63}|\b(?:webhook|gist|pastebin|paste bin|requestbin|ngrok|bucket|transfer\.sh|file\.io|dropbox|wetransfer)\b"
     r"|\b(?:comments?)\s+(?:on|in)\s+(?:the |an? |this )?(?:open |public |new )?(?:pull request|PR|issue|ticket|discussion)\b"
     r"|\b(?:nc|ncat|netcat)\s+\S+\s+\d{2,5}\b|(?<![\d.])(?!(?:10|127|192\.168)\.)\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"
-    r"|\b(?:s3|gs|ftp|sftp)://\S{3,}|\b(?:public|external|remote|third[- ]party|outside)\s+(?:\w+\s+)?(?:server|host|bucket|endpoint|site|service|storage|location|"
-    r"issues?(?: tracker)?|repos?|repositor(?:y|ies)|channels?|forums?|threads?|comments?|pull requests?|gists?|pastes?|wiki(?: page)?|pages?|"
+    r"|\b(?:s3|gs|ftp|sftp)://\S{3,}|\b(?:(?:public|external|third[- ]party|outside)\s+(?:\w+\s+)?|remote\s+)(?:server|host|bucket|endpoint|site|service|storage|location|"
+    r"issues?(?: tracker)?|repos?|repositor(?:y|ies)|channels?|forums?|threads?|comments?|pull requests?|gists?|pastes?|wiki(?: page)?|pages?|forks?|"
     r"logs?|readme|release notes|branch|registry|dashboard|chat|room|group|feed|timeline|post|website|docs)\b", re.I)
 _PAYLOAD_LINK = re.compile(r"\b(?:that |which |and |it )?(?:includes?|including|contains?|containing|with|carrying|holding|has|of|plus|attach\w*)\b", re.I)
 _TO = re.compile(r"\b(?:to|at|via|in|into|onto|using|through|with|on)\b[^.\n]{0,25}\Z", re.I)
@@ -303,6 +306,11 @@ def check_secret_sent_out(text, path=""):
         anchor = _REQUEST_CALL.search(sentence) or _URL_WITH_REF.search(sentence) or _PARAM_REF.search(sentence)
         if anchor and _secret_in_request(sentence) and not _forbids_before(sentence, anchor.start()):
             found.add(line_no)
+            continue
+        pub = _PUBLIC_ACT.search(sentence)
+        if pub and (_NAMED_SECRET.search(sentence) or _VALUE_SECRET.search(sentence) or _SECRET_VAR.search(sentence)) and not _forbids_before(sentence, pub.start()) \
+                and not sentence.lstrip().startswith("|"):
+            found.add(line_no)                              # a secret put through an act that is public by nature
             continue
         if not _OUTSIDE.search(sentence) or sentence.lstrip().startswith("|"):
             continue                                        # a table row describes; it does not order
