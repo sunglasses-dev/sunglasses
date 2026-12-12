@@ -4348,6 +4348,26 @@ def main():
              "Windsurf) and what each holds; read-only, changes and starts nothing")
     doctor_parser.set_defaults(func=cmd_doctor)
 
+    grade_parser = subparsers.add_parser(
+        "grade",
+        help="Grade the agent-facing files of a folder, and this machine's guard and signed log",
+        description=GRADE_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    grade_parser.add_argument("path", nargs="?", default=".", help="Folder to grade (default: the current folder)")
+    grade_parser.add_argument("--json", action="store_true", help="Output the grade as one JSON document")
+    grade_parser.add_argument("--date", metavar="YYYY-MM-DD", help="Date written on the report (default: today, UTC)")
+    grade_parser.add_argument("--no-machine", dest="no_machine", action="store_true",
+                              help="Do not check this machine's guard and signed log; grade the folder only")
+    grade_parser.add_argument("--from-scan", dest="from_scan", metavar="FILE",
+                              help="Grade an existing `scan --dir --json` document instead of scanning; "
+                                   "reads nothing else and checks no machine state")
+    grade_parser.add_argument("--badge", metavar="FILE",
+                              help="Also write a small SVG badge for the grade to FILE and print the one README line "
+                                   "that shows it. Made on this machine; no network call")
+    grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
+                              help="Exit 1 when the letter is worse than this one (A to F)")
+    grade_parser.set_defaults(func=cmd_grade)
+
     config_parser = subparsers.add_parser("config", help="Configure SUNGLASSES")
     config_parser.add_argument("--email", "-e", help="Set email for daily reports")
     config_parser.set_defaults(func=cmd_config)
@@ -4629,6 +4649,109 @@ EXIT CODES
   Precedence is 1 > 2 > 3 > 0. `0` and `3` never mean the same thing: "I looked
   and nothing is wired" is not "everything is fine".
 """
+
+
+GRADE_HELP = """Grade the files an AI agent reads, one letter and five scores.
+
+Reads only the agent-facing files of the folder (CLAUDE.md, AGENTS.md, skills,
+agent settings, MCP configs), runs the scan over them, and, unless you pass
+--no-machine, asks `doctor` and `receipts --verify` about this machine. The
+formula is published in sunglasses/grade.py. Nothing leaves your machine and no
+key is needed. The same input and date give the same bytes.
+
+Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
+3 a file was skipped or left unfinished (the grade is printed and capped)."""
+
+
+def _write_badge(path, text):
+    """Write the badge whole or not at all: a temporary file beside it, then a rename."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".grade-badge-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def cmd_grade(args):
+    """`sunglasses grade`: collect inputs (grade_inputs), apply the formula (grade), print."""
+    import datetime
+    import tempfile
+    from . import __version__
+    from . import grade as _grade
+    from . import grade_inputs as _inputs
+
+    def refuse(message):
+        if getattr(args, "json", False):
+            print(json.dumps({"error": message, "graded": False}, sort_keys=True))
+        else:
+            print(f"sunglasses grade: {message}", file=sys.stderr)
+        return 2
+
+    date = args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    badge = args.badge
+    if badge is not None:
+        # Judged before anything is scanned: a badge that cannot be written is not found out at the end.
+        if os.path.islink(badge) or os.path.isdir(badge):
+            return refuse("--badge needs a file name; a link or a folder is not written over")
+        if not os.path.isdir(os.path.dirname(os.path.abspath(badge))):
+            return refuse("the folder for --badge does not exist")
+    floor = None
+    if args.fail_below is not None:
+        floor = args.fail_below.strip().upper()
+        if floor not in _grade.LETTER_ORDER:
+            return refuse("--fail-below takes a letter from A to F")
+    try:
+        if args.from_scan:
+            try:
+                with open(args.from_scan, "rb") as fh:
+                    raw = fh.read(50 * 1024 * 1024 + 1)
+            except OSError as exc:
+                return refuse(f"cannot read {args.from_scan} ({exc.__class__.__name__})")
+            if len(raw) > 50 * 1024 * 1024:
+                return refuse("the scan document is over 50 MB")
+            try:
+                scan = json.loads(raw)
+            except ValueError:
+                return refuse("the scan document is not JSON")
+            doc = _grade.grade(scan, None, date=date, tool_version=__version__)
+        else:
+            root = args.path
+            if not os.path.isdir(root) or os.path.islink(root):
+                return refuse("the path is not a plain folder")
+            with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
+                staged, skipped = _inputs.stage_files(root, stage)
+                scan = _inputs.run_scan(stage) if sum(staged.values()) else {
+                    "files_scanned": 0, "file_results": []}
+            machine = None if args.no_machine else _inputs.collect_machine()
+            doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
+                               staged=staged, files_skipped=skipped)
+    except _grade.GradeInputError as exc:
+        return refuse(str(exc))
+
+    readme_line = None
+    if badge is not None:
+        try:
+            _write_badge(badge, _grade.render_badge(doc))
+        except OSError as exc:
+            return refuse(f"the badge could not be written ({exc.__class__.__name__})")
+        readme_line = _grade.badge_markdown(doc, badge)
+    sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
+    if readme_line is not None:
+        # One JSON document on stdout under --json, so the README line goes to stderr there.
+        print(("README line: " + readme_line) if args.json else ("\nBadge written to " + badge + "\nREADME line: " + readme_line),
+              file=sys.stderr if args.json else sys.stdout)
+    if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
+        return 1
+    if doc["scanned"]["files_incomplete"] or doc["scanned"]["files_skipped"]:
+        return 3
+    return 0
 
 
 def cmd_doctor(args, _run=None):
