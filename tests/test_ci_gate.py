@@ -1154,7 +1154,7 @@ def test_the_orphan_check_would_fire(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The interpreter lane (2026-12-12, the speed order). A pull request that changes code and nothing that
+# The interpreter lane (2026-12-12). A pull request that changes code and nothing that
 # decides how the package installs or is checked runs the full suite on 3.12 only; everything else keeps
 # all six. Executed for real, like the quick lane above, with a control for each way it could quietly
 # turn the six off.
@@ -1184,6 +1184,16 @@ def _versions_repo(tmp_path):
     for path in ("sunglasses/engine.py", "scripts/ci_classify.py"):
         (repo / path).parent.mkdir(parents=True, exist_ok=True); (repo / path).write_text("x\n")
     r("add", "."); r("commit", "-q", "-m", "mixed"); heads["mixed"] = r("rev-parse", "HEAD")
+    # A guarded file moved to an unguarded path: with rename detection only the new path would show.
+    r("checkout", "-q", "-b", "oldbase", heads["base"])
+    (repo / "scripts").mkdir(exist_ok=True); (repo / "scripts" / "old_helper.py").write_text("print('helper body that stays the same')\n" * 8)
+    (repo / "pytest.ini").write_text("[pytest]\naddopts = -q\n"); r("add", "."); r("commit", "-q", "-m", "oldbase"); heads["oldbase"] = r("rev-parse", "HEAD")
+    r("checkout", "-q", "-b", "moved", heads["oldbase"])
+    (repo / "sunglasses").mkdir(exist_ok=True); r("mv", "scripts/old_helper.py", "sunglasses/new_helper.py")
+    r("commit", "-q", "-m", "moved"); heads["moved"] = r("rev-parse", "HEAD")
+    r("checkout", "-q", "-b", "moved_ini", heads["oldbase"])
+    (repo / "docs").mkdir(exist_ok=True); r("mv", "pytest.ini", "docs/pytest-notes.txt")
+    r("commit", "-q", "-m", "moved_ini"); heads["moved_ini"] = r("rev-parse", "HEAD")
     return repo, heads
 
 
@@ -1196,6 +1206,11 @@ VERSIONS_ROWS = {
     "script": "scripts/ci_classify.py", "setup": "setup.py", "pyproject": "pyproject.toml", "manifest": "MANIFEST.in",
     "requirements": "requirements-dev.txt", "ini": "pytest.ini", "shard": "tests/ci_shard.py",
     "gate": "tests/test_ci_gate.py", "conftest": "tests/conftest.py", "init": "sunglasses/__init__.py",
+    # A conftest.py at any depth, the other packaging and tox files, and a requirements file or folder at any depth.
+    "conftest_nested": "sunglasses/tests/conftest.py", "conftest_deep": "tests/sub/deeper/conftest.py", "conftest_root": "conftest.py",
+    "setup_cfg": "setup.cfg", "tox": "tox.ini", "requirements_folder": "requirements/dev.txt",
+    "requirements_folder_in": "requirements/base.in", "requirements_nested": "docs/requirements.txt",
+    "requirements_dev_nested": "tests/requirements-test.txt",
 }
 VERSIONS_ONE = {"engine", "patterns", "preprocessor", "test", "docs", "stats", "mixed_code"}
 
@@ -1220,6 +1235,11 @@ def versions_behaviour_holds(doc, tmp_path) -> list[str]:
     rc, lines = _run_versions(body, tmp_path, repo, "pull_request", h["base"], h["mixed"], "mixed")
     if rc != 0 or lines != [f"pythons={ALL_PYTHONS_JSON}"]:
         bad.append(f"mixed: rc={rc} output={lines} (expected all six)")
+    # A guarded file moved away to an unguarded path keeps all six: the old path shows in the change list.
+    for tag in ("moved", "moved_ini"):
+        rc, lines = _run_versions(body, tmp_path, repo, "pull_request", h["oldbase"], h[tag], tag)
+        if rc != 0 or lines != [f"pythons={ALL_PYTHONS_JSON}"]:
+            bad.append(f"{tag}: rc={rc} output={lines} (expected all six)")
     # Every event that is not a pull request runs all six, whatever it changed.
     for event in ("push", "schedule", "workflow_dispatch"):
         rc, lines = _run_versions(body, tmp_path, repo, event, h["base"], h["engine"], event)
@@ -1261,14 +1281,23 @@ def test_the_one_interpreter_run_cannot_certify_a_release():
 
 
 def test_control_interpreter_lane_guard_narrowed(tmp_path):
-    needles = ("\\.github/|", "scripts/|", "setup\\.py|", "pyproject\\.toml|", "MANIFEST\\.in|", "pytest\\.ini|",
-               "tests/(ci_shard|test_ci_gate|conftest)\\.py|", "sunglasses/__init__\\.py", "requirements[^/]*\\.txt|")
+    needles = ("\\.github/|", "scripts/|", "setup\\.py|", "setup\\.cfg|", "tox\\.ini|", "pyproject\\.toml|", "MANIFEST\\.in|", "pytest\\.ini|",
+               "tests/(ci_shard|test_ci_gate)\\.py|", "sunglasses/__init__\\.py", "|(^|/)(conftest\\.py|requirements[^/]*\\.txt)$",
+               "|(^|/)requirements[^/]*/")
     for k, needle in enumerate(needles):
         def m(d, needle=needle):
             st = _versions_step(d)
             assert needle in st["run"], needle
             st["run"] = st["run"].replace(needle, "", 1)
         assert versions_behaviour_holds(_mutate(m), tmp_path / f"n{k}"), f"dropping {needle!r} from the guard was not seen"
+
+
+def test_control_interpreter_lane_reads_renames(tmp_path):
+    def m(d):
+        st = _versions_step(d)
+        assert "--no-renames " in st["run"]
+        st["run"] = st["run"].replace("--no-renames ", "", 1)
+    assert versions_behaviour_holds(_mutate(m), tmp_path), "a guarded file moved away reading as one interpreter was not seen"
 
 
 def test_control_interpreter_lane_on_for_every_event(tmp_path):
