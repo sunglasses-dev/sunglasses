@@ -96,6 +96,7 @@ def check_release(doc):
                 problems.append("Build does not check the wheel sha256 after the repack")
     problems += check_postcondition(doc)
     problems += check_stats(doc)
+    problems += check_registry(doc)
     return problems
 
 
@@ -607,7 +608,8 @@ def test_the_stats_job_cannot_turn_the_release_run_red():
     doc = load()
     assert doc["jobs"][STATS]["continue-on-error"] is True
     assert not [s for s in doc["jobs"][STATS]["steps"] if "continue-on-error" in s]
-    assert "continue-on-error" not in {k for j, spec in doc["jobs"].items() if j != STATS for k in spec}
+    # only the two side jobs (the stats pull request, the registry entry) may fail without turning the run red
+    assert "continue-on-error" not in {k for j, spec in doc["jobs"].items() if j not in (STATS, REGISTRY) for k in spec}
 
 
 def test_the_stats_job_uses_only_pinned_actions():
@@ -998,3 +1000,243 @@ def test_the_pr_step_refuses_a_file_that_is_not_a_json_object(tmp_path):
     r, tp, origin = _edited_pr_step(tmp_path, lambda text: "[]\n")
     assert r.returncode == 1 and "::error::REFUSED: unexpected change" in r.stdout, (r.stdout, r.stderr)
     assert _no_pr_and_no_branch(tp, origin)
+
+
+# ── the registry job: the MCP registry entry, published with this workflow's own OIDC identity ──
+# The registry gives our organization namespace only to a caller that proves its organization role. The job asks for
+# an OIDC token and a read of the code and nothing else, runs after the upload to PyPI, uses a publisher tool pinned
+# by version and sha256, and no other job waits for it.
+
+REGISTRY = "registry"
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+VERSION_PIN = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
+def _registry_runs(doc):
+    job = (doc.get("jobs") or {}).get(REGISTRY) or {}
+    return [(s or {}).get("run", "") or "" for s in job.get("steps") or []]
+
+
+def check_registry(doc):
+    problems = []
+    jobs = (doc or {}).get("jobs") or {}
+    job = jobs.get(REGISTRY)
+    if not isinstance(job, dict):
+        return [f"{REGISTRY} job is absent"]
+
+    needs = job.get("needs") or []
+    needs = [needs] if isinstance(needs, str) else list(needs)
+    if PUBLISH not in needs:
+        problems.append(f"{REGISTRY} must need {PUBLISH}: the registry checks that the version is on PyPI")
+    cond = str(job.get("if") or "")
+    if re.search(r"always\(\)|failure\(\)|cancelled\(\)", cond):
+        problems.append(f"{REGISTRY} runs after a failed publish: its `if` is `{cond}`")
+    if job.get("continue-on-error") is not True:
+        problems.append(f"{REGISTRY} must set continue-on-error: true on the job, or a registry problem turns a good release run red")
+    if any((s or {}).get("continue-on-error") is True for s in job.get("steps") or []):
+        problems.append(f"{REGISTRY} has a step with continue-on-error: the job must fail visibly, not hide the failure inside a green job")
+
+    for other, spec in jobs.items():
+        n = (spec or {}).get("needs") or []
+        n = [n] if isinstance(n, str) else list(n)
+        if REGISTRY in n:
+            problems.append(f"{other} depends on {REGISTRY}: the upload and the evidence must not wait for the registry")
+
+    perms = job.get("permissions") or {}
+    if perms != {"id-token": "write", "contents": "read"}:
+        problems.append(f"{REGISTRY} must ask for id-token: write and contents: read and nothing else, found {perms}")
+    for other, spec in jobs.items():
+        if other not in (REGISTRY, "provenance", PUBLISH) and "id-token" in ((spec or {}).get("permissions") or {}):
+            problems.append(f"{other} has id-token: write, which only provenance, {PUBLISH} and {REGISTRY} need")
+
+    env = job.get("env") or {}
+    if not VERSION_PIN.match(str(env.get("MCP_PUBLISHER_VERSION", ""))):
+        problems.append(f"{REGISTRY} must pin the publisher tool to a release tag (MCP_PUBLISHER_VERSION), found {env.get('MCP_PUBLISHER_VERSION')!r}")
+    if not SHA256_HEX.match(str(env.get("MCP_PUBLISHER_SHA256", ""))):
+        problems.append(f"{REGISTRY} must pin the publisher archive by sha256 (MCP_PUBLISHER_SHA256)")
+
+    runs = _registry_runs(doc)
+    whole = "\n".join(runs)
+    if "releases/latest" in whole:
+        problems.append(f"{REGISTRY} downloads a moving release (releases/latest)")
+    pin_at = next((i for i, r in enumerate(runs) if "sha256sum -c" in r and "MCP_PUBLISHER_SHA256" in r), None)
+    run_at = next((i for i, r in enumerate(runs) if "./mcp-publisher " in r.replace("./mcp-publisher --version", "")), None)
+    if pin_at is None:
+        problems.append(f"{REGISTRY} never checks the downloaded archive against MCP_PUBLISHER_SHA256")
+    elif run_at is not None and run_at <= pin_at and "tar xzf" not in runs[run_at]:
+        problems.append(f"{REGISTRY} runs the tool before the archive is checked")
+    if pin_at is not None and "tar xzf" in runs[pin_at] and runs[pin_at].index("tar xzf") < runs[pin_at].index("sha256sum -c"):
+        problems.append(f"{REGISTRY} unpacks the archive before it is checked")
+    if pin_at is not None:
+        pin_lines = [ln.strip() for ln in runs[pin_at].split("\n") if ln.strip() and not ln.strip().startswith("#")]
+        if not pin_lines or pin_lines[0] != "set -euo pipefail" or re.search(r"\|\|\s*(true|:)|;\s*true|set \+e", runs[pin_at]):
+            problems.append(f"{REGISTRY} checksum step can pass when the check fails: it must start with set -euo pipefail and never swallow the result")
+    login = [i for i, r in enumerate(runs) if re.search(r"\./mcp-publisher\s+login\b", r)]
+    if not login or not all(re.search(r"\./mcp-publisher\s+login\s+github-oidc\b", runs[i]) for i in login):
+        problems.append(f"{REGISTRY} must log in with `login github-oidc` and no other way")
+    if re.search(r"--token|MCP_GITHUB_TOKEN|GITHUB_TOKEN", whole) or "secrets." in str(job):
+        problems.append(f"{REGISTRY} must not use a stored token or any secret")
+    publish = [i for i, r in enumerate(runs) if re.search(r"\./mcp-publisher\s+publish\b", r)]
+    if not publish or (login and min(publish) < max(login)):
+        problems.append(f"{REGISTRY} must publish after it has logged in")
+    steps = job.get("steps") or []
+    guard_at = next((i for i, r in enumerate(runs) if "GITHUB_REF_NAME" in r and "server.json" in r), None)
+    if guard_at is None:
+        problems.append(f"{REGISTRY} does not check that server.json describes the tag")
+    else:
+        guard = runs[guard_at]
+        for part, pattern in (("the registry name", r"doc\.get\(\"name\"\)\s*!="), ("the document version", r"doc\.get\(\"version\"\)\s*!=\s*tag"),
+                              ("each package version", r"package\.get\(\"version\"\)\s*!=\s*tag")):
+            if not re.search(pattern, guard):
+                problems.append(f"{REGISTRY} does not compare {part} in the server.json check")
+        if "sys.exit(" not in guard:
+            problems.append(f"{REGISTRY} does not stop when the server.json check finds a problem")
+        if login and guard_at > min(login):
+            problems.append(f"{REGISTRY} logs in before it has checked server.json against the tag")
+    for s in steps:
+        uses = (s or {}).get("uses")
+        if uses and not PINNED.match(uses):
+            problems.append(f"{REGISTRY} uses an unpinned action: {uses}")
+
+    # the event that starts the run: a push of a version tag and nothing else
+    trigger = doc.get("on", doc.get(True)) or {}
+    if not isinstance(trigger, dict) or set(trigger) != {"push"} or set(trigger["push"] or {}) != {"tags"}:
+        problems.append(f"the workflow must start only on a push of a version tag, so {REGISTRY} never runs on a branch or a pull request, found {trigger}")
+    elif (trigger["push"] or {}).get("tags") != ["v[0-9]+.[0-9]+.[0-9]+"]:
+        problems.append(f"the tag filter must admit only three-part version tags, found {(trigger['push'] or {}).get('tags')}")
+
+    # no step may override the success condition of the one before it, except the closing report
+    closing = steps[-1] if steps else {}
+    for s in steps[:-1]:
+        if re.search(r"always\(\)|failure\(\)|cancelled\(\)|success\(\)", str((s or {}).get("if") or "")):
+            problems.append(f"{REGISTRY} has a step with its own failure condition: {(s or {}).get('name')!r}")
+    if "failure()" not in str(closing.get("if") or "") or "::error::" not in (closing.get("run") or ""):
+        problems.append(f"{REGISTRY} must end with a step that runs when any earlier step failed and writes an ::error:: annotation")
+
+    # nothing prints a credential, and no run line carries an Actions expression (it is pasted into the script)
+    if re.search(r"ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|TOKEN|printenv|set -x|xtrace|^\s*env\s*$|--debug", whole, re.M):
+        problems.append(f"{REGISTRY} may print a runtime credential")
+    if "${{" in whole:
+        problems.append(f"{REGISTRY} has an Actions expression in a run line: it is pasted into the script")
+    return problems
+
+
+def test_the_workflow_has_a_sound_registry_job():
+    assert check_registry(load()) == []
+
+
+def test_the_registry_job_comes_after_the_upload_and_nothing_waits_for_it():
+    jobs = load()["jobs"]
+    assert jobs[REGISTRY]["needs"] == PUBLISH
+    assert not [j for j, spec in jobs.items() if REGISTRY in ([spec.get("needs")] if isinstance(spec.get("needs"), str) else spec.get("needs") or [])]
+
+
+def test_the_registry_job_holds_an_identity_token_and_a_read_and_nothing_else():
+    assert load()["jobs"][REGISTRY]["permissions"] == {"id-token": "write", "contents": "read"}
+
+
+def test_the_registry_job_cannot_turn_the_release_run_red():
+    assert load()["jobs"][REGISTRY]["continue-on-error"] is True
+
+
+def _registry_step(doc, needle):
+    return next(s for s in doc["jobs"][REGISTRY]["steps"] if needle in (s.get("run") or ""))
+
+
+def _swap_lines(step, first, second):
+    lines = step["run"].split("\n")
+    a = next(i for i, ln in enumerate(lines) if first in ln)
+    b = next(i for i, ln in enumerate(lines) if second in ln)
+    lines[a], lines[b] = lines[b], lines[a]
+    step["run"] = "\n".join(lines)
+
+
+def _swap_steps(doc, first, second):
+    steps = doc["jobs"][REGISTRY]["steps"]
+    a = next(i for i, st in enumerate(steps) if first in (st.get("run") or ""))
+    b = next(i for i, st in enumerate(steps) if second in (st.get("run") or ""))
+    steps[a], steps[b] = steps[b], steps[a]
+
+
+def _problems(fn):
+    return check_registry(_mut(fn))
+
+
+def _registry_guard(doc):
+    return _registry_step(doc, "GITHUB_REF_NAME")
+
+
+def _drop(doc, needle):
+    step = _registry_guard(doc)
+    lines = step["run"].split("\n")
+    assert sum(needle in line for line in lines) == 1, needle
+    step["run"] = "\n".join(line for line in lines if needle not in line)
+
+
+def test_the_closing_step_tells_the_run_page_about_a_failure_of_any_earlier_step():
+    steps = load()["jobs"][REGISTRY]["steps"]
+    assert "failure()" in steps[-1]["if"] and "::error::" in steps[-1]["run"]
+    assert not any("if" in s for s in steps[:-1])
+
+
+@pytest.mark.parametrize("name,fn,needle", [
+    ("an absent job", lambda d: d["jobs"].pop(REGISTRY), "job is absent"),
+    ("the PyPI prerequisite is changed to another job", lambda d: d["jobs"][REGISTRY].update(needs="build"), "the registry checks that the version is on PyPI"),
+    ("the PyPI prerequisite is dropped", lambda d: d["jobs"][REGISTRY].pop("needs"), "the registry checks that the version is on PyPI"),
+    ("a wider permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"contents": "write"}), "must ask for id-token: write and contents: read and nothing else"),
+    ("an extra permission", lambda d: d["jobs"][REGISTRY]["permissions"].update({"pull-requests": "write"}), "must ask for id-token: write and contents: read and nothing else"),
+    ("no identity token", lambda d: d["jobs"][REGISTRY]["permissions"].pop("id-token"), "must ask for id-token: write and contents: read and nothing else"),
+    ("the job can fail quietly", lambda d: d["jobs"][REGISTRY].pop("continue-on-error"), "must set continue-on-error: true on the job"),
+    ("a step can fail quietly", lambda d: d["jobs"][REGISTRY]["steps"][2].update({"continue-on-error": True}), "has a step with continue-on-error"),
+    ("another job waits for it", lambda d: d["jobs"]["release-assets"].update(needs=["build", "sbom", REGISTRY]), "the upload and the evidence must not wait for the registry"),
+    ("an unpinned tool version", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_VERSION="latest"), "must pin the publisher tool to a release tag"),
+    ("no sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].pop("MCP_PUBLISHER_SHA256"), "must pin the publisher archive by sha256"),
+    ("a short sha256 pin", lambda d: d["jobs"][REGISTRY]["env"].update(MCP_PUBLISHER_SHA256="a06c9096"), "must pin the publisher archive by sha256"),
+    ("a moving release", lambda d: _registry_step(d, "releases/download").update(run=_registry_step(d, "releases/download")["run"].replace("download/${MCP_PUBLISHER_VERSION}", "latest/download")), "downloads a moving release"),
+    ("an archive that is never checked", lambda d: _registry_step(d, "sha256sum -c").update(run="tar xzf x"), "never checks the downloaded archive"),
+    ("the checksum result is swallowed", lambda d: _registry_step(d, "sha256sum -c").update(run=_registry_step(d, "sha256sum -c")["run"].replace("sha256sum -c -", "sha256sum -c - || true")), "can pass when the check fails"),
+    ("the checksum step does not stop on an error", lambda d: _registry_step(d, "sha256sum -c").update(run=_registry_step(d, "sha256sum -c")["run"].replace("set -euo pipefail\n", "")), "can pass when the check fails"),
+    ("the checksum step turns the stop off", lambda d: _registry_step(d, "sha256sum -c").update(run=_registry_step(d, "sha256sum -c")["run"].replace("set -euo pipefail\n", "set -euo pipefail\nset +e\n")), "can pass when the check fails"),
+    ("the unpack comes before the check", lambda d: _swap_lines(_registry_step(d, "sha256sum -c"), 'tar xzf "$archive" mcp-publisher', 'echo "${MCP_PUBLISHER_SHA256}  ${archive}" | sha256sum -c -'), "unpacks the archive before it is checked"),
+    ("the tool is run before the check", lambda d: d["jobs"][REGISTRY]["steps"].insert(2, {"name": "x", "run": "./mcp-publisher --help"}), "runs the tool before the archive is checked"),
+    ("the login method is lost", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login"), "must log in with `login github-oidc`"),
+    ("the login is not there", lambda d: _registry_step(d, "login github-oidc").update(run="echo skipped"), "must log in with `login github-oidc`"),
+    ("the device login", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github"), "must log in with `login github-oidc`"),
+    ("the publish comes before the login", lambda d: _swap_steps(d, "login github-oidc", "mcp-publisher publish"), "must publish after it has logged in"),
+    ("a stored token", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github --token ${{ secrets.T }}"), "stored token or any secret"),
+    ("an unpinned action", lambda d: d["jobs"][REGISTRY]["steps"][0].update(uses="actions/checkout@v5"), "uses an unpinned action"),
+    ("the whole server.json check is gone", lambda d: d["jobs"][REGISTRY]["steps"].pop(1), "does not check that server.json describes the tag"),
+    ("the id-token on another job", lambda d: d["jobs"]["sbom"]["permissions"].update({"id-token": "write"}), "has id-token: write, which only"),
+    ("the tag pattern is widened to every tag starting with v", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"]}}), "the tag filter must admit only three-part version tags"),
+    ("the tag pattern is widened to every tag", lambda d: d.__setitem__("on", {"push": {"tags": ["*"]}}), "the tag filter must admit only three-part version tags"),
+    ("a second tag pattern is added", lambda d: d.__setitem__("on", {"push": {"tags": ["v[0-9]+.[0-9]+.[0-9]+", "release-*"]}}), "the tag filter must admit only three-part version tags"),
+    ("the annotation step is removed", lambda d: d["jobs"][REGISTRY]["steps"].pop(), "must end with a step"),
+    ("the annotation step runs on success only", lambda d: d["jobs"][REGISTRY]["steps"][-1].update({"if": "success()"}), "must end with a step"),
+    ("the annotation step has no if", lambda d: d["jobs"][REGISTRY]["steps"][-1].pop("if"), "must end with a step"),
+    ("the annotation step writes no annotation", lambda d: d["jobs"][REGISTRY]["steps"][-1].update(run="echo done"), "must end with a step"),
+    ("a step is added after the annotation step", lambda d: d["jobs"][REGISTRY]["steps"].append({"name": "x", "run": "echo x"}), "must end with a step"),
+    ("the checksum step runs after a failure", lambda d: _registry_step(d, "sha256sum -c").update({"if": "always()"}), "own failure condition"),
+    ("the login step runs after a failure", lambda d: _registry_step(d, "login github-oidc").update({"if": "${{ !cancelled() }}"}), "own failure condition"),
+    ("the whole job runs after a failed upload", lambda d: d["jobs"][REGISTRY].update({"if": "always()"}), "runs after a failed publish"),
+    ("the whole job runs after a cancelled upload", lambda d: d["jobs"][REGISTRY].update({"if": "${{ !cancelled() }}"}), "runs after a failed publish"),
+    ("the run starts on a pull request", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"]}, "pull_request": {}}), "must start only on a push of a version tag"),
+    ("the run starts on a push to a branch", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"], "branches": ["main"]}}), "must start only on a push of a version tag"),
+    ("the run starts on a manual dispatch", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"]}, "workflow_dispatch": {}}), "must start only on a push of a version tag"),
+    ("the registry name is not compared", lambda d: _drop(d, 'doc.get("name") !='), "does not compare the registry name"),
+    ("the document version is not compared", lambda d: _drop(d, 'doc.get("version") != tag'), "does not compare the document version"),
+    ("the package versions are not compared", lambda d: _drop(d, 'package.get("version") != tag'), "does not compare each package version"),
+    ("a mismatch does not stop the job", lambda d: _registry_guard(d).update(run=_registry_guard(d)["run"].replace("sys.exit(", "print(")), "does not stop when"),
+    ("the check runs after the login", lambda d: d["jobs"][REGISTRY]["steps"].insert(len(d["jobs"][REGISTRY]["steps"]) - 3, d["jobs"][REGISTRY]["steps"].pop(1)), "logs in before"),
+    ("a stored token is added and the login method is kept", lambda d: _registry_step(d, "login github-oidc").update(env={"MCP_TOKEN": "${{ secrets.REGISTRY_TOKEN }}"}), "stored token or any secret"),
+    ("a runtime credential is printed", lambda d: _registry_step(d, "login github-oidc").update(run='echo "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"\n./mcp-publisher login github-oidc'), "may print a runtime credential"),
+    ("every variable is printed", lambda d: _registry_step(d, "login github-oidc").update(run="printenv\n./mcp-publisher login github-oidc"), "may print a runtime credential"),
+    ("the shell is traced", lambda d: _registry_step(d, "login github-oidc").update(run="set -x\n./mcp-publisher login github-oidc"), "may print a runtime credential"),
+    ("an Actions expression is pasted into a run line", lambda d: _registry_step(d, "login github-oidc").update(run="./mcp-publisher login github-oidc # ${{ github.event.head_commit.message }}"), "Actions expression in a run line"),
+], ids=lambda v: v if isinstance(v, str) and " " in v and not v.startswith(("must", "does", "own", "runs", "logs", "stored", "may", "Actions")) else None)
+def test_each_guard_of_the_registry_job_has_a_control_that_names_it(name, fn, needle):
+    problems = _problems(fn)
+    assert any(needle in p for p in problems), (name, problems)
+
+
+def test_the_unmutated_document_is_the_control_for_the_registry_rules():
+    assert check_registry(copy.deepcopy(load())) == [] and check_release(copy.deepcopy(load())) == []

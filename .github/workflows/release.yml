@@ -226,6 +226,85 @@ jobs:
           attestations: true
           print-hash: true
 
+  registry:
+    name: publish the server entry to the MCP registry through GitHub OIDC
+    # The registry grants an organization namespace (io.github.sunglasses-dev/*) only to a caller that
+    # proves its organization role. The device login (`mcp-publisher login github`) cannot, because its
+    # token cannot read organization membership; this workflow's own OIDC identity can, and no token is
+    # stored anywhere. The job has its own permissions (an OIDC token and a read of the code, nothing else),
+    # runs only after the upload to PyPI (the registry checks the version is there), and is not a
+    # dependency of any other job. `continue-on-error` is on the JOB (never on a step), as in `stats`: a
+    # registry problem must not make a good upload read as a failed release; the failing job still shows
+    # red on the run page, and the last step (it runs only when an earlier step of this job failed, so a
+    # refused checksum or login is told as well as a refused publish) carries an `::error::` annotation.
+    # mcp-publisher is pinned by version and by the sha256 of its linux amd64 archive, read from the
+    # release page of that version (the archive's `digest` and registry_1.8.1_checksums.txt agree). To
+    # move to a newer release, change both lines together after reading that release's page.
+    # Guarded by tests/test_release_workflow.py.
+    needs: pypi
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.1
+      MCP_PUBLISHER_SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: server.json names this tag and our registry name
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          doc = json.load(open("server.json", encoding="utf-8"))
+          problems = []
+          if doc.get("name") != "io.github.sunglasses-dev/sunglasses":
+              problems.append(f"name is {doc.get('name')!r}")
+          if doc.get("version") != tag:
+              problems.append(f"version is {doc.get('version')!r}, the tag is {tag!r}")
+          for package in doc.get("packages") or []:
+              if package.get("version") != tag:
+                  problems.append(f"package {package.get('identifier')!r} is at {package.get('version')!r}, the tag is {tag!r}")
+          if problems:
+              sys.exit("REFUSED: server.json does not describe this release: " + "; ".join(problems))
+          print(f"server.json describes {tag}")
+          PY
+      - name: Download mcp-publisher at the pinned version and check its sha256
+        run: |
+          set -euo pipefail
+          [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || { echo "::error::the pinned archive is linux amd64 and this runner is $(uname -s)-$(uname -m)"; exit 1; }
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl --fail --location --silent --show-error --output "$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${archive}"
+          echo "${MCP_PUBLISHER_SHA256}  ${archive}" | sha256sum -c -
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive"
+          ./mcp-publisher --version
+      - name: Authenticate to the registry with this workflow's identity
+        run: ./mcp-publisher login github-oidc
+      - name: Publish the server entry
+        run: |
+          # The registry reads the version from PyPI; a file PyPI accepted a moment ago can take a
+          # minute to be served, so a refusal is retried a few times before the job gives up.
+          attempt=0
+          until ./mcp-publisher publish; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::the registry did not take the entry after $attempt tries; publish by hand or re-run this job"
+              exit 1
+            fi
+            echo "attempt $attempt refused, retrying in 30s"
+            sleep 30
+          done
+      - name: Say on the run page that the registry did not take the entry
+        if: failure()
+        run: |
+          echo "::error::the registry job failed and the PyPI release is complete and unaffected; re-run this job or publish the entry by hand with mcp-publisher"
+
   postcondition:
     name: PyPI holds what this tag builds, compared by content
     # After the upload, rebuild the tag in a fresh clone and compare it with what PyPI
