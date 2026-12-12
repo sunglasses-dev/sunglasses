@@ -321,19 +321,47 @@ def _clean_checks(checks):
     return out
 
 
-def _check_rows(checks):
-    """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text."""
+def _clean_notes(notes):
+    if notes is None:
+        return {}
+    if not isinstance(notes, dict) or set(notes) - set(CHECK_KEYS):
+        raise GradeInputError("the notes input names only the five checks")
+    out = {}
+    for key, got in notes.items():
+        if not isinstance(got, dict):
+            raise GradeInputError("a note result is not a map of files to lines")
+        clean = {}
+        for file, lines in got.items():
+            if (not isinstance(file, str) or _bad_path(file) or not isinstance(lines, list) or not lines
+                    or not all(_is_int(n) and n >= 1 for n in lines)):
+                raise GradeInputError("a note result names a bad file or line")
+            clean[file] = sorted(set(lines))
+        if clean:
+            out[key] = clean
+    return out
+
+
+def _check_rows(checks, notes=None):
+    """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text.
+
+    A check has three outcomes: pass, pass with notes (the letter does not move; the note lines are shown and counted),
+    and fail.
+    """
+    notes = notes or {}
     rows, failed, all_ran = [], 0, checks is not None
     for key, name in CHECKS:
         got = None if checks is None else checks.get(key)
         if got is None:
-            rows.append({"key": key, "name": name, "state": "not_run", "files": []})
+            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "notes": [], "note_lines": 0})
             all_ran = False
             continue
         if got:
             failed += 1
         files = [{"file": f, "lines": got[f][:MAX_LINES_SHOWN]} for f in sorted(got)[:MAX_FILES_SHOWN]]
-        rows.append({"key": key, "name": name, "state": "fail" if got else "pass", "files": files})
+        mine = {f: n for f, n in (notes.get(key) or {}).items() if f not in got or set(n) - set(got[f])}
+        note_files = [{"file": f, "lines": mine[f][:MAX_LINES_SHOWN]} for f in sorted(mine)[:MAX_FILES_SHOWN]]
+        rows.append({"key": key, "name": name, "state": "fail" if got else "pass", "files": files,
+                     "notes": note_files, "note_lines": sum(len(v) for v in mine.values())})
     return rows, failed, all_ran
 
 
@@ -349,7 +377,7 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -378,6 +406,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         expected = staged["agent_configs"] + staged["mcp_servers"]
         unfinished = max(unfinished, expected - files_scanned)
     checks = _clean_checks(checks)
+    notes = _clean_notes(notes)
     # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
     flagged = unfinished + files_skipped + links_left_out + files_unreadable + folders_not_entered_n
 
@@ -391,7 +420,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         penalties[section] += PENALTY[f["severity"]]
         counts[section] += 1
     findings = [f for f in findings if f["section"] != "instructions_skills"]
-    check_rows, failed_checks, checks_ran = _check_rows(checks)
+    check_rows, failed_checks, checks_ran = _check_rows(checks, notes)
 
     sections = []
     for key, name in SECTIONS:
@@ -530,7 +559,7 @@ def formula_text():
     lines = ["Sunglasses grade, formula version %d" % FORMULA_VERSION, ""]
     lines.append("Sections: " + ", ".join(name for _key, name in SECTIONS) + ".")
     lines.append("Instruction files and skills: five checks (" + ", ".join(name.lower() for _k, name in CHECKS) +
-                 "); each failed check takes off %d." % CHECK_PENALTY)
+                 "); each failed check takes off %d. A line shown as a note under a check passes and does not change the score or the letter." % CHECK_PENALTY)
     lines.append("Each other file section starts at 100. A distinct finding takes off: " +
                  ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) + ".")
     lines.append("Runtime guard: " + ", ".join("%s %d" % (k, v) for k, v in sorted(GUARD_SCORES.items(), key=lambda kv: -kv[1])) +
@@ -614,6 +643,9 @@ def render_text(doc):
             word = {"pass": "pass", "fail": "FAIL", "not_run": "not run"}[r["state"]]
             where = "  " + "; ".join("%s line %s" % (f["file"], ", ".join(str(n) for n in f["lines"])) for f in r["files"]) if r["files"] else ""
             lines.append(f"  {word:<8} {r['name']}{where}")
+            if r.get("notes"):
+                shown = "; ".join("%s line %s" % (f["file"], ", ".join(str(n) for n in f["lines"])) for f in r["notes"])
+                lines.append(f"           note ({r['note_lines']} line(s), the letter does not move): {shown}")
         lines.append("")
     if doc["top_findings"]:
         lines.append("Top findings")
