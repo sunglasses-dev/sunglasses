@@ -2171,7 +2171,7 @@ PATTERNS = [
             "user-controlled file path",
         ],
         "regex": [
-            r"(?:\.\./){2,}",
+            r"(?<!\.\./)(?:(?<!\]\()|(?!(?:\.\./)+[\w.\-]+(?:/[\w.\-]+)*\.(?:md|mdx|rst|txt)(?:#[\w\-]*)?\)))(?:\.\./){2,}",
             r"(?:load_prompt|load_template|read_file|open)\s*\(.{0,1000}(?:\.\./|\.\.\\)",
             r"os\.path\.join\s*\(.{0,1000}(?:user_input|request\.|params\[|args\[)",
         ],
