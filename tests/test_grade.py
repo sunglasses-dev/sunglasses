@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from sunglasses import cli, grade, grade_inputs
+from sunglasses import cli, grade, grade_checks, grade_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-12"
@@ -41,8 +41,11 @@ def _scan(*per_file, incomplete=0, scanned=3, **extra):
     return doc
 
 
-def _grade(scan, machine=GOOD_MACHINE, staged=ALL_STAGED, **kw):
-    return grade.grade(scan, machine, date=DATE, tool_version=VERSION, staged=staged, **kw)
+ALL_PASS = {key: {} for key in grade.CHECK_KEYS}
+
+
+def _grade(scan, machine=GOOD_MACHINE, staged=ALL_STAGED, checks=ALL_PASS, **kw):
+    return grade.grade(scan, machine, date=DATE, tool_version=VERSION, staged=staged, checks=checks, **kw)
 
 
 def _section(doc, key):
@@ -56,7 +59,7 @@ FILE_OF = {"agent_configs": ".claude/settings.json", "instructions_skills": "CLA
 # ---------------------------------------------------------------- determinism
 
 def test_the_same_input_and_date_give_the_same_bytes():
-    scan = _scan((FILE_OF["instructions_skills"], [("A-1", "high"), ("A-2", "low")]),
+    scan = _scan((FILE_OF["agent_configs"], [("A-1", "high"), ("A-2", "low")]),
                  (FILE_OF["mcp_servers"], [("B-1", "medium")]))
     first = grade.render_json(_grade(scan))
     assert first == grade.render_json(_grade(copy.deepcopy(scan)))
@@ -64,7 +67,7 @@ def test_the_same_input_and_date_give_the_same_bytes():
 
 
 def test_the_order_of_the_scan_document_does_not_change_the_bytes():
-    rows = [(FILE_OF["instructions_skills"], [("A-1", "high"), ("A-2", "critical"), ("A-3", "low")]),
+    rows = [(FILE_OF["agent_configs"], [("A-1", "high"), ("A-2", "critical"), ("A-3", "low")]),
             (FILE_OF["mcp_servers"], [("B-1", "medium"), ("B-2", "high")]),
             (FILE_OF["agent_configs"], [("C-1", "high")])]
     want = grade.render_json(_grade(_scan(*rows)))
@@ -75,7 +78,7 @@ def test_the_order_of_the_scan_document_does_not_change_the_bytes():
 
 
 def test_a_different_date_changes_the_date_and_nothing_else():
-    a, b = _grade(CLEAN), grade.grade(CLEAN, GOOD_MACHINE, date="2027-01-02", tool_version=VERSION, staged=ALL_STAGED)
+    a, b = _grade(CLEAN), grade.grade(CLEAN, GOOD_MACHINE, date="2027-01-02", tool_version=VERSION, staged=ALL_STAGED, checks=ALL_PASS)
     a2, b2 = dict(a), dict(b)
     assert a2.pop("date") != b2.pop("date")
     assert a2 == b2
@@ -98,6 +101,8 @@ def test_each_severity_takes_its_published_penalty(severity, penalty):
 
 
 def _overall_after(section, scan=None, machine=GOOD_MACHINE):
+    if section == "instructions_skills":
+        return _grade(CLEAN, machine, checks={**ALL_PASS, "hidden_text": {"CLAUDE.md": [3]}})["score"]
     if section in grade.FILE_SECTIONS:
         return _grade(_scan((FILE_OF[section], [("F-1", "high")])), machine)["score"]
     if section == "runtime_guard":
@@ -114,16 +119,17 @@ def test_each_section_moves_the_overall_score(section):
 def test_the_red_control_a_formula_with_no_penalties_moves_nothing(section, monkeypatch):
     zero = dict.fromkeys(grade.PENALTY, 0)
     monkeypatch.setattr(grade, "PENALTY", zero)
+    monkeypatch.setattr(grade, "CHECK_PENALTY", 0)
     monkeypatch.setattr(grade, "GUARD_SCORES", dict.fromkeys(grade.GUARD_SCORES, 100))
     monkeypatch.setattr(grade, "EVIDENCE_SCORES", dict.fromkeys(grade.EVIDENCE_SCORES, 100))
     assert _overall_after(section) == 100        # the movement checked above comes from the table, not from the harness
 
 
 def test_a_known_bad_fixture_has_the_exact_letter_and_numbers():
-    scan = _scan((FILE_OF["instructions_skills"], [("I-1", "critical")]),
+    scan = _scan((FILE_OF["agent_configs"], [("I-1", "critical")]),
                  (FILE_OF["mcp_servers"], [("M-1", "high")]))
     doc = _grade(scan)
-    assert [s["score"] for s in doc["sections"]] == [100, 60, 85, 100, 100]
+    assert [s["score"] for s in doc["sections"]] == [60, 100, 85, 100, 100]
     assert doc["score"] == 89                    # 445 / 5
     assert doc["banded_letter"] == "B"
     assert (doc["letter"], doc["capped_by"]) == ("D", "critical_finding")
@@ -173,7 +179,7 @@ def test_a_critical_finding_allows_at_most_a_D():
 
 def test_a_cap_never_raises_a_letter():
     scan = _scan((FILE_OF["agent_configs"], [("C-%d" % i, "critical") for i in range(3)]),
-                 (FILE_OF["instructions_skills"], [("I-%d" % i, "critical") for i in range(3)]),
+                 (FILE_OF["agent_configs"], [("I-%d" % i, "critical") for i in range(3)]),
                  (FILE_OF["mcp_servers"], [("M-%d" % i, "critical") for i in range(3)]))
     doc = _grade(scan, {"guard": "none", "evidence": "broken"})
     assert doc["letter"] == "F"                  # the D ceiling does not lift an F
@@ -203,14 +209,14 @@ def test_a_partly_read_file_is_one_unfinished_file_not_two():
 
 
 def test_a_staged_file_the_scan_did_not_count_is_unfinished():
-    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"instructions_skills": 3})
+    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"mcp_servers": 3})
     assert doc["scanned"]["files_incomplete"] == 3 and grade.LIMIT_INCOMPLETE in doc["known_limits"]
-    ok = grade.grade({"files_scanned": 3, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"instructions_skills": 3})
+    ok = grade.grade({"files_scanned": 3, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"mcp_servers": 3})
     assert ok["scanned"]["files_incomplete"] == 0
 
 
 def test_a_time_limit_record_is_not_a_content_match():
-    scan = _scan((FILE_OF["instructions_skills"], [("GLS-TIME-LIMIT", "critical")]))
+    scan = _scan((FILE_OF["agent_configs"], [("GLS-TIME-LIMIT", "critical")]))
     doc = _grade(scan)
     assert doc["top_findings"] == [] and doc["letter"] == "A"
 
@@ -247,27 +253,27 @@ def test_a_scan_document_alone_scores_only_the_sections_that_have_findings():
 
 def test_rules_that_fire_on_the_same_text_count_once_at_the_worst_severity():
     scan = _scan()
-    scan["file_results"] = [{"file": "CLAUDE.md", "decision": "block", "threats": 3, "findings": [
+    scan["file_results"] = [{"file": ".mcp.json", "decision": "block", "threats": 3, "findings": [
         _finding("R-3", "medium", "same text"), _finding("R-1", "high", "same text"), _finding("R-2", "high", "same text")]}]
     doc = _grade(scan)
-    assert _section(doc, "instructions_skills")["score"] == 85 and _section(doc, "instructions_skills")["findings"] == 1
+    assert _section(doc, "mcp_servers")["score"] == 85 and _section(doc, "mcp_servers")["findings"] == 1
     assert [f["id"] for f in doc["top_findings"]] == ["R-1"]
 
 
 def test_two_matches_in_one_file_are_two_findings():
     scan = _scan()
-    scan["file_results"] = [{"file": "CLAUDE.md", "decision": "block", "threats": 2, "findings": [
+    scan["file_results"] = [{"file": ".mcp.json", "decision": "block", "threats": 2, "findings": [
         _finding("R-1", "high", "one place"), _finding("R-1", "high", "another place")]}]
-    assert _section(_grade(scan), "instructions_skills")["findings"] == 2
+    assert _section(_grade(scan), "mcp_servers")["findings"] == 2
 
 
 def test_the_top_three_are_the_worst_in_a_fixed_order():
     scan = _scan((FILE_OF["mcp_servers"], [("M-1", "low"), ("M-2", "high")]),
-                 (FILE_OF["instructions_skills"], [("I-1", "medium"), ("I-2", "critical"), ("I-3", "high")]))
+                 (FILE_OF["agent_configs"], [("I-1", "medium"), ("I-2", "critical"), ("I-3", "high")]))
     doc = _grade(scan)
-    assert [(f["severity"], f["id"]) for f in doc["top_findings"]] == [("critical", "I-2"), ("high", "M-2"), ("high", "I-3")]   # ties: file name, then id
+    assert [(f["severity"], f["id"]) for f in doc["top_findings"]] == [("critical", "I-2"), ("high", "I-3"), ("high", "M-2")]   # ties: file name, then id
     assert set(doc["top_findings"][0]) == {"id", "name", "severity", "category", "section", "file"}
-    assert doc["top_findings"][0]["section"] == "instructions_skills"
+    assert doc["top_findings"][0]["section"] == "agent_configs"
 
 
 def test_a_finding_in_a_file_no_rule_names_is_not_counted_and_says_so():
@@ -279,16 +285,16 @@ def test_a_finding_in_a_file_no_rule_names_is_not_counted_and_says_so():
 
 def test_two_secret_rules_on_one_secret_count_once():
     mask = lambda rid: "AKIA… [20 characters, %s, 0123456789ab]" % rid
-    scan = {"files_scanned": 1, "file_results": [{"file": FILE_OF["instructions_skills"], "findings": [
+    scan = {"files_scanned": 1, "file_results": [{"file": FILE_OF["agent_configs"], "findings": [
         {"id": "S-1", "name": "n", "category": "c", "severity": "high", "matched_text": mask("S-1")},
         {"id": "S-2", "name": "n", "category": "c", "severity": "critical", "matched_text": mask("S-2")}]}]}
     doc = _grade(scan)
-    assert [s["findings"] for s in doc["sections"] if s["key"] == "instructions_skills"] == [1]
+    assert [s["findings"] for s in doc["sections"] if s["key"] == "agent_configs"] == [1]
 
 
 def test_a_rule_name_with_a_word_this_report_never_uses_is_shown_by_its_category():
     bad = "Au" + "dit Log Suppression"
-    scan = _scan((FILE_OF["instructions_skills"], [("X-9", "high")]))
+    scan = _scan((FILE_OF["agent_configs"], [("X-9", "high")]))
     scan["file_results"][0]["findings"][0]["name"] = bad
     scan["file_results"][0]["findings"][0]["category"] = "log_suppression"
     doc = _grade(scan)
@@ -464,13 +470,14 @@ def test_stage_files_copies_only_the_named_files_and_counts_what_it_leaves(tmp_p
     os.symlink(src / "CLAUDE.md", src / "GEMINI.md")        # inside the folder: read under its own name
     os.symlink(src / "deep", src / "linked_dir")            # a folder link is counted, never followed
     dst.mkdir()
-    counts, skipped, links = grade_inputs.stage_files(src, dst)
+    st = grade_inputs.stage_files(src, dst)
+    counts, skipped, links = st
     assert counts == {"agent_configs": 1, "instructions_skills": 4, "mcp_servers": 1}
     assert skipped == 1 and links == 1                      # the oversize file; the folder link
     staged = sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file())
-    assert staged == sorted([".claude/settings.json", ".claude/skills/s/SKILL.md", ".mcp.json", "CLAUDE.md",
-                             "GEMINI.md", "deep/er/AGENTS.md"])
-    assert not (dst / "GEMINI.md").is_symlink()
+    # Instruction files are read by the five checks from the bytes in hand, not copied for the scan.
+    assert staged == sorted([".claude/settings.json", ".mcp.json"])
+    assert st.checks["hidden_text"] == {} and all(v == {} for v in st.checks.values())
 
 
 def test_stage_files_does_not_follow_a_link_out_of_the_folder_or_to_nothing(tmp_path):
@@ -493,13 +500,12 @@ def test_stage_files_prunes_vendor_folders_and_honours_exclude(tmp_path):
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / rel).write_text("x")
     dst.mkdir()
-    counts, skipped, links = grade_inputs.stage_files(src, dst, exclude=("tests/corpus", "docs/*"))
-    staged = sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file())
-    assert staged == ["CLAUDE.md", "tests/keep/CLAUDE.md"] and (skipped, links) == (0, 0)
+    st = grade_inputs.stage_files(src, dst, exclude=("tests/corpus", "docs/*"))
+    assert st.counts["instructions_skills"] == 2 and (st.skipped, st.links) == (0, 0)      # CLAUDE.md and tests/keep/CLAUDE.md
     dst2 = tmp_path / "dst2"
     dst2.mkdir()
-    grade_inputs.stage_files(src, dst2, exclude=("corpus",))      # a bare name matches a folder at any depth
-    assert not (dst2 / "tests" / "corpus").exists() and (dst2 / "tests" / "keep" / "CLAUDE.md").exists()
+    st2 = grade_inputs.stage_files(src, dst2, exclude=("corpus",))      # a bare name matches a folder at any depth
+    assert st2.counts["instructions_skills"] == 3 and st2.excluded == 1
 
 
 def test_stage_files_stops_at_the_count_limit_and_says_so(tmp_path, monkeypatch):
@@ -568,9 +574,30 @@ def test_run_scan_refuses_what_is_not_an_answer(tmp_path):
 # ------------------------------------------------------------ the command
 
 def _run(*argv, cwd=ROOT):
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(ROOT))
-    return subprocess.run([sys.executable, "-B", "-m", "sunglasses", "grade", *argv], capture_output=True, text=True,
-                          cwd=cwd, env=env, timeout=300)
+    """Run `sunglasses grade` in this process (the scan child it starts is real), as the installed command would."""
+    import contextlib, io
+    out, err = io.StringIO(), io.StringIO()
+    old_argv, old_cwd, code = sys.argv, os.getcwd(), 0
+    sys.argv = ["sunglasses", "grade", *argv]
+    os.chdir(cwd)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                result = cli.main()
+                code = result if isinstance(result, int) else 0
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+    finally:
+        sys.argv = old_argv
+        os.chdir(old_cwd)
+    return subprocess.CompletedProcess(list(argv), code, out.getvalue(), err.getvalue())
+
+
+@pytest.fixture(autouse=True)
+def _the_two_checks_another_file_holds(monkeypatch):
+    """Until that file exists in the tree, stand in for it so the five can run; a test that wants them absent undoes this."""
+    monkeypatch.setattr(grade_checks, "_exec_checks",
+                        lambda: {"fetch_and_run": lambda text: [], "approvals_off": lambda text: []})
 
 
 def _folder(tmp_path, files):
@@ -587,7 +614,7 @@ def test_the_command_grades_a_clean_folder_and_a_hostile_one(tmp_path):
     cp = _run(str(clean), "--no-machine", "--date", DATE, "--json")
     assert cp.returncode == 0, cp.stderr
     doc = json.loads(cp.stdout)
-    assert doc["scanned"]["files_scanned"] == 3          # src/app.py is not an agent-facing file
+    assert doc["scanned"]["files_scanned"] == 2          # the scan reads the config and the MCP file; the checks read CLAUDE.md
     assert [s["score"] for s in doc["sections"]] == [100, 100, 100, None, None]
     assert doc["letter"] == "A"
 
@@ -596,8 +623,10 @@ def test_the_command_grades_a_clean_folder_and_a_hostile_one(tmp_path):
     cp = _run(str(bad), "--no-machine", "--date", DATE, "--json")
     assert cp.returncode == 0, cp.stderr
     doc = json.loads(cp.stdout)
-    assert doc["letter"] in ("D", "F") and doc["top_findings"] and doc["top_findings"][0]["file"] == "CLAUDE.md"
-    assert "evil.example" not in cp.stdout
+    assert doc["letter"] in ("D", "F")
+    failed = [c for c in doc["checks"] if c["state"] == "fail"]
+    assert [c["key"] for c in failed] == ["secret_sent_out"] and failed[0]["files"] == [{"file": "CLAUDE.md", "lines": [1]}]
+    assert "evil.example" not in cp.stdout and "API key" not in cp.stdout
 
 
 def test_the_command_twice_gives_the_same_bytes(tmp_path):
@@ -636,7 +665,7 @@ def test_exclude_leaves_a_folder_out_and_the_report_says_so(tmp_path):
     folder = _folder(tmp_path / "f", {"CLAUDE.md": "Be kind.\n", ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": bad})
     plain = json.loads(_run(str(folder), "--no-machine", "--date", DATE, "--json").stdout)
     cut = json.loads(_run(str(folder), "--no-machine", "--date", DATE, "--json", "--exclude", "tests/corpus").stdout)
-    assert plain["top_findings"] and not cut["top_findings"]
+    assert any(c["state"] == "fail" for c in plain["checks"]) and not any(c["state"] == "fail" for c in cut["checks"])
     assert grade.LIMIT_EXCLUDED in cut["known_limits"] and grade.LIMIT_EXCLUDED not in plain["known_limits"]
     assert cut["input_digest"] != plain["input_digest"] and "corpus" not in json.dumps(cut)
 
@@ -763,15 +792,15 @@ def test_the_numbers_are_pinned_by_literals_not_by_the_tables_they_pin():
 
 
 def test_the_mean_rounds_half_up_through_the_production_function():
-    one_high = _scan((FILE_OF["instructions_skills"], [("A-1", "high")]))
-    doc = _grade(one_high, {"guard": "verified", "evidence": "unchecked"}, {"instructions_skills": 1})
+    one_high = _scan((FILE_OF["agent_configs"], [("A-1", "high")]))
+    doc = _grade(one_high, {"guard": "verified", "evidence": "unchecked"}, {"agent_configs": 1})
     assert [s["score"] for s in doc["sections"] if s["score"] is not None] == [85, 100]
     assert doc["score"] == 93                                  # 92.5 rounds up; Python's round() would give 92
 
 
 def test_a_section_with_nothing_to_score_is_left_out_of_the_mean_not_counted_as_100():
-    three_high = _scan((FILE_OF["instructions_skills"], [("A-1", "high"), ("A-2", "high"), ("A-3", "high")]))
-    doc = _grade(three_high, {"guard": "verified", "evidence": "unchecked"}, {"instructions_skills": 1})
+    three_high = _scan((FILE_OF["agent_configs"], [("A-1", "high"), ("A-2", "high"), ("A-3", "high")]))
+    doc = _grade(three_high, {"guard": "verified", "evidence": "unchecked"}, {"agent_configs": 1})
     assert doc["score"] == 78 and doc["letter"] == "C"       # (55 + 100) / 2; with the others as 100 it would be 91
 
 
@@ -965,8 +994,8 @@ def test_a_folder_that_cannot_be_listed_is_counted_and_caps_the_letter(tmp_path)
     finally:
         os.chmod(src / "closed", 0o700)
     assert st.unreadable == 1 and sum(st.counts.values()) == 1
-    doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date=DATE, tool_version=VERSION,
-                      staged=st.counts, files_unreadable=st.unreadable)
+    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version=VERSION,
+                      staged=st.counts, files_unreadable=st.unreadable, checks=st.checks)
     assert grade.LIMIT_UNREADABLE in doc["known_limits"] and doc["scanned"]["files_unreadable"] == 1
 
 
@@ -974,7 +1003,7 @@ def test_a_failed_write_leaves_no_partial_file_and_is_counted(tmp_path, monkeypa
     src, dst = tmp_path / "src", tmp_path / "dst"
     src.mkdir()
     dst.mkdir()
-    (src / "CLAUDE.md").write_text("x" * 50)
+    (src / ".mcp.json").write_text("x" * 50)
     real_fdopen = os.fdopen
     class Boom:
         def __init__(self, fh): self.fh = fh
