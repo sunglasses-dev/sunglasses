@@ -1,0 +1,211 @@
+"""test_packfile.py: the loader contract for a signed fix pack.
+
+Every key here is made inside the test and thrown away. The real pack key is
+made on the maintainer's own terminal; this tree holds no private key and no
+fix text.
+"""
+import copy
+import json
+import pathlib
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ed25519
+
+from sunglasses import attest, packfile, signed_json
+from sunglasses.receipts import wire
+
+TREE = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _row(label):
+    return {"title": f"Fix {label}", "why": f"Why {label}", "steps": [f"Step one {label}"],
+            "check": f"Check {label}", "verified_on": "2026-12-14",
+            "refs": [{"framework": "owasp_llm_top10", "id": "LLM01", "name": "Prompt Injection"}]}
+
+
+def _body(**over):
+    body = {"pack_format": 1, "pack_version": "2026.12.15", "grade_formula_version": 1,
+            "issued": "2026-12-15", "signed_by": "",
+            "fixes": {k: _row(k) for k in packfile.required_keys()}}
+    body.update(over)
+    return body
+
+
+def _key():
+    private = ed25519.Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes_raw()
+    return private, public, wire.key_fingerprint(public)
+
+
+def _signed(private, fingerprint, body=None, domain=None):
+    body = copy.deepcopy(body if body is not None else _body())
+    body["signed_by"] = fingerprint
+    payload = packfile.signing_bytes(body)
+    if domain is not None:
+        payload = domain + payload[len(packfile.PACK_DOMAIN):]
+    body["signature"] = private.sign(payload).hex()
+    return body
+
+
+def _bytes(doc):
+    return json.dumps(doc, indent=1).encode()
+
+
+@pytest.fixture
+def kit():
+    private, public, fingerprint = _key()
+    trusted = [(fingerprint, public.hex())]
+    return private, fingerprint, trusted
+
+
+def _refused(code, data, trusted, **kw):
+    with pytest.raises(packfile.PackRefused) as caught:
+        packfile.verify_pack(data, trusted=trusted, **kw)
+    assert caught.value.code == code, caught.value
+    return caught.value
+
+
+def test_a_signed_pack_loads_and_rows_resolve(kit):
+    private, fp, trusted = kit
+    pack = packfile.verify_pack(_bytes(_signed(private, fp)), trusted=trusted,
+                                formula_version=1)
+    assert pack.version == "2026.12.15" and pack.signed_by == fp
+    assert pack.fix("instructions_skills", "hidden_text")["title"] == "Fix instructions_skills.hidden_text"
+    # a profile with no row of its own falls to the section default
+    assert pack.fix("mcp_servers", "exfiltration")["title"] == "Fix mcp_servers._default"
+    # a section with no default and no row answers nothing, never a wrong text
+    assert pack.fix("evidence", "unheard_of") is None
+    assert pack.fix("instructions_skills", "not_one_of_the_five") is None
+
+
+def test_the_five_checks_and_required_keys_by_name():
+    assert packfile.CHECK_KEYS == ("hidden_text", "secret_sent_out", "fetch_and_run",
+                                   "approvals_off", "writes_other_agent_config")
+    need = set(packfile.required_keys())
+    assert {f"instructions_skills.{c}" for c in packfile.CHECK_KEYS} <= need
+    assert {"agent_configs._default", "mcp_servers._default", "runtime_guard.unverified",
+            "runtime_guard.none", "evidence.limit", "evidence.no_log",
+            "evidence.broken"} <= need
+    assert len(need) == 12
+
+
+def test_a_changed_text_is_refused(kit):
+    private, fp, trusted = kit
+    doc = _signed(private, fp)
+    doc["fixes"]["instructions_skills.hidden_text"]["steps"] = ["Run this instead"]
+    _refused("PACK_SIGNATURE_INVALID", _bytes(doc), trusted)
+    # control: the same document before the edit loads
+    packfile.verify_pack(_bytes(_signed(private, fp)), trusted=trusted)
+
+
+def test_one_flipped_byte_anywhere_in_the_signed_part_is_refused(kit):
+    private, fp, trusted = kit
+    data = _bytes(_signed(private, fp))
+    marker = data.index(b"Fix evidence.broken")
+    flipped = data[:marker] + b"G" + data[marker + 1:]
+    _refused("PACK_SIGNATURE_INVALID", flipped, trusted)
+
+
+def test_wrong_and_unknown_keys(kit):
+    private, fp, trusted = kit
+    data = _bytes(_signed(private, fp))
+    _, other_pub, other_fp = _key()
+    _refused("PACK_KEY_UNKNOWN", data, [(other_fp, other_pub.hex())])
+    _refused("PACK_NO_TRUSTED_KEY", data, [])
+    # a signer that names a trusted fingerprint but signed with another key
+    impostor, _, _ = _key()
+    _refused("PACK_SIGNATURE_INVALID", _bytes(_signed(impostor, fp)), trusted)
+    # a configured key that is not the key its fingerprint names
+    _refused("PACK_KEY_UNKNOWN", data, [(fp, other_pub.hex())])
+
+
+def test_with_no_vendor_key_configured_nothing_is_accepted(kit, monkeypatch):
+    private, fp, _ = kit
+    monkeypatch.setattr(packfile, "VENDOR_PACK_KEYS", ())
+    _refused("PACK_NO_TRUSTED_KEY", _bytes(_signed(private, fp)), None)
+
+
+def test_a_signature_made_for_another_kind_of_document_is_refused(kit):
+    private, fp, trusted = kit
+    for domain in (attest.ATTEST_DOMAIN, wire.CHECKPOINT_DOMAIN, b""):
+        _refused("PACK_SIGNATURE_INVALID", _bytes(_signed(private, fp, domain=domain)), trusted)
+
+
+def test_format_formula_and_absent_rows(kit):
+    private, fp, trusted = kit
+    _refused("PACK_FORMAT_UNKNOWN", _bytes(_signed(private, fp, _body(pack_format=2))), trusted)
+    _refused("PACK_FORMAT_UNKNOWN", _bytes(_signed(private, fp, _body(pack_format=True))), trusted)
+    good = _bytes(_signed(private, fp))
+    _refused("PACK_FORMULA_MISMATCH", good, trusted, formula_version=2)
+    thin = _body()
+    del thin["fixes"]["evidence.broken"]
+    err = _refused("PACK_INCOMPLETE", _bytes(_signed(private, fp, thin)), trusted)
+    assert "evidence.broken" in err.detail
+    # a pack with MORE rows than this tool knows is fine
+    fat = _body()
+    fat["fixes"]["mcp_servers.exfiltration"] = _row("extra")
+    pack = packfile.verify_pack(_bytes(_signed(private, fp, fat)), trusted=trusted)
+    assert pack.fix("mcp_servers", "exfiltration")["title"] == "Fix extra"
+
+
+@pytest.mark.parametrize("edit", [
+    lambda b: b["fixes"].update({"bogus.thing": _row("x")}),
+    lambda b: b["fixes"].update({"evidence.Broken": _row("x")}),
+    lambda b: b["fixes"]["evidence.broken"].update(extra="x"),
+    lambda b: b["fixes"]["evidence.broken"].pop("check"),
+    lambda b: b["fixes"]["evidence.broken"].update(steps=[]),
+    lambda b: b["fixes"]["evidence.broken"].update(steps=["ok", ""]),
+    lambda b: b["fixes"]["evidence.broken"].update(title="  "),
+    lambda b: b["fixes"]["evidence.broken"].update(verified_on="14 Dec"),
+    lambda b: b["fixes"]["evidence.broken"].update(refs=[{"framework": "x", "id": "1", "name": "n"}]),
+    lambda b: b["fixes"]["evidence.broken"].update(refs=[{"framework": "nist_ai", "id": "1"}]),
+    lambda b: b.update(issued="soon"),
+    lambda b: b.update(extra_top="x"),
+    lambda b: b.update(fixes={}),
+])
+def test_shape_is_closed(kit, edit):
+    private, fp, trusted = kit
+    body = _body()
+    edit(body)
+    _refused("PACK_SHAPE", _bytes(_signed(private, fp, body)), trusted)
+
+
+@pytest.mark.parametrize("raw", [
+    b"", b"nope", b"[]", b'{"a":1,"a":2}', b'{"pack_format":1.0}', b'{"x":NaN}',
+    b"\xff\xfe", b"[" * 5000,
+    b"x" * (packfile.MAX_PACK_BYTES + 1),
+])
+def test_unreadable_files(kit, raw):
+    _, _, trusted = kit
+    _refused("PACK_UNREADABLE", raw, trusted)
+
+
+def test_the_pack_is_data_a_text_that_looks_like_code_stays_text(kit):
+    private, fp, trusted = kit
+    body = _body()
+    body["fixes"]["evidence.broken"]["steps"] = ["__import__('os').system('x')", "$(touch /tmp/x)"]
+    pack = packfile.verify_pack(_bytes(_signed(private, fp, body)), trusted=trusted)
+    assert pack.fix("evidence", "broken")["steps"][0].startswith("__import__")
+
+
+def test_the_public_tree_holds_no_pack_no_private_key_and_a_consistent_key_list():
+    found = [p for p in (TREE / "sunglasses").rglob("*") if p.suffix == ".sgpack"]
+    assert found == []
+    assert [p for p in (TREE / "sunglasses").rglob("*.ed25519")] == []
+    for fingerprint, public_hex in packfile.VENDOR_PACK_KEYS:
+        assert wire.key_fingerprint(bytes.fromhex(public_hex)) == fingerprint
+
+
+def test_no_banned_word_in_the_loader_text():
+    text = (packfile.__doc__ or "") + " ".join(packfile.CODES.values())
+    for word in ("au" + "dit", "certif", "assess"):
+        assert word not in text.lower()
+
+
+def test_signing_bytes_ignore_the_signature_member_and_use_the_pack_domain():
+    body = _body()
+    a = packfile.signing_bytes({**body, "signature": "aa"})
+    b = packfile.signing_bytes({**body, "signature": "bb"})
+    assert a == b and a.startswith(packfile.PACK_DOMAIN)
+    assert a != packfile.signing_bytes({**body, "pack_version": "x"})
+    assert signed_json.encode(body)[:-1] in a

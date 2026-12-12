@@ -1,0 +1,72 @@
+"""test_verify_command.py: `sunglasses verify REPORT`, run the way a stranger runs it.
+
+The command needs no licence, no key of ours and no network. Exit codes follow
+the receipts contract: 0 all hold and the key matches the fingerprint given,
+3 all hold with no fingerprint to compare, 1 a check fails, 2 unreadable.
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+from sunglasses import attest
+from sunglasses.receipts import keys
+
+TREE = pathlib.Path(__file__).resolve().parents[1]
+BODY = {"letter": "B", "score": 84, "findings_all": [{"file": "CLAUDE.md", "line": 3}]}
+
+
+def _cli(*argv, stdin=None):
+    env = {**os.environ, "PYTHONPATH": str(TREE)}
+    return subprocess.run([sys.executable, "-m", "sunglasses", "verify", *argv],
+                          input=stdin, capture_output=True, env=env, timeout=60)
+
+
+def _report(tmp_path):
+    keys.init(tmp_path)
+    doc = attest.sign_report(dict(BODY), tmp_path, date="2026-12-15",
+                             tool_version="0.6.36", formula_version=1)
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(doc, indent=2))
+    return path, doc["attestation"]["signer_fp"]
+
+
+def test_exit_codes_by_case(tmp_path):
+    path, fp = _report(tmp_path)
+    got = _cli(str(path))
+    assert got.returncode == 3, got.stdout
+    assert b"KEY_UNTRUSTED" in got.stdout and b"--key-fp" in got.stdout
+    assert _cli(str(path), "--key-fp", fp).returncode == 0
+    assert _cli(str(path), "--strict").returncode == 1
+    assert _cli(str(path), "--key-fp", "0" * 64).returncode == 1
+    path.write_text(path.read_text().replace('"B"', '"A"'))
+    tampered = _cli(str(path), "--key-fp", fp)
+    assert tampered.returncode == 1 and b"DIGEST_MISMATCH" in tampered.stdout
+
+
+def test_unreadable_and_absent_files_are_exit_2(tmp_path):
+    assert _cli(str(tmp_path / "nope.json")).returncode == 2
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    assert _cli(str(bad)).returncode == 2
+    assert _cli(str(tmp_path)).returncode == 2           # a folder
+
+
+def test_report_without_an_attestation_is_a_failure(tmp_path):
+    plain = tmp_path / "plain.json"
+    plain.write_text(json.dumps(BODY))
+    got = _cli(str(plain))
+    assert got.returncode == 1 and b"ATTESTATION_MISSING" in got.stdout
+
+
+def test_stdin_and_no_report_text_in_the_output(tmp_path):
+    path, fp = _report(tmp_path)
+    got = _cli("-", "--key-fp", fp, stdin=path.read_bytes())
+    assert got.returncode == 0
+    assert b"CLAUDE.md" not in got.stdout and b"findings_all" not in got.stdout
+    assert fp[:16].encode() in got.stdout
+
+
+def test_help_exits_zero():
+    assert _cli("--help").returncode == 0
