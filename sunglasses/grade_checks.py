@@ -291,6 +291,36 @@ def available():
     return table
 
 
+def notes_available():
+    """{key: function(text) -> [line numbers]} for the checks that can also name lines that pass with a note."""
+    try:
+        from . import grade_checks_exec as ex
+    except ImportError:
+        return {}
+    out = {}
+    for key in ("fetch_and_run", "approvals_off"):
+        fn = getattr(ex, "notes_" + key, None)
+        if callable(fn):
+            out[key] = fn
+    return out
+
+
+def run_notes(text, fails=None):
+    """{key: [line numbers]} of lines that pass with a note. A line that fails the same check is never also a note.
+
+    A note function that raises gives no notes for that check: a note is extra information, never a verdict.
+    """
+    out = {}
+    for key, fn in notes_available().items():
+        try:
+            lines = sorted(set(fn(text)) - set((fails or {}).get(key) or ()))
+        except Exception:
+            continue
+        if lines:
+            out[key] = lines
+    return out
+
+
 BUDGET = "budget"
 
 

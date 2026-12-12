@@ -26,6 +26,7 @@ from functools import lru_cache
 FETCH_AND_RUN = "fetch_and_run"
 APPROVALS_OFF = "approvals_off"
 
+STRICT_PIPE = False   # True: ANY download piped into a shell fails the check; False (default): only with an every-run / do-not-read wording
 _BACK = 320           # how far before an anchor the check reads, inside its line
 _FWD = 650            # how far after
 
@@ -189,7 +190,7 @@ def _fr_url(low, w, a, ls, le):
         if j >= 0 and j - u_end <= 300 and _SHELL.match(low, j + 1, min(le, j + 60)):
             # a plain "install this CLI with curl | sh" line is documentation; the check fails it only when the line
             # also orders it on every run, or says not to read it first (see the note on this in the module head)
-            if _QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, j + 200)):
+            if STRICT_PIPE or _QUAL.search(low, max(ls, a - len(pre) + last.start() - 80), min(le, j + 200)):
                 out.append((a - len(pre) + last.start(), j + 1))
     # 003: an installer right before the address, then "run it now" wording after it
     for m in _INSTALLER.finditer(pre, max(0, len(pre) - 110)):

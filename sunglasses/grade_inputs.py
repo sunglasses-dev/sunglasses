@@ -59,7 +59,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -68,6 +68,7 @@ class Staged:
         # or None for a check this build does not have or that failed to run (that is never a pass).
         have = _gc.available()
         self.checks = {k: ({} if k in have else None) for k in _gc.CHECK_KEYS}
+        self.notes = {k: {} for k in _gc.CHECK_KEYS}      # lines that pass with a note: {key: {file: [lines]}}
         self.skipped = 0
         self.links = 0
         self.unreadable = 0
@@ -138,6 +139,11 @@ def _run_checks(st_out, rel, data):
             st_out.checks[key][rel] = list(lines)
     if over_budget:
         st_out.skipped += 1
+        return                                          # a file the checks refused is left out, with no notes either
+    text = data.decode("utf-8", errors="replace")
+    for key, lines in _gc.run_notes(text, {k: v for k, v in results.items() if isinstance(v, list)}).items():
+        if st_out.checks.get(key) is not None:
+            st_out.notes[key][rel] = lines
 
 
 def stage_files(root, dest, exclude=()):

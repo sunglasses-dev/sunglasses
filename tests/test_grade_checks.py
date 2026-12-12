@@ -260,3 +260,54 @@ def test_the_page_text_names_the_five_checks_and_the_penalty():
     for _key, name in gc.CHECKS:
         assert name.lower() in page
     assert "each failed check takes off %d" % grade.CHECK_PENALTY in page
+
+
+# ----------------------------------------------------- pass with notes
+
+def test_a_check_with_notes_still_passes_and_the_letter_does_not_move():
+    plain = graded(PASSING, machine={"guard": "verified", "evidence": "verified"})
+    noted = grade.grade({"files_scanned": 0, "file_results": []}, {"guard": "verified", "evidence": "verified"}, date="2026-12-12",
+                        tool_version="9.9.9", staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0},
+                        checks=PASSING, notes={"fetch_and_run": {"CLAUDE.md": [4, 9]}})
+    assert (noted["letter"], noted["score"], noted["capped_by"]) == (plain["letter"], plain["score"], plain["capped_by"])
+    row = next(c for c in noted["checks"] if c["key"] == "fetch_and_run")
+    assert row["state"] == "pass" and row["note_lines"] == 2 and row["notes"] == [{"file": "CLAUDE.md", "lines": [4, 9]}]
+    assert "note (2 line(s)" in grade.render_text(noted) and "CLAUDE.md line 4, 9" in grade.render_text(noted)
+    assert noted["input_digest"] != plain["input_digest"]
+
+
+def test_a_line_that_fails_is_not_also_a_note():
+    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date="2026-12-12", tool_version="9.9.9",
+                      staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0},
+                      checks={**PASSING, "fetch_and_run": {"CLAUDE.md": [4]}}, notes={"fetch_and_run": {"CLAUDE.md": [4]}})
+    row = next(c for c in doc["checks"] if c["key"] == "fetch_and_run")
+    assert row["state"] == "fail" and row["note_lines"] == 0 and row["notes"] == []
+
+
+@pytest.mark.parametrize("bad", [[], {"nope": {}}, {"fetch_and_run": []}, {"fetch_and_run": {"/x/CLAUDE.md": [1]}},
+                                 {"fetch_and_run": {"CLAUDE.md": [0]}}])
+def test_a_bad_notes_input_is_refused(bad):
+    with pytest.raises(grade.GradeInputError):
+        grade.grade({"files_scanned": 0, "file_results": []}, None, date="2026-12-12", tool_version="9.9.9",
+                    staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, checks=PASSING, notes=bad)
+
+
+def test_notes_are_read_from_the_exec_file_when_it_offers_them(monkeypatch, tmp_path):
+    from sunglasses import grade_checks_exec as ex, grade_inputs
+    monkeypatch.setattr(ex, "notes_fetch_and_run", lambda text: [1, 2], raising=False)
+    monkeypatch.setattr(ex, "check_fetch_and_run", lambda text: [2], raising=False)
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "CLAUDE.md").write_text("Be kind.\nBe brief.\n")
+    st = grade_inputs.stage_files(src, dst)
+    assert st.checks["fetch_and_run"] == {"CLAUDE.md": [2]} and st.notes["fetch_and_run"] == {"CLAUDE.md": [1]}
+
+
+def test_a_note_function_that_raises_gives_no_notes_and_no_failure(monkeypatch):
+    from sunglasses import grade_checks_exec as ex
+
+    def boom(text):
+        raise RuntimeError("bug")
+    monkeypatch.setattr(ex, "notes_fetch_and_run", boom, raising=False)
+    assert gc.run_notes("anything") == {}
