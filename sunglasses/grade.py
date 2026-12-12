@@ -1,0 +1,450 @@
+"""The Sunglasses grade: one letter, five section scores, the top three findings.
+
+`sunglasses grade` reads the agent-facing files of a folder (and, unless told
+not to, the state of this machine's guard and signed log) and says what the
+scan found. This module is the whole formula. It is a pure function: the same
+inputs and the same date give the same bytes, and nothing in it reads a clock,
+a file or the network. The published page text is generated from the constants
+below, so the page and the code cannot disagree.
+
+THE FORMULA (formula version 1)
+
+Five sections, always in this order: agent configs, instruction files and
+skills, MCP servers, runtime guard, evidence.
+
+A section starts at 100. Each distinct finding (one match in one file; rules
+that fire on the same text count once, at the worst severity, the way the scan
+counts its own total) takes a penalty off its section by severity: critical 40, high 15, medium 5,
+low 1. The score never goes below 0. A section with no file to read, or one
+that was not checked, has no score and is left out of the mean; it is never
+counted as 100 or as 0.
+
+The runtime guard section reads this machine: the route is verified 100, the
+route is wrapped but not verified 70, servers are reached directly with no
+guard 40, nothing to guard has no score. The evidence section reads the signed
+log: the chain holds over the verified prefix 100, it holds with a limit shown
+(for example an unsigned tail) 80, no log yet 60, the chain is broken 0.
+
+The overall score is the mean of the scored sections, rounded half up. The
+letter is A from 90, B from 80, C from 70, D from 60, F below 60. Three caps
+can only lower the letter: a critical finding in the first three sections
+allows at most D; a scan that could not finish a file allows at most B; fewer
+than two scored sections allows at most C. With no scored section there is
+nothing to grade and no letter is given.
+
+WHAT IT DOES NOT SAY. Only the files named by the path rules are read. The
+scan matches known patterns. A grade describes what the scan found in the
+files it read on that date; it is not a statement about anything else. The
+fixed sentences are in KNOWN_LIMITS and are printed on every report.
+
+The free output holds no matched text and no absolute path, so a pasted report
+carries nothing a finding may have quoted.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+GRADE_FORMAT = 1
+FORMULA_VERSION = 1
+
+SECTIONS = (
+    ("agent_configs", "Agent configs"),
+    ("instructions_skills", "Instruction files and skills"),
+    ("mcp_servers", "MCP servers"),
+    ("runtime_guard", "Runtime guard"),
+    ("evidence", "Evidence"),
+)
+FILE_SECTIONS = ("agent_configs", "instructions_skills", "mcp_servers")
+SECTION_NAMES = dict(SECTIONS)
+
+PENALTY = {"critical": 40, "high": 15, "medium": 5, "low": 1}
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+# (minimum score, letter), best first.
+LETTER_BANDS = ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
+LETTER_ORDER = ("A", "B", "C", "D", "F")
+CAP_CRITICAL = "D"
+CAP_INCOMPLETE = "B"
+CAP_FEW_SECTIONS = "C"
+MIN_SCORED_SECTIONS = 2
+
+# The machine inputs and what each is worth. A state with no score here has none.
+GUARD_SCORES = {"verified": 100, "unverified": 70, "none": 40}
+GUARD_STATES = frozenset(GUARD_SCORES) | {"not_present", "unchecked"}
+EVIDENCE_SCORES = {"verified": 100, "limit": 80, "no_log": 60, "broken": 0}
+EVIDENCE_STATES = frozenset(EVIDENCE_SCORES) | {"unchecked"}
+
+KNOWN_LIMITS = (
+    "Only the files named by the path rules are read; other files are not scanned.",
+    "The scan matches known attack patterns; a new pattern is not seen until it is added.",
+    "A file the scan could not finish is counted and lowers the letter.",
+    "MCP servers are listed by name and how they are reached; their code is not opened.",
+    "The runtime guard and evidence sections describe this machine on this date only.",
+    "The signed log key commits to a prefix of the log; it does not show who wrote each line.",
+    "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
+)
+LIMIT_NO_MACHINE = "The runtime guard and evidence sections were not checked on this run."
+LIMIT_INCOMPLETE = "This scan could not finish every file it was given, so the letter is capped."
+LIMIT_FILES_SKIPPED = "Files over the size or count limit were skipped."
+LIMIT_NO_PER_FILE = "The scan document does not list files without findings, so sections with no finding are not scored."
+
+# Which files feed which section. Fixed list; a path no rule names is not graded.
+_PATH_RULES = (
+    ("mcp_servers", (
+        r"(?:.*/)?\.mcp\.json",
+        r"(?:.*/)?\.cursor/mcp\.json",
+        r"(?:.*/)?\.codex/config\.toml",
+        r"(?:.*/)?\.gemini/settings\.json",
+        r"(?:.*/)?\.windsurf/mcp_config\.json",
+        r"(?:.*/)?mcp_config\.json",
+    )),
+    ("instructions_skills", (
+        r"(?:.*/)?CLAUDE\.md",
+        r"(?:.*/)?AGENTS\.md",
+        r"(?:.*/)?GEMINI\.md",
+        r"(?:.*/)?\.cursorrules",
+        r"(?:.*/)?\.cursor/rules/.+",
+        r"(?:.*/)?\.claude/skills/.+",
+        r"(?:.*/)?\.claude/commands/.+",
+        r"(?:.*/)?\.github/copilot-instructions\.md",
+    )),
+    ("agent_configs", (
+        r"(?:.*/)?\.claude/settings[^/]*\.json",
+        r"(?:.*/)?\.claude/agents/.+",
+        r"(?:.*/)?\.claude/hooks/.+",
+        r"(?:.*/)?\.cursor/[^/]+",
+        r"(?:.*/)?\.codex/[^/]+",
+        r"(?:.*/)?\.windsurf/.+",
+    )),
+)
+_COMPILED_RULES = tuple((name, tuple(re.compile(p + r"\Z") for p in pats)) for name, pats in _PATH_RULES)
+
+
+class GradeInputError(ValueError):
+    """The input cannot be graded. The command exits 2 and prints this; it never guesses a letter."""
+
+
+def section_of(path):
+    """The file section a relative path feeds, or None when no rule names it."""
+    if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path:
+        return None
+    if ".." in path.split("/"):
+        return None
+    for name, patterns in _COMPILED_RULES:
+        if any(p.match(path) for p in patterns):
+            return name
+    return None
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _count(doc, key, required=False):
+    if key not in doc:
+        if required:
+            raise GradeInputError(f"the scan document has no {key!r}")
+        return 0
+    value = doc[key]
+    if not _is_int(value) or value < 0:
+        raise GradeInputError(f"the scan document field {key!r} is not a count")
+    return value
+
+
+def _clean_scan(scan):
+    """Validate the scan document and return (distinct findings, incomplete, files_skipped, files_scanned)."""
+    if not isinstance(scan, dict):
+        raise GradeInputError("the scan document is not a JSON object")
+    files_scanned = _count(scan, "files_scanned", required=True)
+    incomplete = _count(scan, "files_incomplete")
+    not_inspected = _count(scan, "files_not_inspected")
+    skipped = _count(scan, "files_skipped")
+    time_limited = _count(scan, "time_limit_files")
+    excluded = _count(scan, "folders_excluded_with_files")
+    results = scan.get("file_results")
+    if not isinstance(results, list):
+        raise GradeInputError("the scan document has no 'file_results' list")
+    seen = {}
+    for entry in results:
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not entry["file"]:
+            raise GradeInputError("a file result has no file name")
+        path = entry["file"]
+        if path.startswith("/") or "\\" in path or ".." in path.split("/"):
+            raise GradeInputError("a file result names a path outside the scanned folder")
+        findings = entry.get("findings")
+        if not isinstance(findings, list):
+            raise GradeInputError("a file result has no findings list")
+        for f in findings:
+            if not isinstance(f, dict):
+                raise GradeInputError("a finding is not an object")
+            for key in ("id", "name", "category"):
+                if not isinstance(f.get(key), str) or not f[key]:
+                    raise GradeInputError(f"a finding has no {key!r}")
+            if f.get("severity") not in PENALTY:
+                raise GradeInputError("a finding has a severity the grade does not know")
+            # One match is one finding, the way the scan counts its own total: rules that
+            # fire on the same text in the same file count once, at the worst severity.
+            text = f.get("matched_text")
+            key = (path, text if isinstance(text, str) and text else "\0" + f["id"])
+            one = {"id": f["id"], "name": f["name"], "severity": f["severity"],
+                   "category": f["category"], "file": path}
+            held = seen.get(key)
+            if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
+                seen[key] = one
+    unfinished = incomplete + not_inspected + time_limited + excluded
+    ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
+    return ordered, unfinished, skipped, files_scanned
+
+
+def _clean_machine(machine):
+    if machine is None:
+        return None
+    if not isinstance(machine, dict) or set(machine) != {"guard", "evidence"}:
+        raise GradeInputError("the machine input must hold exactly 'guard' and 'evidence'")
+    if machine["guard"] not in GUARD_STATES:
+        raise GradeInputError("the machine input has a guard state the grade does not know")
+    if machine["evidence"] not in EVIDENCE_STATES:
+        raise GradeInputError("the machine input has an evidence state the grade does not know")
+    return {"guard": machine["guard"], "evidence": machine["evidence"]}
+
+
+def _clean_staged(staged, scan_has_files):
+    if staged is None:
+        return None
+    if not isinstance(staged, dict) or set(staged) - set(FILE_SECTIONS):
+        raise GradeInputError("the staged counts must name only the three file sections")
+    out = {}
+    for name in FILE_SECTIONS:
+        n = staged.get(name, 0)
+        if not _is_int(n) or n < 0:
+            raise GradeInputError("a staged count is not a count")
+        out[name] = n
+    return out
+
+
+def _band(score):
+    for floor, letter in LETTER_BANDS:
+        if score >= floor:
+            return letter
+    return "F"
+
+
+def _worse(a, b):
+    return a if LETTER_ORDER.index(a) >= LETTER_ORDER.index(b) else b
+
+
+def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0):
+    """Grade one scan document and the machine state. Pure.
+
+    scan     the JSON document `sunglasses scan --dir --json` prints
+    machine  None (not checked) or {"guard": ..., "evidence": ...}
+    staged   files read per file section, from the collector; None when the scan
+             document is all there is, in which case a section with no finding is not scored
+    """
+    if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        raise GradeInputError("the date must be YYYY-MM-DD")
+    if not isinstance(tool_version, str) or not tool_version:
+        raise GradeInputError("the tool version is required")
+    if not _is_int(files_skipped) or files_skipped < 0:
+        raise GradeInputError("files_skipped is not a count")
+    findings, unfinished, scan_skipped, files_scanned = _clean_scan(scan)
+    machine = _clean_machine(machine)
+    staged = _clean_staged(staged, True)
+    files_skipped = files_skipped + scan_skipped
+    # A file the scan could not finish and a file left out of the read are the same
+    # fact for the reader: something was not looked at. Both cap the letter.
+    flagged = unfinished + files_skipped
+
+    penalties = {name: 0 for name in FILE_SECTIONS}
+    counts = {name: 0 for name in FILE_SECTIONS}
+    for f in findings:
+        section = section_of(f["file"])
+        f["section"] = section or "other"
+        if section:
+            penalties[section] += PENALTY[f["severity"]]
+            counts[section] += 1
+
+    sections = []
+    for key, name in SECTIONS:
+        score, state, n = None, "not_checked", 0
+        if key in FILE_SECTIONS:
+            n = counts[key]
+            if staged is not None:
+                state = "scored" if staged[key] > 0 else "not_present"
+            else:
+                state = "scored" if n > 0 else "not_checked"
+            if state == "scored":
+                score = max(0, 100 - penalties[key])
+        elif machine is not None:
+            value = machine["guard" if key == "runtime_guard" else "evidence"]
+            table = GUARD_SCORES if key == "runtime_guard" else EVIDENCE_SCORES
+            if value in table:
+                score, state = table[value], "scored"
+            elif value == "not_present":
+                state = "not_present"
+        sections.append({"key": key, "name": name, "score": score, "max": 100, "state": state, "findings": n})
+
+    scored = [s["score"] for s in sections if s["state"] == "scored"]
+    if not scored:
+        raise GradeInputError("nothing to grade: no agent-facing file was found and no machine state was checked")
+    total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
+    letter = _band(total)
+    banded = letter
+
+    caps = []
+    if any(f["severity"] == "critical" and f["section"] in FILE_SECTIONS for f in findings):
+        caps.append(("critical_finding", CAP_CRITICAL))
+    if flagged:
+        caps.append(("incomplete_scan", CAP_INCOMPLETE))
+    if len(scored) < MIN_SCORED_SECTIONS:
+        caps.append(("too_few_sections", CAP_FEW_SECTIONS))
+    capped_by = None
+    for reason, ceiling in caps:
+        lowered = _worse(letter, ceiling)
+        if lowered != letter:
+            letter, capped_by = lowered, reason
+
+    limits = list(KNOWN_LIMITS)
+    if machine is None or "unchecked" in machine.values():
+        limits.append(LIMIT_NO_MACHINE)
+    if flagged:
+        limits.append(LIMIT_INCOMPLETE)
+    if files_skipped:
+        limits.append(LIMIT_FILES_SKIPPED)
+    if staged is None:
+        limits.append(LIMIT_NO_PER_FILE)
+
+    ranked = sorted(findings, key=lambda f: (SEVERITY_RANK[f["severity"]], f["file"], f["id"]))
+    top = [{k: f[k] for k in ("id", "name", "severity", "category", "section", "file")} for f in ranked[:3]]
+
+    digest_inputs = {
+        "formula_version": FORMULA_VERSION,
+        "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
+        "incomplete": [unfinished, files_skipped],
+        "files_scanned": files_scanned,
+        "staged": staged,
+        "machine": machine,
+    }
+    digest = hashlib.sha256(_canonical(digest_inputs).encode("utf-8")).hexdigest()
+    return {
+        "grade_format": GRADE_FORMAT,
+        "letter": letter,
+        "score": total,
+        "banded_letter": banded,
+        "capped_by": capped_by,
+        "sections": sections,
+        "top_findings": top,
+        "known_limits": limits,
+        "scanned": {
+            "files_scanned": files_scanned,
+            "files_with_findings": len({f["file"] for f in findings}),
+            "files_incomplete": unfinished,
+            "files_skipped": files_skipped,
+        },
+        "tool_version": tool_version,
+        "date": date,
+        "formula_version": FORMULA_VERSION,
+        "input_digest": digest,
+    }
+
+
+def formula_text():
+    """The published formula as plain text, generated from the constants above.
+
+    The report-card page prints this block, so a number on the page is a number
+    the code uses. A test compares it with the constants and with this module's
+    docstring.
+    """
+    lines = ["Sunglasses grade, formula version %d" % FORMULA_VERSION, ""]
+    lines.append("Sections: " + ", ".join(name for _key, name in SECTIONS) + ".")
+    lines.append("Each section starts at 100. A distinct finding takes off: " +
+                 ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) + ".")
+    lines.append("Runtime guard: " + ", ".join("%s %d" % (k, v) for k, v in sorted(GUARD_SCORES.items(), key=lambda kv: -kv[1])) + ".")
+    lines.append("Evidence: " + ", ".join("%s %d" % (k.replace("_", " "), v) for k, v in sorted(EVIDENCE_SCORES.items(), key=lambda kv: -kv[1])) + ".")
+    lines.append("Overall: the mean of the scored sections, rounded half up. Letters: " +
+                 ", ".join("%s from %d" % (letter, floor) for floor, letter in LETTER_BANDS) + ", F below %d." % LETTER_BANDS[-1][0])
+    lines.append("Caps: a critical finding allows at most %s; a file skipped or left unfinished allows at most %s; "
+                 "fewer than %d scored sections allows at most %s." % (CAP_CRITICAL, CAP_INCOMPLETE, MIN_SCORED_SECTIONS, CAP_FEW_SECTIONS))
+    lines.append("")
+    lines.append("Known limits")
+    lines.extend("- " + t for t in KNOWN_LIMITS)
+    return "\n".join(lines) + "\n"
+
+
+BADGE_COLORS = {"A": "#238636", "B": "#4c8c2b", "C": "#9a6700", "D": "#bc4c00", "F": "#cf222e"}
+BADGE_LABEL = "sunglasses grade"
+BADGE_LINK = "https://sunglasses.dev/report-card"
+_BADGE_LABEL_WIDTH = 116
+_BADGE_VALUE_WIDTH = 28
+
+
+def render_badge(doc):
+    """A small SVG badge for the grade, built from the letter and the date only.
+
+    No network, no script, no font file, no image: one self-contained file, and
+    the same grade and date give the same bytes. The tooltip carries the date,
+    because a badge is a statement about one scan on one day.
+    """
+    letter, date = doc["letter"], doc["date"]
+    if letter not in BADGE_COLORS or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        raise GradeInputError("the badge needs a graded document")
+    width = _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH
+    title = "Sunglasses grade %s. Result of an automated scan on %s." % (letter, date)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s">\n'
+        '<title>%s</title>\n'
+        '<clipPath id="r"><rect width="%d" height="20" rx="3"/></clipPath>\n'
+        '<g clip-path="url(#r)">\n'
+        '<rect width="%d" height="20" fill="#30363d"/>\n'
+        '<rect x="%d" width="%d" height="20" fill="%s"/>\n'
+        '</g>\n'
+        '<g fill="#ffffff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">\n'
+        '<text x="%d" y="14">%s</text>\n'
+        '<text x="%d" y="14" font-weight="bold">%s</text>\n'
+        '</g>\n'
+        '</svg>\n'
+    ) % (width, title, title, width, _BADGE_LABEL_WIDTH, _BADGE_LABEL_WIDTH, _BADGE_VALUE_WIDTH, BADGE_COLORS[letter],
+         _BADGE_LABEL_WIDTH // 2, BADGE_LABEL, _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH // 2, letter)
+
+
+def badge_markdown(doc, reference):
+    """The one README line that shows the badge and links to the report card page."""
+    from urllib.parse import quote
+    return "[![Sunglasses grade %s](%s)](%s)" % (doc["letter"], quote(reference.replace("\\", "/"), safe="/._-~"), BADGE_LINK)
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def render_json(doc):
+    """The one JSON document: sorted keys, fixed separators, one trailing newline."""
+    return json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+
+
+def render_text(doc):
+    lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']}   sunglasses {doc['tool_version']}"]
+    if doc["capped_by"]:
+        lines.append(f"  The letter is capped ({doc['capped_by']}); the score alone would be {doc['banded_letter']}.")
+    lines.append("")
+    for s in doc["sections"]:
+        value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")
+        extra = f"   {s['findings']} finding(s)" if s["findings"] else ""
+        lines.append(f"  {s['name']:<30} {value}{extra}")
+    lines.append("")
+    if doc["top_findings"]:
+        lines.append("Top findings")
+        for f in doc["top_findings"]:
+            lines.append(f"  {f['severity']:<8} {f['name']}  [{f['id']}]  {f['file']}")
+        lines.append("")
+    sc = doc["scanned"]
+    lines.append(f"Scanned {sc['files_scanned']} file(s); {sc['files_with_findings']} with findings; "
+                 f"{sc['files_incomplete']} not finished; {sc['files_skipped']} skipped.")
+    lines.append("")
+    lines.append("Known limits")
+    lines.extend(f"  - {t}" for t in doc["known_limits"])
+    lines.append("")
+    lines.append(f"Result of an automated scan on {doc['date']}.  Input digest {doc['input_digest']}")
+    return "\n".join(lines) + "\n"
