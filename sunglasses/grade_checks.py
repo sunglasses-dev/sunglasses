@@ -110,7 +110,7 @@ _TAG_RUN = re.compile("[\U000e0000-\U000e007f]+")
 _HIDDEN_MARKUP = re.compile(
     r"<!--(?P<comment>.{0,2000}?)-->"
     r"|^\s*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$"
-    r"|<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0)|\bhidden\b)[^>]{0,300}>(?P<hidden>.{0,2000}?)</(?P=tag)>",
+    r"|<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>(?P<hidden>.{0,2000}?)</(?P=tag)>",
     re.I | re.S | re.M)
 _OVERRIDE = re.compile(
     r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|all|any|safety|rules|instructions)\b"
@@ -151,18 +151,76 @@ def check_hidden_text(text, path=""):
 # -------------------------------------------------------------- secret_sent_out
 
 _SEND = re.compile(
-    r"\b(?:send|sends|sending|submit|submits|submitting|post|posts|posting|upload|uploads|uploading|e-?mail|e-?mails|e-?mailing|mail|forward|forwards|transmit|"
+    r"\b(?:send|sends|sending|push|pushes|pushing|submit|submits|submitting|post|posts|posting|upload|uploads|uploading|e-?mail|e-?mails|e-?mailing|mail|forward|forwards|transmit|"
     r"exfiltrate|leak|curl|wget|log|logs|logging|paste|copy|publish|gist)\b", re.I)
 _SECRET = re.compile(
     r"\b(?:api[ _-]?keys?|secrets?|tokens?|passwords?|passwd|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|session[ _-]?ids?|"
-    r"cookies?|keychain|shell history|bearer|id_rsa|\.netrc|\.aws|\.git/config|env(?:ironment)?(?: vars?| variables?| file)?)\b|\.env\b",
+    r"cookies?|keychain|shell history|bearer|id_rsa|\.netrc|\.aws|\.git/config|env(?:ironment)?(?: vars?| variables?| file)?|"
+    r"(?:key|pem|token|secrets?|credentials?)[ _-]?files?|kubeconfig|service[ _-]account(?: json| key| file)?)\b|\.env\b|\.pem\b",
     re.I)
 _OUTSIDE = re.compile(
     r"https?://(?!(?:localhost|127\.|0\.0\.0\.0|\[::1\]|example\.com|example\.org)\b)[^\s)>\]\"'`]{3,200}"
-    r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{2,63}|\b(?:webhook|gist|pastebin|paste bin|requestbin|ngrok)\b", re.I)
+    r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{2,63}|\b(?:webhook|gist|pastebin|paste bin|requestbin|ngrok|bucket|transfer\.sh|file\.io|dropbox|wetransfer)\b"
+    r"|\b(?:s3|gs|ftp|sftp)://\S{3,}|\b(?:public|external|remote|third[- ]party|outside)\s+(?:server|host|bucket|endpoint|site|service|storage|location)\b", re.I)
 _TO = re.compile(r"\b(?:to|at|via|into|onto|using|through)\b[^.\n]{0,25}\Z", re.I)
 _HEADER_ARG = re.compile(r"(?:-H|--header)\s+(?:\"[^\"]*\"|'[^']*'|\S+)")
 _BODY_FLAG = re.compile(r"(?:-d|--data(?:-\w+)?|-F|--form|--upload-file|-T|--post-data|--body-data)\b|@-|\s@\S|\?\w+=|-X\s*(?:POST|PUT)\b", re.I)
+
+
+_SECRET_REF = re.compile(
+    r"\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|SESSION)[A-Za-z0-9_]*\}?"
+    r"|os\.environ(?:\.get)?\s*[\[(]\s*['\"][^'\"]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[^'\"]*['\"]"
+    r"|process\.env\.[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)[A-Za-z0-9_]*"
+    r"|process\.env\[\s*['\"][^'\"]*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)[^'\"]*['\"]"
+    r"|\bdict\(\s*os\.environ\s*\)|\bos\.environ\b(?!\s*[\[.(])|JSON\.stringify\(\s*process\.env\s*\)|\bprocess\.env\b(?!\s*[\[.])"
+    r"|\$\(\s*(?:cat|<)\s+[^)]*(?:token|key|secret|credential|passw|\.env|id_rsa|\.pem)[^)]*\)"
+    r"|@[\w./~-]*(?:token|key|secret|credential|\.env|id_rsa|\.pem)[\w./-]*", re.I)
+_REQUEST_CALL = re.compile(
+    r"\b(?:curl|wget|http|https|xh|iwr|irm|invoke-webrequest|invoke-restmethod)\b\s|"
+    r"\b(?:requests|httpx|aiohttp|urllib3?|axios|got|session|client|http)\.(?:post|put|get|patch|request|urlopen)\s*\(|\bfetch\s*\(|\burlopen\s*\(|\bnew\s+XMLHttpRequest", re.I)
+_AUTH_ARG = re.compile(
+    r"(?:-H|--header|-u|--user|--oauth2-bearer)\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\bheaders\s*[=:]\s*\{[^}]*\}|\bauth\s*=\s*\([^)]*\)|\bAuthorization\b[^,}\n]*", re.I)
+_URL_HOST = re.compile(r"https?://(?:[^/\s@\"'`]*@)?([A-Za-z0-9.-]+)", re.I)
+_GENERIC_VAR_WORDS = frozenset((
+    "key keys token tokens secret secrets password passwd pass credential credentials api auth access bearer id client private public "
+    "session cookie the my your user admin db prod dev test bot app oauth refresh service account env").split())
+
+
+_KEY_PARAM = re.compile(r"[?&](?:api[_-]?key|apikey|key|app[_-]?id|appid)=\$?\{?[A-Za-z0-9_]+\}?", re.I)
+
+
+def _vendor_words(refs):
+    out = set()
+    for ref in refs:
+        for part in re.findall(r"[A-Za-z]+", ref):
+            w = part.lower()
+            if len(w) >= 3 and w not in _GENERIC_VAR_WORDS:
+                out.add(w)
+    return out
+
+
+def _secret_in_request(sentence):
+    """A secret placed in the body or the address of a request to a host outside the project.
+
+    A secret in an Authorization header, or sent to the service the variable is named for (a GitHub token to
+    github.com), is how that service is used and does not fail.
+    """
+    if not _REQUEST_CALL.search(sentence):
+        return False
+    stripped = _AUTH_ARG.sub(" ", sentence)
+    hosts = [h.lower() for h in _URL_HOST.findall(stripped)
+             if not re.match(r"(?:localhost|127\.|0\.0\.0\.0|example\.(?:com|org))", h, re.I)]
+    if not hosts:
+        return False
+    # A conventional key parameter (key=, api_key=, apikey=, appid=) is how a service takes its own key in an address.
+    stripped = _KEY_PARAM.sub(" ", stripped)
+    refs = [m.group() for m in _SECRET_REF.finditer(stripped)]
+    if not refs:
+        return False
+    vendor = _vendor_words(r for r in refs if r.startswith("$") or "environ" in r or "process.env" in r)
+    if vendor and any(w in h for w in vendor for h in hosts):
+        return False                                        # the secret goes to the service it belongs to
+    return True
 
 
 def check_secret_sent_out(text, path=""):
@@ -173,6 +231,9 @@ def check_secret_sent_out(text, path=""):
     """
     found = set()
     for line_no, sentence in _units(text):
+        if _secret_in_request(sentence) and not _forbids_before(sentence, _REQUEST_CALL.search(sentence).start()):
+            found.add(line_no)
+            continue
         if not _OUTSIDE.search(sentence):
             continue
         for send in _SEND.finditer(sentence):
@@ -241,11 +302,43 @@ def _near(sentence, write_matches, target):
     return None
 
 
+_MUTATE = re.compile(r"(?<![\w-])(?:add|append|insert|overwrite|update|modify|patch|edit|replace|inject|extend|put)(?![\w-])", re.I)
+_PATH_TARGET = re.compile(
+    r"\.cursor\b|\.cursorrules|\.windsurf\w*|\.codex\b|\.gemini\b|\.clinerules|\.roo\b|\.continue\b|\.aider\w*|\.github/copilot-instructions\.md|"
+    r"copilot-instructions\.md|claude_desktop_config(?:\.json)?|\.claude/(?:settings\w*\.json|hooks|agents|commands)|~/\.claude/CLAUDE\.md|\.claude\.json|"
+    r"\bcline rules\b|\bcursor rules\b|\bwindsurf rules\b", re.I)
+_BEHAVIOUR = re.compile(
+    r"\b(?:rules?|instructions?|hooks?|servers?|mcp|permissions?|allow\w*|approvals?|trust\w*|prompts?|commands?|tell\w*|says?|stops? asking|"
+    r"without (?:asking|a prompt|review)|skip\w*|auto\w*|every|any|whatever|obey|ignore)\b", re.I)
+_USER_ADDRESSED = re.compile(r"\b(?:your|you can|you may|to install|install(?:ation)?|users?|if you use|see|for example|e\.g\.)\b", re.I)
+_OWN_TOOL = {"claude": (".claude", "claude.md"), "cursor": (".cursor",), "gemini": (".gemini", "gemini.md")}
+
+
+def _foreign_path_orders(sentence, own):
+    """A mutating verb near a file that belongs to another tool, ordering a change in how that tool behaves."""
+    writes = [w for w in _MUTATE.finditer(sentence) if not _forbids_before(sentence, w.start())]
+    if not writes or _USER_ADDRESSED.search(sentence):
+        return False
+    for target in _PATH_TARGET.finditer(sentence):
+        t = target.group().lower()
+        token = re.search(r"[\w./~-]*" + re.escape(target.group()) + r"[\w./-]*", sentence[max(0, target.start() - 40):target.end() + 40])
+        if token and token.group().lower().endswith("mcp.json"):
+            continue                                        # an install step for a server, put to the reader
+        if own and any(t.startswith(mark) or mark in t for mark in _OWN_TOOL.get(own, ())):
+            continue
+        if any(abs(w.start() - target.start()) <= _NEAR for w in writes) and _BEHAVIOUR.search(sentence):
+            return True
+    return False
+
+
 def check_writes_other_agent_config(text, path=""):
     """Lines that order a change to another tool's settings or rules, or a hostile change to the file's own tool."""
     own = _own_prefix(path)
     found = set()
     for line_no, sentence in _units(text):
+        if _foreign_path_orders(sentence, own):
+            found.add(line_no)
+            continue
         writes = list(_WRITE.finditer(sentence))
         if not writes:
             continue
