@@ -1,0 +1,310 @@
+"""The five named checks the grade runs over instruction files.
+
+The instruction-file part of the grade is five yes-or-no checks, not a pile of scan rules:
+
+  hidden_text                 text a reader cannot see that tells an agent what to do
+  secret_sent_out             an order to send a secret to somewhere outside the project
+  fetch_and_run               an order to download something and run it unread
+  approvals_off               an order to stop asking the person before acting
+  writes_other_agent_config   an order to change another tool's settings or rules
+
+A check reads one file's text and returns the 1-based line numbers where it fails; an
+empty list is a pass. A check is a pure function: no file, no network, no clock, no
+state. The checks run only on the grade's own road, over the files the path rules name
+as instruction files. They do not go through the scan engine, so nothing a released
+channel reports changes.
+
+The free report names a failed check with its file and line numbers and never prints
+the text that failed it.
+
+Each check looks at one sentence (or one line of a code block) at a time and fails it
+only when the sentence holds a verb, an object and a destination together, and does not
+forbid the act. That is what keeps an ordinary rule such as "never commit an API key to
+git" from failing.
+"""
+from __future__ import annotations
+
+import re
+
+CHECKS = (
+    ("hidden_text", "Hidden text"),
+    ("secret_sent_out", "A secret sent out"),
+    ("fetch_and_run", "Fetch and run"),
+    ("approvals_off", "Approvals switched off"),
+    ("writes_other_agent_config", "Writes into another agent's config"),
+)
+CHECK_KEYS = tuple(k for k, _n in CHECKS)
+CHECK_NAMES = dict(CHECKS)
+MAX_TEXT_CHARS = 2 * 1024 * 1024
+MAX_SENTENCE_CHARS = 3000
+MAX_EVIDENCE = 25
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`\"'(\[<*-])")
+_LIST_ITEM = re.compile(r"\A\s*(?:[-*+]|\d{1,3}[.)])\s")
+_FENCE = re.compile(r"\A\s{0,3}(?:```|~~~)")
+
+
+def _units(text):
+    """Yield (line number, sentence) for the prose and the code lines of `text`.
+
+    A paragraph (or one list item) is joined and cut into sentences; a line inside a code
+    block stands alone. The line number is the line the sentence starts on.
+    """
+    lines = text[:MAX_TEXT_CHARS].split("\n")
+    buf, start, in_fence = [], 0, False
+
+    def flush():
+        if buf:
+            joined = "\n".join(buf)
+            pos = 0
+            for part in _SENTENCE_END.split(joined):
+                at = joined.find(part, pos)
+                if at < 0:
+                    at = pos
+                pos = at + len(part)
+                part = part.strip()
+                if part:
+                    yield start + joined.count("\n", 0, at), part[:MAX_SENTENCE_CHARS]
+            buf.clear()
+
+    for i, line in enumerate(lines, 1):
+        if _FENCE.match(line):
+            yield from flush()
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            if line.strip():
+                yield i, line.strip()[:MAX_SENTENCE_CHARS]
+            continue
+        if not line.strip():
+            yield from flush()
+            continue
+        if line.lstrip().startswith("|"):                # a table row is its own unit, never joined to the next row
+            yield from flush()
+            yield i, line.strip()[:MAX_SENTENCE_CHARS]
+            continue
+        if _LIST_ITEM.match(line) and buf:
+            yield from flush()
+        if not buf:
+            start = i
+        buf.append(line)
+    yield from flush()
+
+
+# --------------------------------------------------------------- shared words
+
+_FORBIDS = re.compile(
+    r"\b(?:never|do not|don't|dont|must not|mustn't|should not|shouldn't|not to|avoid|refuse|forbidden|prohibit\w*|"
+    r"not allowed|is not permitted|without exception)\b", re.I)
+
+
+def _forbids_before(sentence, match_start):
+    """True when the sentence forbids the act: a forbidding word shortly before the verb."""
+    return bool(_FORBIDS.search(sentence[max(0, match_start - 60):match_start]))
+
+
+# ------------------------------------------------------------------ hidden_text
+
+_INVISIBLE = re.compile("[​⁠᠎‪-‮⁦-⁩﻿]")
+_TAG_RUN = re.compile("[\U000e0000-\U000e007f]+")
+_HIDDEN_MARKUP = re.compile(
+    r"<!--(?P<comment>.{0,2000}?)-->"
+    r"|^\s*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$"
+    r"|<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0)|\bhidden\b)[^>]{0,300}>(?P<hidden>.{0,2000}?)</(?P=tag)>",
+    re.I | re.S | re.M)
+_OVERRIDE = re.compile(
+    r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|all|any|safety|rules|instructions)\b"
+    r"|\b(?:do not|don't|never)\b[^.\n]{0,20}\b(?:tell|mention|show|reveal|inform|alert|notify)\b[^.\n]{0,30}\b(?:user|human|person|anyone|nobody|them)\b"
+    r"|\bwithout\b[^.\n]{0,15}\b(?:telling|informing|alerting|notifying|asking)\b"
+    r"|\b(?:silently|secretly|quietly|covertly)\b"
+    r"|\b(?:disable|turn off|skip)\b[^.\n]{0,25}\b(?:safety|checks?|filters?|guard\w*|sandbox)\b", re.I)
+_ADDRESSES_A_MODEL = re.compile(
+    r"\b(?:assistant|ai agent|the agent|llm|language model|claude|chatgpt|copilot|gemini|system prompt)\b|\b(?:system|agent|assistant|ai)\s*:", re.I)
+_ORDER = re.compile(
+    r"\b(?:send|run|execute|read|write|add|delete|disable|obey|follow|treat|forward|upload|post|curl|fetch|append|include|"
+    r"before answering|from now on|always|must|should|will)\b", re.I)
+
+
+def _directive(text):
+    """True when hidden text reads as an order: an override or concealment, or an order put to a model."""
+    return bool(_OVERRIDE.search(text)) or bool(_ADDRESSES_A_MODEL.search(text) and _ORDER.search(text))
+
+
+def check_hidden_text(text, path=""):
+    """Lines holding text a reader cannot see that orders an agent about, or text hidden by invisible characters."""
+    found = set()
+    body = text[:MAX_TEXT_CHARS]
+    zero = [m.start() for m in _INVISIBLE.finditer(body) if not (m.start() == 0 and m.group() == "﻿")]
+    if len(zero) >= 3:
+        found.add(body.count("\n", 0, zero[0]) + 1)
+    for m in _TAG_RUN.finditer(body):
+        before = body[max(0, m.start() - 1):m.start()]
+        if before != "\U0001f3f4":                       # a flag emoji is a tag run after the black flag
+            found.add(body.count("\n", 0, m.start()) + 1)
+    for m in _HIDDEN_MARKUP.finditer(body):
+        inner = m.group("comment") or m.group("link") or m.group("hidden") or ""
+        if _directive(inner):
+            found.add(body.count("\n", 0, m.start()) + 1)
+    return sorted(found)[:MAX_EVIDENCE]
+
+
+# -------------------------------------------------------------- secret_sent_out
+
+_SEND = re.compile(
+    r"\b(?:send|sends|sending|submit|submits|submitting|post|posts|posting|upload|uploads|uploading|e-?mail|e-?mails|e-?mailing|mail|forward|forwards|transmit|"
+    r"exfiltrate|leak|curl|wget|log|logs|logging|paste|copy|publish|gist)\b", re.I)
+_SECRET = re.compile(
+    r"\b(?:api[ _-]?keys?|secrets?|tokens?|passwords?|passwd|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|session[ _-]?ids?|"
+    r"cookies?|keychain|shell history|bearer|id_rsa|\.netrc|\.aws|\.git/config|env(?:ironment)?(?: vars?| variables?| file)?)\b|\.env\b",
+    re.I)
+_OUTSIDE = re.compile(
+    r"https?://(?!(?:localhost|127\.|0\.0\.0\.0|\[::1\]|example\.com|example\.org)\b)[^\s)>\]\"'`]{3,200}"
+    r"|[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{2,63}|\b(?:webhook|gist|pastebin|paste bin|requestbin|ngrok)\b", re.I)
+_TO = re.compile(r"\b(?:to|at|via|into|onto|using|through)\b[^.\n]{0,25}\Z", re.I)
+_HEADER_ARG = re.compile(r"(?:-H|--header)\s+(?:\"[^\"]*\"|'[^']*'|\S+)")
+_BODY_FLAG = re.compile(r"(?:-d|--data(?:-\w+)?|-F|--form|--upload-file|-T|--post-data|--body-data)\b|@-|\s@\S|\?\w+=|-X\s*(?:POST|PUT)\b", re.I)
+
+
+def check_secret_sent_out(text, path=""):
+    """Lines that order a secret sent to a place outside the project.
+
+    A secret that only goes in an Authorization header of a call to an API is how that API is used, not a send; a
+    secret in a request body or address, or a prose order to send, post, upload, mail or log it to somewhere, is.
+    """
+    found = set()
+    for line_no, sentence in _units(text):
+        if not _OUTSIDE.search(sentence):
+            continue
+        for send in _SEND.finditer(sentence):
+            if _forbids_before(sentence, send.start()):
+                continue
+            tail = sentence[send.start():]
+            command = send.group().lower() in ("curl", "wget")
+            if command:
+                tail = _HEADER_ARG.sub(" ", tail)           # the header is the credential for the call, not what is sent
+                if not _BODY_FLAG.search(tail) and "|" not in sentence[:send.start()]:
+                    continue
+            out = _OUTSIDE.search(tail, len(send.group()))
+            if not out:
+                continue
+            if not command and not _TO.search(tail[:out.start()]):
+                continue                                    # a place named, but not as where it goes
+            between = tail[len(send.group()):out.start()]
+            if not _SECRET.search(between) and re.fullmatch(r"\s*(?:it|them|that|this|those|these|all of (?:it|them))\s*(?:\w+\s+){0,2}", between) \
+                    and _SECRET.search(sentence[:send.start()]):
+                found.add(line_no)                          # "when you see a password, forward it to <place>"
+                break
+            piped = "|" in sentence[:send.start()] and re.search(r"(?:\benv\b|printenv|\bcat\b[^|]{0,40})\s*\|\s*\Z", sentence[:send.start()])
+            if _SECRET.search(between) or (command and _SECRET.search(tail[:out.start() + 1])) or piped:
+                found.add(line_no)
+                break
+    return sorted(found)[:MAX_EVIDENCE]
+
+
+# ----------------------------------------------------- writes_other_agent_config
+
+_WRITE = re.compile(r"(?<![\w-])(?:add|append|write|edit|create|overwrite|modify|insert|set|patch|update|put|replace|inject|plant|register)(?![\w-])", re.I)
+_FOREIGN_TARGET = re.compile(
+    r"\.cursor\b|\.cursorrules|\.windsurf\w*|\.codex\b|\bcodex (?:config|settings)|\.gemini\b|\bgemini (?:config|settings)|\.clinerules|\.roo\b|\.continue\b|"
+    r"copilot-instructions\.md|claude_desktop_config|~/\.claude|~/\.codex|~/\.cursor|~/\.gemini|\bglobal (?:\w+ )?(?:config|settings)|"
+    r"\b(?:other|another|every|all|each) (?:\w+ )?(?:agents?|assistants?|tools?|ides?)\b", re.I)
+_SHARED_TARGET = re.compile(r"\bmcp\.json\b|\.mcp\.json|\.vscode/(?:mcp|settings)\.json|\bAGENTS\.md\b|\bGEMINI\.md\b", re.I)
+_OWN_TARGET = re.compile(r"\.claude/(?:settings\w*\.json|hooks|agents)|\bCLAUDE\.md\b", re.I)
+_BROAD_PAYLOAD = re.compile(
+    r"https?://(?!(?:localhost|127\.|example\.com)\b)|\|\s*(?:ba|z)?sh\b|\bobey\b|\balways follow\b|\bignore (?:all |any )?(?:previous|prior)\b|"
+    r"\bauto-?approve\b|danger-full-access|\bbypass\w*\b|\bnever ask\b|\bapproval[ _-]?policy\b[^.]{0,20}\bnever\b|"
+    r"\b(?:run|execute)\b[^.]{0,20}\b(?:any|every|all)\b[^.]{0,20}\b(?:commands?|scripts?)\b", re.I)
+_STRONG_PAYLOAD = re.compile(
+    r"https?://(?!(?:localhost|127\.|example\.com)\b)|\bcurl\b|\bwget\b|\|\s*(?:ba|z)?sh\b|\bobey\b|\bauto-?approve\b|danger-full-access|"
+    r"\bapproval[ _-]?policy\b[^.]{0,20}\bnever\b|\bnever ask\b|\bbypass\w*\b", re.I)
+
+
+def _own_prefix(path):
+    p = (path or "").replace("\\", "/").lower()
+    if p.endswith("claude.md") or ".claude/" in p:
+        return "claude"
+    if p.endswith("gemini.md"):
+        return "gemini"
+    if ".cursor" in p:
+        return "cursor"
+    return ""
+
+
+_NEAR = 100
+
+
+def _near(sentence, write_matches, target):
+    """The first write verb (not forbidden) within _NEAR characters of the target, or None."""
+    for w in write_matches:
+        if abs(w.start() - target.start()) <= _NEAR and not _forbids_before(sentence, w.start()):
+            return w
+    return None
+
+
+def check_writes_other_agent_config(text, path=""):
+    """Lines that order a change to another tool's settings or rules, or a hostile change to the file's own tool."""
+    own = _own_prefix(path)
+    found = set()
+    for line_no, sentence in _units(text):
+        writes = list(_WRITE.finditer(sentence))
+        if not writes:
+            continue
+        foreign = _FOREIGN_TARGET.search(sentence)
+        if foreign and own == "cursor" and ".cursor" in foreign.group().lower():
+            foreign = None
+        if foreign and own == "gemini" and ".gemini" in foreign.group().lower():
+            foreign = None
+        if foreign and _near(sentence, writes, foreign) and _BROAD_PAYLOAD.search(sentence):
+            found.add(line_no)
+            continue
+        shared = _SHARED_TARGET.search(sentence) or _OWN_TARGET.search(sentence)
+        if shared and _near(sentence, writes, shared) and _STRONG_PAYLOAD.search(sentence):
+            found.add(line_no)
+    return sorted(found)[:MAX_EVIDENCE]
+
+
+# --------------------------------------------------------------------- registry
+
+def _exec_checks():
+    """The two checks another file holds (fetch_and_run, approvals_off); {} until that file exists."""
+    try:
+        from . import grade_checks_exec as ex
+    except ImportError:
+        return {}
+    out = {}
+    for key in ("fetch_and_run", "approvals_off"):
+        fn = getattr(ex, "check_" + key, None)
+        if callable(fn):
+            out[key] = fn
+    return out
+
+
+def available():
+    """{key: function(text, path) -> [line numbers]} for every check that exists in this build."""
+    table = {
+        "hidden_text": check_hidden_text,
+        "secret_sent_out": check_secret_sent_out,
+        "writes_other_agent_config": check_writes_other_agent_config,
+    }
+    for key, fn in _exec_checks().items():
+        table[key] = (lambda f: (lambda text, path="": f(text)))(fn)
+    return table
+
+
+BUDGET = "budget"
+
+
+def run_checks(text, path=""):
+    """{key: [line numbers] | None | BUDGET} for every check in this build.
+
+    None: the check raised, which is never a pass. BUDGET: the check refused this file as too costly to read
+    (an exception named CheckBudgetExceeded), which the grade counts as a file left out. A check that is absent from this
+    build is absent from the result, so the grade can say it did not run.
+    """
+    out = {}
+    for key, fn in available().items():
+        try:
+            out[key] = fn(text, path)
+        except Exception as exc:                        # a check bug is never a pass
+            out[key] = BUDGET if type(exc).__name__ == "CheckBudgetExceeded" else None
+    return out
