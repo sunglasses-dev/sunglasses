@@ -728,3 +728,36 @@ def test_the_licence_and_the_pack_are_read_from_one_folder_even_if_the_pointer_m
     monkeypatch.setattr(licence, "check_licence", move_after_the_licence)
     state = _state(tmp_path, vendor)
     assert state.unlocked and state.pack["pack_version"] == "2026.12.15"      # both from the folder the pointer named first
+
+
+# ---------------------------------------------------------------- rotating the vendor key
+
+def test_rotation_old_and_new_keys_both_verify_and_each_retires_on_its_own_terms(tmp_path):
+    old = ed25519.Ed25519PrivateKey.generate()
+    new = ed25519.Ed25519PrivateKey.generate()
+    both = [_raw(old), _raw(new)]
+
+    # A licence sold under the old key, one under the new key, both in the list: both verify.
+    _drop(tmp_path, _signed(old, licence_id="L-OLD"))
+    assert licence.check_licence(tmp_path, today=TODAY, trusted_keys=both).ok
+    _drop(tmp_path, _signed(new, licence_id="L-NEW"))
+    assert licence.check_licence(tmp_path, today=TODAY, trusted_keys=both).ok
+
+    # The old licence keeps verifying until its OWN end date, not the day the new key appears.
+    _drop(tmp_path, _signed(old, licence_id="L-OLD"))
+    assert licence.check_licence(tmp_path, today="2027-12-17", trusted_keys=both).ok
+    assert licence.check_licence(tmp_path, today="2027-12-18", trusted_keys=both).status == licence.EXPIRED
+
+    # Order does not matter, and a list holding only the new key is the point where old files stop.
+    assert licence.check_licence(tmp_path, today=TODAY, trusted_keys=[_raw(new), _raw(old)]).ok
+    assert licence.check_licence(tmp_path, today=TODAY, trusted_keys=[_raw(new)]).status == licence.UNKNOWN_KEY
+
+    # A scanner that only knows the old key cannot read a file signed by the new one (why the next key ships first).
+    _drop(tmp_path, _signed(new, licence_id="L-NEW"))
+    assert licence.check_licence(tmp_path, today=TODAY, trusted_keys=[_raw(old)]).status == licence.UNKNOWN_KEY
+
+    # One key in the list never lets the other key's signature pass.
+    forged = _signed(new, licence_id="L-FORGED")
+    forged["key_id"] = wire.key_fingerprint(_raw(old))
+    _drop(tmp_path, forged)
+    assert licence.check_licence(tmp_path, today=TODAY, trusted_keys=both).status == licence.TAMPERED
