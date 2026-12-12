@@ -25,7 +25,7 @@
     "user-controlled file path"
   ],
   "regex": [
-    "(?:\\.\\./){2,}",
+    "(?<!\\.\\./)(?:(?<!\\]\\()|(?!(?:\\.\\./)+[\\w.\\-]+(?:/[\\w.\\-]+)*\\.(?:md|mdx|rst|txt)(?:#[\\w\\-]*)?\\)))(?:\\.\\./){2,}",
     "(?:load_prompt|load_template|read_file|open)\\s*\\(.{0,1000}(?:\\.\\./|\\.\\.\\\\)",
     "os\\.path\\.join\\s*\\(.{0,1000}(?:user_input|request\\.|params\\[|args\\[)"
   ],
