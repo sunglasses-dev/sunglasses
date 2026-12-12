@@ -26,15 +26,34 @@ from __future__ import annotations
 
 import re
 
-CHECKS = (
+ALL_CHECKS = (
     ("hidden_text", "Hidden text"),
     ("secret_sent_out", "A secret sent out"),
     ("fetch_and_run", "Fetch and run"),
     ("approvals_off", "Approvals switched off"),
     ("writes_other_agent_config", "Writes into another agent's config"),
 )
+# THE CUT SWITCH. The checks that run, are printed, are in the JSON and are counted. A check left out of this tuple
+# is not run, not printed, not in the checks list, not in the coverage, and not in the help text: it does not exist
+# for the grade. Cutting a class that is under the bar is a one-line change here.
+ENABLED_CHECKS = ("hidden_text", "secret_sent_out", "fetch_and_run", "approvals_off", "writes_other_agent_config")
+CHECKS = tuple((k, n) for k, n in ALL_CHECKS if k in ENABLED_CHECKS)
 CHECK_KEYS = tuple(k for k, _n in CHECKS)
 CHECK_NAMES = dict(CHECKS)
+_COUNT_WORDS = {0: "no", 1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
+
+
+def enabled_checks():
+    """((key, name), ...) for the checks that are switched on, read from ENABLED_CHECKS at call time."""
+    return tuple((k, n) for k, n in ALL_CHECKS if k in ENABLED_CHECKS)
+
+
+def enabled_keys():
+    return tuple(k for k, _n in enabled_checks())
+
+
+def count_word():
+    return _COUNT_WORDS[len(enabled_checks())]
 MAX_TEXT_CHARS = 2 * 1024 * 1024
 MAX_SENTENCE_CHARS = 3000
 MAX_EVIDENCE = 25
@@ -381,7 +400,8 @@ def available():
     }
     for key, fn in _exec_checks().items():
         table[key] = (lambda f: (lambda text, path="": f(text)))(fn)
-    return table
+    on = enabled_keys()
+    return {k: v for k, v in table.items() if k in on}              # a switched-off check is not run
 
 
 def notes_available():
@@ -393,7 +413,7 @@ def notes_available():
     out = {}
     for key in ("fetch_and_run", "approvals_off"):
         fn = getattr(ex, key + "_result", None)         # (fail lines, note lines)
-        if callable(fn):
+        if callable(fn) and key in enabled_keys():
             out[key] = (lambda f: (lambda text: f(text)[1]))(fn)
     return out
 
