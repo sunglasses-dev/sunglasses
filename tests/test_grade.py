@@ -172,10 +172,10 @@ def test_the_coverage_line_names_what_was_read_and_what_has_no_file():
     one = {"agent_configs": 0, "instructions_skills": 2, "mcp_servers": 1}
     doc = _grade(CLEAN, None, staged=one)
     assert doc["coverage"] == {"read": ["Instruction files and skills", "MCP servers"], "not_present": ["Agent configs"], "not_checked": []}
-    assert doc["read_counts"] == {"instruction_files_read": 2, "config_files_read": 1}
+    assert doc["read_counts"] == {"instruction_files_read": 2, "instruction_files_finished": 2, "config_files_read": 1, "config_files_finished": 1}
     text = grade.render_text(doc)
     assert "Coverage  read: instruction files and skills, mcp servers; no file: agent configs." in text
-    assert "The five checks read 2 instruction file(s) and skill(s); the scan read 1 config file(s)." in text
+    assert "The five checks read 2 instruction file(s) and skill(s) to the end; the scan finished 1 config file(s)." in text
 
 
 def test_a_capped_letter_says_why_in_a_sentence_without_a_raw_key():
@@ -227,9 +227,9 @@ def test_a_cap_never_raises_a_letter():
     assert doc["letter"] == "F"                  # the D ceiling does not lift an F
 
 
-def test_a_file_the_scan_could_not_finish_allows_at_most_a_B():
+def test_a_file_the_scan_could_not_finish_allows_at_most_a_D():
     doc = _grade(_scan(incomplete=1))
-    assert (doc["letter"], doc["capped_by"]) == ("B", "incomplete_scan")
+    assert (doc["letter"], doc["capped_by"]) == ("D", "incomplete_scan")
     assert doc["scanned"]["files_incomplete"] == 1
     assert grade.LIMIT_INCOMPLETE in doc["known_limits"]
 
@@ -238,7 +238,7 @@ def test_a_file_the_scan_could_not_finish_allows_at_most_a_B():
                                        ("folders_excluded_with_files", "LIMIT_FOLDER_NOT_ENTERED")])
 def test_every_left_out_count_of_the_scan_caps_the_letter_with_its_own_sentence(key, limit):
     doc = _grade(_scan(**{key: 2}))
-    assert doc["letter"] == "B" and doc["capped_by"] == "incomplete_scan"
+    assert doc["letter"] == "D" and doc["capped_by"] == "incomplete_scan"
     mine = getattr(grade, limit)
     others = {grade.LIMIT_INCOMPLETE, grade.LIMIT_FILES_SKIPPED, grade.LIMIT_FOLDER_NOT_ENTERED, grade.LIMIT_LINKS, grade.LIMIT_UNREADABLE} - {mine}
     assert mine in doc["known_limits"] and not others & set(doc["known_limits"])
@@ -251,9 +251,9 @@ def test_a_partly_read_file_is_one_unfinished_file_not_two():
 
 
 def test_a_staged_file_the_scan_did_not_count_is_unfinished():
-    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"mcp_servers": 3})
+    doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"mcp_servers": 3, "instructions_skills": 1})
     assert doc["scanned"]["files_incomplete"] == 3 and grade.LIMIT_INCOMPLETE in doc["known_limits"]
-    ok = grade.grade({"files_scanned": 3, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"mcp_servers": 3})
+    ok = grade.grade({"files_scanned": 3, "file_results": []}, None, date=DATE, tool_version="9.9.9", staged={"mcp_servers": 3, "instructions_skills": 1})
     assert ok["scanned"]["files_incomplete"] == 0
 
 
@@ -265,7 +265,7 @@ def test_a_time_limit_record_is_not_a_content_match():
 
 def test_a_file_left_out_of_the_read_caps_the_letter_too():
     doc = _grade(CLEAN, files_skipped=2)
-    assert (doc["letter"], doc["capped_by"]) == ("B", "incomplete_scan")
+    assert (doc["letter"], doc["capped_by"]) == ("D", "incomplete_scan")
     assert doc["scanned"]["files_skipped"] == 2 and doc["scanned"]["files_incomplete"] == 0
     assert grade.LIMIT_FILES_SKIPPED in doc["known_limits"]
 
@@ -409,9 +409,9 @@ def test_the_docstring_numbers_are_the_constants():
     assert "A from %d, B from %d, C from %d, D from %d, F below %d" % (
         *[floor for floor, _ in grade.LETTER_BANDS], grade.LETTER_BANDS[-1][0]) in doc
     assert "formula version %d" % grade.FORMULA_VERSION in doc
-    assert "at most D" in doc and "at most B" in doc and "at most C" not in doc
+    assert "at most D" in doc and "at most B" not in doc and "at most C" not in doc
     assert "never changes them" in doc and "not part of the letter or the score" in doc
-    assert grade.CAP_CRITICAL == "D" and grade.CAP_INCOMPLETE == "B"
+    assert grade.CAP_CRITICAL == "D" and grade.CAP_INCOMPLETE == "D"                       # one price for whatever was not read
 
 
 def test_the_known_limits_are_on_every_report():
@@ -672,7 +672,7 @@ def test_a_stranger_with_one_clean_file_gets_an_A_on_any_machine_and_only_the_ma
         out[name] = cp.stdout
         assert "Sunglasses grade  A  (100 of 100)" in cp.stdout
         assert "Scanned 0 file" not in cp.stdout and "too_few_sections" not in cp.stdout and "capped" not in cp.stdout
-        assert "The five checks read 1 instruction file(s) and skill(s); the scan read 0 config file(s)." in cp.stdout
+        assert "The five checks read 1 instruction file(s) and skill(s) to the end; the scan finished 0 config file(s)." in cp.stdout
         assert "Coverage  read: instruction files and skills; no file: agent configs, mcp servers." in cp.stdout
     assert "This machine  (not part of the letter)" in out["direct"] and "This machine  (not part" in out["nothing"]
     assert "This machine  (not part" not in out["off"]
@@ -847,7 +847,7 @@ def test_the_numbers_are_pinned_by_literals_not_by_the_tables_they_pin():
     assert grade.GUARD_STATES == {"verified", "unverified", "none", "not_present", "unchecked"}
     assert grade.EVIDENCE_STATES == {"verified", "limit", "no_log", "broken", "unchecked"}
     assert grade.LETTER_BANDS == ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
-    assert (grade.CAP_CRITICAL, grade.CAP_INCOMPLETE) == ("D", "B")
+    assert (grade.CAP_CRITICAL, grade.CAP_INCOMPLETE) == ("D", "D")
     assert not hasattr(grade, "CAP_FEW_SECTIONS") and not hasattr(grade, "GUARD_SCORES") and not hasattr(grade, "EVIDENCE_SCORES")
 
 
@@ -868,11 +868,11 @@ def test_a_section_with_nothing_to_score_is_left_out_of_the_mean_not_counted_as_
 def test_the_cap_events_and_letters_by_literal():
     clean_ok = _grade(CLEAN)
     assert clean_ok["letter"] == "A"
-    assert _grade(_scan(incomplete=1))["letter"] == "B"
+    assert _grade(_scan(incomplete=1))["letter"] == "D"
     assert _grade(_scan((FILE_OF["mcp_servers"], [("M-1", "critical")])))["letter"] == "D"
-    assert _grade(CLEAN, links_left_out=1)["letter"] == "B"
-    assert _grade(CLEAN, files_unreadable=1)["letter"] == "B"
-    assert _grade(CLEAN, files_skipped=1)["letter"] == "B"
+    assert _grade(CLEAN, links_left_out=1)["letter"] == "D"
+    assert _grade(CLEAN, files_unreadable=1)["letter"] == "D"
+    assert _grade(CLEAN, files_skipped=1)["letter"] == "D"
 
 
 @pytest.mark.parametrize("bad", ["", 1, None, [], {}, ["high"], {"high": 1}])
@@ -1127,7 +1127,7 @@ def test_a_file_over_the_size_limit_is_left_out_even_when_its_size_changes(tmp_p
 
 def test_a_partly_read_scan_is_not_graded_as_complete_even_with_one_staged_file(tmp_path):
     doc = grade.grade({"files_scanned": 0, "file_results": []}, None, date=DATE, tool_version=VERSION,
-                      staged={"mcp_servers": 1})
+                      staged={"mcp_servers": 1, "instructions_skills": 1})
     assert doc["scanned"]["files_incomplete"] == 1
 
 
@@ -1345,7 +1345,9 @@ def test_not_graded_entries_are_checked_and_shown(tmp_path):
                                              "why": grade.NOT_GRADED_REASONS["too_large"][1]}
     assert doc["capped_by"] == "not_graded" and doc["letter"] == "D"
     only_folder = _grade(CLEAN, not_graded=[("sub", "folder_link"), ("x", "excluded")])
-    assert only_folder["capped_by"] == "incomplete_scan" and only_folder["letter"] == "B"
+    assert only_folder["capped_by"] == "incomplete_scan" and only_folder["letter"] == "D"      # one price: a folder left out costs what a file does
+    only_excluded = _grade(CLEAN, not_graded=[("x", "excluded")])
+    assert only_excluded["capped_by"] is None and only_excluded["letter"] == "A"                # a folder with no agent file left out by a flag is listed, no cap
     text = grade.render_text(doc)
     assert "3 file(s) not graded" in text.splitlines()[0] and "big\\nname/CLAUDE.md" in text
     assert grade.LIMIT_NOT_GRADED in doc["known_limits"]
@@ -1560,11 +1562,61 @@ def test_a_lowered_finding_in_a_prompt_file_is_counted_in_the_letter_line():
 def test_a_file_whose_checks_time_out_is_listed_and_capped_at_d(tmp_path, monkeypatch):
     from sunglasses import grade_checks as gc
     real = gc.run_checks
+    monkeypatch.setattr(gc, "run_checks", lambda text, path="", seconds=10.0: (
+        {k: gc.BUDGET_TIME for k in gc.available()} if path == "CLAUDE.md" else real(text, path, seconds)))
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, "AGENTS.md": CLEAN_MD})
+    code, doc = _json_run(folder)
+    assert {f["file"]: f["reason"] for f in doc["not_graded"]["files"]} == {"CLAUDE.md": "checks_timed_out"} and doc["letter"] == "D"
+    assert code == 3
+    # the row says so: the five checks did not finish on that file, which is never a pass; the other file was read to the end
+    assert {r["state"] for r in doc["checks"]} == {"not_finished"}
+    assert all(r["not_finished"]["files"] == ["CLAUDE.md"] for r in doc["checks"])
+    assert "not finished" in grade.render_text(doc) and "pass" not in " ".join(r["state"] for r in doc["checks"])
+    assert doc["read_counts"]["instruction_files_read"] == 2 and doc["read_counts"]["instruction_files_finished"] == 1
+    monkeypatch.setattr(gc, "run_checks", real)
+
+
+def test_no_letter_when_no_check_and_no_scan_finished_on_any_file(tmp_path, monkeypatch):
+    from sunglasses import grade_checks as gc
     monkeypatch.setattr(gc, "run_checks", lambda text, path="", seconds=10.0: {k: gc.BUDGET_TIME for k in gc.available()})
     folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, "AGENTS.md": CLEAN_MD})
     code, doc = _json_run(folder)
-    assert {f["reason"] for f in doc["not_graded"]["files"]} == {"checks_timed_out"} and doc["letter"] in "DF"
-    monkeypatch.setattr(gc, "run_checks", real)
+    assert doc["graded"] is False and doc["error"].startswith("nothing to grade: no check or scan finished on any file it was given")
+    assert "CLAUDE.md" in doc["error"]
+
+
+def test_a_check_that_does_not_finish_on_one_file_keeps_what_it_found_on_the_others():
+    checks = {k: {} for k in grade.CHECK_KEYS}
+    key = grade.CHECK_KEYS[0]
+    checks[key] = {"AGENTS.md": [3]}
+    doc = _grade(CLEAN, checks=checks, not_graded=[("CLAUDE.md", "check_not_finished")], not_finished={key: ["CLAUDE.md"]})
+    row = next(r for r in doc["checks"] if r["key"] == key)
+    assert row["state"] == "fail" and row["files"] == [{"file": "AGENTS.md", "lines": [3]}]          # the finding stays
+    assert row["not_finished"] == {"count": 1, "files": ["CLAUDE.md"], "files_not_shown": 0}         # and the gap is named
+    instr = next(s for s in doc["sections"] if s["key"] == "instructions_skills")
+    assert instr["state"] == "scored" and instr["score"] == 100 - grade.CHECK_PENALTY                  # the section keeps its place in the mean
+    assert doc["letter"] == "D"
+
+
+def test_a_check_that_did_not_finish_never_prints_pass_and_caps_the_letter_alone():
+    key = grade.CHECK_KEYS[0]
+    doc = _grade(CLEAN, not_finished={key: ["CLAUDE.md"]})                      # no not-graded record: the row alone does it
+    assert next(r for r in doc["checks"] if r["key"] == key)["state"] == "not_finished"
+    assert (doc["letter"], doc["capped_by"]) == ("D", "check_not_finished")
+    assert "A check did not finish on a file it was given" in doc["cap_sentence"]
+    control = _grade(CLEAN)
+    assert control["letter"] == "A" and all(r["state"] == "pass" for r in control["checks"])
+
+
+def test_an_order_found_where_the_instruction_section_has_no_score_is_not_priced():
+    order = {"CLAUDE.md": [{"line": 1, "id": "GLS-X-1", "name": "an order", "category": "c", "severity": "high"}]}
+    scored = _grade(CLEAN, orders=order)
+    assert scored["orders"]["priced"] is True and scored["sections"][1]["score"] == 100 - grade.PENALTY["high"]
+    unscored = _grade(CLEAN, orders=order, staged={"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 1})
+    assert unscored["orders"]["count"] == 1 and unscored["orders"]["priced"] is False
+    assert unscored["letter"] == "A"
+    text = grade.render_text(unscored)
+    assert "not priced: the instruction section has no score" in text and "found in instruction files, priced" not in text
 
 
 @pytest.mark.parametrize("path", [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", "sub/mcp.json", "MCP.JSON"])
