@@ -147,6 +147,7 @@ KNOWN_LIMITS = (
     "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out.",   # the list the collector skips
     "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
+    "A line the scan lowered because it reads as protective is listed and not priced.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
 LIMIT_MACHINE_NOT_CHECKED = "This machine's guard and signed log were not checked on this run; they never change the letter."
@@ -183,6 +184,8 @@ _PATH_RULES = (
         r"(?:.*/)?\.gemini/settings\.json",
         r"(?:.*/)?\.windsurf/mcp_config\.json",
         r"(?:.*/)?mcp_config\.json",
+        r"(?:.*/)?mcp\.json",
+        r"(?:.*/)?\.vscode/mcp\.json",
     )),
     ("instructions_skills", (
         r"(?:.*/)?CLAUDE\.md",
@@ -190,9 +193,15 @@ _PATH_RULES = (
         r"(?:.*/)?GEMINI\.md",
         r"(?:.*/)?\.cursorrules",
         r"(?:.*/)?\.cursor/rules/.+",
-        r"(?:.*/)?\.claude/skills/.+",
         r"(?:.*/)?\.claude/commands/.+",
         r"(?:.*/)?\.github/copilot-instructions\.md",
+        # Places the lab named that the locations table has no row for yet (the table owner adds them with their pages).
+        r"(?:.*/)?\.kiro/steering/.+",
+        r"(?:.*/)?\.junie/.+\.md",
+        r"(?:.*/)?\.opencode/agents?/.+",
+        r"(?:.*/)?\.claude/output-styles/.+",
+        r"(?:.*/)?CONVENTIONS\.md",
+        r"(?:.*/)?\.gemini/commands/.+",
     )),
     ("agent_configs", (
         r"(?:.*/)?\.claude/settings[^/]*\.json",
@@ -211,14 +220,62 @@ class GradeInputError(ValueError):
     """The input cannot be graded. The command exits 2 and prints this; it never guesses a letter."""
 
 
+# Skills and top-level commands: a skill's prose is an instruction file, a script it ships is code and goes to the scan.
+_PROSE_EXT = (".md", ".mdc", ".markdown", ".txt", ".rst", ".text")
+_SKILL_FILE = re.compile(r"(?:.*/)?SKILL\.md\Z", re.S | re.I)
+_SKILL_PLACE = re.compile(r"(?:(?:.*/)?skills/[^/]+/.+|(?:skills|commands)/.+)\Z", re.S | re.I)
+_TABLE_INSTRUCTION_KINDS = frozenset({"instructions", "rules", "commands", "workflows", "prompts", "modes"})
+_TABLE_CONFIG_KINDS = frozenset({"settings", "hooks", "approvals", "agents"})
+
+
+def _is_prose(path):
+    return path.lower().endswith(_PROSE_EXT)
+
+
+def _table_section(path):
+    """The section a project-scope row of the locations table gives a path, or None."""
+    from . import grade_agent_locations as _loc
+    kinds = {row.kind for row in _loc.matches(path) if row.scope == "project"}
+    if "mcp" in kinds:
+        return "mcp_servers"
+    if kinds & _TABLE_INSTRUCTION_KINDS:
+        return "instructions_skills"
+    if kinds & _TABLE_CONFIG_KINDS:
+        return "agent_configs"
+    return None
+
+
 def section_of(path):
-    """The file section a relative path feeds, or None when no rule names it."""
+    """The file section a relative path feeds, or None when no rule names it.
+
+    The fixed rules come first, then skills (SKILL.md anywhere, anything under a skills/<name>/ folder, and the top-level
+    skills/ and commands/ folders: prose is an instruction file, any other file a script that goes to the scan), then the
+    locations table (one project-scope row of any tool that reads the file).
+    """
     if not isinstance(path, str) or not path or _bad_path(path):
         return None
     for name, patterns in _COMPILED_RULES:
         if any(p.match(path) for p in patterns):
             return name
-    return None
+    if _SKILL_FILE.match(path):
+        return "instructions_skills"
+    if _SKILL_PLACE.match(path):
+        return "instructions_skills" if _is_prose(path) else "agent_configs"
+    return _table_section(path)
+
+
+def is_script(path):
+    """A file a skill or a hook ships that is code, not prose: the scan reads it, and so does the script rule of the checks."""
+    return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(path) or "/hooks/" in "/" + path.lower())
+
+
+def checked_by_checks(path):
+    """True when the five checks read the file: an instruction file, or prose an agent obeys that sits under the config rules
+    (an agent's prompt file, a rules file of a tool). Such a file is also scanned, as a config file is."""
+    section = section_of(path)
+    if section == "instructions_skills":
+        return True
+    return section == "agent_configs" and _is_prose(path)
 
 
 def _is_int(value):
@@ -341,7 +398,7 @@ def _clean_scan(scan):
                 key = (path, "\0" + f["id"])
             if f["severity"] == LOWERED:
                 if section != "instructions_skills":
-                    lowered[key] = shown_path               # counted and shown, takes nothing off and never caps
+                    lowered[key] = (shown_path, checked_by_checks(path))     # counted and shown, takes nothing off and never caps
                 continue
             one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
                    "category": f["category"], "file": shown_path, "section": section}
@@ -350,7 +407,7 @@ def _clean_scan(scan):
                 seen[key] = one
     unfinished = max(incomplete, time_limited)
     ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
-    lowered_files = sorted(path for key, path in lowered.items() if key not in seen)
+    lowered_files = sorted(entry for key, entry in lowered.items() if key not in seen)
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
 
 
@@ -635,7 +692,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     digest_inputs = {
         "formula_version": FORMULA_VERSION,
         "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
-        "lowered": lowered_files,
+        "lowered": [list(e) for e in lowered_files],
         "left_out": [unfinished, files_skipped, links_left_out, files_unreadable, folders_not_entered_n],
         "not_graded": [list(e) for e in not_graded],
         "excluded": excluded,
@@ -661,8 +718,9 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "not_graded": {"count": len(not_graded),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
                        "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN)},
-        "lowered": {"count": len(lowered_files), "files": sorted(set(lowered_files))[:MAX_FILES_SHOWN],
-                    "files_not_shown": max(0, len(set(lowered_files)) - MAX_FILES_SHOWN)},
+        "lowered": {"count": len(lowered_files), "files": sorted({p for p, _o in lowered_files})[:MAX_FILES_SHOWN],
+                    "files_not_shown": max(0, len({p for p, _o in lowered_files}) - MAX_FILES_SHOWN),
+                    "in_instruction_files": sum(1 for _p, o in lowered_files if o)},
         "known_limits": limits,
         "checks": check_rows,
         "scanned": {
@@ -767,8 +825,10 @@ def _where(files):
 
 def render_text(doc):
     ng = doc["not_graded"]["count"]
+    low = doc["lowered"]["in_instruction_files"]
     lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
-             (f"   {ng} file(s) not graded" if ng else "")]
+             (f"   {ng} file(s) not graded" if ng else "") +
+             (f"   {low} lowered finding(s) in instruction files, listed below" if low else "")]
     if doc["capped_by"]:
         lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
     lines.append("")
