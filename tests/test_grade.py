@@ -452,7 +452,6 @@ def _bad(mutate):
     lambda d: d["file_results"][0].pop("file"),
     lambda d: d["file_results"][0].__setitem__("file", "/abs/path.md"),
     lambda d: d["file_results"][0].__setitem__("file", "../up/CLAUDE.md"),
-    lambda d: d["file_results"][0].__setitem__("file", "a\\b.md"),
     lambda d: d["file_results"][0].pop("findings"),
     lambda d: d["file_results"][0]["findings"].append("x"),
     lambda d: d["file_results"][0]["findings"][0].__setitem__("severity", "urgent"),
@@ -875,11 +874,19 @@ def test_a_severity_that_is_not_a_known_word_is_refused_not_a_traceback(bad):
         _grade(scan)
 
 
-@pytest.mark.parametrize("path", ["C:/x/CLAUDE.md", "c:CLAUDE.md", "/etc/CLAUDE.md", "a\\CLAUDE.md", "../CLAUDE.md", "a/../CLAUDE.md"])
+@pytest.mark.parametrize("path", ["/etc/CLAUDE.md", "../CLAUDE.md", "a/../CLAUDE.md"])
 def test_a_path_that_leaves_the_folder_is_refused_on_import(path):
     scan = {"files_scanned": 1, "file_results": [{"file": path, "findings": []}]}
     with pytest.raises(grade.GradeInputError):
         _grade(scan)
+
+
+@pytest.mark.parametrize("path", ["x:/CLAUDE.md", "C:/x/CLAUDE.md", "a\\b/CLAUDE.md", "dir\nname/CLAUDE.md"])
+def test_a_name_with_a_colon_a_backslash_or_a_line_break_is_a_name_not_a_way_out(path):
+    # legal on macOS and Linux; the file was opened by the walk, so it is graded and printed in the display-safe form
+    scan = {"files_scanned": 1, "file_results": [{"file": path, "findings": [_finding("X-1", "high", "m")]}]}
+    doc = _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, checks={k: {} for k in grade.CHECK_KEYS})
+    assert doc["letter"] in "ABCDF"
 
 
 @pytest.mark.parametrize("date", ["2026-13-01", "2026-02-30", "2026-00-10", "2026-1-1", "26-01-01", "2026-01-01x", " 2026-01-01", "2026-01-01\n", "٢٠٢٦-٠١-٠١"])
@@ -1137,7 +1144,7 @@ def test_a_review_finding_takes_nothing_off_and_is_counted():
     doc = _grade(scan)
     assert (doc["letter"], doc["score"], doc["capped_by"]) == ("A", 100, None)
     assert _section(doc, "agent_configs")["score"] == 100
-    assert doc["lowered"] == {"count": 2, "files": [FILE_OF["agent_configs"]]}
+    assert doc["lowered"] == {"count": 2, "files": [FILE_OF["agent_configs"]], "files_not_shown": 0}
     assert doc["top_findings"] == [] and doc["scanned"]["files_with_findings"] == 0
 
 
@@ -1170,7 +1177,85 @@ def test_a_severity_the_grade_does_not_know_still_refuses_the_input():
 def test_the_lowered_count_is_in_the_text_the_digest_and_the_formula():
     base = _grade(_scan((FILE_OF["agent_configs"], [])))
     low = _grade(_scan((FILE_OF["agent_configs"], [("R-1", "review")])))
-    assert base["input_digest"] != low["input_digest"] and base["lowered"] == {"count": 0, "files": []}
+    assert base["input_digest"] != low["input_digest"] and base["lowered"] == {"count": 0, "files": [], "files_not_shown": 0}
     assert "Lowered findings: 1" in grade.render_text(low) and "Lowered findings" not in grade.render_text(base)
     assert "A lowered (review) finding takes nothing off" in grade.formula_text()
     assert "never caps" in Path(grade.__file__).read_text(encoding="utf-8")
+
+
+# ------------------------------------------------ one display-safe form for every file name
+
+def test_a_plain_name_is_unchanged_and_odd_names_are_written_out():
+    assert grade.display_name(".claude/commands/setup.md") == ".claude/commands/setup.md"
+    assert grade.display_name("a b/ü/日本.md") == "a b/ü/日本.md"
+    assert grade.display_name("a\nb") == "a\\nb" and grade.display_name("a\tb\rc") == "a\\tb\\rc"
+    assert grade.display_name("a\\b") == "a\\\\b"                    # one to one: a real backslash is doubled
+    assert grade.display_name("a\x1b[2K") == "a\\x1b[2K" and grade.display_name("a\x7f") == "a\\x7f"
+    assert grade.display_name("a\u202eb") == "a\\u202eb" and grade.display_name("a\u200bb") == "a\\u200bb"
+    assert grade.display_name("a\udcffb") == "a\\udcffb"            # a name that is not valid UTF-8, as the file system gives it
+    assert grade.display_name("a\U000e0041b") == "a\\U000e0041b"
+
+
+def test_two_different_names_never_print_alike():
+    names = ["a\nb", "a\\nb", "a\\\\nb", "a\x0ab", "a\\x0ab", "a\\u202eb", "a\u202eb", "a\tb", "a\\tb"]
+    shown = [grade.display_name(n) for n in names]
+    assert len(set(shown)) == len({n for n in names})
+
+
+def test_no_character_of_a_shown_name_is_a_control_or_a_mark_that_hides_text():
+    import unicodedata
+    odd = "".join(chr(c) for c in list(range(0, 0xA0)) + [0x200B, 0x200E, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029, 0xFEFF, 0xD800, 0xE000])
+    shown = grade.display_name(odd)
+    assert all(unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co") for c in shown)
+    assert all(c == "\n" or ord(c) >= 0x20 for c in shown)
+
+
+def test_a_graded_document_holds_only_display_safe_names_and_signs_as_a_json_string():
+    scan = _scan((".claude/agents/a\tb\x1b[2K.md", [("X-1", "high")]), (".claude/agents/a\nb.md", [("R-1", "review")]))
+    checks = {k: ({".claude/commands/n\tx.md": [3]} if k == grade.CHECK_KEYS[0] else {}) for k in grade.CHECK_KEYS}
+    doc = _grade(scan, checks=checks)
+    text = grade.render_json(doc)
+    assert all(ord(c) >= 0x20 for c in text.replace("\n", ""))
+    walk = []
+
+    def collect(x):
+        if isinstance(x, str):
+            walk.append(x)
+        elif isinstance(x, dict):
+            [collect(v) for v in x.values()]
+        elif isinstance(x, list):
+            [collect(v) for v in x]
+    collect(doc)
+    assert all(not any(ord(c) < 0x20 or ord(c) == 0x7F or 0xD800 <= ord(c) <= 0xDFFF for c in w) for w in walk)
+    assert ".claude/agents/a\\tb\\x1b[2K.md" in walk and any(f["file"] == ".claude/commands/n\\tx.md" for r in doc["checks"] for f in r["files"])
+
+
+def test_the_lowered_files_are_capped_and_counted_like_the_other_lists():
+    scan = _scan(*[(".claude/agents/f%02d.md" % i, [("R-%d" % i, "review")]) for i in range(12)])
+    doc = _grade(scan)
+    assert doc["lowered"]["count"] == 12 and len(doc["lowered"]["files"]) == grade.MAX_FILES_SHOWN
+    assert doc["lowered"]["files_not_shown"] == 12 - grade.MAX_FILES_SHOWN
+    assert "and 7 more file(s)" in grade.render_text(doc)
+
+
+def test_every_date_is_printed_with_utc_beside_it():
+    doc = _grade(CLEAN)
+    assert doc["date_zone"] == "UTC" and doc["date"] == DATE
+    text = grade.render_text(doc)
+    assert f"{DATE} UTC" in text.splitlines()[0] and f"on {DATE} UTC." in text
+    assert f"scan on {DATE} UTC." in grade.render_badge(doc)
+    assert all(DATE + " UTC" in ln or DATE + "," not in ln for ln in text.splitlines()) and text.count(DATE) == text.count(DATE + " UTC")
+
+
+def test_one_file_between_the_scans_limit_and_the_collectors_is_one_count():
+    # staged but not counted by the scan, and the scan says it skipped one: that is one file left out, counted once
+    scan = _scan(scanned=0, files_skipped=1)
+    scan["files_scanned"] = 0
+    doc = _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 1})
+    assert doc["scanned"]["files_incomplete"] + doc["scanned"]["files_skipped"] == 1
+
+
+def test_the_limits_sentence_names_every_folder_the_collector_leaves_out():
+    from sunglasses import grade_inputs
+    sentence = next(t for t in grade._known_limits() if t.startswith("Folders named"))
+    assert set(grade.PRUNED_FOLDERS) == set(grade_inputs._PRUNE) and all(n in sentence for n in grade_inputs._PRUNE)

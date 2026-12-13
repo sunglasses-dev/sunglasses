@@ -4888,6 +4888,8 @@ def cmd_grade(args):
                 return refuse("the scan document is over 50 MB")
             try:
                 scan = json.loads(raw)
+            except RecursionError:
+                return refuse("the scan document is nested too deeply")
             except ValueError:
                 return refuse("the scan document is not JSON")
             doc = _grade.grade(scan, None, date=date, tool_version=__version__)
