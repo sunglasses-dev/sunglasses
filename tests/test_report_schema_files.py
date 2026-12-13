@@ -236,3 +236,50 @@ def test_the_not_graded_digest_is_accepted_when_it_is_64_hex_and_refused_otherwi
     for bad in ("a" * 63, "A" * 64, "g" * 64, 7, None):
         doc["not_graded"]["digest"] = bad
         assert _errors(V_PAID, doc), bad
+
+
+# ---- the members a check that did not finish adds to a check row, and the counts and cap that go with them
+
+def _unfinished(doc):
+    doc = copy.deepcopy(doc)
+    doc["checks"][0].update(state="not_finished", files=[], files_not_shown=0,
+                            not_finished={"count": 7, "files": ["a.md", "b.md", "c.md", "d.md", "e.md"], "files_not_shown": 2})
+    doc["capped_by"] = "check_not_finished"
+    return doc
+
+
+@pytest.mark.parametrize("validator", [V_PAID, V_FREE], ids=["paid", "free"])
+def test_a_check_row_that_did_not_finish_and_the_cap_it_gives_validate(monkeypatch, tmp_path, project, validator):
+    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=False)
+    if validator is V_FREE:
+        doc = {k: v for k, v in doc.items() if k not in PAID_ONLY}
+    assert _errors(validator, doc) == []                                             # control: the command's own output
+    assert _errors(validator, _unfinished(doc)) == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d["checks"][0].__setitem__("state", "unfinished"),
+    lambda d: d["checks"][0]["not_finished"].__setitem__("count", -1),
+    lambda d: d["checks"][0]["not_finished"].__setitem__("files", ["a"] * 6),
+    lambda d: d["checks"][0]["not_finished"].__setitem__("surprise", 1),
+    lambda d: d["checks"][0].__setitem__("files_not_shown", "2"),
+    lambda d: d.__setitem__("capped_by", "not_finished"),
+], ids=["state", "count", "six files", "extra member", "text count", "cap name"])
+def test_a_check_row_that_did_not_finish_is_refused_when_one_part_is_wrong(monkeypatch, tmp_path, project, change):
+    doc = _unfinished(_report_on_disk(monkeypatch, tmp_path, project, signed=False))
+    change(doc)
+    assert _errors(V_PAID, doc)
+
+
+def test_the_finished_counts_and_the_priced_flag_are_what_the_command_writes_and_nothing_else_is_taken(monkeypatch, tmp_path, project):
+    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=False)
+    for where, member in (("scanned", "files_finished"), ("read_counts", "config_files_finished"), ("read_counts", "instruction_files_finished")):
+        if member in doc[where]:                                                      # the grade that writes them
+            wrong = copy.deepcopy(doc)
+            wrong[where][member] = -1
+            assert _errors(V_PAID, wrong)
+    if "priced" in doc.get("orders", {}):
+        wrong = copy.deepcopy(doc)
+        wrong["orders"]["priced"] = "yes"
+        assert _errors(V_PAID, wrong)
+    assert _errors(V_PAID, doc) == []

@@ -64,6 +64,7 @@
         "critical_finding",
         "failed_check",
         "incomplete_scan",
+        "check_not_finished",
         null
       ]
     },
@@ -185,6 +186,14 @@
         "config_files_read": {
           "type": "integer",
           "minimum": 0
+        },
+        "instruction_files_finished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "config_files_finished": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -290,6 +299,10 @@
           "minimum": 0
         },
         "not_graded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_finished": {
           "type": "integer",
           "minimum": 0
         }
@@ -426,7 +439,8 @@
                   "excluded_file",
                   "ignore_list",
                   "pointer_text",
-                  "submodule_empty"
+                  "submodule_empty",
+                  "check_not_finished"
                 ]
               },
               "why": {
@@ -619,6 +633,9 @@
               }
             }
           }
+        },
+        "priced": {
+          "type": "boolean"
         }
       }
     }
@@ -952,7 +969,9 @@
           "enum": [
             "pass",
             "fail",
-            "not_run"
+            "not_run",
+            "no_file",
+            "not_finished"
           ]
         },
         "files": {
@@ -972,6 +991,36 @@
         "note_lines": {
           "type": "integer",
           "minimum": 0
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_finished": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "files",
+            "files_not_shown"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "$ref": "#/$defs/path"
+              }
+            },
+            "files_not_shown": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },
