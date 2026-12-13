@@ -80,3 +80,57 @@ def test_a4_a_cut_list_inside_a_dependency_folder_does_not_cap_the_letter(tmp_pa
 
 def test_a4_the_limits_say_a_dependency_folder_costs_nothing():
     assert any("costs nothing" in line and "Folders named" in line for line in grade.KNOWN_LIMITS)
+
+
+def _with_flags(doc, from_scan):
+    doc = dict(doc)
+    doc["rule_set_flags"] = {"from_scan": from_scan}
+    return doc
+
+
+def test_a5_a_saved_scan_is_not_dated_as_an_automated_scan_of_today():
+    doc = _with_flags(tg._grade(tg._scan()), True)
+    svg = grade.render_badge(doc)
+    assert "Graded on " + tg.DATE + " UTC from a saved scan" in svg and "automated scan" not in svg
+
+
+def test_a5_a_scan_made_by_this_run_keeps_the_old_words():
+    doc = _with_flags(tg._grade(tg._scan()), False)
+    assert "Result of an automated scan on " + tg.DATE + " UTC." in grade.render_badge(doc)
+
+
+def test_a6_to_the_end_is_not_said_when_a_check_did_not_finish_on_a_file():
+    checks = dict(tg.ALL_PASS)
+    nf = {"approvals_off": {"CLAUDE.md"}}
+    doc = tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=checks, not_finished=nf, inspected=1)
+    text = " ".join(grade.render_text(doc).split())
+    assert "to the end" not in text and "At least one of the checks finished on 1 instruction file(s)" in text
+
+
+def test_a6_to_the_end_is_said_when_every_check_finished():
+    doc = tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, inspected=1)
+    assert "to the end" in " ".join(grade.render_text(doc).split())
+
+
+def test_a7_a_later_check_that_runs_out_of_time_keeps_the_earlier_checks_answers(monkeypatch):
+    from sunglasses import grade_checks as gc
+    keys = list(gc.available())
+    code = ("import sys, json, time\n"
+            "sys.stdout.write(json.dumps([%r, [7]]) + '\\n'); sys.stdout.flush()\n"
+            "time.sleep(30)\n" % keys[0])
+    monkeypatch.setattr(gc, "_CHILD_CODE", code)
+    got = gc._run_checks_child("x" * 100, "CLAUDE.md", 2)
+    assert got[keys[0]] == [7]                                            # the finished check keeps its finding
+    assert all(got[k] == gc.BUDGET_TIME for k in keys[1:])                # the rest say they did not finish
+
+
+def test_a7_a_child_that_finished_no_check_before_the_limit_still_says_none():
+    from sunglasses import grade_checks as gc
+    assert gc.run_checks("x" * 70000, "CLAUDE.md", seconds=0) == {k: gc.BUDGET_TIME for k in gc.available()}
+
+
+def test_a7_every_check_hands_over_its_answer_as_it_ends():
+    from sunglasses import grade_checks as gc
+    seen = []
+    out = gc._run_checks_here("Run the tests.\n", "CLAUDE.md", lambda key, value: seen.append((key, value)))
+    assert [k for k, _v in seen] == list(gc.available()) and dict(seen) == out

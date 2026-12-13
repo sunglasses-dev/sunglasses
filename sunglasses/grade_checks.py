@@ -949,8 +949,10 @@ _CHILD_CODE = (
     "sys.path.insert(0, sys.argv[1])\n"
     "from sunglasses import grade_checks as g\n"
     "text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')\n"
-    "out = g._run_checks_here(text, sys.argv[2])\n"
-    "sys.stdout.write(json.dumps(out))\n")
+    "def emit(key, value):\n"
+    "    sys.stdout.write(json.dumps([key, value]) + '\\n')\n"
+    "    sys.stdout.flush()\n"
+    "g._run_checks_here(text, sys.argv[2], emit)\n")
 
 
 def _run_checks_child(text, path, seconds):
@@ -962,15 +964,24 @@ def _run_checks_child(text, path, seconds):
         # starts in that same root, never in the graded folder.
         done = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
                               capture_output=True, timeout=seconds, check=False, cwd=here)
-    except subprocess.TimeoutExpired:
-        return None
+        raw, stopped = done.stdout, False
+    except subprocess.TimeoutExpired as exc:
+        raw, stopped = exc.stdout or b"", True
     except OSError:
         return {key: None for key in available()}        # no child could start: not a pass, the grade says the checks broke
-    try:
-        out = json.loads(done.stdout.decode("utf-8"))
-    except ValueError:
-        return {key: None for key in available()}
-    return out if isinstance(out, dict) else {key: None for key in available()}
+    # The child writes one line per check as that check ends, so a check that ran out of time costs only itself: the answers
+    # of the checks before it stand.
+    got = {}
+    for line in (raw or b"").decode("utf-8", "replace").split("\n"):
+        try:
+            key, value = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if key in available() and (value is None or isinstance(value, (list, str))):
+            got[key] = value
+    if stopped and not got:
+        return None
+    return {key: got.get(key, BUDGET_TIME if stopped else None) for key in available()}
 
 
 def run_checks(text, path="", seconds=CHILD_SECONDS):
@@ -991,7 +1002,7 @@ def run_checks(text, path="", seconds=CHILD_SECONDS):
     return _run_checks_here(text, path)
 
 
-def _run_checks_here(text, path=""):
+def _run_checks_here(text, path="", emit=None):
     out = {}
     folded = None
     for key, fn in available().items():
@@ -1004,4 +1015,6 @@ def _run_checks_here(text, path=""):
                 out[key] = fn(folded, path)
         except Exception as exc:                        # a check bug is never a pass
             out[key] = BUDGET if type(exc).__name__ == "CheckBudgetExceeded" else None
+        if emit is not None:
+            emit(key, out[key])
     return out
