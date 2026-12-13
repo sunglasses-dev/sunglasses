@@ -137,3 +137,34 @@ def test_a_read_list_names_every_file_up_to_the_grade_own_limit(tmp_path_factory
     assert doc["files_read"]["files_not_shown"] == 0
     assert len(doc["files_read"]["files"]) == 206
     assert grade.MAX_FILES_READ_SHOWN >= 2000                            # the grade reads no more than 2,000 files, so none is left unnamed
+
+
+def test_a_modules_file_that_is_a_pipe_does_not_make_the_grade_wait(tmp_path_factory):
+    folder = _tree(tmp_path_factory.mktemp("pipe"), {"CLAUDE.md": CLEAN})
+    os.mkfifo(os.path.join(folder, ".gitmodules"))
+    env = dict(os.environ, PYTHONPATH=ROOT, PYTHONDONTWRITEBYTECODE="1", SUNGLASSES_HOME=str(tmp_path_factory.mktemp("home")))
+    proc = subprocess.run([sys.executable, "-B", "-m", "sunglasses", "grade", folder, "--no-machine", "--json"],
+                          capture_output=True, text=True, env=env, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
+    assert proc.returncode == 0 and json.loads(proc.stdout)["not_graded"]["count"] == 0
+
+
+def test_a_modules_file_that_is_a_link_is_not_followed(tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "m").write_text('[submodule "a"]\n\tpath = tools/agents\n', encoding="utf-8")
+    folder = _tree(tmp_path_factory.mktemp("lnk"), {"CLAUDE.md": CLEAN})
+    os.symlink(str(outside / "m"), os.path.join(folder, ".gitmodules"))
+    code, doc = _grade(folder, tmp_path_factory)
+    assert doc["not_graded"]["count"] == 0 and code == 0
+
+
+def test_a_submodule_path_with_a_linked_part_is_not_looked_at(tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside2")
+    (outside / "sub").mkdir()
+    folder = _tree(tmp_path_factory.mktemp("mid"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = vendor/sub\n'})
+    os.symlink(str(outside), os.path.join(folder, "vendor"))                       # a link in the middle of the path
+    code, doc = _grade(folder, tmp_path_factory)
+    assert doc["not_graded"]["count"] == 0 and code == 0
+    other = _tree(tmp_path_factory.mktemp("mid2"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = vendor/sub\n'})
+    os.makedirs(os.path.join(other, "vendor"))                                    # control: the same path with real folders is listed
+    _, doc2 = _grade(other, tmp_path_factory)
+    assert [e["file"] for e in doc2["not_graded"]["files"]] == ["vendor/sub"]
