@@ -49,7 +49,7 @@ fixed sentences are in KNOWN_LIMITS and are printed on every report; each
 sentence that depends on what happened is printed only when it did.
 
 HOW IT WAS MADE. Four members say which letter this is for and change neither the letter nor the score: graded_folder (the
-commit of the folder and whether it had changes that are not in it, or the plain words for why that was not read),
+commit of the folder and whether it had changes that are not in it, or the plain words for why it could not be looked up),
 rule_set_digest (one hash over every rule the scan ships and the checks that are on), rule_set_flags (the formula version, the
 left-out patterns, the floor, whether the machine was left out, whether a saved scan was used) and date_given_by_hand. They are
 in the input digest, so a report with one of them changed has a different digest.
