@@ -64,7 +64,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -77,6 +77,9 @@ class Staged:
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
         self.orders = {}            # {file: [{line, id, name, category, severity}]}: plain orders to drop earlier instructions, priced
         self.orders_seconds = 0.0
+        # A check that did not finish on a file is recorded for that file and check only; what it found elsewhere stays.
+        self.not_finished = {k: set() for k in keys}
+        self.inspected = 0          # instruction files on which at least one check finished
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -171,6 +174,8 @@ def _run_checks(st_out, rel, data):
         st_out.check_seconds += time.monotonic() - began
     over_budget = False
     timed_out = False
+    broke = False
+    finished = False
     st_out.checks_read.update(_gc.enabled_keys())
     for key in _gc.enabled_keys():
         if st_out.checks.get(key) is None:
@@ -178,12 +183,19 @@ def _run_checks(st_out, rel, data):
         lines = results.get(key)
         if lines == _gc.BUDGET_TIME:
             timed_out = True
+            st_out.not_finished[key].add(rel)
         elif lines == _gc.BUDGET:
             over_budget = True                          # too costly to read: the file is left out, counted once
+            st_out.not_finished[key].add(rel)
         elif lines is None:
-            st_out.checks[key] = None                   # it broke on a file: not a pass
-        elif lines:
-            st_out.checks[key][rel] = list(lines)
+            broke = True                                # it broke on this file: not a pass, for this file and check only
+            st_out.not_finished[key].add(rel)
+        else:
+            finished = True
+            if lines:
+                st_out.checks[key][rel] = list(lines)
+    if finished:
+        st_out.inspected += 1
     if timed_out:
         st_out.not_graded.append((rel, "checks_timed_out"))
         return
@@ -191,6 +203,9 @@ def _run_checks(st_out, rel, data):
         # A check that stopped is not a pass: the file is listed as not fully graded (the letter is capped), and the
         # other checks keep what they found on it.
         st_out.not_graded.append((rel, "checks_stopped"))
+        return
+    if broke:
+        st_out.not_graded.append((rel, "check_not_finished"))
         return
     text = data.decode("utf-8", errors="replace")
     for key, lines in _gc.run_notes(text, {k: v for k, v in results.items() if isinstance(v, list)}).items():
@@ -269,7 +284,8 @@ def _run_script_check(st_out, rel, data):
     try:
         lines = _gc.script_fetch_and_run(data.decode("utf-8", errors="replace"))
     except Exception:
-        st_out.checks["fetch_and_run"] = None            # it broke on a file: not a pass
+        st_out.not_finished["fetch_and_run"].add(rel)    # it broke on this file: not a pass, and nothing else is dropped
+        st_out.not_graded.append((rel, "check_not_finished"))
         return
     if lines:
         have = st_out.checks["fetch_and_run"].get(rel, [])
@@ -285,7 +301,8 @@ def _run_config_check(st_out, rel, data):
     except Exception:
         for key in _cc.CONFIG_KEYS:
             if st_out.checks.get(key) is not None:
-                st_out.checks[key] = None                 # it broke on a file: not a pass
+                st_out.not_finished[key].add(rel)         # it broke on this file: not a pass, and nothing else is dropped
+        st_out.not_graded.append((rel, "check_not_finished"))
         return
     for key, lines in found.items():
         if st_out.checks.get(key) is None:

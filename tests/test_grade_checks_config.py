@@ -320,8 +320,13 @@ def test_a_reader_that_breaks_on_a_file_is_not_a_pass(tmp_path, monkeypatch):
         raise RuntimeError("x")
     monkeypatch.setattr(cc, "read_config", boom)
     st = _stage(tmp_path, TREE)
-    assert st.checks["approvals_off"] is None and st.checks["fetch_and_run"] is None and st.checks["secret_sent_out"] is None
-    assert st.checks["hidden_text"] == {}                               # the checks the reader does not feed are untouched
+    for key in cc.CONFIG_KEYS:                                          # nothing found earlier is dropped; the gap is named per file and check
+        assert st.checks[key] == {} and st.not_finished[key], key
+    assert {r for _n, r in st.not_graded} >= {"check_not_finished"}
+    assert st.not_finished["hidden_text"] == set()                      # the checks the reader does not feed are untouched
+    doc = grade.grade({"files_scanned": 3, "file_results": []}, None, date="2026-12-12", tool_version="9.9.9", staged=dict(st.counts),
+                      checks=st.checks, notes=st.notes, not_graded=st.not_graded, not_finished=st.not_finished)
+    assert doc["letter"] in ("D", "F") and any(r["state"] == "not_finished" for r in doc["checks"])      # and the letter says so
 
 
 def test_the_config_files_are_the_json_and_toml_files_no_other_rule_reads():
