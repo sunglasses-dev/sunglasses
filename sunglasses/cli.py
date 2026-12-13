@@ -4665,10 +4665,18 @@ never changes the letter. The formula is published in sunglasses/grade.py. Nothi
 leaves your machine and no key is needed. The same input and date give the same result,
 unless a check ran out of time (then the file is named and the letter is capped).
 
-Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
-3 a file was left out or unfinished (the grade is printed and capped). When more
-than one applies the order is 2, then 1, then 3: a grade below --fail-below exits
-1 even when a file was left out, and nothing to grade exits 2."""
+Exit codes (the first line of the report and the "exit" member of --json say which
+applies and carry both facts, because a 1 can hide a 3):
+  2  refused before grading (nothing to grade, a bad option, a path that is not a folder)
+  with --fail-below LETTER:
+  1  the printed letter is below it
+  0  the letter is at or above it, and nothing in scope went unread except what you
+     left out with --exclude
+  3  the letter is at or above it, and something in scope went unread that you did not leave out
+  without --fail-below:
+  3  anything in scope went unread, whether you left it out or not (the grade is printed and capped)
+  0  everything in scope was read
+A folder the grade never enters (node_modules and the like) and an ignore list are named and cost nothing."""
 
 
 def _grade_help():
@@ -4772,6 +4780,10 @@ def cmd_grade(args):
     except _grade.GradeInputError as exc:
         return refuse(str(exc))
 
+    # What the owner chose to leave out is already in the letter: with --fail-below the exit follows that letter, without it the run
+    # still ends 3. The exit and the facts behind it are in the document, so a reader of the JSON sees both.
+    facts = _grade.exit_facts(doc, ng_pairs, floor)
+    doc["exit"] = facts
     readme_line = None
     if badge is not None:
         try:
@@ -4785,21 +4797,7 @@ def cmd_grade(args):
         # One JSON document on stdout under --json, so the README line goes to stderr there.
         print(("README line: " + readme_line) if args.json else ("\nBadge written to " + shown + "\nREADME line: " + readme_line),
               file=sys.stderr if args.json else sys.stdout)
-    if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
-        return 1
-    sc = doc["scanned"]
-    if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")):
-        return 3
-    if any(r["state"] == "not_finished" for r in doc["checks"]):
-        return 3
-    # What the owner chose to leave out is already in the letter: with --fail-below the exit follows that letter, without it the run
-    # still ends 3. An ignore list holds no instructions, and a folder the grade never enters (node_modules and the like) is named and costs nothing:
-    # neither changes the exit.
-    left = [r for _name, r in ng_pairs]
-    unchosen = [r for r in left if r not in ("excluded", "excluded_file", "ignore_list", "left_out_folder")]
-    if unchosen or (left and floor is None and any(r in ("excluded", "excluded_file") for r in left)):
-        return 3
-    return 0
+    return facts["code"]
 
 
 def cmd_doctor(args, _run=None):

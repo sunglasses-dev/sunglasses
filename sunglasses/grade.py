@@ -597,6 +597,47 @@ def _worse(a, b):
 _CUT_NAME = re.compile(r"\((?:at least )?([0-9]+) more agent files, not named\)\Z")
 
 
+# What a name left out by a flag looks like in the not-graded list: the exit code does not count these as unread when a floor is given,
+# because the letter already carries them. A cut list inside a left-out folder is the same folder, still left out by the flag.
+_LEFT_BY_FLAG = ("excluded", "excluded_file", "names_cut")
+# Reasons that cost nothing and change no exit: an ignore list and a folder the grade never enters. (A submodule folder with no files
+# here is listed and costs nothing in the letter, but it is something in scope that went unread, so the exit says so.)
+_COSTS_NOTHING = ("ignore_list", "left_out_folder", "names_cut_listed")
+
+
+def exit_facts(doc, not_graded, floor):
+    """The exit code and the facts behind it, so a reader of the JSON sees both without the code.
+
+    2 is the refusal and never gets here. With a floor: 1 when the printed letter is below it; else 3 when something in scope went
+    unread that was not left out by a flag; else 0. Without a floor: 3 when anything in scope went unread, flag or not.
+    Because 1 can hide a 3, both facts are always carried."""
+    sc = doc["scanned"]
+    reasons = [r for _n, r in not_graded]
+    incomplete = (any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered"))
+                  or any(r["state"] == "not_finished" for r in doc["checks"])
+                  or any(r not in _LEFT_BY_FLAG and r not in _COSTS_NOTHING for r in reasons))
+    by_flag = any(r in _LEFT_BY_FLAG for r in reasons)
+    below = None if floor is None else LETTER_ORDER.index(doc["letter"]) > LETTER_ORDER.index(floor)
+    if below:
+        code = 1
+    elif incomplete or (floor is None and by_flag):
+        code = 3
+    else:
+        code = 0
+    return {"code": code, "floor": floor, "below_floor": below, "incomplete": bool(incomplete), "left_out_by_flag": bool(by_flag)}
+
+
+def _exit_words(facts):
+    """The first line's second half: the exit code and both facts, in plain words."""
+    part = []
+    if facts["floor"] is not None:
+        part.append("the letter is below the floor %s" % facts["floor"] if facts["below_floor"] else "the letter is at or above the floor %s" % facts["floor"])
+    part.append("something in scope was not read" if facts["incomplete"] else "nothing in scope went unread")
+    if facts["left_out_by_flag"]:
+        part.append("some was left out by a flag")
+    return "   Exit %d: %s." % (facts["code"], "; ".join(part))
+
+
 def _date_words(doc):
     """What the date on a letter is. A saved scan was made earlier by someone else: the date is the day it was graded, not the day it was scanned."""
     if (doc.get("rule_set_flags") or {}).get("from_scan"):
@@ -1150,7 +1191,8 @@ def render_text(doc):
     low = doc["lowered"]["in_instruction_files"]
     lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
              (f"   {ng} file(s) not graded" if ng else "") +
-             (f"   {low} lowered finding(s) in instruction files, listed below" if low else "")]
+             (f"   {low} lowered finding(s) in instruction files, listed below" if low else "") +
+             (_exit_words(doc["exit"]) if doc.get("exit") else "")]
     if doc["capped_by"]:
         lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
     orders = doc["orders"]
