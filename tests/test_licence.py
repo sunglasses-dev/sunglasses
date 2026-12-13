@@ -433,6 +433,12 @@ def test_every_code_the_pack_loader_can_give_has_plain_words():
         assert " " in words and code not in words and not any(word in words.lower() for word in BANNED)
 
 
+def test_a_pack_refused_for_a_word_it_uses_has_plain_words():
+    words = licence._PACK_WHY["PACK_WORDS"]
+    assert " " in words and "PACK_WORDS" not in words and not any(word in words.lower() for word in BANNED)
+    assert licence._refusal_words(type("PackRefused", (Exception,), {"code": "PACK_WORDS"})()) == f"{words} (PACK_WORDS)"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a folder that is entered but not listed needs POSIX modes")
 def test_a_paid_folder_that_cannot_be_listed_gives_the_free_summary_not_an_exception(tmp_path, vendor):
     if os.geteuid() == 0:
