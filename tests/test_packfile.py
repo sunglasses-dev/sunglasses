@@ -179,7 +179,6 @@ def test_shape_is_closed(kit, edit):
     pytest.param(b'{"x":NaN}', id="not-a-number"),
     pytest.param(b"\xff\xfe", id="not-utf8"),
     pytest.param(b"[" * 5000, id="deep-nesting"),
-    pytest.param(b"x" * (packfile.MAX_PACK_BYTES + 1), id="over-the-limit"),
 ])
 def test_unreadable_files(kit, raw):
     _, _, trusted = kit
@@ -215,3 +214,68 @@ def test_signing_bytes_ignore_the_signature_member_and_use_the_pack_domain():
     assert a == b and a.startswith(packfile.PACK_DOMAIN)
     assert a != packfile.signing_bytes({**body, "pack_version": "x"})
     assert signed_json.encode(body)[:-1] in a
+
+
+def test_a_pack_that_is_valid_json_and_only_too_big_is_refused_by_the_size_guard(kit, monkeypatch):
+    private, fp, trusted = kit
+    body = _body()
+    body["fixes"]["evidence.broken"]["steps"] = ["a" * 4000] * 2 + ["b"]
+    signed = _signed(private, fp, body)
+    raw = _bytes(signed)
+    # make it big with whitespace only: the document is the same signed document
+    padded = raw[:-1] + b" " * (packfile.MAX_PACK_BYTES + 10) + raw[-1:]
+    assert len(padded) > packfile.MAX_PACK_BYTES
+    assert packfile.verify_pack(raw, trusted=trusted)
+    _refused("PACK_UNREADABLE", padded, trusted)
+    # red control: lift the guard and the very same bytes load
+    monkeypatch.setattr(packfile, "MAX_PACK_BYTES", len(padded))
+    assert packfile.verify_pack(padded, trusted=trusted)
+
+
+def test_a_key_list_is_checked_entry_by_entry(kit):
+    private, fp, trusted = kit
+    # a consistent list loads
+    assert packfile.verify_pack(_bytes(_signed(private, fp)), trusted=trusted)
+    # one entry whose fingerprint is not the fingerprint of its key refuses every load,
+    # even when the key that signed the pack sits in the same list
+    other_private, other_public, _ = _key()
+    bad = trusted + [("0" * 64, other_public.hex())]
+    _refused("PACK_KEY_UNKNOWN", _bytes(_signed(private, fp)), bad)
+    # and the entry is wrong because of its fingerprint, not its position
+    assert packfile.verify_pack(_bytes(_signed(private, fp)),
+                                trusted=[trusted[0]] + [(wire.key_fingerprint(other_public),
+                                                         other_public.hex())])
+
+
+def test_the_shipped_key_list_is_consistent_and_the_check_runs_on_a_real_list(monkeypatch):
+    private, public, fingerprint = _key()
+    monkeypatch.setattr(packfile, "VENDOR_PACK_KEYS", ((fingerprint, public.hex()),))
+    entries = list(packfile.VENDOR_PACK_KEYS)
+    assert entries, "the loop below must have something to check"
+    for fp, public_hex in entries:
+        assert wire.key_fingerprint(bytes.fromhex(public_hex)) == fp
+    # the pack loads with no trust list handed in: the shipped list is what is used
+    assert packfile.verify_pack(_bytes(_signed(private, fingerprint)))
+
+
+def test_text_that_looks_like_code_starts_nothing(kit, monkeypatch):
+    import builtins
+    import os
+    import socket
+    import subprocess
+    private, fp, trusted = kit
+    body = _body()
+    body["fixes"]["evidence.broken"]["steps"] = ["__import__('os').system('x')", "$(touch marker)"]
+    seen = []
+
+    def watch(name):
+        def _raise(*a, **k):
+            seen.append(name)
+            raise AssertionError(name)
+        return _raise
+    for owner, attr in ((subprocess, "Popen"), (os, "system"), (socket, "socket"),
+                        (builtins, "eval"), (builtins, "exec")):
+        monkeypatch.setattr(owner, attr, watch(attr))
+    pack = packfile.verify_pack(_bytes(_signed(private, fp, body)), trusted=trusted)
+    assert pack.fix("evidence", "broken")["steps"][1] == "$(touch marker)"
+    assert seen == []

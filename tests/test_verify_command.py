@@ -70,3 +70,38 @@ def test_stdin_and_no_report_text_in_the_output(tmp_path):
 
 def test_help_exits_zero():
     assert _cli("--help").returncode == 0
+
+
+def test_strict_without_a_pin_says_why_it_exits_1(tmp_path):
+    path, fp = _report(tmp_path)
+    got = _cli(str(path), "--strict")
+    assert got.returncode == 1
+    assert b"no pinned key was given; --strict needs one" in got.stdout
+    # the reason line is for that case only: a pinned strict pass is a plain 0,
+    # a plain run keeps its own exit 3 line, and a real failure does not borrow it
+    pinned = _cli(str(path), "--strict", "--key-fp", fp)
+    assert pinned.returncode == 0 and b"--strict needs one" not in pinned.stdout
+    plain = _cli(str(path))
+    assert plain.returncode == 3 and b"--strict needs one" not in plain.stdout
+    path.write_text(path.read_text().replace('"B"', '"A"'))
+    broken = _cli(str(path), "--strict")
+    assert broken.returncode == 1 and b"--strict needs one" not in broken.stdout
+
+
+def test_spacing_changes_still_pass_and_the_output_says_content_is_what_counts(tmp_path):
+    path, fp = _report(tmp_path)
+    path.write_text(json.dumps(json.loads(path.read_text()), indent=7, sort_keys=True))
+    got = _cli(str(path), "--key-fp", fp)
+    assert got.returncode == 0
+    assert b"Any change to the report's content fails this check" in got.stdout
+    assert b"spacing and key order are not content" in got.stdout
+
+
+def test_a_tool_version_with_a_word_in_it_is_exit_2_and_prints_none_of_it(tmp_path):
+    path, fp = _report(tmp_path)
+    doc = json.loads(path.read_text())
+    doc["attestation"]["tool_version"] = "0.6.37-" + "au" + "dit"
+    path.write_text(json.dumps(doc))
+    got = _cli(str(path), "--key-fp", fp)
+    assert got.returncode == 2
+    assert b"au" + b"dit" not in got.stdout.lower() and b"au" + b"dit" not in got.stderr.lower()
