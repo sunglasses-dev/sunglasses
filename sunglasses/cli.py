@@ -4815,7 +4815,8 @@ def cmd_grade(args):
             machine = None if args.no_machine else _inputs.collect_machine()
             doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
                                staged=staged.counts, files_skipped=staged.skipped, links_left_out=staged.links,
-                               files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes)
+                               files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes,
+                               not_graded=staged.not_graded)
     except _grade.GradeInputError as exc:
         return refuse(str(exc))
 
@@ -4835,7 +4836,7 @@ def cmd_grade(args):
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
     sc = doc["scanned"]
-    if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")):
+    if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered", "not_graded")):
         return 3
     return 0
 
