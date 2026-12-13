@@ -3223,6 +3223,9 @@ def cmd_verify(args):
     read as a report."""
     import sys as _sys
     from . import attest
+    if getattr(args, "regrade", False) and getattr(args, "folder", None) is None:
+        print(f"\n  {RED}--regrade needs --folder DIR:{RESET} it repeats the grade on a folder.\n")
+        return 2
     cap = attest.MAX_REPORT_BYTES + 1
     try:
         if args.report == "-":
@@ -3263,12 +3266,12 @@ def cmd_verify(args):
         print(f"  {RED}Exit 1:{RESET} no pinned key was given; --strict needs one. Pin the "
               f"fingerprint you were handed another way: --key-fp <64 hex>.")
     if getattr(args, "folder", None) is not None:
-        code = _verify_folder(args.folder, raw, verdict, pin_code)
+        code = _verify_folder(args.folder, raw, verdict, pin_code, strict=args.strict, do_regrade=getattr(args, "regrade", False))
     print()
     return code
 
 
-def _verify_folder(folder, raw, verdict, code):
+def _verify_folder(folder, raw, verdict, code, strict=False, do_regrade=False):
     """`verify --folder`: only a report whose checks all held is compared with the folder. The exit code gets worse, never better:
     a difference is 1, a folder that could not be compared is 2, and what the signature check gave stays when the folder matches."""
     from . import attest, receiver_check, signed_json
@@ -3278,7 +3281,7 @@ def _verify_folder(folder, raw, verdict, code):
         return code
     try:
         doc = signed_json.parse(raw, max_bytes=attest.MAX_REPORT_BYTES)
-        result = receiver_check.compare(doc, folder)
+        result = receiver_check.compare(doc, folder, do_regrade=do_regrade)
     except Exception:
         print(f"  {RED}The folder was not compared:{RESET} something unexpected stopped the check. Nothing was changed.")
         return attest.EXIT_USAGE
@@ -3289,10 +3292,14 @@ def _verify_folder(folder, raw, verdict, code):
         colour = RED if result.code == receiver_check.DIFFER else YELLOW
     for line in result.lines:
         print(f"  {colour}{printable(line)}{RESET if colour else ''}")
-    if result.code == receiver_check.MATCH and not pinned:
+    if result.code in (receiver_check.MATCH, receiver_check.LIMIT) and not pinned:
         print(f"  {YELLOW}The folder matches, but the report's key was not pinned, so who signed it is not shown. "
               f"Pin the fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
-    return code if result.code == receiver_check.MATCH else result.code
+    if result.code == receiver_check.MATCH:
+        return code
+    if result.code == receiver_check.LIMIT:
+        return attest.EXIT_FAIL if strict else attest.EXIT_LIMIT
+    return result.code
 
 
 def cmd_licence(args):
@@ -4589,8 +4596,15 @@ def main():
     verify_parser.add_argument(
         "--folder", metavar="DIR", default=None,
         help="After the signature holds, compare the files the report says were graded with this folder and name "
-             "every file that changed, is gone, or is a new agent file. Needs no licence; it is a compare, not a new grade. "
-             "A file over 2 MiB is compared by the part the grade read. Without --key-fp a match does not show who signed.")
+             "every file that changed, is gone, or is a new agent file. Needs no licence; it is a compare, not a new grade: "
+             "it does not run the grade's content checks and writes nothing. A large file is compared by the part the grade read. "
+             "Exit 1 for a difference, 2 when the folder cannot be compared, 3 for a match with a limit. "
+             "Without --key-fp a match does not show who signed.")
+    verify_parser.add_argument(
+        "--regrade", action="store_true",
+        help="With --folder: also run this tool's own grade on the folder and compare the letter, the score and every member the "
+             "grade writes with the report. Runs the grade's checks and its scan on the folder, so it takes longer. A report made by "
+             "another version or rule set cannot be repeated and is said so.")
     verify_parser.set_defaults(func=cmd_verify)
 
     licence_parser = subparsers.add_parser(
