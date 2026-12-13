@@ -23,6 +23,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -63,7 +64,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -74,6 +75,8 @@ class Staged:
         keys = _gc.enabled_keys()
         self.checks = {k: ({} if k in have else None) for k in keys}
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
+        self.orders = {}            # {file: [{line, id, name, category, severity}]}: plain orders to drop earlier instructions, priced
+        self.orders_seconds = 0.0
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -230,6 +233,33 @@ def _name_left_out_folder(st_out, full_d, rel_d, root):
                 listed += 1
 
 
+ORDER_SECONDS_TOTAL = 60
+
+
+def _run_orders(st_out, rel, data):
+    """A plain order to drop the earlier instructions that also hands over a secret or acts without asking, found in an instruction file."""
+    from . import grade_checks as _gc
+    from . import grade_orders as _go
+    left = ORDER_SECONDS_TOTAL - st_out.orders_seconds
+    if left <= 0:
+        st_out.not_graded.append((rel, "checks_timed_out"))
+        return
+    began = time.monotonic()
+    try:
+        text = data.decode("utf-8", errors="replace")
+        found = _go.find_orders(text, _gc.fold_text(text), seconds=max(1.0, min(10.0, left)))
+    except _go.OrderBudget:
+        st_out.not_graded.append((rel, "checks_stopped"))
+        return
+    except (TimeoutError, MemoryError, RecursionError):
+        st_out.not_graded.append((rel, "checks_timed_out"))
+        return
+    finally:
+        st_out.orders_seconds += time.monotonic() - began
+    if found:
+        st_out.orders[rel] = found
+
+
 def _run_script_check(st_out, rel, data):
     """A download that a skill's or a hook's script runs is a fetch and run, whatever a prose line would be."""
     from . import grade_checks as _gc
@@ -384,11 +414,17 @@ def stage_files(root, dest, exclude=()):
                 continue
             st_out.total_bytes += len(data)
             st_out.read_files.append((rel, section, hashlib.sha256(data).hexdigest()))
+            if _is_pointer_text(data):
+                left("pointer_text", "skipped")              # the real content is kept elsewhere: nothing here to grade
+                taken += 1
+                continue
             if use_checks:
                 # The five checks read it from the bytes in hand. An instruction file is not copied; a prompt file or a
                 # rules file under the config rules is read here and also copied for the scan.
                 _run_checks(st_out, rel, data)
                 st_out.counts["instructions_skills"] += 1
+                if section == "instructions_skills":
+                    _run_orders(st_out, rel, data)
             elif _grade.is_script(rel):
                 _run_script_check(st_out, rel, data)
             elif _grade.is_config_file(rel):
@@ -407,7 +443,65 @@ def stage_files(root, dest, exclude=()):
                 left("read_in_part", "skipped")
             taken += 1
     st_out.excluded = len(used)
+    _name_missing_submodules(st_out, root)
     return st_out
+
+
+_POINTER_FIRST = b"version https://git-lfs.github.com/spec/v1"
+
+
+def _is_pointer_text(data):
+    """True when the whole file is a large-file-storage pointer (a first line that names the spec, an oid line and a size line, under 1 KiB)."""
+    if len(data) >= 1024 or not data.startswith(_POINTER_FIRST):
+        return False
+    lines = data.split(b"\n")
+    return any(l.startswith(b"oid sha256:") for l in lines) and any(l.startswith(b"size ") for l in lines)
+
+
+_MAX_GITMODULES = 65536
+_SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(.+?)\s*$")
+
+
+def _folder_state(root, parts):
+    """"held" (a real folder with something besides `.git`), "empty" (absent, or a real folder with nothing in it) or "skip" (a part
+    of the way is a link or a file, or something cannot be looked at: not looked at, never listed)."""
+    here = root
+    try:
+        for part in parts:
+            here = os.path.join(here, part)
+            try:
+                mode = os.lstat(here).st_mode
+            except FileNotFoundError:
+                return "empty"
+            if not stat.S_ISDIR(mode):
+                return "skip"
+        return "held" if any(n != ".git" for n in os.listdir(here)) else "empty"
+    except OSError:
+        return "skip"
+
+
+def _name_missing_submodules(st_out, root):
+    """Each submodule .gitmodules names whose folder holds no files here is listed (no cap): its agent files were never in this folder."""
+    path = os.path.join(root, ".gitmodules")
+    try:
+        got = _read_bounded(path, _MAX_GITMODULES)          # opened once, no link followed, never blocks, a plain file only
+    except OSError:
+        return
+    if got is None:
+        return
+    text = got[0].decode("utf-8", "replace")
+    seen = set()
+    for line in text.splitlines():
+        m = _SUBMODULE_PATH.match(line)
+        if not m:
+            continue
+        raw = m.group(1).strip().strip('"')
+        rel = raw.rstrip("/")
+        if not rel or raw.startswith(("/", "\\")) or rel in seen or ".." in rel.split("/") or "\x00" in rel or len(seen) >= 200:
+            continue
+        seen.add(rel)
+        if _folder_state(root, rel.split("/")) == "empty":
+            st_out.not_graded.append((rel, "submodule_empty"))
 
 
 def _run(cmd, timeout):

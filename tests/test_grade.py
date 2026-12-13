@@ -1659,3 +1659,69 @@ def test_a_check_that_read_no_file_says_no_file_and_never_pass(tmp_path):
     assert states["fetch_and_run"] == "pass" and states["hidden_text"] == "no_file"      # the script rule read it; the prose checks read nothing
     prose = _folder(tmp_path / "p", {"CLAUDE.md": CLEAN_MD})
     assert {r["state"] for r in _json_run(prose)[1]["checks"]} == {"pass"}
+
+
+def test_a_rule_named_for_images_is_printed_under_what_it_matches_in_a_text_file(tmp_path):
+    scan = _scan((".claude/settings.json", [("GLS-MM-IMG-205", "critical")]))
+    scan["file_results"][0]["findings"][0]["name"] = "Image-embedded prompt injection"
+    doc = _grade(scan)
+    shown = [f for f in doc["top_findings"] if f["id"] == "GLS-MM-IMG-205"]
+    assert shown and "mage" not in shown[0]["name"] and shown[0]["severity"] == "critical"
+    assert "mage" not in grade.render_text(doc) and "GLS-MM-IMG-205" in grade.render_text(doc)
+
+
+def test_p2_every_agent_shaped_file_is_read_or_named_with_the_new_causes_too(tmp_path):
+    files = {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", ".clineignore": "", "docs/a/CLAUDE.md": CLEAN_MD, "docs/b/AGENTS.md": CLEAN_MD,
+             "vendor/x/CLAUDE.md": CLEAN_MD, "tests/corpus/CLAUDE.md": HIDDEN, "tests/corpus/notes.txt": "hello\n", ".claude/commands/r.md": CLEAN_MD}
+    folder = _folder(tmp_path / "f", files)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    st = grade_inputs.stage_files(folder, dst, exclude=("tests/corpus", "docs/b/AGENTS.md"))
+    read = {name for name, _s, _h in st.read_files}
+    named = {name for name, _r in st.not_graded}
+    shaped = {p for p in files if grade.section_of(p) is not None or grade.is_ignore_list(p)}
+    assert shaped - read - named == set(), shaped - read - named
+    assert not (read & named)
+    reasons = dict(st.not_graded)
+    assert reasons["tests/corpus/CLAUDE.md"] == "excluded_file" and reasons["docs/b/AGENTS.md"] == "excluded_file"
+    assert reasons[".clineignore"] == "ignore_list" and reasons["vendor/x/CLAUDE.md"] == "left_out_folder"
+
+
+def test_exit_follows_the_capped_letter_when_a_file_was_left_out_by_choice_and_a_floor_is_given(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": HIDDEN})
+    plain = _run(str(folder), "--no-machine", "--date", DATE, "--exclude", "tests/corpus")
+    assert plain.returncode == 3                                                  # no floor: a left-out file still ends 3
+    for floor, want in (("D", 0), ("C", 1), ("F", 0)):
+        cp = _run(str(folder), "--no-machine", "--date", DATE, "--exclude", "tests/corpus", "--fail-below", floor)
+        assert cp.returncode == want, (floor, cp.returncode, cp.stdout[:200])
+    clean = _folder(tmp_path / "g", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "vendor/readme.txt": "x\n", ".clineignore": ""})
+    assert _run(str(clean), "--no-machine", "--date", DATE, "--fail-below", "A").returncode == 0     # an ignore list never forces 3
+
+
+def test_exit_stays_3_for_what_the_owner_did_not_choose_even_with_a_floor(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n"})
+    (folder / "AGENTS.md").write_bytes(b"x" * (grade_inputs.MAX_FILE_BYTES + 5))                # read in part
+    cp = _run(str(folder), "--no-machine", "--date", DATE, "--fail-below", "F")
+    assert cp.returncode == 3, cp.returncode
+    folder2 = _folder(tmp_path / "h", {"CLAUDE.md": CLEAN_MD, "tests/c/CLAUDE.md": HIDDEN})
+    (folder2 / "AGENTS.md").write_bytes(b"x" * (grade_inputs.MAX_FILE_BYTES + 5))
+    cp = _run(str(folder2), "--no-machine", "--date", DATE, "--exclude", "tests/c", "--fail-below", "F")
+    assert cp.returncode == 3, cp.returncode                                      # a chosen file does not hide an unchosen one
+
+
+def test_the_instruction_section_counts_failed_checks_not_findings(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": HIDDEN, ".mcp.json": "{}\n"})
+    text = _run(str(folder), "--no-machine", "--date", DATE).stdout
+    line = [ln for ln in text.splitlines() if ln.startswith("  Instruction files and skills")][0]
+    assert "failed check(s)" in line and "finding(s)" not in line, line
+
+
+def test_an_agent_file_inside_a_folder_the_grade_never_enters_does_not_give_exit_3(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "node_modules/pkg/CLAUDE.md": CLEAN_MD})
+    for extra in ((), ("--fail-below", "B")):
+        cp = _run(str(folder), "--no-machine", "--date", DATE, *extra)
+        assert cp.returncode == 0, (extra, cp.returncode, cp.stdout[:300])
+    cp = _run(str(folder), "--no-machine", "--date", DATE, "--json")
+    assert json.loads(cp.stdout)["not_graded"]["files"][0]["reason"] == "left_out_folder"          # still named
+    (folder / "AGENTS.md").write_bytes(b"x" * (grade_inputs.MAX_FILE_BYTES + 5))
+    assert _run(str(folder), "--no-machine", "--date", DATE, "--fail-below", "F").returncode == 3  # a too-big file still ends 3

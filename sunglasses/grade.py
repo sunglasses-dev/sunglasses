@@ -49,7 +49,7 @@ fixed sentences are in KNOWN_LIMITS and are printed on every report; each
 sentence that depends on what happened is printed only when it did.
 
 HOW IT WAS MADE. Four members say which letter this is for and change neither the letter nor the score: graded_folder (the
-commit of the folder and whether it had changes that are not in it, or the plain words for why it could not be looked up),
+commit the folder's HEAD file names, said as that and no more, or the plain words for why it could not be looked up),
 rule_set_digest (one hash over every rule the scan ships and the checks that are on), rule_set_flags (the formula version, the
 left-out patterns, the floor, whether the machine was left out, whether a saved scan was used) and date_given_by_hand. They are
 in the input digest, so a report with one of them changed has a different digest.
@@ -71,6 +71,7 @@ import re
 
 from . import grade_checks as _gc
 from . import grade_provenance as _gp
+from .grade_agent_locations import fold_name as _fold     # a name as a case-blind, form-blind file system reads it
 from .grade_checks import CHECK_KEYS, CHECKS     # every check that is on in this build; the grade reads the live switch
 
 MAX_FILES_SHOWN = 5
@@ -122,6 +123,8 @@ NOT_GRADED_REASONS = {
     "excluded": ("excluded", "a folder without agent files, left out by --exclude"),
     "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
+    "pointer_text": ("file", "holds a pointer to content kept elsewhere, not the content itself"),
+    "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
 }
 MAX_NOT_GRADED_SHOWN = 20
 
@@ -161,10 +164,10 @@ LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind tak
                            "is already allowed, or no sandbox after the questions are already off, still costs one failed check.")
 
 KNOWN_LIMITS = (
-    "Only the files named by the path rules are read; other files are not scanned.",
+    "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
     "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out.",   # the list the collector skips
-    "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",   # the count follows the cut switch
+    "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
     "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
@@ -258,7 +261,7 @@ _TABLE_CONFIG_KINDS = frozenset({"settings", "hooks", "approvals", "agents"})
 
 
 def _is_prose(path):
-    return path.lower().endswith(_PROSE_EXT)
+    return _fold(path).endswith(_PROSE_EXT)
 
 
 def _table_section(path):
@@ -283,19 +286,22 @@ def section_of(path):
     """
     if not isinstance(path, str) or not path or _bad_path(path):
         return None
+    # A twin spelling (a ligature, a full-width letter, a different case) is the same name to a file system that folds names, and so to
+    # the tool that opens it: the rules read the folded name, the report keeps the real one.
+    folded = _fold(path)
     for name, patterns in _COMPILED_RULES:
-        if any(p.match(path) for p in patterns):
+        if any(p.match(folded) for p in patterns):
             return name
-    if _SKILL_FILE.match(path):
+    if _SKILL_FILE.match(folded):
         return "instructions_skills"
-    if _SKILL_PLACE.match(path):
+    if _SKILL_PLACE.match(folded):
         return "instructions_skills" if _is_prose(path) else "agent_configs"
     return _table_section(path)
 
 
 def is_ignore_list(path):
     """A file an agent tool reads to decide what to leave alone (.clineignore and the like): named in the report, never graded."""
-    if not isinstance(path, str) or not path.lower().rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
+    if not isinstance(path, str) or not _fold(path).rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
         return False
     from . import grade_agent_locations as _loc
     return any(row.kind == "ignore" and row.scope == "project" for row in _loc.matches(path))
@@ -303,7 +309,7 @@ def is_ignore_list(path):
 
 def is_script(path):
     """A file a skill or a hook ships that is code, not prose: the scan reads it, and so does the script rule of the checks."""
-    return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(path) or "/hooks/" in "/" + path.lower())
+    return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(_fold(path)) or "/hooks/" in "/" + _fold(path))
 
 
 _CONFIG_EXT = (".json", ".jsonc", ".toml")
@@ -312,7 +318,7 @@ _CONFIG_EXT = (".json", ".jsonc", ".toml")
 def is_config_file(path):
     """A settings file, a tool-server list or a Codex config the config readers read: a JSON or TOML file in the agent-config or
     MCP section that no prose check and no script rule reads."""
-    return (isinstance(path, str) and path.lower().endswith(_CONFIG_EXT) and section_of(path) in ("agent_configs", "mcp_servers")
+    return (isinstance(path, str) and _fold(path).endswith(_CONFIG_EXT) and section_of(path) in ("agent_configs", "mcp_servers")
             and not checked_by_checks(path) and not is_script(path))
 
 
@@ -379,9 +385,18 @@ def _unsafe_mark(ch):
     return unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn") or ch in "\u2028\u2029"
 
 
+# A rule whose shipped name speaks of a medium that has nothing to do with the file it fired on (it matches text in any file) is printed under what it
+# matches. The id stays beside the name, and nothing about the finding or its price changes.
+_PLAIN_NAMES = {
+    "GLS-MM-IMG-205": "An order to ignore instructions, followed by a request to reveal or send out a secret",
+}
+
+
 def _shown(f):
     """The name a finding is printed under. A shipped rule name that holds a word this report never uses is
     replaced by the finding's category, then by its id; the id is always printed beside it."""
+    if f["id"] in _PLAIN_NAMES:
+        return _PLAIN_NAMES[f["id"]]
     for text in (f["name"], f["category"].replace("_", " ")):
         if not _BANNED.search(text):
             return text
@@ -459,7 +474,7 @@ def _clean_scan(scan):
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
 
 
-MAX_FILES_READ_SHOWN = 200
+MAX_FILES_READ_SHOWN = 4096      # the grade reads at most 2,000 files, so the whole list is always named
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -496,11 +511,9 @@ def _clean_provenance(value):
     commit, dirty = folder["commit"], folder["commit_dirty"]
     if commit is not None and not (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)):
         raise bad
-    if dirty is not None and not isinstance(dirty, bool):
-        raise bad
-    if folder["state"] != "git" and (commit is not None or dirty is not None):
-        raise bad
-    if folder["state"] == "git" and dirty is None:
+    if dirty is not None:
+        raise bad                                  # the files are never compared with the commit, so this member stays empty
+    if folder["state"] != "git" and commit is not None:
         raise bad
     if not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
         raise bad
@@ -579,6 +592,25 @@ def _clean_not_graded(entries):
             raise GradeInputError("a not-graded entry names a bad file or a reason the grade does not know")
         out.add((display_name(entry[0]), entry[1]))
     return sorted(out)
+
+
+def _clean_orders(orders):
+    """{file: [{line, id, name, category, severity}]} -> findings of the instruction section, one per file and line."""
+    if not orders:
+        return []
+    if not isinstance(orders, dict):
+        raise GradeInputError("the orders input is not a mapping")
+    out = []
+    for name, rows in orders.items():
+        if not isinstance(name, str) or not name or _bad_path(name) or not isinstance(rows, (list, tuple)):
+            raise GradeInputError("an order names a bad file")
+        for row in rows:
+            if (not isinstance(row, dict) or row.get("severity") not in ("critical", "high") or not _is_int(row.get("line")) or row["line"] < 1
+                    or not all(isinstance(row.get(k), str) and row[k] for k in ("id", "name", "category"))):
+                raise GradeInputError("an order has a field the grade does not know")
+            out.append({"id": row["id"], "name": _shown(row), "severity": row["severity"], "category": row["category"],
+                        "file": display_name(name), "section": "instructions_skills", "line": row["line"], "order": True})
+    return sorted(out, key=lambda f: (f["file"], f["line"], f["id"]))
 
 
 def _clean_checks(checks):
@@ -683,7 +715,7 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, provenance=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -695,6 +727,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     not_graded  [(file name, reason)]: every agent file found and not graded, with why (NOT_GRADED_REASONS)
     checks   {check key: None (did not run) or {file: [line numbers]}} for the five instruction-file checks;
              None when the scan document is all there is
+    orders   {file: [{line, id, name, category, severity}]}: plain orders to drop earlier instructions found in instruction files
+             (grade_orders), priced like a scan finding in the instruction section; None or {} when there are none
     provenance  None, or what grade_provenance.collect returns: the four members that say how the grade was made
     """
     if not valid_date(date):
@@ -734,6 +768,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         penalties[section] += PENALTY[f["severity"]]
         counts[section] += 1
     findings = [f for f in findings if f["section"] != "instructions_skills"]
+    order_findings = _clean_orders(orders)
+    findings = findings + order_findings                  # priced in the instruction section below, named with file and line
     check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read)
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
@@ -751,7 +787,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             elif not checks_ran:
                 state = "not_checked"
             else:
-                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_instruction)
+                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_instruction - sum(PENALTY[f["severity"]] for f in order_findings))
         else:
             if staged is not None:
                 state = "scored" if staged[key] > 0 else "not_present"
@@ -873,7 +909,12 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "top_findings": top,
         "not_graded": {"count": len(not_graded),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
-                       "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN)},
+                       "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN),
+                       "digest": hashlib.sha256(_canonical([[n, r] for n, r in not_graded]).encode("utf-8")).hexdigest()},
+        "orders": {"count": len(order_findings),
+                   "files": [{"file": f["file"], "line": f["line"], "id": f["id"], "name": f["name"], "severity": f["severity"]}
+                             for f in order_findings[:MAX_FILES_SHOWN]],
+                   "files_not_shown": max(0, len(order_findings) - MAX_FILES_SHOWN)},
         "lowered": {"count": len(lowered_files), "files": sorted({p for p, _o in lowered_files})[:MAX_FILES_SHOWN],
                     "files_not_shown": max(0, len({p for p, _o in lowered_files}) - MAX_FILES_SHOWN),
                     "in_instruction_files": sum(1 for _p, o in lowered_files if o)},
@@ -999,10 +1040,19 @@ def render_text(doc):
              (f"   {low} lowered finding(s) in instruction files, listed below" if low else "")]
     if doc["capped_by"]:
         lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
+    orders = doc["orders"]
+    if orders["count"]:
+        named = "; ".join(f"{o['file']} line {o['line']}" for o in orders["files"][:3])
+        more = orders["count"] - min(3, len(orders["files"]))
+        one = orders["count"] == 1
+        lines.append(f"  {orders['count']} order{'' if one else 's'} to drop earlier instructions, joined with handing over a secret or acting without asking, "
+                     f"{'was' if one else 'were'} found in instruction files and priced: {named}" + (f" and {more} more" if more > 0 else "") + ".")
     lines.append("")
     for s in doc["sections"]:
         value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")
-        extra = f"   {s['findings']} finding(s)" if s["findings"] else ""
+        # The instruction section is priced by checks, which are not findings: its count says so.
+        word = "failed check(s)" if s["key"] == "instructions_skills" else "finding(s)"
+        extra = f"   {s['findings']} {word}" if s["findings"] else ""
         lines.append(f"  {s['name']:<30} {value}{extra}")
     cov = doc["coverage"]
     parts = []
@@ -1065,8 +1115,7 @@ def render_text(doc):
         gf, rf = doc["graded_folder"], doc["rule_set_flags"]
         lines.append("How this was made")
         if gf["state"] == "git" and gf["commit"]:
-            lines.append(f"  Folder   commit {gf['commit'][:12]}" + ("; it has changes that are not in that commit." if gf["commit_dirty"]
-                                                                   else "; no changes outside it."))
+            lines.append(f"  Folder   the folder's HEAD file names commit {gf['commit'][:12]}; the files were not compared with it")
         else:
             lines.append("  Folder   " + gf["words"])
         lines.append(f"  Rules    set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")
