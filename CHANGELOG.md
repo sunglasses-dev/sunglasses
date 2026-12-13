@@ -5,6 +5,20 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- `GLS-GHSA-PI-202` reads a bounded stretch at each wildcard (the limits are under Known limits). Before this, the longest stretch the rule could read was as long as the text, so the search for a later match on a file of a few thousand characters was refused and a sentence the scanner had lowered stood at its first level again.
+
+### Changed
+
+- A folder summary takes the worst decision of its files.
+- A folder with a file that holds a threat and lists no finding exits 1 and says so in the summary, as the library fold does.
+- A scan whose findings are all at review level, with every file read, prints one line naming `--fail-on low`.
+
+### Known limits
+
+- `GLS-GHSA-PI-202` reads a bounded stretch at each wildcard, and these are limits on what the branch that holds them reads. A run of blanks between the words of an order: 1 to 40. The address after a download command: up to 300 characters before the secret word. A word that continues the stem `exfiltrat`: up to 20 letters. In the branch that reads a verb, a secret word and a mail address: a local part of up to 64 characters, a first domain label of up to 63, and 1 to 8 dotted labels of up to 63 each. An address with a longer part can still match on a prefix or a suffix of it (a longer local part on its last 64 characters, a later label on its first 63, more than eight labels on the first eight). A first label of 64 characters, and an address with no dotted label, fall outside what the branch reads.
+
 ## [0.6.36] — 2026-12-13
 
 ### Security
@@ -3447,7 +3461,7 @@ version being the one that behaves as documented.
   limit — a text control on one tool call, not a runtime one — and closing it
   properly is v0.5. Widening the rule to "sensitive material near a command"
   was measured and rejected: it fires on `aws configure set`. Stated plainly so
-  the two fixes above are not read as closing it.
+  the two fixes above fall outside what the branch reads as closing it.
 
 
 ## [0.4.1] — 2026-08-12

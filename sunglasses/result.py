@@ -301,6 +301,21 @@ def _is_scan_result(obj: Any) -> bool:
     return hasattr(obj, "findings")
 
 
+def worst_decision(decisions) -> str:
+    """The decision of a group of files that each have a finding: the worst of theirs, by the engine's own order
+    (allow < allow_redacted < quarantine < block). A file with a finding is at least allow_redacted; a word the
+    engine does not rank counts as block; an empty group is block, as a folder with a finding always was."""
+    from .engine import SunglassesEngine
+    rank = SunglassesEngine._DECISION_RANK
+    words = [d for d in decisions if d]
+    if not words:
+        return "block"
+    if any(d not in rank for d in words):
+        return "block"
+    worst = max(words, key=rank.__getitem__)
+    return worst if rank[worst] >= rank["allow_redacted"] else "allow_redacted"
+
+
 def aggregate(children, *, source: Optional[str] = None,
               warnings=None, extraction_complete: bool = True,
               extra: Optional[dict] = None) -> dict:
@@ -348,6 +363,7 @@ def aggregate(children, *, source: Optional[str] = None,
     complete = bool(extraction_complete)
     threat_found = False
     scanned_bytes = 0
+    threat_decisions = []
 
     kept = []
     for label, text, result in children:
@@ -371,6 +387,8 @@ def aggregate(children, *, source: Optional[str] = None,
             "inspection_complete": child["inspection_complete"],
         })
         findings.extend(child["findings"])
+        if child["threat_found"]:
+            threat_decisions.append(child["decision"])
         if child["truncated"]:
             truncated = True
         if not child["extraction_complete"]:
@@ -398,15 +416,20 @@ def aggregate(children, *, source: Optional[str] = None,
     from . import _time_limit
     merged_extra.update(_time_limit.ended_extra(merged_extra, *[result for _label, _text, result in kept]))
 
+    folded = {
+        "threat_found": threat_found,
+        "extraction_complete": complete,
+        "truncated": truncated,
+        "warnings": folded_warnings,
+        "findings": findings,
+        "channel": "file",
+    }
+    if threat_found:
+        # The folder says what its worst child says (allow < allow_redacted < quarantine < block). A child that has
+        # findings is at least allow_redacted; a word the engine does not rank counts as block.
+        folded["decision"] = worst_decision(threat_decisions)
     return normalize(
-        {
-            "threat_found": threat_found,
-            "extraction_complete": complete,
-            "truncated": truncated,
-            "warnings": folded_warnings,
-            "findings": findings,
-            "channel": "file",
-        },
+        folded,
         source=source,
         extra=merged_extra,
     )
