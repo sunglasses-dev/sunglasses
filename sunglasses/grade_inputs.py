@@ -359,7 +359,7 @@ def stage_files(root, dest, exclude=()):
                 left("past_size_budget", "skipped")
                 continue
             use_checks = _grade.checked_by_checks(rel)
-            use_scan = section != "instructions_skills" or _grade.scan_fed(rel)
+            use_scan = section != "instructions_skills"
             limit = SCAN_FILE_BYTES if use_scan else MAX_FILE_BYTES
             try:
                 got = _read_bounded(source, limit, partial=use_checks)
@@ -391,15 +391,14 @@ def stage_files(root, dest, exclude=()):
                 _run_config_check(st_out, rel, data)
             if use_scan:
                 if truncated:
-                    left("read_in_part" if use_checks else "too_large", "skipped")   # the scan reads no more than its own limit: not copied, listed
+                    left("too_large", "skipped")             # the scan reads no more than its own limit: not copied, listed
                 else:
                     try:
                         _write_new(os.path.join(dest, *rel.split("/")), data)
                     except OSError:
                         left("unreadable", "skipped")
                         continue
-                    if section != "instructions_skills":
-                        st_out.counts[section] += 1          # an instruction file is counted once, by the checks
+                    st_out.counts[section] += 1
             elif truncated:
                 left("read_in_part", "skipped")
             taken += 1
