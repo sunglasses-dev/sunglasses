@@ -18,6 +18,7 @@ from sunglasses.receipts import keys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import test_grade_report as helper                                       # noqa: E402
+from test_report_command_rows import expected_json                     # noqa: E402
 from test_grade_report import project                                    # noqa: E402,F401
 
 ARGS = ("--no-machine", "--date", "2026-12-15")
@@ -60,7 +61,8 @@ def test_the_free_grade_without_the_option_is_what_the_grade_module_itself_rende
     code, out, err = _run(monkeypatch, tmp_path, helper._unlocked(), "grade", str(project), *ARGS, "--json")
     doc = json.loads(out)
     assert "paid_format" not in doc and "check_fixes" not in doc and err == ""
-    assert out == json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n" or out.rstrip("\n").startswith("{")
+    assert out == json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    assert out == expected_json()                                             # and it is the stored base file, byte for byte
 
 
 # ---- item 2: a real entitlement question, with the running formula

@@ -23,11 +23,20 @@ from sunglasses.receipts import keys, wire                                  # no
 
 ARGS = ("--no-machine", "--date", "2026-12-15")
 STORED = pathlib.Path(__file__).parent / "fixtures" / "free_grade_base.txt"
+STORED_JSON = pathlib.Path(__file__).parent / "fixtures" / "free_grade_base.json"
 
 
-def _normal(text):
-    """The version and the typed-date note are placeholders in the stored file, so it moves with neither."""
-    return re.sub(r"given by hand,[^\n]*clock\.", "{date_note}", text.replace(__version__, "{version}"))
+# The typed-date line of the free grade, spelled from parts so this file does not carry the phrase whole; the stored file holds a placeholder.
+DATE_NOTE = "given by hand, " + "not " + "read from the clock."
+
+
+def expected_text():
+    """The stored free grade as bytes the command must print: the version is the one placeholder that moves; the date note is the exact line."""
+    return STORED.read_text().replace("{date_note}", DATE_NOTE).replace("{version}", __version__)
+
+
+def expected_json():
+    return STORED_JSON.read_text().replace("{version}", __version__)
 
 
 def _raw(private):
@@ -36,23 +45,34 @@ def _raw(private):
 
 def test_the_free_text_is_the_stored_text_with_no_report_asked_for(monkeypatch, tmp_path, project):
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS)
-    assert _normal(out) == STORED.read_text()
+    assert out == expected_text()
 
 
 def test_the_free_text_stays_the_stored_text_when_a_report_is_asked_for_and_none_can_be_written(monkeypatch, tmp_path, project):
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--report", str(tmp_path / "r.json"))
-    assert code == 4 and _normal(out) == STORED.read_text()                      # every byte of it, nothing before or after
+    assert code == 4 and out == expected_text()                      # every byte of it, nothing before or after
+
+
+def test_the_free_json_is_the_stored_json_byte_for_byte_with_and_without_a_report_asked_for(monkeypatch, tmp_path, project):
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--json")
+    assert out == expected_json()
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--json", "--report", str(tmp_path / "r.json"))
+    assert code == 4 and out == expected_json()                                  # the one thing that moved is the exit code, not one byte of the grade
+
+
+def test_one_changed_character_anywhere_in_the_stored_files_is_seen(monkeypatch, tmp_path, project):
+    """Control for the byte comparison: the date line and a character in the middle of the JSON are both held to the byte."""
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS)
+    assert out == expected_text() and out != expected_text().replace("not " + "read", "not " + "red")
+    assert out != expected_text().replace("Date     ", "Date    ")
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--json")
+    middle = len(out) // 2
+    assert out != out[:middle] + ("x" if out[middle] != "x" else "y") + out[middle + 1:] and out == expected_json()
 
 
 def test_the_stored_text_is_not_empty_and_is_the_grade_the_project_earns():
     text = STORED.read_text()
     assert text.startswith("Sunglasses grade") and "{version}" in text and len(text) > 500
-
-
-def _is_the_grades_own_child(cmd):
-    """The two children the grade itself starts on a live folder: the scan of the staged copy, and the read of the folder's git state."""
-    cmd = [str(x) for x in cmd] if isinstance(cmd, (list, tuple)) else [str(cmd)]
-    return ("scan" in cmd and "--dir" in cmd) or os.path.basename(cmd[0]) == "git"
 
 
 @pytest.fixture
@@ -99,13 +119,12 @@ def test_the_whole_command_starts_no_process_and_makes_no_connection_unsigned_an
     assert code == 4 and guarded == []
 
 
-def test_on_a_live_folder_only_the_grades_own_two_children_start_and_nothing_connects(monkeypatch, tmp_path, project):
+def test_on_a_live_folder_exactly_one_child_starts_the_scan_of_the_staged_copy_and_nothing_connects(monkeypatch, tmp_path, project):
+    from sunglasses import _launch
     started, real_init = [], subprocess.Popen.__init__
 
     def watching(self, args, *a, **k):
-        started.append(args)                                 # every start, run() and Popen() alike, passes here
-        if not _is_the_grades_own_child(args):
-            raise AssertionError(f"an unexpected child: {args!r}")
+        started.append([str(x) for x in args] if isinstance(args, (list, tuple)) else [str(args)])      # every start, run() and Popen() alike
         return real_init(self, args, *a, **k)
 
     def no_connection(*a, **k):
@@ -115,7 +134,13 @@ def test_on_a_live_folder_only_the_grades_own_two_children_start_and_nothing_con
     monkeypatch.setattr(socket, "create_connection", no_connection)
     keys.init(tmp_path / "home")
     code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), *ARGS, "--report", str(tmp_path / "r.json"))
-    assert (code or 0) in (0, 1, 3) and (tmp_path / "r.json").exists() and started and all(_is_the_grades_own_child(c) for c in started)
+    assert (code or 0) in (0, 1, 3) and (tmp_path / "r.json").exists()
+    prefix = _launch.child_argv("sunglasses")
+    assert len(started) == 1, started                                          # one child, not "some children of a known kind"
+    argv = started[0]
+    assert argv[:len(prefix)] == prefix and argv[len(prefix):len(prefix) + 2] == ["scan", "--dir"] and argv[-1] == "--json"
+    assert len(argv) == len(prefix) + 4 and argv[0] == sys.executable
+    assert os.path.realpath(argv[len(prefix) + 2]) != os.path.realpath(str(project))        # the staged copy, never the graded folder itself
 
 
 def test_the_guard_does_fire_on_a_local_connection(guarded):
@@ -189,7 +214,7 @@ def test_a_good_licence_with_a_good_pack_writes_the_report(monkeypatch, tmp_path
 def test_a_good_licence_with_no_pack_gives_the_free_grade_and_exit_4_and_one_line(monkeypatch, tmp_path, project, real_licence):
     report = tmp_path / "r.json"
     code, out, err = _plain_run(monkeypatch, tmp_path, project, report)
-    assert code == 4 and not report.exists() and _normal(out) == STORED.read_text()
+    assert code == 4 and not report.exists() and out == expected_text()
     assert len(err.strip().splitlines()) == 1 and "no report was written" in err
 
 
@@ -198,5 +223,98 @@ def test_a_good_licence_with_a_refused_pack_gives_the_free_grade_and_exit_4_and_
     (folder / ("pack" + licence.PACK_SUFFIX)).write_text("{ not a pack")
     report = tmp_path / "r.json"
     code, out, err = _plain_run(monkeypatch, tmp_path, project, report)
-    assert code == 4 and not report.exists() and _normal(out) == STORED.read_text()
+    assert code == 4 and not report.exists() and out == expected_text()
     assert len(err.strip().splitlines()) == 1 and "no report was written" in err
+
+
+# ---- the whole command through the REAL licence and pack loader, under the same guard (a saved scan: no child may start at all)
+
+def _saved_run(monkeypatch, tmp_path, saved, report):
+    """Like `_plain_run` for a saved scan: the real loader reads the paid folder, and nothing is replaced."""
+    import io
+    from sunglasses import cli
+    monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path / "home"))
+    out, err = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", "--from-scan", str(saved), *ARGS, "--report", str(report)])
+    try:
+        code = cli.main()
+    except SystemExit as exc:
+        code = exc.code
+    return code or 0, out.getvalue(), err.getvalue()
+
+
+def test_the_real_loader_with_a_good_pack_writes_the_report_and_starts_nothing_and_connects_nowhere(monkeypatch, tmp_path, real_licence, guarded):
+    folder, maker, fp = real_licence
+    _write_pack(folder, maker, fp)
+    keys.init(tmp_path / "home")
+    report = tmp_path / "r.json"
+    code, out, err = _saved_run(monkeypatch, tmp_path, _saved_scan(tmp_path), report)
+    assert code in (0, 1, 3) and "attestation" in json.loads(report.read_text()) and "Fix texts from pack 2026.12.15" in out and err == ""
+    assert guarded == []
+
+
+def test_the_real_loader_with_no_pack_or_a_refused_pack_gives_exit_4_and_starts_nothing_and_connects_nowhere(monkeypatch, tmp_path, real_licence, guarded):
+    folder, maker, fp = real_licence
+    saved = _saved_scan(tmp_path)
+    code, out, err = _saved_run(monkeypatch, tmp_path, saved, tmp_path / "a.json")
+    assert code == 4 and not (tmp_path / "a.json").exists() and "no report was written" in err
+    (folder / ("pack" + licence.PACK_SUFFIX)).write_text("{ not a pack")
+    code, out, err = _saved_run(monkeypatch, tmp_path, saved, tmp_path / "b.json")
+    assert code == 4 and not (tmp_path / "b.json").exists() and "no report was written" in err
+    assert guarded == []
+
+
+def test_a_guard_that_sees_the_real_loader_does_fire_when_the_loader_starts_a_child(monkeypatch, tmp_path, real_licence, guarded):
+    """Control: a loader that starts any program or opens any connection fails the rows above."""
+    real = licence.paid_state
+
+    def noisy(*a, **k):
+        subprocess.run(["true"])
+        return real(*a, **k)
+    monkeypatch.setattr(licence, "paid_state", noisy)
+    with pytest.raises(AssertionError):
+        _saved_run(monkeypatch, tmp_path, _saved_scan(tmp_path), tmp_path / "c.json")
+    assert guarded == ["subprocess.run"]
+
+
+# ---- scored and lowered findings through one real command
+
+def _scored_and_lowered_scan(tmp_path):
+    import test_grade
+    path = tmp_path / "mixed.json"
+    path.write_text(json.dumps(test_grade._scan(
+        (test_grade.FILE_OF["agent_configs"], [("A-1", "critical"), ("A-2", "review")]),
+        (test_grade.FILE_OF["mcp_servers"], [("M-1", "high"), ("M-2", "low"), ("M-3", "review")]))))
+    return path
+
+
+def test_one_real_command_with_scored_and_lowered_findings_keeps_the_grade_and_publishes_exactly_the_scored_set(monkeypatch, tmp_path):
+    keys.init(tmp_path / "home")
+    saved = _scored_and_lowered_scan(tmp_path)
+    _, free_json, _ = _run(monkeypatch, tmp_path, _locked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15", "--json")
+    free = json.loads(free_json)
+    report = tmp_path / "r.json"
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    paid = json.loads(report.read_text())
+    assert (paid["letter"], paid["score"]) == (free["letter"], free["score"])                      # the paid grade is the free grade
+    scored = {(f["id"], f["severity"]) for f in free["top_findings"]}
+    assert scored == {("A-1", "critical"), ("M-1", "high"), ("M-2", "low")}                          # the lowered two never entered the score
+    assert {(f["id"], f["severity"]) for f in paid["findings_all"]} == scored and paid["findings_not_shown"] == 0
+    assert paid["lowered"] == free["lowered"] and paid["lowered"]["count"] == 2
+    for name in ("A-1", "M-1", "M-2"):
+        assert name in out
+    for name in ("A-2", "M-3"):
+        assert name not in out and name not in report.read_text()
+
+
+def test_the_same_row_sees_a_lowered_finding_that_is_scored_instead(monkeypatch, tmp_path):
+    """Control: the row is about the severity, not the id: the same finding scored enters the free three and the paid set."""
+    import test_grade
+    keys.init(tmp_path / "home")
+    path = tmp_path / "scored.json"
+    path.write_text(json.dumps(test_grade._scan((test_grade.FILE_OF["mcp_servers"], [("M-1", "high"), ("M-3", "medium")]))))
+    report = tmp_path / "r.json"
+    _run(monkeypatch, tmp_path, _unlocked(), "--from-scan", str(path), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    assert {f["id"] for f in json.loads(report.read_text())["findings_all"]} == {"M-1", "M-3"}
