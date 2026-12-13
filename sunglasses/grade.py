@@ -586,13 +586,14 @@ def _clean_notes(notes):
     return out
 
 
-def _check_rows(checks, notes=None):
+def _check_rows(checks, notes=None, checks_read=None):
     """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text.
 
     A check has three outcomes: pass, pass with notes (the letter does not move; the note lines are shown and counted),
     and fail.
     """
     notes = notes or {}
+    # A check that read no file at all is not a pass: it says "no file" (checks_read None means the caller did not track it).
     rows, failed, all_ran = [], 0, checks is not None and bool(_gc.enabled_checks())
     for key, name in _gc.enabled_checks():
         got = None if checks is None else checks.get(key)
@@ -605,7 +606,8 @@ def _check_rows(checks, notes=None):
         files = [{"file": f, "lines": got[f][:MAX_LINES_SHOWN]} for f in sorted(got)[:MAX_FILES_SHOWN]]
         mine = {f: n for f, n in (notes.get(key) or {}).items() if f not in got or set(n) - set(got[f])}
         note_files = [{"file": f, "lines": mine[f][:MAX_LINES_SHOWN]} for f in sorted(mine)[:MAX_FILES_SHOWN]]
-        rows.append({"key": key, "name": name, "state": "fail" if got else "pass", "files": files,
+        state = "fail" if got else ("pass" if checks_read is None or key in checks_read else "no_file")
+        rows.append({"key": key, "name": name, "state": state, "files": files,
                      "notes": note_files, "note_lines": sum(len(v) for v in mine.values())})
     return rows, failed, all_ran
 
@@ -622,7 +624,7 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -671,7 +673,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         penalties[section] += PENALTY[f["severity"]]
         counts[section] += 1
     findings = [f for f in findings if f["section"] != "instructions_skills"]
-    check_rows, failed_checks, checks_ran = _check_rows(checks, notes)
+    check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read)
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
         penalties[name] += CHECK_PENALTY * n
@@ -956,7 +958,7 @@ def render_text(doc):
     if any(r["state"] != "not_run" for r in doc["checks"]) or doc["checks"] and not doc["top_findings"]:
         lines.append("Instruction-file checks")
         for r in doc["checks"]:
-            word = {"pass": "pass", "fail": "FAIL", "not_run": "not run"}[r["state"]]
+            word = {"pass": "pass", "fail": "FAIL", "not_run": "not run", "no_file": "no file"}[r["state"]]
             where = "  " + _where(r["files"]) if r["files"] else ""
             lines.append(f"  {word:<8} {r['name']}{where}")
             if r.get("notes"):
