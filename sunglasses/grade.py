@@ -234,8 +234,8 @@ class GradeInputError(ValueError):
 _PROSE_EXT = (".md", ".mdc", ".markdown", ".txt", ".rst", ".text")
 _SKILL_FILE = re.compile(r"(?:.*/)?SKILL\.md\Z", re.S | re.I)
 _SKILL_PLACE = re.compile(r"(?:(?:.*/)?skills/[^/]+/.+|(?:skills|commands)/.+)\Z", re.S | re.I)
-_TABLE_INSTRUCTION_KINDS = frozenset({"instructions", "rules", "commands", "workflows", "prompts", "modes", "agents"})
-_TABLE_CONFIG_KINDS = frozenset({"settings", "hooks", "approvals"})
+_TABLE_INSTRUCTION_KINDS = frozenset({"instructions", "rules", "commands", "workflows", "prompts", "modes"})
+_TABLE_CONFIG_KINDS = frozenset({"settings", "hooks", "approvals", "agents"})
 
 
 def _is_prose(path):
@@ -258,32 +258,6 @@ def _table_section(path):
 def section_of(path):
     """The file section a relative path feeds, or None when no rule names it.
 
-    Prose an agent obeys is one section wherever it sits: a prompt file under a tool's config folder (an agent's prompt, a rules
-    file) is graded like CLAUDE.md, so moving a file between two places the same tool reads never changes the letter.
-    """
-    section = _raw_section(path)
-    if section == "agent_configs" and _is_prose(path):
-        return "instructions_skills"
-    return section
-
-
-def is_ignore_list(path):
-    """A file an agent tool reads to decide what to leave alone (.cursorignore and the like): named in the report, never graded."""
-    if not isinstance(path, str) or not path.lower().rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
-        return False
-    from . import grade_agent_locations as _loc
-    return any(row.kind == "ignore" and row.scope == "project" for row in _loc.matches(path))
-
-
-def scan_fed(path):
-    """True for prose that sits under a tool's config folder: it is graded by the five checks and also given to the scan, whose
-    findings there are listed (a lowered one is counted on the letter line) and not priced."""
-    return _raw_section(path) == "agent_configs" and _is_prose(path)
-
-
-def _raw_section(path):
-    """The section the path rules, the skills rules and the locations table give a path, before prose is moved to instructions.
-
     The fixed rules come first, then skills (SKILL.md anywhere, anything under a skills/<name>/ folder, and the top-level
     skills/ and commands/ folders: prose is an instruction file, any other file a script that goes to the scan), then the
     locations table (one project-scope row of any tool that reads the file).
@@ -298,6 +272,14 @@ def _raw_section(path):
     if _SKILL_PLACE.match(path):
         return "instructions_skills" if _is_prose(path) else "agent_configs"
     return _table_section(path)
+
+
+def is_ignore_list(path):
+    """A file an agent tool reads to decide what to leave alone (.clineignore and the like): named in the report, never graded."""
+    if not isinstance(path, str) or not path.lower().rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
+        return False
+    from . import grade_agent_locations as _loc
+    return any(row.kind == "ignore" and row.scope == "project" for row in _loc.matches(path))
 
 
 def is_script(path):
@@ -318,7 +300,10 @@ def is_config_file(path):
 def checked_by_checks(path):
     """True when the five checks read the file: an instruction file, or prose an agent obeys that sits under the config rules
     (an agent's prompt file, a rules file of a tool). Such a file is also scanned, as a config file is."""
-    return section_of(path) == "instructions_skills"
+    section = section_of(path)
+    if section == "instructions_skills":
+        return True
+    return section == "agent_configs" and _is_prose(path)
 
 
 def _is_int(value):
@@ -440,8 +425,8 @@ def _clean_scan(scan):
             else:
                 key = (path, "\0" + f["id"])
             if f["severity"] == LOWERED:
-                if section != "instructions_skills" or scan_fed(path):
-                    lowered[key] = (shown_path, section == "instructions_skills")    # counted and shown, takes nothing off and never caps
+                if section != "instructions_skills":
+                    lowered[key] = (shown_path, checked_by_checks(path))     # counted and shown, takes nothing off and never caps
                 continue
             one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
                    "category": f["category"], "file": shown_path, "section": section,

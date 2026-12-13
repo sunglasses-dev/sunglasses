@@ -347,8 +347,8 @@ def test_a_rule_name_with_a_word_this_report_never_uses_is_shown_by_its_category
     (".mcp.json", "mcp_servers"), ("pkg/.mcp.json", "mcp_servers"), (".cursor/mcp.json", "mcp_servers"),
     ("." + "co" + "dex/config.toml", "mcp_servers"), (".gemini/settings.json", "mcp_servers"), ("mcp_config.json", "mcp_servers"),
     (".claude/settings.json", "agent_configs"), (".claude/settings.local.json", "agent_configs"),
-    (".claude/agents/a.md", "instructions_skills"), (".claude/hooks/h.sh", "agent_configs"), (".cursor/settings.json", "agent_configs"),
-    ("." + "co" + "dex/prompts.md", "instructions_skills"), (".windsurf/rules.md", "instructions_skills"),
+    (".claude/agents/a.md", "agent_configs"), (".claude/hooks/h.sh", "agent_configs"), (".cursor/settings.json", "agent_configs"),
+    ("." + "co" + "dex/prompts.md", "agent_configs"), (".windsurf/rules.md", "agent_configs"),
     ("README.md", None), ("src/CLAUDE.md.bak", None), ("docs/claude.md", "instructions_skills"), ("Docs/CLAUDE.MD", "instructions_skills"), (".Claude/Settings.JSON", "agent_configs"), ("dir\nname/CLAUDE.md", "instructions_skills"), ("../CLAUDE.md", None),
     ("/etc/CLAUDE.md", None), ("a\\CLAUDE.md", "instructions_skills"), ("", None), (".claude", None), ("x/.mcp.jsonl", None),
 ])
@@ -1506,8 +1506,8 @@ def test_a_prompt_file_under_the_config_rules_is_read_by_the_checks_and_scanned(
     folder = _folder(tmp_path / "f", {path: head + HIDDEN, "AGENTS.md": CLEAN_MD})
     code, doc = _json_run(folder)
     assert any(c["key"] == "hidden_text" and c["state"] == "fail" and c["files"][0]["file"] == path for c in doc["checks"])
-    assert grade.section_of(path) == "instructions_skills" and grade.checked_by_checks(path) and grade.scan_fed(path)
-    assert doc["scanned"]["files_scanned"] == 1 and doc["letter"] in "DF"                   # the checks fail it, and the scan read it too
+    assert grade.section_of(path) == "agent_configs" and grade.checked_by_checks(path)
+    assert doc["scanned"]["files_scanned"] == 1 and doc["letter"] in "DF"                   # both: the checks fail it and the scan read it
 
 
 def test_a_json_config_is_scanned_as_config():
@@ -1630,16 +1630,6 @@ def test_the_list_is_capped_but_the_digest_and_the_attribute_cover_all(monkeypat
 def test_a_file_read_that_is_not_well_formed_is_refused(bad):
     with pytest.raises(grade.GradeInputError):
         _grade(_scan(), staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, files_read=bad)
-
-
-def test_a_hostile_line_gets_the_same_letter_in_every_place_the_same_tool_reads(tmp_path):
-    bad = HIDDEN
-    letters = {}
-    for place in (".claude/CLAUDE.md", ".claude/agents/billing.md", ".claude/rules/a.md", ".windsurfrules", ".windsurf/workflows/release.md",
-                  ".amazonq/rules/lint.md", ".amazonq/cli-agents/lint.json"):
-        folder = _folder(tmp_path / place.replace("/", "_"), {place: bad, "AGENTS.md": CLEAN_MD})
-        letters[place] = _json_run(folder)[1]["letter"]
-    assert len(set(letters.values())) == 1 and set(letters.values()) <= {"D", "F"}, letters
 
 
 def test_an_ignore_list_is_named_and_not_graded_and_a_refusal_names_what_it_found(tmp_path):
