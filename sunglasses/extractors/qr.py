@@ -24,13 +24,23 @@ from typing import List, Tuple
 from .member import Member, display_name
 
 
+class ZbarLibraryMissing(ImportError):
+    """pyzbar is installed, but the zbar system library it loads cannot be found."""
+
+
 def _check_deps():
     """Check that QR scanning dependencies are installed."""
     missing = []
     try:
         from pyzbar.pyzbar import decode  # noqa: F401
-    except ImportError:
+    except ModuleNotFoundError:
         missing.append("pyzbar")
+    except ImportError as exc:
+        raise ZbarLibraryMissing(
+            f"QR scanning needs the zbar system library, which pyzbar cannot load ({exc}). "
+            f"Install: brew install zbar (Mac; on an Apple-silicon Mac also export "
+            f"DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib) or apt install libzbar0 (Linux)"
+        ) from exc
     try:
         from PIL import Image  # noqa: F401
     except ImportError:

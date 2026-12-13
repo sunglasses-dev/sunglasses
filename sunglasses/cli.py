@@ -2561,15 +2561,22 @@ def cmd_check(args):
         all_good = False
         missing.append("FFmpeg")
 
-    # pyzbar (QR codes)
+    # pyzbar (QR codes). The package imports without the zbar system library it needs, so the probe imports the
+    # module that loads the library, the same import the scanner makes: a green tick must mean QR codes decode.
     try:
-        import pyzbar
+        from pyzbar import pyzbar as _pyzbar_loaded  # noqa: F401
         print(f"  {GREEN}✓{RESET} pyzbar (QR code scanning)")
-    except ImportError:
+    except ModuleNotFoundError:
         print(f"  {YELLOW}✗{RESET} pyzbar (optional) {DIM}— needed for QR code scanning{RESET}")
         print(f"    {DIM}Install: pip install pyzbar{RESET}")
         all_good = False
         missing.append("pyzbar")
+    except ImportError:
+        print(f"  {YELLOW}✗{RESET} zbar library (optional) {DIM}— pyzbar is installed but cannot load it, so QR codes are not decoded{RESET}")
+        print(f"    {DIM}Install: brew install zbar (Mac) or apt install libzbar0 (Linux){RESET}")
+        print(f"    {DIM}Apple-silicon Mac with zbar already installed: export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib{RESET}")
+        all_good = False
+        missing.append("zbar library")
 
     print(f"\n  {DIM}{'─' * 50}{RESET}")
     if all_good:

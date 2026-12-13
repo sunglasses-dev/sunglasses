@@ -106,6 +106,8 @@ def test_check_with_everything_present_has_no_optional_wording(tmp_path):
     for name in ("whisper", "pyzbar"):
         (mods / name).mkdir(parents=True)
         (mods / name / "__init__.py").write_text("")
+    # check loads the module that loads the zbar library, as the scanner does, so a working pyzbar has that module
+    (mods / "pyzbar" / "pyzbar.py").write_text("def decode(image):\n    return []\n")
     proc = _run(tmp_path, ["check"], blocked="", path_dirs=[bin_dir], pythonpath=[mods])
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     assert "All systems ready" in proc.stdout
