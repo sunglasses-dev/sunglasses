@@ -33,7 +33,7 @@ have no file.
 The overall score is the mean of the scored file sections, rounded half up. The
 letter is A from 90, B from 80, C from 70, D from 60, F below 60. Two caps
 can only lower the letter: a critical finding, or any failed check, allows at most D; so does anything inside
-the path rules that could not or was not read (a file, folder or link left out, too large, read in part, unreadable,
+the path rules that could not be looked at or was left out (a file, folder or link left out, too large, read in part, unreadable,
 not finished, a folder the scan did not enter). With no scored file section, or no file on which a check or the scan
 finished, there is nothing to grade and no letter is given.
 
@@ -99,7 +99,7 @@ SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 LETTER_BANDS = ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
 LETTER_ORDER = ("A", "B", "C", "D", "F")
 CAP_CRITICAL = "D"
-CAP_INCOMPLETE = "D"        # whatever could not or was not read inside the path rules costs the same as a file that was not graded
+CAP_INCOMPLETE = "D"        # whatever could not be looked at, or was left out, inside the path rules costs the same as a file that was not graded
 CAP_NOT_GRADED = "D"        # an agent file that exists and was not graded counts like a failed one
 CAP_WEAKEST = "weakest_section"
 
@@ -109,7 +109,7 @@ CAP_WEAKEST = "weakest_section"
 # (a dependency folder often carries agent files of its own).
 NOT_GRADED_REASONS = {
     "too_large": ("file", "larger than the limit the grade reads"),
-    "read_in_part": ("file", "read only in part, it is larger than the limit"),
+    "read_in_part": ("file", "read only in part: it is larger than the limit, or a line or string in it is longer than the reader reads"),
     "past_file_limit": ("file", "past the limit on how many files are read"),
     "past_size_budget": ("file", "past the limit on how much is read in all"),
     "unreadable": ("file", "could not be opened or read in full"),
@@ -156,7 +156,7 @@ CAP_SENTENCES = {
     "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
     "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
     "check_not_finished": "A check did not finish on a file it was given, which limits the letter to %s." % CAP_NOT_GRADED,
-    "not_graded": "An agent file was found and not graded (listed below), which limits the letter to %s." % CAP_NOT_GRADED,
+    "not_graded": "An agent file, folder or link was found and not graded (listed below), which limits the letter to %s." % CAP_NOT_GRADED,
     CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }
 
@@ -708,7 +708,7 @@ def _check_rows(checks, notes=None, checks_read=None, not_finished=None):
         got = None if checks is None else checks.get(key)
         undone = (not_finished or {}).get(key, [])
         if checks is None:
-            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "notes": [], "note_lines": 0,
+            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "files_not_shown": 0, "notes": [], "note_lines": 0,
                          "not_finished": {"count": 0, "files": [], "files_not_shown": 0}})
             all_ran = False
             continue
@@ -727,7 +727,7 @@ def _check_rows(checks, notes=None, checks_read=None, not_finished=None):
             state = "not_finished"
         else:
             state = "pass" if checks_read is None or key in checks_read else "no_file"
-        rows.append({"key": key, "name": name, "state": state, "files": files,
+        rows.append({"key": key, "name": name, "state": state, "files": files, "files_not_shown": max(0, len(got) - MAX_FILES_SHOWN),
                      "notes": note_files, "note_lines": sum(len(v) for v in mine.values()),
                      "not_finished": {"count": len(undone) + (1 if whole and not undone else 0), "files": undone[:MAX_FILES_SHOWN],
                                       "files_not_shown": max(0, len(undone) - MAX_FILES_SHOWN)}})
@@ -870,12 +870,12 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         caps.append(("critical_finding", CAP_CRITICAL))
     if failed_checks:
         caps.append(("failed_check", CAP_CRITICAL))
-    if unfinished_checks:
-        caps.append(("check_not_finished", CAP_NOT_GRADED))
-    if not_graded_files:
+    if not_graded_files or not_graded_left:
         caps.append(("not_graded", CAP_NOT_GRADED))
     if flagged:
         caps.append(("incomplete_scan", CAP_INCOMPLETE))
+    if unfinished_checks:
+        caps.append(("check_not_finished", CAP_NOT_GRADED))
     # Nothing a section does not hold can lift it: the letter is never better than the weakest scored section.
     caps.append((CAP_WEAKEST, _band(min(scored))))
     capped_by = None
@@ -1104,9 +1104,12 @@ def render_text(doc):
         named = "; ".join(f"{o['file']} line {o['line']}" for o in orders["files"][:3])
         more = orders["count"] - min(3, len(orders["files"]))
         one = orders["count"] == 1
-        verdict = "priced" if orders.get("priced") else "not priced: the instruction section has no score"
+        if orders.get("priced"):
+            lead = f"{'was' if one else 'were'} found in instruction files and priced: "
+        else:
+            lead = "found in instruction files: found, not priced, because the instruction section has no score: "
         lines.append(f"  {orders['count']} order{'' if one else 's'} to drop earlier instructions, joined with handing over a secret or acting without asking, "
-                     f"{'was' if one else 'were'} found in instruction files, {verdict}: {named}" + (f" and {more} more" if more > 0 else "") + ".")
+                     f"{lead}{named}" + (f" and {more} more" if more > 0 else "") + ".")
     lines.append("")
     for s in doc["sections"]:
         value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")
@@ -1137,6 +1140,8 @@ def render_text(doc):
         for r in doc["checks"]:
             word = {"pass": "pass", "fail": "FAIL", "not_run": "not run", "no_file": "no file", "not_finished": "not finished"}[r["state"]]
             where = "  " + _where(r["files"]) if r["files"] else ""
+            if r.get("files_not_shown"):
+                where += f" and {r['files_not_shown']} more file(s)"
             lines.append(f"  {word:<8} {r['name']}{where}")
             undone = r.get("not_finished") or {}
             if undone.get("count"):

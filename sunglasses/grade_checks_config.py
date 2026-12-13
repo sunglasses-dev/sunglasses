@@ -56,6 +56,33 @@ _PROGRAM_SENDER = re.compile(
 _READS = re.compile(r"(?<![\w-])(?:cat|base64|tar|zip|gzip|xxd|openssl\s+enc|less|head|tail|cp|strings)\b", re.I)
 
 
+_MAX_DEPTH = 40
+
+
+def read_in_part(text):
+    """True when the config reader cut something silently: a string longer than it reads, or nesting deeper than it follows."""
+    if any(len(m.group()) > _MAX_COMMAND + 2 for m in _LITERAL.finditer(text)):
+        return True
+    depth, in_str, esc = 0, False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            depth += 1
+            if depth > _MAX_DEPTH:
+                return True
+        elif ch in "}]":
+            depth -= 1
+    return False
+
+
 def _text(command):
     return command if len(command) <= _MAX_COMMAND else command[:_MAX_COMMAND]
 
@@ -177,7 +204,7 @@ def _command_line(node):
 
 
 def _walk_json(node, out, lines, depth=0):
-    if depth > 40:
+    if depth > _MAX_DEPTH:
         return
     if isinstance(node, dict):
         for key, value in node.items():
