@@ -4464,7 +4464,8 @@ def main():
     grade_parser.add_argument("--report", metavar="FILE",
                               help="With a licence and its fix pack installed: write the paid report to FILE "
                                    "(fix texts, signed attestation) and print it. Without them the free grade "
-                                   "prints as usual, with one line saying why no report was written")
+                                   "prints as usual, with one line saying why no report was written, "
+                                   "and the command exits 4 (the grade's own codes are 0, 1, 2 and 3)")
     grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
                               help="Exit 1 when the letter is worse than this one (A to F)")
     grade_parser.set_defaults(func=cmd_grade)
@@ -4821,11 +4822,12 @@ def _paid_report(path, doc):
     try:
         ref = state.licence.licence_id
         try:
-            paid = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
-                                       formula_version=doc["formula_version"], licence_ref=ref or None)
+            signed = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
+                                         formula_version=doc["formula_version"], licence_ref=ref or None)
         except _attest.NotSignable:
-            paid = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
-                                       formula_version=doc["formula_version"], licence_ref=None)
+            signed = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
+                                         formula_version=doc["formula_version"], licence_ref=None)
+        paid = signed
         lines.append("Signed with your receipts key. Check it with: sunglasses verify " + path
                      + " --key-fp <your fingerprint>")
     except _attest.NotSignable as exc:            # a value the signed form refuses; the report is still written
@@ -4839,13 +4841,19 @@ def _paid_report(path, doc):
     return paid, lines
 
 
-def _write_report_file(path, paid):
-    """Write the report to a new file, owner-only; an existing file or a link is never written over."""
+def _report_text(paid):
+    """The exact text of the report file."""
     text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
     try:
         text.encode("utf-8")
     except UnicodeEncodeError:                    # a lone surrogate: spell it as an escape, which is plain ASCII
         text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    return text
+
+
+def _write_report_file(path, paid):
+    """Write the report to a new file, owner-only; an existing file or a link is never written over."""
+    text = _report_text(paid)
     nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
     try:
@@ -4855,6 +4863,9 @@ def _write_report_file(path, paid):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+REPORT_NOT_WRITTEN = 4        # `grade --report FILE` ran, and no report was written; no other grade exit uses it
 
 
 def cmd_grade(args):
@@ -4944,13 +4955,18 @@ def cmd_grade(args):
         shown = os.path.basename(badge) if os.path.isabs(badge) else badge
         readme_line = _grade.badge_markdown(doc, shown)
     paid, paid_lines = (None, [])
+    not_written = None                              # why a report that was asked for was not written
     if report is not None:
         paid, paid_lines = _paid_report(report, doc)
-        if paid is not None:
+        if paid is None:
+            not_written = paid_lines[0] if paid_lines else "no paid report was made"
+        else:
             try:
                 _write_report_file(report, paid)
             except OSError as exc:
-                return refuse(f"the report could not be written ({exc.__class__.__name__})")
+                not_written = f"the report could not be written ({exc.__class__.__name__})"
+                paid_lines = [not_written]
+                paid = None
     if paid is not None:
         from . import paid_view as _paid_view
         sys.stdout.write(json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n" if args.json
@@ -4964,6 +4980,12 @@ def cmd_grade(args):
         # One JSON document on stdout under --json, so the README line goes to stderr there.
         print(("README line: " + readme_line) if args.json else ("\nBadge written to " + shown + "\nREADME line: " + readme_line),
               file=sys.stderr if args.json else sys.stdout)
+    if not_written is not None:
+        # The one thing asked for that was not delivered has its own exit code, so a script can tell it
+        # from a low grade (1) and from an incomplete scan (3).
+        print(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): "
+              f"{_display(not_written, limit=300)}", file=sys.stderr)
+        return REPORT_NOT_WRITTEN
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
     sc = doc["scanned"]

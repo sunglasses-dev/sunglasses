@@ -249,3 +249,48 @@ def test_the_free_json_is_byte_equal_with_and_without_the_extra_list(monkeypatch
     wrapped = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--json")[1]
     assert json.loads(wrapped)["letter"] == json.loads(plain)["letter"]
     assert "all_findings" not in wrapped and "findings_not_shown" not in wrapped
+
+
+# ---- a report that was asked for and not written has its own exit code ----------------------------
+
+def test_a_report_asked_for_and_not_written_exits_4_with_the_reason_on_stderr(monkeypatch, tmp_path, project):
+    report = tmp_path / "report.json"
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15",
+                          "--report", str(report))
+    assert code == cli.REPORT_NOT_WRITTEN == 4 and not report.exists()
+    assert "No licence is installed" in err and "no report was written" in err
+    assert out.startswith("Sunglasses grade")                       # the free grade still prints
+    again = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--json",
+                 "--report", str(report))
+    assert again[0] == 4 and json.loads(again[1])["letter"] and "no report was written" in again[2]
+
+
+def test_a_report_that_is_written_keeps_the_grade_exit_and_no_other_run_exits_4(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    report = tmp_path / "report.json"
+    written = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    plain = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15")
+    assert written[0] == plain[0] and written[0] != 4 and report.exists()
+    low = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--fail-below", "A")
+    assert low[0] == 1
+
+
+def test_a_write_that_fails_exits_4_not_2(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    report = tmp_path / "report.json"
+
+    def broken(path, paid):
+        raise PermissionError("no")
+    monkeypatch.setattr(cli, "_write_report_file", broken)
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    assert code == 4 and "could not be written (PermissionError)" in err
+    assert "Fix instructions_skills" not in out
+
+
+def test_the_help_names_the_exit_code(monkeypatch, tmp_path):
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", "--help"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert "exits 4" in " ".join(out.getvalue().split())
