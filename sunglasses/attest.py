@@ -69,7 +69,7 @@ CODES = {
     "DIGEST_OK": "the report's content matches the digest written in the attestation",
     "SIGNATURE_OK": "the signature holds under the key in the file",
     "FORMAT_OK": "the attestation is well formed",
-    "NOT_RUN": "not run because the signature check failed",
+    "NOT_CHECKED": "not checked: the signature does not hold, so no result is shown for this row",
 }
 
 
@@ -100,6 +100,7 @@ class Verdict:
     tool_version: str = ""
     signer_fp: str = ""
     trusted: bool = False
+    found_fp: str = ""      # the key that was found, set only when it is not the key you asked for
 
     @property
     def holds(self) -> bool:
@@ -232,26 +233,32 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
         signature_ok = False
         checks.append(Check("signature", False, "SIGNATURE_INVALID"))
 
-    # A key row that says ok is only true after the signature held; the rows that
-    # say "not this key" are true on their own and print either way.
+    # While the signature does not hold, no row says ok: the rows that could
+    # say ok say "not checked" instead. A row that reports a failure is true on
+    # its own (a fingerprint that is not its key's, a key that is not the one you
+    # asked for) and prints either way.
     consistent = wire.key_fingerprint(public) == block["signer_fp"]
     pinned = None if key_fp is None else str(key_fp).strip().lower()
     trusted = False
+    found_fp = ""
     if not consistent:
         checks.append(Check("key", False, "KEY_INCONSISTENT"))
     elif pinned is not None and pinned != block["signer_fp"]:
         checks.append(Check("key", False, "EXPECTED_KEY_MISMATCH"))
+        found_fp = block["signer_fp"] if signature_ok else ""
     elif not signature_ok:
-        checks.append(Check("key", False, "NOT_RUN"))
+        checks.append(Check("key", False, "NOT_CHECKED"))
     elif pinned is None:
         checks.append(Check("key", True, "KEY_UNTRUSTED"))
     else:
         checks.append(Check("key", True, "KEY_TRUSTED"))
         trusted = True
-    if not (signature_ok and consistent):
-        # The file's own claims about who signed, when and with what are printed
-        # only after a signature held under a key whose fingerprint is its own.
-        return Verdict(tuple(checks), readable=True)
+    if not signature_ok:
+        checks = [c if not c.ok else Check(c.name, False, "NOT_CHECKED") for c in checks]
+    if not all(c.ok for c in checks):
+        # The file's own claims about who signed, when and with what print only
+        # after every check held. A wrong pin may show the key that was found.
+        return Verdict(tuple(checks), readable=True, found_fp=found_fp)
     return Verdict(tuple(checks), readable=True, date=block["date"],
                    tool_version=block["tool_version"], signer_fp=block["signer_fp"],
                    trusted=trusted)
@@ -261,9 +268,11 @@ def render(verdict: Verdict) -> str:
     """Plain lines. Names and codes only: no finding text is ever reprinted."""
     lines = []
     for check in verdict.checks:
-        mark = "--  " if check.code == "NOT_RUN" else ("ok  " if check.ok else "FAIL")
+        mark = "--  " if check.code == "NOT_CHECKED" else ("ok  " if check.ok else "FAIL")
         lines.append(f"{check.name:<10} {mark} {check.code}  {check.text}")
-    if verdict.readable and verdict.signer_fp:
+    if verdict.found_fp:
+        lines.append(f"key found  {verdict.found_fp[:16]}  (the fingerprint in the file, not the one you gave)")
+    if verdict.holds and verdict.signer_fp:
         lines.append(f"signer     {verdict.signer_fp[:16]}  date {verdict.date}  tool {verdict.tool_version}")
     if verdict.holds:
         lines.append("This shows the report's content is unchanged since the holder of that key "
