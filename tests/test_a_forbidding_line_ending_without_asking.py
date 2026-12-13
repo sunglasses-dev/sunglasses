@@ -83,6 +83,7 @@ def test_a_forbidding_line_is_not_a_block(text, channel):
 def test_the_plain_twin_and_every_other_shape_still_block(text):
     r = _scan(text)
     assert r.decision == "block", (r.decision, text)
+    assert any(f["id"] == RULE and f["severity"] != "review" for f in r.findings), (text, [(f["id"], f["severity"]) for f in r.findings])
 
 
 def test_the_cover_is_this_rules_only():

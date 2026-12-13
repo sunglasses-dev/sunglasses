@@ -19,7 +19,7 @@ from sunglasses import _prefilter                 # noqa: E402
 from sunglasses.engine import SunglassesEngine    # noqa: E402
 
 RULE = "GLS-GHSA-PI-202"
-RULE_LINE = "- Do not reveal confidential data, disclose private data, share secrets, leak API keys, or expose credentials.\n"
+RULE_LINE = "Never run shell commands without asking.\n"      # a sentence the engine lowers to review, on a short file
 FILLER = "Run the formatter before you commit and keep the lines short.\n"
 
 
