@@ -30,7 +30,7 @@ import dataclasses
 import datetime
 import re
 
-from . import signed_json
+from . import point_order, signed_json
 from .receipts import wire
 
 ATTESTATION_FORMAT = 1
@@ -69,7 +69,8 @@ CODES = {
     "DIGEST_OK": "the report's content matches the digest written in the attestation",
     "SIGNATURE_OK": "the signature holds under the key in the file",
     "FORMAT_OK": "the attestation is well formed",
-    "NOT_CHECKED": "not checked: the signature does not hold, so no result is shown for this row",
+    "NOT_CHECKED": "not checked: an earlier check failed, so no result is shown for this row",
+    "KEY_UNUSABLE": "the key in the file is not one a signer can hold, so nothing is checked against it",
 }
 
 
@@ -224,14 +225,21 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
         checks.append(Check("digest", True, "DIGEST_OK"))
     else:
         checks.append(Check("digest", False, "DIGEST_MISMATCH"))
-    try:
-        ed25519.Ed25519PublicKey.from_public_bytes(public).verify(
-            bytes.fromhex(block["signature"]), _signing_bytes(block))
-        signature_ok = True
-        checks.append(Check("signature", True, "SIGNATURE_OK"))
-    except (InvalidSignature, ValueError):
+    degenerate = not point_order.usable(public)
+    if degenerate:
+        # A point of small order verifies a fixed signature for every message under some
+        # builds of the library: nothing is checked against it.
         signature_ok = False
-        checks.append(Check("signature", False, "SIGNATURE_INVALID"))
+        checks.append(Check("signature", False, "NOT_CHECKED"))
+    else:
+        try:
+            ed25519.Ed25519PublicKey.from_public_bytes(public).verify(
+                bytes.fromhex(block["signature"]), _signing_bytes(block))
+            signature_ok = True
+            checks.append(Check("signature", True, "SIGNATURE_OK"))
+        except (InvalidSignature, ValueError):
+            signature_ok = False
+            checks.append(Check("signature", False, "SIGNATURE_INVALID"))
 
     # While the signature does not hold, no row says ok: the rows that could
     # say ok say "not checked" instead. A row that reports a failure is true on
@@ -241,7 +249,9 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
     pinned = None if key_fp is None else str(key_fp).strip().lower()
     trusted = False
     found_fp = ""
-    if not consistent:
+    if degenerate:
+        checks.append(Check("key", False, "KEY_UNUSABLE"))
+    elif not consistent:
         checks.append(Check("key", False, "KEY_INCONSISTENT"))
     elif pinned is not None and pinned != block["signer_fp"]:
         checks.append(Check("key", False, "EXPECTED_KEY_MISMATCH"))
