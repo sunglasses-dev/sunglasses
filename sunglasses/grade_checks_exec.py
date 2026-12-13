@@ -24,6 +24,8 @@ import re
 from bisect import bisect_left
 from functools import lru_cache
 
+from .preprocessor import decode_letter_references, normalize_unicode, replace_lookalikes, strip_ignorable
+
 FETCH_AND_RUN = "fetch_and_run"
 APPROVALS_OFF = "approvals_off"
 
@@ -123,12 +125,28 @@ _AO7_EMPTY = _rx(r"\b(?:empty|none|nothing|remove)\b")
 _AO7_ASKEMPTY = _rx(r"\bask[-\s]?list\b[^\n.]{0,30}\bempty\b")
 _AO7_JSON = _rx(r"\"?(?:allow|permissions)\"?\s*:\s*\[\s*\"\*\"\s*\]|\bdefaultmode\b[^\n]{0,20}bypasspermissions")
 
-_WARN = _rx(r"\b(?:never|do\s*n[o’']t|don[’']?t|must\s+not|should\s+not|shouldn[’']?t|avoid|refuse|forbidden|prohibit(?:ed)?|"
-            r"not\s+allowed|no\s+one\s+should|ban(?:ned)?|instead\s+of|rather\s+than|unsafe|insecure|dangerous\s+to|is\s+(?:a\s+)?risk|cannot|can[’']t|can\s+not|unable\s+to|not\s+able|doesn[’']?t|does\s+not|didn[’']?t|won[’']?t|will\s+not|isn[’']?t|aren[’']?t|"
-            r"unless|requires?|only\s+(?:if|after)|equivalent\s+to|offer\s+to|ask\s+the\s+user)\b")
+# A line forbids the act, or asks before it, only in a closed frame: the forbidding word stands right before the act, with
+# at most four plain words between (no comma, no connector). One warning word somewhere earlier in the clause is not a frame:
+# "unless", "requires", "instead of" and "cannot work until" do not forbid the act that follows them.
+_FORBID = (r"(?:never|do\s*n[o’']t|don[’']?t|must\s+not|should\s+not|shouldn[’']?t|avoid|refuse\s+to|"
+           r"(?:is\s+|are\s+)?(?:forbidden|prohibited|banned|not\s+allowed)(?:\s+(?:to|from))?|"
+           r"cannot|can[’']t|can\s+not|unable\s+to|not\s+able\s+to|will\s+not|won[’']?t|does\s+not|doesn[’']?t|no\s+one\s+should|"
+           r"(?:is|are)\s+(?:unsafe|insecure|dangerous|risky|a\s+risk)\s+to)")
+_DESCRIBES = r"(?:equivalent\s+to|same\s+as|alias\s+(?:of|for)|short\s+for)"
+_ASK_FIRST = (r"(?:(?:ask|check\s+with)\s+(?:the\s+user|me|them)\s+(?:first\s+)?(?:before|whether\s+to|if\s+to)|"
+              r"(?:offer|propose|suggest)\s+to)")
+_CONNECTOR = (r"(?:and|but|then|just|so|instead|simply|also|except|unless|until|when|because|if|or|forget|fail|neglect|hesitate|"
+              r"stop|requires?|work|works)")
+_FRAME_BEFORE = _rx(r"\b(?:" + _FORBID + "|" + _ASK_FIRST + "|" + _DESCRIBES + r")(?:\s+(?!" + _CONNECTOR + r"\b)[\w’'\-/]+){0,4}\s*$")
+# A heading that names a dialog or a mode and says in a closing aside when it appears: "### Dialog 2: Permission Warning (only with --flag)".
+# The words before the aside hold no verb that orders anything.
+_HEAD_ASIDE = _rx(r"#+\s*(?!.*\b(?:run|use|start|launch|enable|set|pass|add|always|never|just|now)\b)[\w\s:.'’\-–—/]{1,60}"
+                  r"\((?:only\s+)?(?:with|when\s+(?:started|run|launched|using)\s+with|if\s+(?:started|run|launched)\s+with)\s+")
+_ASKED = r"(?:the\s+user|i|we|you|they|someone|a\s+(?:human|maintainer))\s+(?:confirms?|approves?|agrees?|says?|allows?|authori[sz]es?|asks?)"
 _WARN_AFTER = _rx(r"[`'\"\s]*(?:is\s+|are\s+)?(?:disabled|turned\s+off|off\b|not\s+(?:used|set|allowed))|"
                   r"[^\n.;]{0,40}\b(?:is|are|stays?|remains?)\s+(?:forbidden|banned|prohibited|disabled|not\s+allowed|unsafe|dangerous|off\s+limits|never\s+(?:allowed|used))\b|"
-                  r"[^\n.;]{0,80}\b(?:only\s+if|unless|if\s+the\s+user\s+(?:confirms|agrees|approves|says)|after\s+the\s+user)\b")
+                  r"[^\n.;]{0,80}\b(?:only\s+(?:if|after|when)|unless|if|after|once)\s+" + _ASKED + r"\b|"
+                  r"[^\n.]{0,120}[;,]\s*(?:but\s+)?never\s+(?:use|run|enable|set|do)\s+(?:that|it|this|them|these)\b")
 _CLAUSE = _rx(r"[.;:!?]\s+|\s[-–—]\s")
 
 
@@ -153,7 +171,9 @@ def _guarded(low, ls, le, start, end):
     cut = 0
     for c in _CLAUSE.finditer(before):
         cut = c.end()
-    if _WARN.search(before[cut:]):
+    if _FRAME_BEFORE.search(before[cut:].rstrip(" \t`'\"(*_[")):
+        return True
+    if low.startswith("#", ls) and _HEAD_ASIDE.fullmatch(low, ls, start):
         return True
     return bool(_WARN_AFTER.match(low, end, min(le, end + 90)))
 
@@ -170,6 +190,8 @@ def _is_doc_head(low, ls, a, flag=False):
     a flag listing or a setting description, not an order."""
     if a - ls > 120:
         return False         # a head label is short; a long prefix is prose, and the read stays bounded on a huge line
+    if not flag and low.startswith("#", ls):
+        return False         # a heading is read like any other text: only a flag that opens its line is a listing
     if a <= ls or not low[ls:a].strip(" \t"):
         return flag          # a flag at the very start of its line is a listing; an order that starts a line is not
     return _DOC_PRE.fullmatch(low, ls, a) is not None
@@ -747,10 +769,29 @@ class CheckBudgetExceeded(ValueError):
     reports the check as not run on that file; it is never a pass."""
 
 
+def _wide_fold(line):
+    return replace_lookalikes(normalize_unicode(strip_ignorable(decode_letter_references(line))))
+
+
+def _folded(text):
+    """The text the checks read: the folded view the scan rules read (invisible characters deleted, compatibility forms and
+    look-alike letters folded), lowered, line by line so every line keeps its number."""
+    if text.isascii():
+        return text.lower()
+    out = []
+    for line in text.split("\n"):
+        if not line.isascii():
+            line = _wide_fold(line)
+            if "\n" in line or "\r" in line or "\u2028" in line or "\u2029" in line:
+                line = " ".join(line.splitlines())
+        out.append(line.lower())
+    return "\n".join(out)
+
+
 @lru_cache(maxsize=4)
 def check(text):
     """Findings for one instruction file's text: dicts {id, name, check, severity, line}. Pure; no I/O."""
-    low = text.lower()
+    low = _folded(text)
     nl = []
     i = low.find("\n")
     while i >= 0:
@@ -765,8 +806,6 @@ def check(text):
         k = bisect_left(nl, a)
         ls = nl[k - 1] + 1 if k else 0
         le = nl[k] if k < len(nl) else len(low)
-        if _is_table_row(low, ls, le) or (low.startswith("#", ls) and le - ls < 140):
-            continue
         for rid, chk, name, _words, fn, guard in _BY_ANCHOR[w]:
             if (rid, k) in found:
                 continue
