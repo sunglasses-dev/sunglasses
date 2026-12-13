@@ -4849,9 +4849,10 @@ def cmd_grade(args):
     if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")):
         return 3
     # What the owner chose to leave out is already in the letter: with --fail-below the exit follows that letter, without it the run
-    # still ends 3. An ignore list holds no instructions and never changes the exit.
+    # still ends 3. An ignore list holds no instructions, and a folder the grade never enters (node_modules and the like) is named and costs nothing:
+    # neither changes the exit.
     left = [r for _name, r in ng_pairs]
-    unchosen = [r for r in left if r not in ("excluded", "excluded_file", "ignore_list")]
+    unchosen = [r for r in left if r not in ("excluded", "excluded_file", "ignore_list", "left_out_folder")]
     if unchosen or (left and floor is None and any(r in ("excluded", "excluded_file") for r in left)):
         return 3
     return 0
