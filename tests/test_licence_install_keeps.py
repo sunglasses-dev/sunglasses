@@ -173,13 +173,15 @@ def test_a_folder_shaped_like_ours_with_no_list_of_ours_is_never_touched_and_is_
     assert stranger.exists() and licence.live_folder(home).name != stranger.name
 
 
-def test_an_empty_folder_shaped_like_ours_is_removed_and_a_full_one_without_our_list_is_not(tmp_path, home, vendor):
+def test_an_empty_folder_shaped_like_ours_with_no_list_of_ours_stays_as_well_as_a_full_one(tmp_path, home, vendor):
     _with_pack(tmp_path, home, vendor)
     empty = home / "paid" / "gen-aaaaaaaaaaaaaaaa"
     empty.mkdir()
     stranger = _stranger_gen(home, "gen-bbbbbbbbbbbbbbbb")
-    assert _install(home, _renewal(tmp_path, vendor, 1), vendor).ok
-    assert not empty.exists() and stranger.exists()
+    result = _install(home, _renewal(tmp_path, vendor, 1), vendor)
+    assert result.ok
+    assert empty.exists() and os.listdir(empty) == [] and stranger.exists()                 # what is not ours is not touched
+    assert any("left in place" in line and "2 older" in line for line in result.lines), result.lines
 
 
 def test_a_folder_with_our_list_loses_exactly_the_files_the_list_names_and_stays_if_anything_else_is_in_it(tmp_path, home, vendor):
@@ -466,11 +468,193 @@ def test_a_failed_sync_leaves_the_folders_older_than_the_replaced_one(tmp_path, 
     assert hits and first.exists() and second.exists()                              # nothing was swept in that run
 
 
-def test_with_no_failed_sync_the_loose_pair_goes_as_before(tmp_path, home, vendor):
+def test_with_no_failed_sync_the_loose_pair_still_stays_because_this_program_did_not_write_it(tmp_path, home, vendor):
     paid = home / "paid"
     paid.mkdir(parents=True)
     paid.chmod(0o700)
     (paid / "licence.json").write_text(json.dumps(_licence(vendor, licence_id="L-LOOSE")))
     (paid / "loose.sgpack").write_text(json.dumps(PACK))
+    result = _install(home, _renewal(tmp_path, vendor, 1), vendor)
+    assert result.ok
+    assert (paid / "licence.json").exists() and (paid / "loose.sgpack").exists()
+    assert any("left in place" in line and "did not write" in line for line in result.lines), result.lines
+    assert _state(home, vendor).licence.licence_id == "L-R1"                                  # the pointer decides what is read
+
+
+# ---- the closing round: never touch what this program did not write ---------------------------------------------------------
+
+def _two_installs(tmp_path, home, vendor):
+    """A pair installed, then one renewal: the first folder is the one the next sweep looks at."""
+    _with_pack(tmp_path, home, vendor)
     assert _install(home, _renewal(tmp_path, vendor, 1), vendor).ok
-    assert not (paid / "licence.json").exists() and not (paid / "loose.sgpack").exists()
+    return licence.live_folder(home)
+
+
+def test_a_list_that_names_a_file_this_program_never_writes_is_not_used_and_the_folder_stays_whole(tmp_path, home, vendor):
+    old = _two_installs(tmp_path, home, vendor)
+    (old / "notes.txt").write_text("the buyer's own file")
+    (old / licence.WRITTEN_FILE).write_text("licence.json\nnotes.txt\n")
+    assert _install(home, _renewal(tmp_path, vendor, 2), vendor).ok
+    result = _install(home, _renewal(tmp_path, vendor, 3), vendor)
+    assert (old / "notes.txt").read_text() == "the buyer's own file" and (old / "licence.json").exists()
+    assert any("left in place" in line for line in result.lines), result.lines
+
+
+@pytest.mark.parametrize("listed", ["licence.json\nlicence.json\n", "a.sgpack\nb.sgpack\n", "licence.json\nb.sgpack\nc.sgpack\n", "notes.txt\n"])
+def test_a_list_that_is_not_one_licence_and_at_most_one_pack_is_not_used(tmp_path, home, vendor, listed):
+    old = _two_installs(tmp_path, home, vendor)
+    (old / licence.WRITTEN_FILE).write_text(listed)
+    fd = os.open(old, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert licence._listed_names(fd) is None
+    finally:
+        os.close(fd)
+
+
+def test_a_pointer_temp_goes_only_when_it_holds_the_one_line_this_program_writes(tmp_path, home, vendor):
+    _two_installs(tmp_path, home, vendor)
+    paid = home / "paid"
+    ours = paid / ".pointer.123.abcdef01.tmp"
+    ours.write_text("gen-0123456789abcdef\n")
+    theirs = paid / ".pointer.124.abcdef02.tmp"
+    theirs.write_text("something the buyer keeps\n")
+    assert _install(home, _renewal(tmp_path, vendor, 2), vendor).ok
+    assert not ours.exists() and theirs.read_text() == "something the buyer keeps\n"
+
+
+def test_an_early_failure_does_not_remove_an_empty_folder_a_stranger_put_under_the_name_it_made(tmp_path, home, vendor, monkeypatch):
+    assert _install(home, _file(tmp_path / "a.json", _licence(vendor)), vendor).ok
+    real_fchmod, real_mkdir = os.fchmod, os.mkdir
+    calls, made = [], {}
+
+    def mkdir(name, *a, **k):
+        real_mkdir(name, *a, **k)
+        if str(name).startswith("gen-"):
+            made["name"] = str(name)
+    monkeypatch.setattr(os, "mkdir", mkdir)
+
+    def fchmod(fd, mode):
+        calls.append(fd)
+        if len(calls) == 2:                                   # the first is the paid folder, the second the new generation
+            root = home / "paid"
+            os.rename(root / made["name"], root / "moved-aside")        # the folder it made is moved away ...
+            real_mkdir(root / made["name"])                              # ... and an empty one of a stranger takes the name
+            raise OSError(errno.EIO, "injected after the folder was made")
+        return real_fchmod(fd, mode)
+    monkeypatch.setattr(os, "fchmod", fchmod)
+    result = _install(home, _renewal(tmp_path, vendor), vendor)
+    monkeypatch.undo()
+    assert len(calls) == 2 and not result.ok
+    assert (home / "paid" / made["name"]).is_dir()                       # not ours any more: it stays
+    assert any("left in place" in line and made["name"] in line for line in result.lines), result.lines
+
+
+def test_the_files_this_install_wrote_are_removed_through_the_folder_it_held_even_when_the_name_points_elsewhere(tmp_path, home, vendor, monkeypatch):
+    assert _install(home, _file(tmp_path / "a.json", _licence(vendor)), vendor).ok
+
+    def swapped(gen_path, *a, **k):
+        moved = pathlib.Path(gen_path).with_name("moved-aside")
+        os.rename(gen_path, moved)
+        os.mkdir(gen_path)
+        (pathlib.Path(gen_path) / "licence.json").write_text("someone else's")
+        return "Not installed: forced for this row."
+    monkeypatch.setattr(licence, "_staged_problem", swapped)
+    result = _install(home, _renewal(tmp_path, vendor), vendor)
+    monkeypatch.undo()
+    assert not result.ok
+    moved = home / "paid" / "moved-aside"
+    assert sorted(os.listdir(moved)) == []                                   # what this install wrote there is gone
+
+
+# ---- R4: the first pointer read is inside the one retry -------------------------------------------------------------------
+
+def test_a_renewal_that_lands_inside_the_first_pointer_read_gives_the_new_pair_after_two_pointer_reads(tmp_path, home, vendor, monkeypatch):
+    old = _with_pack(tmp_path, home, vendor)
+    done = _renew_during_read(monkeypatch, tmp_path, home, vendor, b"gen-", old)
+    reads = []
+    real_live = licence.live_folder
+    monkeypatch.setattr(licence, "live_folder", lambda h=None: (reads.append(1), real_live(h))[1])
+    state = _state(home, vendor)
+    assert done, "the pause inside the pointer read did not happen"
+    assert state.unlocked and state.licence.licence_id == "L-R5"
+    assert len(reads) == 2
+
+
+def test_a_pointer_that_is_broken_for_good_is_read_twice_and_then_called_malformed(tmp_path, home, vendor, monkeypatch):
+    _with_pack(tmp_path, home, vendor)
+    (home / "paid" / "CURRENT").write_text("not a folder name\n")
+    reads = []
+    real_live = licence.live_folder
+    monkeypatch.setattr(licence, "live_folder", lambda h=None: (reads.append(1), real_live(h))[1])
+    state = _state(home, vendor)
+    assert not state.unlocked and state.licence.status == licence.MALFORMED
+    assert len(reads) == 2
+
+
+# ---- M6: the sync note survives the two outer pre-switch returns ----------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["os_error", "refusal"])
+def test_a_failed_sync_then_a_cleanup_that_raises_still_tells_the_buyer_about_the_sync(tmp_path, home, vendor, monkeypatch, kind):
+    assert _install(home, _file(tmp_path / "a.json", _licence(vendor)), vendor).ok
+    hits = _dir_sync_fails(monkeypatch)
+    monkeypatch.setattr(licence, "_staged_problem", lambda *a, **k: "Not installed: forced for this row.")
+
+    def raises(*a, **k):
+        if kind == "refusal":
+            raise licence._Refuse("Not installed: forced for this row.")
+        raise OSError(errno.EIO, "injected in the cleanup")
+    monkeypatch.setattr(licence, "_remove_gen", raises)
+    result = _install(home, _renewal(tmp_path, vendor), vendor)
+    monkeypatch.undo()
+    assert hits and not result.ok
+    assert licence.SYNC_LINE in result.lines, result.lines
+
+
+# ---- a name with a line break cannot be listed, so it is refused ------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["two\nlines.sgpack", "a\rb.sgpack", "tab\there.sgpack"])
+def test_a_kept_pack_whose_name_cannot_be_written_in_the_list_refuses_the_install_and_changes_nothing(tmp_path, home, vendor, name):
+    live = _with_pack(tmp_path, home, vendor)
+    (live / "kept.sgpack").rename(live / name)
+    before = _snapshot(home)
+    result = _install(home, _renewal(tmp_path, vendor), vendor)
+    assert not result.ok and "cannot record" in result.lines[0] and "unchanged" in result.lines[0]
+    assert _snapshot(home) == before and _gens(home) == [live.name]
+
+
+# ---- M4: growth first seen at the last size comparison has its own reason ---------------------------------------------------
+
+@pytest.mark.parametrize("when", ["fstat", "lstat"])
+def test_growth_past_the_bound_first_seen_after_the_last_byte_is_its_own_reason(tmp_path, monkeypatch, when):
+    target = tmp_path / "f.bin"
+    target.write_bytes(b"x" * 90)
+    real_read, real_fstat, real_lstat = licence._read_some, os.fstat, os.lstat
+    state = {"eof": False, "grown": False}
+
+    def grow():
+        if not state["grown"]:
+            state["grown"] = True
+            with open(target, "ab") as more:
+                more.write(b"y" * 50)
+
+    def reading(fd, count):
+        chunk = real_read(fd, count)
+        if not chunk:
+            state["eof"] = True
+        return chunk
+
+    def fstat(fd):
+        if when == "fstat" and state["eof"]:
+            grow()
+        return real_fstat(fd)
+
+    def lstat(path, *a, **k):
+        if when == "lstat" and state["eof"] and str(path) == str(target):
+            grow()
+        return real_lstat(path, *a, **k)
+    monkeypatch.setattr(licence, "_read_some", reading)
+    monkeypatch.setattr(os, "fstat", fstat)
+    monkeypatch.setattr(os, "lstat", lstat)
+    with pytest.raises(licence._Unstable) as caught:
+        licence._read_regular(str(target), 100)
+    assert caught.value.grew and not caught.value.renamed
