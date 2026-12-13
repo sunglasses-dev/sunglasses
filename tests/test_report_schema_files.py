@@ -294,3 +294,53 @@ def test_an_empty_pack_version_is_refused_by_the_schema_as_the_loader_refuses_it
         assert (_errors(V_PAID, doc) == []) == (version != "")
     doc["pack"]["pack_version"] = "v" * (packfile.MAX_PACK_VERSION + 1)
     assert _errors(V_PAID, doc) != []
+
+
+# ---- the exit member, the pattern count, the guard state and the cut-list reason the grade writes today
+
+def _as(validator, doc):
+    return doc if validator is V_PAID else {k: v for k, v in doc.items() if k not in PAID_ONLY}
+
+
+EXIT_OK = {"code": 3, "floor": "C", "below_floor": False, "incomplete": True, "left_out_by_flag": False}
+
+
+@pytest.mark.parametrize("validator", [V_PAID, V_FREE], ids=["paid", "free"])
+def test_the_exit_member_validates_when_present_and_each_wrong_value_in_it_does_not(monkeypatch, tmp_path, project, validator):
+    doc = _as(validator, _report_on_disk(monkeypatch, tmp_path, project, signed=False))
+    assert _errors(validator, doc) == []                                       # the member is optional: a grade without it validates
+    for ok in (EXIT_OK, dict(EXIT_OK, code=0, floor=None, below_floor=None), dict(EXIT_OK, code=1, floor="A", below_floor=True)):
+        doc["exit"] = ok
+        assert _errors(validator, doc) == [], ok
+    for bad in (dict(EXIT_OK, code=2), dict(EXIT_OK, code=4), dict(EXIT_OK, code="3"), dict(EXIT_OK, floor="E"), dict(EXIT_OK, incomplete=1),
+                dict(EXIT_OK, extra=1), {k: v for k, v in EXIT_OK.items() if k != "left_out_by_flag"}):
+        doc["exit"] = bad
+        assert _errors(validator, doc), bad
+
+
+@pytest.mark.parametrize("validator", [V_PAID, V_FREE], ids=["paid", "free"])
+def test_the_count_of_patterns_that_left_something_out_validates_as_a_whole_number_only(monkeypatch, tmp_path, project, validator):
+    doc = _as(validator, _report_on_disk(monkeypatch, tmp_path, project, signed=False))
+    for ok in (0, 3):
+        doc["scanned"]["patterns_that_left_something_out"] = ok
+        assert _errors(validator, doc) == []
+    for bad in (-1, 1.5, "1", None, True):
+        doc["scanned"]["patterns_that_left_something_out"] = bad
+        assert _errors(validator, doc), bad
+
+
+@pytest.mark.parametrize("validator", [V_PAID, V_FREE], ids=["paid", "free"])
+def test_the_guard_state_route_unknown_and_the_reason_names_cut_listed_validate_and_a_made_up_one_does_not(monkeypatch, tmp_path, project, validator):
+    doc = _as(validator, _report_on_disk(monkeypatch, tmp_path, project, signed=False))
+    row = {"state": "unchecked", "line": "Not checked on this run.", "command": "sunglasses doctor", "command_kind": "see"}
+    doc["machine"] = {"runtime_guard": dict(row), "evidence": dict(row, state="unchecked", command="sunglasses receipts --verify")}
+    assert _errors(validator, doc) == []                                       # control: a machine block that is valid before the change
+    doc["machine"]["runtime_guard"]["state"] = "route_unknown"
+    assert _errors(validator, doc) == []
+    doc["machine"]["runtime_guard"]["state"] = "route_unsure"
+    assert _errors(validator, doc)
+    doc["machine"] = None
+    doc["not_graded"] = {"count": 1, "files": [{"file": "n/", "reason": "names_cut_listed", "why": "more files than the list names"}], "files_not_shown": 4}
+    assert _errors(validator, doc) == []
+    doc["not_graded"]["files"][0]["reason"] = "names_cut_unlisted"
+    assert _errors(validator, doc)

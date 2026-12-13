@@ -314,6 +314,10 @@
         "files_finished": {
           "type": "integer",
           "minimum": 0
+        },
+        "patterns_that_left_something_out": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -511,7 +515,8 @@
                   "submodule_empty",
                   "check_not_finished",
                   "names_cut",
-                  "scanner_skip"
+                  "scanner_skip",
+                  "names_cut_listed"
                 ]
               },
               "why": {
@@ -740,6 +745,48 @@
           }
         },
         "priced": {
+          "type": "boolean"
+        }
+      }
+    },
+    "exit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "floor",
+        "below_floor",
+        "incomplete",
+        "left_out_by_flag"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            0,
+            1,
+            3
+          ]
+        },
+        "floor": {
+          "enum": [
+            "A",
+            "B",
+            "C",
+            "D",
+            "F",
+            null
+          ]
+        },
+        "below_floor": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "left_out_by_flag": {
           "type": "boolean"
         }
       }
@@ -1202,6 +1249,7 @@
                 "unverified",
                 "none",
                 "not_present",
+                "route_unknown",
                 "unchecked"
               ]
             },
@@ -1294,6 +1342,7 @@
             "unverified",
             "none",
             "not_present",
+            "route_unknown",
             "unchecked",
             "limit",
             "no_log",
