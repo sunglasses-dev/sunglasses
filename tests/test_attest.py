@@ -54,7 +54,7 @@ def _resign(block, private):
 def test_round_trip_and_exit_codes(tmp_path):
     doc = _signed(tmp_path)
     block = doc["attestation"]
-    assert block["statement"] == "result of an automated scan on this date"
+    assert block["statement"] == "Result of an automated scan on 2026-12-15 UTC."
     v = _verify(doc)
     assert v.holds and not v.trusted
     assert [c.code for c in v.checks] == [
@@ -235,7 +235,7 @@ def test_output_never_reprints_report_text(tmp_path):
 
 
 def test_words_and_the_sentence(tmp_path):
-    assert attest.STATEMENT == "result of an automated scan on this date"
+    assert attest.statement_for_report("2026-12-15", BODY) == "Result of an automated scan on 2026-12-15 UTC."
     text = attest.render(_verify(_signed(tmp_path))) + " ".join(attest.CODES.values()) \
         + attest.__doc__
     # the three words are spelled from parts in the module; the test spells them the same way
@@ -516,7 +516,7 @@ def _degenerate_report(public_hex, body=None):
     """A report that names a small-order key and carries a signature that no one made."""
     public = bytes.fromhex(public_hex)
     body = dict(BODY if body is None else body)
-    block = {"attestation_format": 1, "statement": attest.STATEMENT, "date": "2026-12-12",
+    block = {"attestation_format": 1, "statement": attest.statement_for_report("2026-12-12", body), "date": "2026-12-12",
              "tool_version": "0.6.36", "formula_version": 2,
              "report_digest": signed_json.digest(body), "licence_ref": None,
              "signer_fp": wire.key_fingerprint(public), "public_key": public_hex,
