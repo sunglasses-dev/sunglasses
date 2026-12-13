@@ -76,6 +76,8 @@ SECTIONS = (
 FILE_SECTIONS = tuple(key for key, _name in SECTIONS)
 SECTION_NAMES = dict(SECTIONS)
 
+# The folders the collector does not enter; the fixed limits sentence is built from this same list.
+PRUNED_FOLDERS = (".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", "vendor", "third_party", "dist", "build")
 PENALTY = {"critical": 40, "high": 15, "medium": 5, "low": 1}
 LOWERED = "review"          # the scan's word for a protective line it still reports; counted, never priced
 CHECK_PENALTY = 20
@@ -116,7 +118,7 @@ CAP_SENTENCES = {
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
-    "Folders named .git, node_modules, vendor, third_party, dist and build are left out.",
+    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out.",   # the list the collector skips
     "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
@@ -209,12 +211,41 @@ def _count(doc, key, required=False):
 
 _MASK_RULE = re.compile(r", [^,\]]+, ([0-9a-f]+)\]\Z")
 _BANNED = re.compile(r"\b(?:" + "|".join(stem + r"\w*" for stem in ("au" + "dit", "asse" + "ss", "cert" + "if")) + r")\b", re.I)
-_DRIVE = re.compile(r"\A[A-Za-z]:")
 _SCAN_COUNTERS = ("files_incomplete", "files_skipped", "time_limit_files", "folders_excluded_with_files")
 
 
 def _bad_path(path):
-    return path.startswith("/") or "\\" in path or ".." in path.split("/") or bool(_DRIVE.match(path))
+    # A name may hold a colon, a backslash or a line break (legal on macOS and Linux); it is never an absolute path or a way up.
+    return path.startswith("/") or ".." in path.split("/")
+
+
+_ESCAPED = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def display_name(path):
+    """A file name in the one display-safe form every report uses (text, JSON, and what a signer is handed).
+
+    A backslash is doubled, a line break, return and tab are written \\n, \\r, \\t, any other control character, any
+    character that reorders or hides text (bidirectional marks, zero-width, line and paragraph separators), a lone
+    surrogate (a name that is not valid UTF-8) and DEL are written \\xNN, \\uNNNN or \\UNNNNNNNN. The map is one to one,
+    so two different names never print alike, and a name with none of these is unchanged.
+    """
+    out = []
+    for ch in path:
+        if ch in _ESCAPED:
+            out.append(_ESCAPED[ch])
+            continue
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or 0x80 <= code < 0xA0 or 0xD800 <= code <= 0xDFFF or _unsafe_mark(ch):
+            out.append("\\x%02x" % code if code < 0x100 else "\\u%04x" % code if code < 0x10000 else "\\U%08x" % code)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _unsafe_mark(ch):
+    import unicodedata
+    return unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn") or ch in "\u2028\u2029"
 
 
 def _shown(f):
@@ -267,9 +298,11 @@ def _clean_scan(scan):
             # A rule that ran out of time is not a match: the scan counts that file as unfinished.
             if f["id"] == "GLS-TIME-LIMIT" or f.get("not_finished") is True:
                 continue
-            if section_of(path) is None:
+            section = section_of(path)
+            if section is None:
                 ignored += 1
                 continue
+            shown_path = display_name(path)
             # One match is one finding, the way the scan counts its own total: rules that fire on the
             # same text in the same file count once, at the worst severity. A masked secret carries
             # its rule id in the mask; that id is taken out so two rules on one secret count once.
@@ -280,11 +313,11 @@ def _clean_scan(scan):
             else:
                 key = (path, "\0" + f["id"])
             if f["severity"] == LOWERED:
-                if section_of(path) != "instructions_skills":
-                    lowered[key] = path                     # counted and shown, takes nothing off and never caps
+                if section != "instructions_skills":
+                    lowered[key] = shown_path               # counted and shown, takes nothing off and never caps
                 continue
             one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
-                   "category": f["category"], "file": path}
+                   "category": f["category"], "file": shown_path, "section": section}
             held = seen.get(key)
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
                 seen[key] = one
@@ -349,7 +382,7 @@ def _clean_checks(checks):
             if (not isinstance(file, str) or _bad_path(file) or not isinstance(lines, list) or not lines
                     or not all(_is_int(n) and n >= 1 for n in lines)):
                 raise GradeInputError("a check result names a bad file or line")
-            clean[file] = sorted(set(lines))
+            clean[display_name(file)] = sorted(set(lines))
         out[key] = clean
     return out
 
@@ -368,7 +401,7 @@ def _clean_notes(notes):
             if (not isinstance(file, str) or _bad_path(file) or not isinstance(lines, list) or not lines
                     or not all(_is_int(n) and n >= 1 for n in lines)):
                 raise GradeInputError("a note result names a bad file or line")
-            clean[file] = sorted(set(lines))
+            clean[display_name(file)] = sorted(set(lines))
         if clean:
             out[key] = clean
     return out
@@ -437,7 +470,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     if staged is not None:
         # Instruction files are read by the checks, not scanned; the scan was given the other two sections.
         expected = staged["agent_configs"] + staged["mcp_servers"]
-        unfinished = max(unfinished, expected - files_scanned)
+        # A file the scan itself skipped is already counted once, as skipped; it is not also "not finished".
+        unfinished = max(unfinished, expected - files_scanned - scan_skipped)
     checks = _clean_checks(checks)
     notes = _clean_notes(notes)
     # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
@@ -446,8 +480,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     penalties = {name: 0 for name in FILE_SECTIONS}
     counts = {name: 0 for name in FILE_SECTIONS}
     for f in findings:
-        section = section_of(f["file"])
-        f["section"] = section
+        section = f["section"]
         if section == "instructions_skills":            # the five checks grade these files, not the scan's rules
             continue
         penalties[section] += PENALTY[f["severity"]]
@@ -572,7 +605,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "read_counts": read_counts,
         "machine": machine_doc,
         "top_findings": top,
-        "lowered": {"count": len(lowered_files), "files": sorted(set(lowered_files))},
+        "lowered": {"count": len(lowered_files), "files": sorted(set(lowered_files))[:MAX_FILES_SHOWN],
+                    "files_not_shown": max(0, len(set(lowered_files)) - MAX_FILES_SHOWN)},
         "known_limits": limits,
         "checks": check_rows,
         "scanned": {
@@ -586,6 +620,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         },
         "tool_version": tool_version,
         "date": date,
+        "date_zone": "UTC",
         "formula_version": FORMULA_VERSION,
         "input_digest": digest,
     }
@@ -636,7 +671,7 @@ def render_badge(doc):
     if letter not in BADGE_COLORS or not valid_date(date):
         raise GradeInputError("the badge needs a graded document")
     width = _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH
-    title = "Sunglasses grade %s. Result of an automated scan on %s." % (letter, date)
+    title = "Sunglasses grade %s. Result of an automated scan on %s UTC." % (letter, date)
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s">\n'
         '<title>%s</title>\n'
@@ -674,7 +709,7 @@ def _where(files):
 
 
 def render_text(doc):
-    lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']}   sunglasses {doc['tool_version']}"]
+    lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}"]
     if doc["capped_by"]:
         lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
     lines.append("")
@@ -710,7 +745,8 @@ def render_text(doc):
         lines.append("")
     if doc["lowered"]["count"]:
         lines.append(f"Lowered findings: {doc['lowered']['count']} (a protective line the scan still reports; the letter does not move)")
-        lines.append("  " + ", ".join(doc["lowered"]["files"]))
+        more = doc["lowered"]["files_not_shown"]
+        lines.append("  " + ", ".join(doc["lowered"]["files"]) + (f" and {more} more file(s)" if more else ""))
         lines.append("")
     if doc["top_findings"]:
         lines.append("Top findings")
@@ -734,5 +770,5 @@ def render_text(doc):
     lines.append("Known limits")
     lines.extend(f"  - {t}" for t in doc["known_limits"])
     lines.append("")
-    lines.append(f"Result of an automated scan on {doc['date']}.  Input digest {doc['input_digest']}")
+    lines.append(f"Result of an automated scan on {doc['date']} UTC.  Input digest {doc['input_digest']}")
     return "\n".join(lines) + "\n"

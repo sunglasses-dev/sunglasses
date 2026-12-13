@@ -34,8 +34,7 @@ MAX_FILES = 500
 SCAN_TIMEOUT_S = 900
 DOCTOR_TIMEOUT_S = 120
 RECEIPTS_TIMEOUT_S = 60
-_PRUNE = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox",
-                    "vendor", "third_party", "dist", "build"})
+_PRUNE = frozenset(_grade.PRUNED_FOLDERS)
 
 
 def _excluded(rel, patterns):
