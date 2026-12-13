@@ -148,6 +148,10 @@ KNOWN_LIMITS = (
     "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
+    "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
+    "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
+    "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",
+    "The agent config and MCP sections price what the scan's rules find in a file; a setting that is dangerous only by what it means, such as a permission set to allow everything, is not judged unless a rule names it.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
 LIMIT_MACHINE_NOT_CHECKED = "This machine's guard and signed log were not checked on this run; they never change the letter."
@@ -401,7 +405,8 @@ def _clean_scan(scan):
                     lowered[key] = (shown_path, checked_by_checks(path))     # counted and shown, takes nothing off and never caps
                 continue
             one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
-                   "category": f["category"], "file": shown_path, "section": section}
+                   "category": f["category"], "file": shown_path, "section": section,
+                   "line": f.get("line") if _is_int(f.get("line")) and f["line"] > 0 else None}
             held = seen.get(key)
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
                 seen[key] = one
@@ -409,6 +414,36 @@ def _clean_scan(scan):
     ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
     lowered_files = sorted(entry for key, entry in lowered.items() if key not in seen)
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
+
+
+MAX_FILES_READ_SHOWN = 200
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _clean_files_read(files_read):
+    """[(file, section, sha256)] -> [{file (display-safe), sha256, section}] sorted, or None when the collector gave none."""
+    if files_read is None:
+        return None
+    out = []
+    for entry in files_read:
+        try:
+            name, section, sha = entry
+        except (TypeError, ValueError):
+            raise GradeInputError("a file read is not (name, section, sha256)")
+        if not isinstance(name, str) or not name or _bad_path(name) or section not in FILE_SECTIONS \
+                or not isinstance(sha, str) or not _SHA256.match(sha):
+            raise GradeInputError("a file read has a name, section or hash the grade does not accept")
+        out.append({"file": display_name(name), "sha256": sha, "section": section})
+    out.sort(key=lambda e: (e["file"], e["sha256"], e["section"]))
+    return out
+
+
+class GradeDoc(dict):
+    """The graded document. It is a plain dict to everything that prints, compares or signs it; two attributes carry what a paid
+    view needs and the free document does not print: every distinct finding the grade counted (all_findings) and every file it
+    read with its hash (files_read_full)."""
+    all_findings = ()
+    files_read_full = ()
 
 
 def _clean_machine(machine):
@@ -542,7 +577,7 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -575,6 +610,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     checks = _clean_checks(checks)
     notes = _clean_notes(notes)
     not_graded = _clean_not_graded(not_graded)
+    files_read_full = _clean_files_read(files_read)
     not_graded_files = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "file"]
     not_graded_left = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] in ("folder", "excluded")]
     # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
@@ -692,6 +728,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     digest_inputs = {
         "formula_version": FORMULA_VERSION,
         "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
+        "files_read": None if files_read_full is None else [[e["file"], e["section"], e["sha256"]] for e in files_read_full],
         "lowered": [list(e) for e in lowered_files],
         "left_out": [unfinished, files_skipped, links_left_out, files_unreadable, folders_not_entered_n],
         "not_graded": [list(e) for e in not_graded],
@@ -703,7 +740,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "coverage": coverage,
     }
     digest = hashlib.sha256(_canonical(digest_inputs).encode("utf-8")).hexdigest()
-    return {
+    doc = GradeDoc({
         "grade_format": GRADE_FORMAT,
         "letter": letter,
         "score": total,
@@ -738,7 +775,16 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "date_zone": "UTC",
         "formula_version": FORMULA_VERSION,
         "input_digest": digest,
-    }
+        "files_read": None if files_read_full is None else {
+            "count": len(files_read_full), "files": files_read_full[:MAX_FILES_READ_SHOWN],
+            "files_not_shown": max(0, len(files_read_full) - MAX_FILES_READ_SHOWN),
+            "digest": hashlib.sha256(_canonical([[e["file"], e["section"], e["sha256"]] for e in files_read_full]).encode("utf-8")).hexdigest()},
+    })
+    doc.all_findings = [{"id": f["id"], "name": f["name"], "severity": f["severity"], "category": f["category"], "section": f["section"],
+                         "file": f["file"], "line": f.get("line") if _is_int(f.get("line")) and f.get("line") > 0 else None}
+                        for f in ranked]
+    doc.files_read_full = list(files_read_full or ())
+    return doc
 
 
 def formula_text():
@@ -893,7 +939,7 @@ def render_text(doc):
                  f"{sc['files_incomplete']} not finished; {sc['files_skipped']} skipped; {sc['links_left_out']} link(s) left out; "
                  f"{sc['files_unreadable']} folder(s) unreadable; {sc['folders_not_entered']} folder(s) not entered.")
     lines.append("")
-    lines.append("Known limits")
+    lines.append("What this letter does not cover")
     lines.extend(f"  - {t}" for t in doc["known_limits"])
     lines.append("")
     lines.append(f"Result of an automated scan on {doc['date']} UTC.  Input digest {doc['input_digest']}")
