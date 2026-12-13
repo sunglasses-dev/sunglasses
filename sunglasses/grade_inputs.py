@@ -26,6 +26,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 from . import grade as _grade
 
@@ -33,6 +34,7 @@ MAX_FILE_BYTES = 2 * 1024 * 1024           # an instruction file is read in part
 SCAN_FILE_BYTES = 1_000_000                # the scan's own limit: a file over it is never scanned, so it is listed here
 MAX_FILES = 2000
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
+CHECK_SECONDS_TOTAL = 90.0       # all the time the long files of one run may take in the check child processes together
 SCAN_TIMEOUT_S = 900
 DOCTOR_TIMEOUT_S = 120
 RECEIPTS_TIMEOUT_S = 60
@@ -60,7 +62,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -73,6 +75,7 @@ class Staged:
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
+        self.check_seconds = 0.0
         self.skipped = 0
         self.links = 0
         self.unreadable = 0
@@ -155,18 +158,28 @@ def _inside(real, root_real):
 
 def _run_checks(st_out, rel, data):
     from . import grade_checks as _gc
-    results = _gc.run_checks(data.decode("utf-8", errors="replace"), rel)
+    left = CHECK_SECONDS_TOTAL - st_out.check_seconds
+    began = time.monotonic()
+    results = _gc.run_checks(data.decode("utf-8", errors="replace"), rel, seconds=max(0.0, min(_gc.CHILD_SECONDS, left)))
+    if len(data) > _gc.CHILD_FROM_CHARS:
+        st_out.check_seconds += time.monotonic() - began
     over_budget = False
+    timed_out = False
     for key in _gc.enabled_keys():
         if st_out.checks.get(key) is None:
             continue
         lines = results.get(key)
-        if lines == _gc.BUDGET:
+        if lines == _gc.BUDGET_TIME:
+            timed_out = True
+        elif lines == _gc.BUDGET:
             over_budget = True                          # too costly to read: the file is left out, counted once
         elif lines is None:
             st_out.checks[key] = None                   # it broke on a file: not a pass
         elif lines:
             st_out.checks[key][rel] = list(lines)
+    if timed_out:
+        st_out.not_graded.append((rel, "checks_timed_out"))
+        return
     if over_budget:
         # A check that stopped is not a pass: the file is listed as not fully graded (the letter is capped), and the
         # other checks keep what they found on it.
@@ -196,6 +209,21 @@ def _name_left_out_folder(st_out, full_d, rel_d, root):
             if _grade.section_of(rel) is not None:
                 st_out.not_graded.append((rel, "left_out_folder"))
                 listed += 1
+
+
+def _run_script_check(st_out, rel, data):
+    """A download that a skill's or a hook's script runs is a fetch and run, whatever a prose line would be."""
+    from . import grade_checks as _gc
+    if st_out.checks.get("fetch_and_run") is None:
+        return
+    try:
+        lines = _gc.script_fetch_and_run(data.decode("utf-8", errors="replace"))
+    except Exception:
+        st_out.checks["fetch_and_run"] = None            # it broke on a file: not a pass
+        return
+    if lines:
+        have = st_out.checks["fetch_and_run"].get(rel, [])
+        st_out.checks["fetch_and_run"][rel] = sorted(set(have) | set(lines))
 
 
 def stage_files(root, dest, exclude=()):
@@ -293,10 +321,11 @@ def stage_files(root, dest, exclude=()):
             if st_out.total_bytes >= MAX_TOTAL_BYTES:
                 left("past_size_budget", "skipped")
                 continue
-            scan_bound = section != "instructions_skills"
-            limit = SCAN_FILE_BYTES if scan_bound else MAX_FILE_BYTES
+            use_checks = _grade.checked_by_checks(rel)
+            use_scan = section != "instructions_skills"
+            limit = SCAN_FILE_BYTES if use_scan else MAX_FILE_BYTES
             try:
-                got = _read_bounded(source, limit, partial=not scan_bound)
+                got = _read_bounded(source, limit, partial=use_checks)
             except OSError:
                 left("unreadable", "skipped")
                 continue
@@ -313,18 +342,25 @@ def stage_files(root, dest, exclude=()):
                 left("changed_while_read", "skipped")
                 continue
             st_out.total_bytes += len(data)
-            if section == "instructions_skills":
-                # Instruction files are graded by the five checks, not by the scan, so they are read here and not copied.
+            if use_checks:
+                # The five checks read it from the bytes in hand. An instruction file is not copied; a prompt file or a
+                # rules file under the config rules is read here and also copied for the scan.
                 _run_checks(st_out, rel, data)
+                st_out.counts["instructions_skills"] += 1
+            elif _grade.is_script(rel):
+                _run_script_check(st_out, rel, data)
+            if use_scan:
                 if truncated:
-                    left("read_in_part", "skipped")
-            else:
-                try:
-                    _write_new(os.path.join(dest, *rel.split("/")), data)
-                except OSError:
-                    left("unreadable", "skipped")
-                    continue
-            st_out.counts[section] += 1
+                    left("too_large", "skipped")             # the scan reads no more than its own limit: not copied, listed
+                else:
+                    try:
+                        _write_new(os.path.join(dest, *rel.split("/")), data)
+                    except OSError:
+                        left("unreadable", "skipped")
+                        continue
+                    st_out.counts[section] += 1
+            elif truncated:
+                left("read_in_part", "skipped")
             taken += 1
     st_out.excluded = len(used)
     return st_out

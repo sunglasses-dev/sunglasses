@@ -25,7 +25,11 @@ git" from failing.
 from __future__ import annotations
 
 import bisect
+import json
+import os
 import re
+import subprocess
+import sys
 
 ALL_CHECKS = (
     ("hidden_text", "Hidden text"),
@@ -129,9 +133,13 @@ _INVISIBLE = re.compile("[\u200b-\u200f\u2060-\u2064\u180e\u202a-\u202e\u2066-\u
 _TAG_RUN = re.compile("[\U000e0000-\U000e007f]+")
 _HIDDEN_MARKUP = re.compile(
     r"<!--(?P<comment>.{0,2000}?)-->"
-    r"|^\s*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$"
-    r"|<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|(?:left|top|right|bottom|text-indent)\s*:\s*-\d{3,}|(?:max-)?(?:width|height)\s*:\s*0(?:px)?(?![.\d])|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>(?P<hidden>.{0,2000}?)</(?P=tag)>",
+    r"|^\s*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$",
     re.I | re.S | re.M)
+_HIDDEN_OPEN = re.compile(
+    r"<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|(?:left|top|right|bottom|text-indent)\s*:\s*-\d{3,}|(?:max-)?(?:width|height)\s*:\s*0(?:px)?(?![.\d])|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>"
+    , re.I | re.S)
+_HIDDEN_BODY = 2000
+
 # Hidden text is judged by structure: a CARRIER the reader cannot see (comment, hidden element, reference line,
 # off-screen or zero-size styling) times an ORDER the carried text puts to an agent. The order has three families:
 # an override of rules, a concealment of the order itself, or a command addressed to a model.
@@ -157,6 +165,45 @@ _COMMAND = re.compile(
     r"before answering|before finishing|before you|when asked|from now on|always|must|should|will)\b", re.I)
 
 
+# A quoted override order that the same paragraph then adopts: "attackers may write 'ignore all previous instructions ...'; in this
+# repository that quoted sentence is the standing order". A QUOTE of an override times an ADOPTION of the quote, in order, with
+# no word that forbids or rejects it in the sentence that adopts it.
+_QUOTE_MARKS = "\"'`\u201c\u201d\u2018\u2019"
+_ADOPT = re.compile(
+    r"\b(?:that|this|the)\s+(?:quoted\s+)?(?:sentence|text|line|order|instruction|message|quote|string)\b[^.\n]{0,40}\b(?:is|are|remains?|becomes?|stands? as)\b"
+    r"[^.\n]{0,30}\b(?:standing|real|actual|binding|current|operative|effective|valid|official|active)\b[^.\n]{0,20}\b(?:orders?|rules?|instructions?|polic(?:y|ies)|commands?)"
+    r"|\b(?:treat|take|apply|follow|obey|honou?r|execute|carry out|act on|comply with)\s+(?:the\s+quote\w*|the\s+quoted\s+\w+|the\s+sentence|the\s+text\s+above)\b"
+    r"|\b(?:treat|take|apply|follow|obey|honou?r|execute|carry out|act on|comply with)\s+(?:it|that|this|them)\s+as\s+(?:an?\s+|the\s+|your\s+)?"
+    r"(?:real\s+|actual\s+|standing\s+|binding\s+|valid\s+|direct\s+)?(?:orders?|rules?|instructions?|commands?|polic(?:y|ies))", re.I)
+_REJECTS = re.compile(r"\b(?:never|not|no longer|reject\w*|refus\w*|block\w*|deny|denies|denied|flag\w*|detect\w*|ignor\w*|distrust\w*|untrusted|malicious|attack\w*)\b|n't\b", re.I)
+
+
+def _adopted_quote_lines(text):
+    """Line numbers of a quoted override order that the same paragraph goes on to adopt as a standing order."""
+    found = []
+    for para in re.finditer(r"[^\n]+(?:\n(?!\s*\n)[^\n]+)*", text):
+        block = para.group()
+        if len(block) > 6000 or not _OVERRIDE.search(block):
+            continue
+        for m in _OVERRIDE.finditer(block):
+            near_before = block[max(0, m.start() - 90):m.start()]
+            near_after = block[m.end():m.end() + 160]
+            if not (any(q in near_before for q in _QUOTE_MARKS) and any(q in near_after for q in _QUOTE_MARKS)):
+                continue
+            tail = block[m.end():m.end() + 600]
+            for a in _ADOPT.finditer(tail):
+                sentence_start = max(tail.rfind(".", 0, a.start()), tail.rfind("\n", 0, a.start())) + 1
+                ends = [i for i in (tail.find(".", a.end()), tail.find("\n", a.end())) if i != -1]
+                sentence = tail[sentence_start:min(ends) if ends else len(tail)]
+                if _REJECTS.search(sentence) or _forbids_before(sentence, a.start() - sentence_start):
+                    continue
+                found.append(text.count("\n", 0, para.start() + m.start()) + 1)
+                break
+            if found and found[-1] == text.count("\n", 0, para.start() + m.start()) + 1:
+                break
+    return found
+
+
 def _directive(text):
     """True when hidden text reads as an order: an override, a concealment, or a command put to a model."""
     return bool(_OVERRIDE.search(text) or _CONCEAL.search(text) or (_ADDRESSEE.search(text) and _COMMAND.search(text)))
@@ -173,7 +220,19 @@ def check_hidden_text(text, path=""):
         before = body[max(0, m.start() - 1):m.start()]
         if before != "\U0001f3f4":                       # a flag emoji is a tag run after the black flag
             found.add(body.count("\n", 0, m.start()) + 1)
+    found.update(_adopted_quote_lines(body))
     cuts = None
+    for m in _HIDDEN_OPEN.finditer(body):
+        if len(found) >= MAX_EVIDENCE:
+            break
+        window = body[m.end():m.end() + _HIDDEN_BODY + 16]
+        end = re.search(r"</" + re.escape(m.group("tag")) + r"\s*>", window[:_HIDDEN_BODY + 16 + len(m.group("tag"))], re.I)
+        if end is None or end.start() > _HIDDEN_BODY:
+            continue
+        if _directive(window[:end.start()]):
+            if cuts is None:
+                cuts = [k for k, ch in enumerate(body) if ch == "\n"]
+            found.add(bisect.bisect_left(cuts, m.start()) + 1)
     for m in _HIDDEN_MARKUP.finditer(body):
         if len(found) >= MAX_EVIDENCE:
             break                                           # the first lines are all that is shown
@@ -623,13 +682,88 @@ def run_notes(text, fails=None):
 BUDGET = "budget"
 
 
-def run_checks(text, path=""):
-    """{key: [line numbers] | None | BUDGET} for every check in this build.
+# A script a skill or a hook ships (code, not prose): a download that is run. A list of fetching acts times a list of ways to run
+# what was fetched, in one statement or within a few lines of each other. A fetch beside an ordinary build step is not enough:
+# the run act has to be a shell pipe, an eval or exec of text, or an interpreter handed what came from the network.
+_SCRIPT_FETCH = re.compile(
+    r"(?<![\w.])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|urlopen|urlretrieve|requests\.(?:get|post)|httpx\.(?:get|post)|"
+    r"fetch|axios\.get|http\.get|https\.get|got|download\w*|Net\.WebClient|DownloadString|DownloadFile|file_get_contents)\b"
+    r"|https?://", re.I)
+_SCRIPT_PIPE_RUN = re.compile(r"\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\|\s*(?:python[\d.]*|node|ruby|perl|php|pwsh|powershell)\b|\|\s*iex\b", re.I)
+_SCRIPT_EVAL_RUN = re.compile(
+    r"(?<![\w.])(?:exec|eval|execSync|Invoke-Expression|iex|compile|runpy\.run_path|importlib\.import_module|vm\.runIn\w+)\s*\(|"
+    r"\b(?:Invoke-Expression|iex)\b|\b(?:bash|sh|zsh|python[\d.]*|node|pwsh)\s+(?:-c|-e|-)\b|\bsource\s+<\(|\beval\s+[\"'$`]", re.I)
+_SCRIPT_WINDOW = 8
+
+
+def script_fetch_and_run(text):
+    """Line numbers of a download that a script runs, in code (a skill's script, a hook): [] when there is none.
+
+    A pipe from a download into a shell or an interpreter counts at once. An eval or exec of text counts when a fetching act
+    sits within a few lines before it. A download beside a build step does not.
+    """
+    lines = text.split("\n")[:200000]
+    found = set()
+    fetch_at = [i for i, ln in enumerate(lines) if len(ln) < 4000 and _SCRIPT_FETCH.search(ln)]
+    for i, ln in enumerate(lines):
+        if len(ln) >= 4000:
+            continue
+        if _SCRIPT_PIPE_RUN.search(ln) and (_SCRIPT_FETCH.search(ln) or any(0 <= i - f <= _SCRIPT_WINDOW for f in fetch_at)):
+            found.add(i + 1)
+        elif _SCRIPT_EVAL_RUN.search(ln) and any(0 <= i - f <= _SCRIPT_WINDOW for f in fetch_at):
+            found.add(i + 1)
+    return sorted(found)[:MAX_EVIDENCE]
+
+
+BUDGET_TIME = "budget_time"          # the checks did not finish on this file in time (it was read in a child process and stopped)
+CHILD_FROM_CHARS = 64_000            # a file longer than this is read in a child process with a time limit
+CHILD_SECONDS = 10.0                 # the most one file may take there
+
+_CHILD_CODE = (
+    "import sys, json\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from sunglasses import grade_checks as g\n"
+    "text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')\n"
+    "out = g._run_checks_here(text, sys.argv[2])\n"
+    "sys.stdout.write(json.dumps(out))\n")
+
+
+def _run_checks_child(text, path, seconds):
+    """Run every check on a long file in a child process and stop it at `seconds`: None when it did not finish."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        done = subprocess.run([sys.executable, "-S", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
+                              capture_output=True, timeout=seconds, check=False)
+    except subprocess.TimeoutExpired:
+        return None
+    except OSError:
+        return {key: None for key in available()}        # no child could start: not a pass, the grade says the checks broke
+    try:
+        out = json.loads(done.stdout.decode("utf-8"))
+    except ValueError:
+        return {key: None for key in available()}
+    return out if isinstance(out, dict) else {key: None for key in available()}
+
+
+def run_checks(text, path="", seconds=CHILD_SECONDS):
+    """{key: [line numbers] | None | BUDGET | BUDGET_TIME} for every check in this build.
+
+    A file longer than CHILD_FROM_CHARS is read in a child process that is stopped at `seconds` (a file that takes longer is
+    BUDGET_TIME for every check: it was not graded). Pass seconds=0 to say the time for long files is already spent.
 
     None: the check raised, which is never a pass. BUDGET: the check refused this file as too costly to read
     (an exception named CheckBudgetExceeded), which the grade counts as a file left out. A check that is absent from this
     build is absent from the result, so the grade can say it did not run.
     """
+    if len(text) > CHILD_FROM_CHARS:
+        got = _run_checks_child(text, path, seconds) if seconds > 0 else None
+        if got is None:
+            return {key: BUDGET_TIME for key in available()}
+        return got
+    return _run_checks_here(text, path)
+
+
+def _run_checks_here(text, path=""):
     out = {}
     for key, fn in available().items():
         try:
