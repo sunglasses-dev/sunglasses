@@ -220,9 +220,11 @@ MAX_LISTED_IN_LEFT_OUT = 1000
 MAX_COUNTED_PAST_CUT = 200_000          # past the 1,000 named, files are only counted, up to this many
 
 
-def cut_name(folder, extra, at_least=False):
-    """The one pair that stands for the agent files of a folder past the list cut: the grade reads the number back out of it."""
-    return f"{folder}/ ({'at least ' if at_least else ''}{extra} more agent files, not named)"
+def cut_name(folder, extra, at_least=False, digest=None):
+    """The one pair that stands for the agent files of a folder past the list cut: the grade reads the number back out of it.
+    The digest is over every name that was counted and not named, in the order found, so two folders that differ in any of them differ here."""
+    mark = f" [names {digest}]" if digest else ""
+    return f"{folder}/{mark} ({'at least ' if at_least else ''}{extra} more agent files, not named)"
 
 
 def _list_agent_files(st_out, full_d, root, reason, already=0):
@@ -230,6 +232,7 @@ def _list_agent_files(st_out, full_d, root, reason, already=0):
     were named. Past the cut the files are only counted, and one pair says how many more there were. A folder that cannot be listed
     is named as such, and a link inside is named and not followed."""
     named, extra = 0, 0
+    names_seen = hashlib.sha256()
 
     def on_error(exc):
         where = getattr(exc, "filename", None)
@@ -254,6 +257,7 @@ def _list_agent_files(st_out, full_d, root, reason, already=0):
                 named += 1
             else:
                 extra += 1
+                names_seen.update(rel.encode("utf-8", "surrogatepass") + b"\0")        # hashed as found, kept or not
                 if extra >= MAX_COUNTED_PAST_CUT:
                     break
         if extra >= MAX_COUNTED_PAST_CUT:
@@ -262,7 +266,7 @@ def _list_agent_files(st_out, full_d, root, reason, already=0):
         rel_d = os.path.relpath(full_d, root).replace(os.sep, "/")
         # A folder the grade never enters (a dependency folder) is listed and costs nothing, cut or not; a folder the path rules cover is not.
         cut_reason = "names_cut_listed" if reason == "left_out_folder" else "names_cut"
-        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT), cut_reason))
+        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT, digest=names_seen.hexdigest()[:16]), cut_reason))
     return named
 
 
