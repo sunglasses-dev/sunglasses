@@ -4520,7 +4520,8 @@ def main():
                               help="Also write a small SVG badge for the grade to FILE and print the one README line "
                                    "that shows it. Made on this machine; no network call")
     grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
-                              help="Exit 1 when the letter is worse than this one (A to F)")
+                              help="Exit 1 when the letter is worse than this one (A to F). A file or folder left out with --exclude is already in the "
+                                   "letter, so with this flag it does not force exit 3; without it a left-out file still does")
     grade_parser.set_defaults(func=cmd_grade)
 
     config_parser = subparsers.add_parser("config", help="Configure SUNGLASSES")
@@ -4873,6 +4874,7 @@ def cmd_grade(args):
             return refuse("--badge needs a file name; a link or a folder is not written over")
         if not os.path.isdir(os.path.dirname(os.path.abspath(badge))):
             return refuse("the folder for --badge does not exist")
+    ng_pairs = []
     floor = None
     if args.fail_below is not None:
         floor = args.fail_below.strip().upper()
@@ -4904,6 +4906,7 @@ def cmd_grade(args):
             try:
                 with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
                     staged = _inputs.stage_files(root, stage, exclude=args.exclude or ())
+                    ng_pairs = list(staged.not_graded)
                     scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {
                         "files_scanned": 0, "file_results": []}
             except OSError as exc:
@@ -4935,7 +4938,13 @@ def cmd_grade(args):
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
     sc = doc["scanned"]
-    if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered", "not_graded")):
+    if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")):
+        return 3
+    # What the owner chose to leave out is already in the letter: with --fail-below the exit follows that letter, without it the run
+    # still ends 3. An ignore list holds no instructions and never changes the exit.
+    left = [r for _name, r in ng_pairs]
+    unchosen = [r for r in left if r not in ("excluded", "excluded_file", "ignore_list")]
+    if unchosen or (left and floor is None and any(r in ("excluded", "excluded_file") for r in left)):
         return 3
     return 0
 
