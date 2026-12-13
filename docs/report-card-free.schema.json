@@ -1282,7 +1282,9 @@
           "const": 1
         },
         "statement": {
-          "const": "result of an automated scan on this date"
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^(Result of an automated scan on [0-9]{4}-[0-9]{2}-[0-9]{2} UTC\\.|Graded on [0-9]{4}-[0-9]{2}-[0-9]{2} \\(date entered by hand\\)\\.|Graded on [0-9]{4}-[0-9]{2}-[0-9]{2} from a saved scan; when the scan ran is not known\\.|Graded on [0-9]{4}-[0-9]{2}-[0-9]{2} \\(date entered by hand\\), from a saved scan; when the scan ran is not known\\.)$"
         },
         "date": {
           "$ref": "#/$defs/date"

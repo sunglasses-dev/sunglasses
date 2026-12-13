@@ -367,7 +367,7 @@ def test_a_badge_that_cannot_be_written_after_grading_still_delivers_the_grade_a
 def test_a_badge_alone_that_cannot_be_written_prints_the_free_grade_and_exits_4_not_2(monkeypatch, tmp_path, project):
     _broken_badge(monkeypatch)
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--badge", str(tmp_path / "grade.svg"))
-    assert code == 4 and "Result of an automated scan on 2026-12-15 UTC." in out and "README line" not in out + err
+    assert code == 4 and "Graded on 2026-12-15 (date entered by hand)." in out and "README line" not in out + err
     assert err.count("exit 4") == 1
     code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--badge", str(tmp_path / "grade.svg"), "--json")
     assert code == 4 and json.loads(out)["letter"]                                         # one JSON document, the grade, whatever the badge did
@@ -387,7 +387,7 @@ def test_a_badge_and_a_report_that_both_fail_give_two_lines_one_for_each_and_the
     monkeypatch.setattr(cli, "_write_report_file", broken)
     code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15",
                           "--report", str(tmp_path / "r.json"), "--badge", str(tmp_path / "grade.svg"))
-    assert code == 4 and "Result of an automated scan on 2026-12-15 UTC." in out
+    assert code == 4 and "Graded on 2026-12-15 (date entered by hand)." in out
     assert "--badge was asked for" in err and "--report was asked for" in err and err.count("exit 4") == 2
 
 

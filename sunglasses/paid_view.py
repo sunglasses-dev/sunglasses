@@ -29,7 +29,7 @@ from __future__ import annotations
 import copy
 import re
 
-from . import taxonomy
+from . import report_date, taxonomy
 
 PAID_FORMAT = 1
 FINDING_FIELDS = ("id", "name", "severity", "category", "section", "file", "line")
@@ -292,20 +292,8 @@ _LIMITS_HEADINGS = ("\nWhat this letter does not cover\n", "\nKnown limits\n")
 
 
 def date_statement(doc: dict) -> str:
-    """The one sentence about when this was graded. The scan's own date is only claimed when the clock gave it
-    and the scan was made here; a typed date and a saved scan are each said as what they are."""
-    date = doc.get("date")
-    by_hand = doc.get("date_given_by_hand") is True
-    saved = isinstance(doc.get("rule_set_flags"), dict) and doc["rule_set_flags"].get("from_scan") is True
-    if not by_hand and not saved:
-        return f"Result of an automated scan on {date} UTC."
-    text = f"Graded on {date}"
-    if by_hand:
-        text += " (date entered by hand)"
-    text += ", " if by_hand and saved else " "
-    if saved:
-        text += "from a saved scan; when the scan ran is not known"
-    return text.rstrip() + "."
+    """The one sentence about when this was graded, the same one the grade, the badge and the signed document carry."""
+    return report_date.statement_for(doc)
 
 
 _STATEMENT_LINE = re.compile(r"^Result of an automated scan on \S+ UTC\.", re.M)

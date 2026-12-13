@@ -41,4 +41,4 @@ What this letter does not cover
   - The grade says what the scan found in the files it read; it is not a statement that anything else is safe.
   - This machine's guard and signed log were not checked on this run; they never change the letter.
 
-Result of an automated scan on 2026-12-15 UTC.  Input digest 2532fbbac914b5c818da8454632f3714e940ab319d1d4b6d58094f997b8b5613
+Graded on 2026-12-15 (date entered by hand).  Input digest 2532fbbac914b5c818da8454632f3714e940ab319d1d4b6d58094f997b8b5613

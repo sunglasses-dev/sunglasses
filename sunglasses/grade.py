@@ -70,6 +70,7 @@ import json
 import re
 
 from . import grade_checks as _gc
+from . import report_date
 from . import grade_provenance as _gp
 from .grade_checks import CHECK_KEYS, CHECKS     # every check that is on in this build; the grade reads the live switch
 
@@ -974,7 +975,7 @@ def render_badge(doc):
     if letter not in BADGE_COLORS or not valid_date(date):
         raise GradeInputError("the badge needs a graded document")
     width = _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH
-    title = "Sunglasses grade %s. Result of an automated scan on %s UTC." % (letter, date)
+    title = "Sunglasses grade %s. %s" % (letter, report_date.statement_for(doc))
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s">\n'
         '<title>%s</title>\n'
@@ -1100,5 +1101,5 @@ def render_text(doc):
     lines.append("What this letter does not cover")
     lines.extend(f"  - {t}" for t in doc["known_limits"])
     lines.append("")
-    lines.append(f"Result of an automated scan on {doc['date']} UTC.  Input digest {doc['input_digest']}")
+    lines.append(f"{report_date.statement_for(doc)}  Input digest {doc['input_digest']}")
     return "\n".join(lines) + "\n"
