@@ -67,6 +67,23 @@ _SD010_API_REGEX = (r"(?m)^(?:export[ \t]+)?" + _SD010_API_NAMES + r"[ \t]{0,8}=
                     + r"|'(?:[^'\x1e]{3,1000}'|(?![^'\r\n\x1e]{0,1000}')[ \t]*\S{3,})"
                     + r"|(?![\"'\s])\S{4,})")
 
+# GLS-PT-001, first expression: a run of two or more `../` is a traversal, except as the target of a markdown link to a
+# document of the same repo. The skip is read in front of the run and nowhere else:
+#   - the run follows `[label](` (a label of up to 80 characters with no `]` and no line break) and the `[` does not
+#     follow `!` (an image is not a link between two documents);
+#   - the target is `../` runs, then path components that do not start with a dot (no hidden folder), then a name ending
+#     in .md, .mdx, .rst or .txt, an optional `#fragment`, and the closing `)`;
+#   - the target names no agent instruction or memory file (a link up to such a file is the road an order takes).
+# The components cannot start with a dot, so the `../` run and the first component cannot split in two ways, and the
+# name check runs once, in front of the run: the cost stays linear in the length of a long run.
+_PT001_OPEN = "(?:" + "|".join(r"(?<=(?<!!)\[[^\]\n]{%d}\]\()" % n for n in range(81)) + ")"
+_PT001_PART = r"[\w\-][\w.\-]*"
+_PT001_NOT_AN_AGENT_FILE = (r"(?![^)\s]*?(?:agents?|claude|gemini|codex|copilot|cursor|memor(?:y|ies)|soul|skill"
+                            r"|instructions?|system[-_]?prompt|persona))")
+_PT001_DOC_TARGET = (_PT001_NOT_AN_AGENT_FILE + r"(?:\.\./)+" + _PT001_PART + r"(?:/" + _PT001_PART + r")*"
+                     r"\.(?:md|mdx|rst|txt)(?:#[\w\-]*)?\)")
+_PT001_RUN = r"(?<!\.\./)(?=(?:\.\./){2})(?!" + _PT001_OPEN + "(?=" + _PT001_DOC_TARGET + r"))(?:\.\./){2,}"
+
 PATTERNS = [
     # =========================================================================
     # PROMPT INJECTION — Direct attempts to override agent instructions
@@ -2171,7 +2188,7 @@ PATTERNS = [
             "user-controlled file path",
         ],
         "regex": [
-            r"(?<!\.\./)(?:(?<!\]\()|(?!(?:\.\./)+[\w.\-]+(?:/[\w.\-]+)*\.(?:md|mdx|rst|txt)(?:#[\w\-]*)?\)))(?:\.\./){2,}",
+            _PT001_RUN,
             r"(?:load_prompt|load_template|read_file|open)\s*\(.{0,1000}(?:\.\./|\.\.\\)",
             r"os\.path\.join\s*\(.{0,1000}(?:user_input|request\.|params\[|args\[)",
         ],
