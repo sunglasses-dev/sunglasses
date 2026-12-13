@@ -63,7 +63,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -74,6 +74,7 @@ class Staged:
         keys = _gc.enabled_keys()
         self.checks = {k: ({} if k in have else None) for k in keys}
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
+        self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
         self.check_seconds = 0.0
@@ -167,6 +168,7 @@ def _run_checks(st_out, rel, data):
         st_out.check_seconds += time.monotonic() - began
     over_budget = False
     timed_out = False
+    st_out.checks_read.update(_gc.enabled_keys())
     for key in _gc.enabled_keys():
         if st_out.checks.get(key) is None:
             continue
@@ -233,6 +235,7 @@ def _run_script_check(st_out, rel, data):
     from . import grade_checks as _gc
     if st_out.checks.get("fetch_and_run") is None:
         return
+    st_out.checks_read.add("fetch_and_run")
     try:
         lines = _gc.script_fetch_and_run(data.decode("utf-8", errors="replace"))
     except Exception:
@@ -246,6 +249,7 @@ def _run_script_check(st_out, rel, data):
 def _run_config_check(st_out, rel, data):
     """What a settings file, a tool-server list or a Codex config lets run, read from the file itself: the same checks, by file."""
     from . import grade_checks_config as _cc
+    st_out.checks_read.update(_cc.CONFIG_KEYS)
     try:
         found = _cc.read_config(rel, data.decode("utf-8", errors="replace"))
     except Exception:
