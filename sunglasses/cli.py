@@ -4662,7 +4662,8 @@ checks; agent settings and MCP configs go through the scan. The letter comes fro
 those files alone. Unless you pass --no-machine, `doctor` and `receipts --verify`
 are also asked about this machine, and the answer prints in its own block that
 never changes the letter. The formula is published in sunglasses/grade.py. Nothing
-leaves your machine and no key is needed. The same input and date give the same bytes.
+leaves your machine and no key is needed. The same input and date give the same result,
+unless a check ran out of time (then the file is named and the letter is capped).
 
 Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
 3 a file was left out or unfinished (the grade is printed and capped). When more
@@ -4763,6 +4764,7 @@ def cmd_grade(args):
                                staged=staged.counts, files_skipped=staged.skipped, links_left_out=staged.links,
                                files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read,
                                not_graded=staged.not_graded, files_read=staged.read_files, orders=staged.orders,
+                               not_finished=staged.not_finished, inspected=staged.inspected,
                                provenance=_prov.collect(root, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
                                                         fail_below=floor, no_machine=args.no_machine, from_scan=False,
                                                         date_by_hand=args.date is not None))
@@ -4786,6 +4788,8 @@ def cmd_grade(args):
         return 1
     sc = doc["scanned"]
     if any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")):
+        return 3
+    if any(r["state"] == "not_finished" for r in doc["checks"]):
         return 3
     # What the owner chose to leave out is already in the letter: with --fail-below the exit follows that letter, without it the run
     # still ends 3. An ignore list holds no instructions, and a folder the grade never enters (node_modules and the like) is named and costs nothing:
