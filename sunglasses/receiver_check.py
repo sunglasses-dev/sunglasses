@@ -1,34 +1,48 @@
-"""The receiver's check: does the folder in front of me hold the files the signed report says were graded?
+"""The receiver's check: is the folder in front of me the one the signed report was made from?
 
 `sunglasses verify REPORT --folder DIR` first checks the report's signature, as it always does. When that holds it calls
-`compare` here: the report carries the list of every file the grade read (name, section, sha256 of the bytes it read) and one
-digest over all of them. This reads the folder the same way the grade reads one (the grade's own path rules and the grade's own
-hash), and says which files changed, are gone, are no longer graded, or are new agent files the report does not list.
+`compare` here. The report carries the list of every file the grade read (name, section, sha256 of the bytes it read), one
+digest over all of them, the list of agent files it did not grade, one digest over that list, and the flags the run was made
+with. This reads the folder with the grade's own selection and hashing, and says which files changed, are gone, are no longer
+graded, or are new agent files the report does not list.
 
-It is a compare and not a new grade: no scan, no letter, no licence and no key. A file that is not an agent file by the grade's
-path rules is never looked at and never named. Only file names and fixed words are printed, never a line of a file. A name the
-report or the folder holds with a character that hides or reorders text is printed in the grade's display-safe form.
+It is a compare and not a new grade: no scan, no check, no letter, no licence and no key, and nothing is written. The grade's
+file selection and hashing are shared; its content checks are not run.
 
-The report lists at most MAX_FILES_READ_SHOWN files; its digest covers all of them. For a longer list the digest still says whether the
-folder matches; the files named are the ones among the listed, and the answer says so.
+Three rules the file follows.
+  1. The folder is walked by the grade's own rules, never by the report: no path is opened because a report names it.
+  2. Every member of the report is someone else's text, signature or not. A list the grade could not have written (a name
+     twice, a list out of order, a count or a digest that does not agree with the list beside it, a reason the grade does not
+     know) is refused; it is never repaired.
+  3. "The same" is said only about what was compared. What could not be compared is a limit with its own row, never a quiet pass.
 
-Left-out patterns: a report made with `--exclude` carries the patterns in its flags. They are used here as written; a report whose
-patterns cannot be repeated exactly (cut short, more than are shown, or holding a backslash) is not compared, and the answer says why.
+Only names and fixed words are printed, never a line of a file. A name from the report or from the folder is written through the
+grade's display-safe form and cut to one terminal line for the screen; the full name is what is compared.
+
+Exit codes of the command stay those of `verify`: a difference is 1, a folder or report that cannot be compared is 2, and a match
+keeps the code the signature check gave. A match with a limit is 3 (1 with --strict).
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import tempfile
+import unicodedata
 
 from . import grade as _grade
 from . import grade_inputs as _inputs
+from . import grade_provenance as _gp
+from . import attest as _attest
 
-MATCH, DIFFER, CANNOT = 0, 1, 2
+MATCH, DIFFER, CANNOT, LIMIT = 0, 1, 2, 3
 MAX_NAMES_SHOWN = 50
-MAX_NAME_CHARS = 200
+MAX_NAME_COLUMNS = 48
+MAX_NAME_CHARS = 4096
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_UNESCAPE = re.compile(r"\\(?:(\\)|(n)|(r)|(t)|x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8}))")
+_PROVENANCE = ("graded_folder", "rule_set_digest", "rule_set_flags", "date_given_by_hand")
 
 
 class Result:
@@ -38,131 +52,461 @@ class Result:
         self.code, self.lines = code, tuple(lines)
 
 
+class _Refuse(Exception):
+    """The report (or the folder) cannot be compared; the text says why in fixed words."""
+
+
 def _cannot(why):
     return Result(CANNOT, ["The folder was not compared: " + why])
 
 
-def _shown(name):
-    """A name from the report for the terminal: left as it is when it is already in the display-safe form, else hidden."""
-    if not isinstance(name, str) or not name:
-        return "(a name this check cannot show)"
-    if _grade.display_name(name) != name.replace("\\", "\\\\"):
-        return "(a name with hidden characters)"
-    return name if len(name) <= MAX_NAME_CHARS else name[:MAX_NAME_CHARS] + "..."
+# ------------------------------------------------------------------------------------------------------ names on screen
+
+_BLANKS = frozenset((0x00AD, 0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180E, 0x2800, 0x3164, 0xFFA0))
+_TURNS = frozenset(("R", "AL", "AN", "RLE", "RLO", "RLI", "LRE", "LRO", "LRI", "FSI", "PDF", "PDI"))
 
 
-def _folder_name(name):
-    out = _grade.display_name(name)
-    return out if len(out) <= MAX_NAME_CHARS else out[:MAX_NAME_CHARS] + "..."
+def _escape(ch):
+    code = ord(ch)
+    return "\\u%04x" % code if code <= 0xFFFF else "\\U%08x" % code
 
 
-def _report_list(doc):
-    """(entries {name: (section, sha)}, count, not_shown, digest, not_graded {name: reason}) from a signed report, or an error text."""
+def _columns(text):
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def _plain_to_see(text):
+    """Every blank that is not one plain space between two visible characters, every character with no shape of its own and
+    every letter that makes a terminal change direction is written as an escape, so a name cannot pad or draw a row."""
+    out = []
+    for i, ch in enumerate(text):
+        if ch == " ":
+            alone = 0 < i < len(text) - 1 and text[i - 1] != " " and text[i + 1] != " "
+            out.append(ch if alone else _escape(ch))
+        elif (unicodedata.category(ch) in ("Zs", "Zl", "Zp", "Cf", "Cc", "Co", "Cn", "Cs") or ord(ch) in _BLANKS
+              or unicodedata.bidirectional(ch) in _TURNS):
+            out.append(_escape(ch))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def shown(name):
+    """A name for the terminal, from the display-safe form the report and the grade use. Cut in the middle, with a short hash
+    of the whole name, so a line stays on one terminal line; the full name is what is compared, never this."""
+    if not isinstance(name, str):
+        return "(not a name)"
+    safe = _plain_to_see(name)
+    if _columns(safe) <= MAX_NAME_COLUMNS:
+        return safe
+    head, tail, used = [], [], 0
+    for ch in safe:
+        if used + _columns(ch) > 20:
+            break
+        head.append(ch)
+        used += _columns(ch)
+    used = 0
+    for ch in reversed(safe):
+        if used + _columns(ch) > 12:
+            break
+        tail.append(ch)
+        used += _columns(ch)
+    mark = hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return "%s...%s [%s]" % ("".join(head), "".join(reversed(tail)), mark)
+
+
+def _from_display(text):
+    """The name behind a display-safe form, or None when the text is not a whole display-safe form."""
+    out, at = [], 0
+    for m in _UNESCAPE.finditer(text):
+        if "\\" in text[at:m.start()]:
+            return None
+        out.append(text[at:m.start()])
+        if m.group(1):
+            out.append("\\")
+        elif m.group(2):
+            out.append("\n")
+        elif m.group(3):
+            out.append("\r")
+        elif m.group(4):
+            out.append("\t")
+        else:
+            try:
+                out.append(chr(int(m.group(5) or m.group(6) or m.group(7), 16)))
+            except (ValueError, OverflowError):
+                return None
+        at = m.end()
+    if "\\" in text[at:]:
+        return None
+    out.append(text[at:])
+    back = "".join(out)
+    return back if _grade.display_name(back) == text else None
+
+
+def _name_lines(kind, names, extra=None, limit=MAX_NAMES_SHOWN):
+    out = []
+    for name in names[:limit]:
+        out.append("  %-20s %s" % (kind, shown(name)))
+        if extra and name in extra:
+            out.append("    " + extra[name])
+    if len(names) > limit:
+        out.append("  %-20s and %d more" % (kind, len(names) - limit))
+    return out
+
+
+def _pair_lines(kind, pairs, limit=MAX_NAMES_SHOWN):
+    out = []
+    for name, reason in pairs[:limit]:
+        out.append("  %-20s %s" % (kind, shown(name)))
+        out.append("    " + _grade.NOT_GRADED_REASONS[reason][1])
+    if len(pairs) > limit:
+        out.append("  %-20s and %d more" % (kind, len(pairs) - limit))
+    return out
+
+
+def _fold(name):
+    return unicodedata.normalize("NFKC", name).casefold()
+
+
+def _fold_map(names):
+    out = {}
+    for name in names:
+        out.setdefault(_fold(name), []).append(name)
+    return out
+
+
+def _twin_note(name, fold_map):
+    for other in fold_map.get(_fold(name), ()):
+        if other != name:
+            return "twin by case or form: " + shown(other)
+    return None
+
+
+# ------------------------------------------------------------------------------------------------------- the report
+
+def _is_count(value):
+    return type(value) is int and value >= 0
+
+
+def _plain_name(name):
+    """A name as the grade writes it: a whole display-safe form of a relative path."""
+    if not isinstance(name, str) or not name or len(name) > MAX_NAME_CHARS:
+        return False
+    real = _from_display(name)
+    return real is not None and real != "" and not _grade._bad_path(real)
+
+
+def files_digest(entries):
+    return hashlib.sha256(_grade._canonical([[e["file"], e["section"], e["sha256"]] for e in entries]).encode("utf-8")).hexdigest()
+
+
+def pairs_digest(pairs):
+    return hashlib.sha256(_grade._canonical([[n, r] for n, r in pairs]).encode("utf-8")).hexdigest()
+
+
+class _Lists:
+    __slots__ = ("files", "count", "unshown", "digest", "ng", "ng_count", "ng_unshown", "ng_digest")
+
+
+def read_lists(doc):
+    """The report's two lists, checked to the shape the grade writes. Raises _Refuse with fixed words."""
     files = doc.get("files_read")
     if files is None:
-        return "the report lists no files (it was made from a saved scan)"
+        raise _Refuse("the report lists no files (it was made from a saved scan, or by a version that listed none)")
+    shape = _Refuse("the report's file list is not one this tool's grade writes")
     if not isinstance(files, dict) or set(files) != {"count", "files", "files_not_shown", "digest"}:
-        return "the report's file list is not in the shape this check reads"
-    count, shown, more, digest = files["count"], files["files"], files["files_not_shown"], files["digest"]
-    ints = all(type(n) is int and n >= 0 for n in (count, more))
-    if not ints or not isinstance(shown, list) or not (isinstance(digest, str) and _SHA256.match(digest)) \
-            or len(shown) > _grade.MAX_FILES_READ_SHOWN or count != len(shown) + more:
-        return "the report's file list is not in the shape this check reads"
-    entries = {}
-    for item in shown:
-        if not isinstance(item, dict) or set(item) != {"file", "section", "sha256"} or not isinstance(item["file"], str) \
-                or item["section"] not in _grade.FILE_SECTIONS or not (isinstance(item["sha256"], str) and _SHA256.match(item["sha256"])) \
-                or item["file"] in entries:
-            return "the report's file list is not in the shape this check reads"
-        entries[item["file"]] = (item["section"], item["sha256"])
-    skipped = {}
+        raise shape
+    out = _Lists()
+    out.count, out.unshown, out.digest = files["count"], files["files_not_shown"], files["digest"]
+    shown_files = files["files"]
+    if not (_is_count(out.count) and _is_count(out.unshown) and isinstance(shown_files, list)
+            and isinstance(out.digest, str) and _SHA256.match(out.digest)) or len(shown_files) > _grade.MAX_FILES_READ_SHOWN:
+        raise shape
+    entries, seen = [], set()
+    for item in shown_files:
+        if (not isinstance(item, dict) or set(item) != {"file", "section", "sha256"} or not _plain_name(item["file"])
+                or item["section"] not in _grade.FILE_SECTIONS or not (isinstance(item["sha256"], str) and _SHA256.match(item["sha256"]))
+                or item["file"] in seen):
+            raise shape
+        seen.add(item["file"])
+        entries.append({"file": item["file"], "section": item["section"], "sha256": item["sha256"]})
+    if [(e["file"], e["sha256"], e["section"]) for e in entries] != sorted((e["file"], e["sha256"], e["section"]) for e in entries):
+        raise shape
+    if out.count != len(entries) + out.unshown:
+        raise _Refuse("the report's file list does not agree with the count written beside it")
+    if not out.unshown and files_digest(entries) != out.digest:
+        raise _Refuse("the report's file list does not agree with the digest written beside it")
+    out.files = entries
+
     ng = doc.get("not_graded")
-    if isinstance(ng, dict) and isinstance(ng.get("files"), list):
-        for item in ng["files"]:
-            if isinstance(item, dict) and isinstance(item.get("file"), str) and item.get("reason") in _grade.NOT_GRADED_REASONS:
-                skipped[item["file"]] = item["reason"]
-    return entries, count, more, digest, skipped
+    ng_shape = _Refuse("the report's not-graded list is not one this tool's grade writes")
+    if not isinstance(ng, dict) or set(ng) != {"count", "files", "files_not_shown", "digest"}:
+        raise ng_shape
+    out.ng_count, out.ng_unshown, out.ng_digest = ng["count"], ng["files_not_shown"], ng["digest"]
+    items = ng["files"]
+    if not (_is_count(out.ng_count) and _is_count(out.ng_unshown) and isinstance(items, list) and len(items) <= _grade.MAX_NOT_GRADED_SHOWN
+            and isinstance(out.ng_digest, str) and _SHA256.match(out.ng_digest)):
+        raise ng_shape
+    pairs = []
+    for item in items:
+        if (not isinstance(item, dict) or set(item) != {"file", "reason", "why"} or not _plain_name(item["file"])
+                or not isinstance(item["reason"], str) or item["reason"] not in _grade.NOT_GRADED_REASONS
+                or item["why"] != _grade.NOT_GRADED_REASONS[item["reason"]][1]):
+            raise ng_shape
+        pairs.append((item["file"], item["reason"]))
+    if pairs != sorted(set(pairs)):
+        raise ng_shape
+    if out.ng_count != len(pairs) + out.ng_unshown:
+        raise _Refuse("the report's not-graded list does not agree with the count written beside it")
+    if not out.ng_unshown and pairs_digest(pairs) != out.ng_digest:
+        raise _Refuse("the report's not-graded list does not agree with the digest written beside it")
+    out.ng = pairs
+    return out
 
 
-def _patterns(doc):
-    """The left-out patterns of the run, or an error text."""
-    flags = doc.get("rule_set_flags")
-    if flags is None:
-        return ()
-    if not isinstance(flags, dict):
-        return "the report's flags are not in the shape this check reads"
-    if flags.get("from_scan") is True:
-        return "the report was made from a saved scan, not from a folder"
-    shown, count = flags.get("exclude"), flags.get("exclude_count")
-    if not isinstance(shown, list) or type(count) is not int:
-        return "the report's flags are not in the shape this check reads"
-    if count != len(shown) or any(not isinstance(p, str) or "\\" in p or len(p) >= MAX_NAME_CHARS for p in shown):
-        return "the report was made with left-out patterns that this check cannot repeat exactly"
-    return tuple(shown)
+def read_patterns(doc):
+    """The left-out patterns of the run that made the report, exactly. Raises _Refuse when the report does not hold them all
+    or what it holds contradicts itself."""
+    if any(key not in doc for key in _PROVENANCE):
+        raise _Refuse("the report does not carry the members that say how it was made")
+    try:
+        _grade._clean_provenance({key: doc[key] for key in _PROVENANCE})
+    except _grade.GradeInputError:
+        raise _Refuse("a member of the report that says how it was made is not one this tool's grade writes")
+    flags = doc["rule_set_flags"]
+    if flags["from_scan"]:
+        raise _Refuse("the report was made from a saved scan, not from a folder")
+    count, shown_patterns = flags["exclude_count"], flags["exclude"]
+    if count > _gp.MAX_EXCLUDE:
+        raise _Refuse("the report was made with more left-out patterns than it holds, so the walk here cannot leave out the same paths")
+    if count != len(shown_patterns):
+        raise _Refuse("the report's left-out patterns do not agree with their count")
+    real = []
+    for text in shown_patterns:
+        if len(text) >= _gp.MAX_EXCLUDE_CHARS:
+            raise _Refuse("a left-out pattern in the report is longer than the report writes whole, so it cannot be repeated exactly")
+        back = _from_display(text)
+        if back is None:
+            raise _Refuse("a left-out pattern in the report is not written the way the grade writes one")
+        real.append(back)
+    real = sorted(set(real))
+    digest = hashlib.sha256(json.dumps(real, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
+    if digest != flags["exclude_digest"] or len(real) != count:
+        raise _Refuse("the report's left-out patterns do not agree with the digest written beside them")
+    return tuple(real)
 
 
-def read_folder(root, exclude=()):
-    """([(name, section, sha256)], [(name, reason)]) read from `root` the way the grade reads a folder."""
+# ------------------------------------------------------------------------------------------------------- the folder
+
+def walk(root, exclude=()):
+    """(read entries, not-graded pairs, staged) as the grade's own selection and hashing see `root`. Nothing is checked or written."""
+    staged = _inputs.stage_files(root, None, exclude=exclude, observe_only=True)
+    entries = _grade._clean_files_read(staged.read_files)
+    pairs = _grade._clean_not_graded(staged.not_graded)
+    return entries, pairs, staged
+
+
+def _row(status, name, text, details=()):
+    head = {"ok": "ok     ", "fail": "FAIL   ", "limit": "limit  "}[status]
+    return status, [f"{head}{name}: {text}", *details]
+
+
+def compare_lists(lists, entries, pairs):
+    """Rows for files, new files, the digest over all of them and the not-graded list. Pure."""
+    rows = []
+    listed = {e["file"]: (e["section"], e["sha256"]) for e in lists.files}
+    here = {e["file"]: (e["section"], e["sha256"]) for e in entries}
+    here_ng = {}
+    for name, reason in pairs:
+        here_ng.setdefault(name, []).append(reason)
+    whole = lists.unshown == 0
+
+    differs, missing, not_read, other_section, notes = [], [], [], [], {}
+    here_folded = _fold_map(here)
+    for name in sorted(listed):
+        if name in here:
+            if here[name][1] != listed[name][1]:
+                differs.append(name)
+            elif here[name][0] != listed[name][0]:
+                other_section.append(name)
+        elif name in here_ng:
+            not_read.append(name)
+            notes[name] = _grade.NOT_GRADED_REASONS[here_ng[name][0]][1]
+        else:
+            missing.append(name)
+            if len(missing) <= MAX_NAMES_SHOWN:
+                twin = _twin_note(name, here_folded)
+                if twin:
+                    notes[name] = twin
+    bad = len(differs) + len(missing) + len(not_read) + len(other_section)
+    if bad:
+        details = (_name_lines("differs", differs) + _name_lines("missing", missing, notes)
+                   + _name_lines("cannot be read here", not_read, notes) + _name_lines("under another section", other_section))
+        rows.append(_row("fail", "files", f"{bad} of {len(listed)} listed file(s) differ, are gone, or cannot be read here", details))
+    else:
+        rows.append(_row("ok", "files", f"all {len(listed)} listed file(s) are here with the same content"))
+
+    extra = [name for name in sorted(here) if name not in listed]
+    digest_same = files_digest(entries) == lists.digest
+    if whole:
+        if extra:
+            listed_folded = _fold_map(listed)
+            new_notes = {n: t for n in extra[:MAX_NAMES_SHOWN] for t in [_twin_note(n, listed_folded)] if t}
+            rows.append(_row("fail", "new", f"{len(extra)} agent file(s) here are not in the report", _name_lines("new", extra, new_notes)))
+        else:
+            rows.append(_row("ok", "new", "no agent file here is missing from the report"))
+        rows.append(_row("ok", "all files", "the digest over every file read here is the report's") if digest_same
+                    else _row("fail", "all files", "the digest over every file read here is not the report's"))
+    else:
+        head = f"the report names {len(listed)} of its {lists.count} files"
+        if digest_same and len(entries) == lists.count:
+            rows.append(_row("ok", "all files", "the digest over all of them is the same here, so the unnamed ones are the same too", (f"  {head}",)))
+        else:
+            rows.append(_row("fail", "all files", "the digest over all of them differs here; a file the report does not name is new, gone or changed",
+                             (f"  {head}", f"  {len(entries)} file(s) read here")))
+
+    # The not-graded list: the digest covers all of it, so a cut list is still compared whole.
+    report_ng = set(lists.ng)
+    here_set = set(pairs)
+    ng_same = pairs_digest(pairs) == lists.ng_digest and len(pairs) == lists.ng_count
+    if ng_same:
+        rows.append(_row("ok", "not graded", f"the {lists.ng_count} agent file(s) or folder(s) left out are the same here, for the same reasons"))
+    else:
+        details = []
+        if not lists.ng_unshown:
+            details += _pair_lines("only here", sorted(here_set - report_ng)) + _pair_lines("only in the report", sorted(report_ng - here_set))
+        else:
+            details += [f"  the report names {len(report_ng)} of its {lists.ng_count}; {len(pairs)} here"]
+            details += _pair_lines("here, not in the named", sorted(here_set - report_ng)[:10], limit=10)
+        rows.append(_row("fail", "not graded", "the agent files left out here are not the ones the report names", details))
+    unread = sorted(p for p in pairs if _grade.NOT_GRADED_REASONS[p[1]][0] != "excluded")
+    if unread:
+        details = [f"  {len(unread)} agent file(s) or folder(s) here"] + _pair_lines("not read", unread, limit=10)
+        rows.append(_row("limit", "not read", "agent files here are named and were not read; their content is in no report and was not compared", details))
+    return rows
+
+
+def _coverage(entries):
+    """One limit line per kind of file that was compared, said from the grade's own constants."""
+    kinds = {e["section"] for e in entries}
+    lines = []
+    if "instructions_skills" in kinds:
+        lines.append(f"an instruction file is compared by its first {_inputs.MAX_FILE_BYTES // (1024 * 1024)} MiB; a change after that is not seen")
+    if kinds - {"instructions_skills"}:
+        lines.append(f"a configuration or script file is compared by the part the grade read, at most {_inputs.SCAN_FILE_BYTES:,} bytes; "
+                     "a file past that was left out and is named as not read")
+    return lines
+
+
+_PAID_MEMBERS = frozenset(("paid_format", "pack", "check_fixes", "note_fixes", "findings_all", "findings_not_shown", "guidance"))
+
+
+def _same_json(a, b):
+    """Equal as JSON text: `true` where the grade writes 1 is not equal."""
+    try:
+        return (json.dumps(a, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+                == json.dumps(b, sort_keys=True, ensure_ascii=True, separators=(",", ":")))
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
+def _machine_input(doc):
+    """The two states the grade takes from the maker's machine, accepted only as the grade writes them."""
+    machine = doc.get("machine")
+    if machine is None:
+        return None
+    try:
+        guard, evidence = machine["runtime_guard"]["state"], machine["evidence"]["state"]
+    except (TypeError, KeyError, IndexError):
+        raise _Refuse("the machine member of the report is not one this tool's grade writes")
+    if not (isinstance(guard, str) and isinstance(evidence, str) and guard in _grade.GUARD_STATES and evidence in _grade.EVIDENCE_STATES):
+        raise _Refuse("the machine member of the report is not one this tool's grade writes")
+    return {"guard": guard, "evidence": evidence}
+
+
+def _same_rules(doc):
+    from . import __version__
+    prov_flags = doc["rule_set_flags"]
+    return (doc.get("tool_version") == __version__ and doc["rule_set_digest"] == _gp.rule_set_digest()
+            and prov_flags["formula_version"] == _grade.FORMULA_VERSION and doc.get("formula_version") == _grade.FORMULA_VERSION)
+
+
+def _grade_here(doc, root, patterns):
+    """This tool's own grade of `root`, made from the report's date, machine states and provenance (the grade is a pure function of them)."""
+    from . import __version__
+    machine = _machine_input(doc)
+    date = doc.get("date")
+    if not isinstance(date, str) or not _grade.valid_date(date):
+        raise _Refuse("the date of the report is not one this tool's grade writes")
+    prov = {key: doc[key] for key in _PROVENANCE}
     with tempfile.TemporaryDirectory(prefix="sunglasses-verify-") as stage:
-        staged = _inputs.stage_files(root, stage, exclude=exclude)
-    return list(staged.read_files), list(staged.not_graded)
+        staged = _inputs.stage_files(root, stage, exclude=patterns)
+        scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {"files_scanned": 0, "file_results": []}
+        return _grade.grade(scan, machine, date=date, tool_version=__version__, staged=staged.counts, files_skipped=staged.skipped,
+                            links_left_out=staged.links, files_unreadable=staged.unreadable, excluded=staged.excluded,
+                            checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read, not_graded=staged.not_graded,
+                            files_read=staged.read_files, orders=staged.orders, provenance=prov)
 
 
-def _digest(read_files):
-    full = _grade._clean_files_read(read_files)
-    return full, hashlib.sha256(_grade._canonical([[e["file"], e["section"], e["sha256"]] for e in full]).encode("utf-8")).hexdigest()
+def regrade(doc, root, patterns, grader=_grade_here):
+    """This tool's own grade of the folder, compared with the report: the letter, the score and every member the grade writes
+    (the input digest among them). A report made by another version or rule set cannot be repeated, and is said so, never matched."""
+    try:
+        if not _same_rules(doc):
+            return _row("limit", "re-grade", "cannot repeat: the report names another version, rule set or formula than this tool's, "
+                        "so the grade here could give another letter; nothing was compared")
+        mine = grader(doc, root, patterns)
+    except _Refuse as why:
+        return _row("limit", "re-grade", "cannot repeat: " + str(why))
+    except (OSError, _grade.GradeInputError):
+        return _row("limit", "re-grade", "cannot repeat: the grade could not be made here from this folder")
+    said = f"report: {doc.get('letter') if doc.get('letter') in _grade.LETTER_ORDER else '?'}; here: {mine['letter']}"
+    differing = sorted(k for k in mine if k not in doc or not _same_json(doc[k], mine[k]))
+    unknown = sorted(k for k in doc if k not in mine and k not in _PAID_MEMBERS and k != _attest.MEMBER)
+    if not differing and not unknown:
+        return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the grade writes", (f"  {said}",))
+    if mine["scanned"]["files_incomplete"] and doc.get("letter") == mine["letter"]:
+        return _row("limit", "re-grade", "cannot repeat: the scan here did not finish every file", (f"  {said}",))
+    details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
+    return _row("fail", "re-grade", "this tool's own grade of this folder does not give what the report says", details)
 
 
-def compare(doc, root, reader=read_folder):
-    """Compare a verified report document with a folder. Returns a Result: code 0 matches, 1 differs, 2 not compared."""
+def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
+    """Compare a verified report document with a folder. Returns a Result."""
     if not isinstance(doc, dict):
-        return _cannot("the report is not in the shape this check reads")
+        return _cannot("the report is not in the shape this tool's grade writes")
     if os.path.islink(root) or not os.path.isdir(root):
         return _cannot("the path is not a plain folder")
-    listed = _report_list(doc)
-    if isinstance(listed, str):
-        return _cannot(listed)
-    entries, count, more, digest, rep_skipped = listed
-    patterns = _patterns(doc)
-    if isinstance(patterns, str):
-        return _cannot(patterns)
     try:
-        read_files, not_graded = reader(root, patterns)
-        full, folder_digest = _digest(read_files)
+        lists = read_lists(doc)
+        patterns = read_patterns(doc)
+    except _Refuse as why:
+        return _cannot(str(why))
+    try:
+        entries, pairs, staged = walker(root, patterns)
     except (OSError, _grade.GradeInputError):
         return _cannot("the folder could not be read the way the grade reads it")
-    here = {e["file"]: (e["section"], e["sha256"]) for e in full}
-    here_skipped = {_folder_name(n): r for n, r in not_graded}
-
-    if folder_digest == digest and len(full) == count:
-        return Result(MATCH, [f"The folder matches the report: {count} file(s), the same names and the same content.",
-                              f"A file over {_inputs.MAX_FILE_BYTES // (1024 * 1024)} MiB is compared by the part the grade read, "
-                              f"its first {_inputs.MAX_FILE_BYTES // (1024 * 1024)} MiB; a change after that part is not seen."])
-
-    changed = sorted(n for n in entries if n in here and here[n] != entries[n])
-    gone = sorted(n for n in entries if n not in here)
-    new = sorted(n for n in here if n not in entries) if not more else []
-    rows = []
-    for n in changed:
-        rows.append("  changed   " + _shown(n))
-    for n in gone:
-        if n in here_skipped:
-            rows.append(f"  not graded now   {_shown(n)}  ({_grade.NOT_GRADED_REASONS[here_skipped[n]][1]})")
-        else:
-            rows.append("  missing   " + _shown(n) + "  (the report lists it; the folder has no such file)")
-    for n in new:
-        if n in rep_skipped:
-            rows.append(f"  graded now   {_shown(n)}  (the report left it out: {_grade.NOT_GRADED_REASONS[rep_skipped[n]][1]})")
-        else:
-            rows.append("  new       " + _shown(n) + "  (an agent file the report does not list)")
-    lines = ["The folder does not match the report:"]
-    lines.extend(rows[:MAX_NAMES_SHOWN])
-    if len(rows) > MAX_NAMES_SHOWN:
-        lines.append(f"  and {len(rows) - MAX_NAMES_SHOWN} more")
-    if more:
-        lines.append(f"  The report lists {len(entries)} of its {count} files, so only those are named; "
-                     "the folder differs in the files it does not list too, or the new files cannot be told apart.")
-    elif not rows:
-        lines.append("  The files differ in a way the list does not show (the number of files or the sections they sit in).")
-    lines.append(f"{len(rows)} file(s) named." if not more else f"{len(rows)} file(s) named among the listed.")
-    return Result(DIFFER, lines)
+    if staged.unreadable or any(r == "folder_unreadable" for _n, r in pairs):
+        return _cannot("a folder inside could not be listed, so the folders cannot be compared completely")
+    rows = compare_lists(lists, entries, pairs)
+    lines = []
+    for _status, row_lines in rows:
+        lines.extend(row_lines)
+    repeated = False
+    if do_regrade and not any(status == "fail" for status, _l in rows):
+        rows.append(regrade(doc, root, patterns, grader=grader))
+        repeated = rows[-1][0] == "ok"
+        lines = [line for _status, row_lines in rows for line in row_lines]
+    statuses = {s for s, _l in rows}
+    if "fail" in statuses:
+        return Result(DIFFER, ["The folder does not match the report.", *lines,
+                               "This is not the folder the report describes, or it has changed since the report was made."])
+    cover = _coverage(entries)
+    code = LIMIT if "limit" in statuses else MATCH
+    head = "The folder matches the report." if code == MATCH else "Nothing that was compared differs; what could not be compared is named below."
+    if repeated:
+        tail = ["The letter was repeated here by this tool from this folder. What the report says about the maker's machine, commit, "
+                "flags and date is the signer's word and was not repeated.", *cover]
+    else:
+        tail = ["This check graded nothing: it does not show that the letter is right, only which files the report is about.", *cover]
+    return Result(code, [head, *lines, *tail])
