@@ -252,6 +252,34 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
             wrong.append(f"cannot read the paid folder ({type(exc).__name__})")
         r.say(f"\n== the paid folder is owner only: every folder 0700, every file 0600\n(read) {paid_dir}: {seen} entries, wrong: {wrong or 'none'}")
         r.judge("the paid folder is owner only", seen > 0 and not wrong, "; ".join(wrong) or "the folder is empty")
+    # A buyer who skips step 3 still gets the report, and it says in one line that it is not signed.
+    nokey_home = work / "home_without_key"
+    nokey_home.mkdir()
+    env_nk = dict(r.env, HOME=str(nokey_home), USERPROFILE=str(nokey_home))
+    r.run("another buyer: install the licence and the pack", [r.bin / "sunglasses", "licence", "install",
+          dl / "licence.json", "--pack", dl / "test-pack.sgpack"], env=env_nk, has=("Pack installed",))
+    nokey_report = work / "report_without_key.json"
+    r.run("that buyer skipped step 3: the report is written and says it is not signed",
+          [r.bin / "sunglasses", "grade", "--no-machine", "--report", nokey_report], env=env_nk,
+          has=("Not signed: there is no receipts key on this machine", "sunglasses receipts init", "Report written to"))
+    r.steps += 1
+    try:
+        unsigned = "attestation" not in json.loads(nokey_report.read_text())
+    except Exception:
+        unsigned = False
+    r.say(f"\n== the report file of the buyer without a key carries no signature block\n(read) {nokey_report}: unsigned {unsigned}")
+    r.judge("an unsigned report has no signature block", unsigned, "the file carries an attestation or cannot be read")
+    # A buyer with no licence: the free report prints, no paid file is written, and the last line says so.
+    nolic_home = work / "home_without_licence"
+    nolic_home.mkdir()
+    env_nl = dict(r.env, HOME=str(nolic_home), USERPROFILE=str(nolic_home))
+    nolic_report = work / "report_without_licence.json"
+    code, out, err = r.split("a buyer with no licence asks for the paid report",
+                             [r.bin / "sunglasses", "grade", "--no-machine", "--report", nolic_report], env=env_nl)
+    r.judge("no licence: exit 4, the free grade on stdout, the reason on stderr, no file is written",
+            code == 4 and out.startswith("Sunglasses grade") and "No licence file found" in err
+            and not nolic_report.exists(),
+            f"exit {code} (want 4); reason on stderr: {'No licence file found' in err}; file written: {nolic_report.exists()}")
     keyout = r.sg("step 3: make your key", "receipts", "init", has=("Receipt key created", "fingerprint"))
     found = HEX64.findall(keyout)
     if not found:
