@@ -444,6 +444,113 @@
           }
         }
       }
+    },
+    "graded_folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "commit",
+        "commit_dirty",
+        "words"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "git",
+            "not_a_git_folder",
+            "unavailable",
+            "no_folder"
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          ]
+        },
+        "commit_dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "words": {
+          "enum": [
+            "A git folder with no commit yet.",
+            "A git folder.",
+            "Graded from a saved scan document: no folder was read, so no commit is named.",
+            "Not a git folder: no commit is named.",
+            "Not looked up: git did not answer.",
+            "Not looked up: git is not installed on this machine.",
+            "Not looked up: the git folder could not be opened.",
+            "Not looked up: the git settings in this folder name a program, and a folder's own programs are never run."
+          ]
+        }
+      }
+    },
+    "rule_set_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rule_set_flags": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "formula_version",
+        "exclude",
+        "exclude_count",
+        "exclude_digest",
+        "fail_below",
+        "no_machine",
+        "from_scan"
+      ],
+      "properties": {
+        "formula_version": {
+          "type": "integer"
+        },
+        "exclude": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 600,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$"
+          }
+        },
+        "exclude_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exclude_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "fail_below": {
+          "enum": [
+            null,
+            "A",
+            "B",
+            "C",
+            "D",
+            "F"
+          ]
+        },
+        "no_machine": {
+          "type": "boolean"
+        },
+        "from_scan": {
+          "type": "boolean"
+        }
+      }
+    },
+    "date_given_by_hand": {
+      "type": "boolean"
     }
   },
   "$defs": {

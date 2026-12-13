@@ -7,9 +7,8 @@ shows `verify` refuses it, with the check that catches it named. A control row s
 untouched report passes. The sweep row changes every member in turn, so a member the grade
 adds later is bound the day it appears.
 
-Members the grade does not carry yet (the commit and its dirty flag, the rule-set digest and
-flags, the hand-given date mark) have a row that is expected to fail until the grade fills them;
-when it starts to pass, that row has to be replaced by a tamper row of its own.
+The members that say how the grade was made (the commit and its dirty flag, the rule-set digest and
+flags, the hand-given date mark) each have a row below: changed or removed, `verify` refuses the report.
 """
 import copy
 import json
@@ -17,6 +16,7 @@ import json
 import pytest
 
 from sunglasses import attest, cli, licence
+from sunglasses import grade_provenance as _prov
 from sunglasses.receipts import keys
 
 from test_grade import _grade, _scan
@@ -26,10 +26,17 @@ FILES = [("pkg%d/mcp.json" % i, "mcp_servers", "%064x" % (i + 1)) for i in range
 NOT_GRADED = [("big/AGENTS.md", "too_large"), ("link/CLAUDE.md", "link_outside")]
 
 
+def _provenance(tmp_path):
+    """The four members of a grade made from a git folder at a commit with changes, a left-out pattern and a typed date."""
+    prov = _prov.collect(tmp_path, formula_version=2, exclude=["vendor*"], fail_below="C", date_by_hand=True)
+    prov["graded_folder"] = {"state": "git", "commit": "a" * 40, "commit_dirty": True, "words": _prov.WORDS["git"]}
+    return prov
+
+
 @pytest.fixture
 def signed(monkeypatch, tmp_path):
     scan = _scan(*[("pkg%d/mcp.json" % i, [("R-%d" % i, "high")]) for i in range(4)], ("sub/.mcp.json", [("R-x", "critical")]))
-    doc = _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 5}, files_read=FILES, not_graded=NOT_GRADED)
+    doc = _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 5}, files_read=FILES, not_graded=NOT_GRADED, provenance=_provenance(tmp_path))
     monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(licence, "paid_state", lambda *a, **k: _unlocked())
     keys.init(tmp_path / "home")
@@ -196,10 +203,40 @@ def test_sweep_every_member_of_the_signed_report_changed_in_turn_is_refused(sign
         _refused_by_digest(_tampered(paid, change), fp)
 
 
-# ---- what the grade does not carry yet ---------------------------------------------------------------
+# ---- how the grade was made ----------------------------------------------------------------------------
 
-@pytest.mark.parametrize("member", ["commit", "commit_dirty", "rule_set_digest", "rule_set_flags", "date_given_by_hand"])
-@pytest.mark.xfail(strict=True, reason="the grade does not carry this member yet; when it does, add its tamper row and delete this one")
-def test_not_in_the_grade_yet(signed, member):
+def test_the_report_carries_the_four_members(signed):
     paid, _ = signed
-    assert any(member in str(path) for path in _paths(paid)) or member in paid
+    assert paid["graded_folder"]["commit"] == "a" * 40 and paid["graded_folder"]["commit_dirty"] is True
+    assert len(paid["rule_set_digest"]) == 64 and paid["date_given_by_hand"] is True
+    assert paid["rule_set_flags"]["exclude"] == ["vendor*"] and paid["rule_set_flags"]["fail_below"] == "C"
+
+
+def test_the_commit_or_the_dirty_flag_or_the_folder_state_changed(signed):
+    paid, fp = signed
+    _refused_by_digest(_tampered(paid, lambda d: d["graded_folder"].__setitem__("commit", "b" * 40)), fp)
+    _refused_by_digest(_tampered(paid, lambda d: d["graded_folder"].__setitem__("commit_dirty", False)), fp)
+    _refused_by_digest(_tampered(paid, lambda d: d["graded_folder"].update(state="not_a_git_folder", commit=None, commit_dirty=None)), fp)
+
+
+def test_the_rule_set_digest_changed(signed):
+    paid, fp = signed
+    _refused_by_digest(_tampered(paid, lambda d: d.__setitem__("rule_set_digest", "0" * 64)), fp)
+
+
+@pytest.mark.parametrize("member, value", [("exclude", []), ("exclude_count", 0), ("exclude_digest", "0" * 64), ("fail_below", None),
+                                           ("no_machine", True), ("from_scan", True), ("formula_version", 1)])
+def test_a_flag_of_the_run_changed(signed, member, value):
+    paid, fp = signed
+    _refused_by_digest(_tampered(paid, lambda d: d["rule_set_flags"].__setitem__(member, value)), fp)
+
+
+def test_the_hand_given_date_mark_changed(signed):
+    paid, fp = signed
+    _refused_by_digest(_tampered(paid, lambda d: d.__setitem__("date_given_by_hand", False)), fp)
+
+
+@pytest.mark.parametrize("member", ["graded_folder", "rule_set_digest", "rule_set_flags", "date_given_by_hand"])
+def test_a_member_taken_out_of_the_report(signed, member):
+    paid, fp = signed
+    _refused_by_digest(_tampered(paid, lambda d: d.pop(member)), fp)

@@ -155,3 +155,27 @@ def test_a_finding_with_no_file_validates_and_a_file_name_with_a_control_charact
     assert _errors(report) == []
     report["findings_all"][0]["file"] = "a\tb.md"
     assert _errors(report)
+
+
+def test_a_report_carries_how_it_was_made_and_the_schema_names_each_member(report):
+    for member in ("graded_folder", "rule_set_digest", "rule_set_flags", "date_given_by_hand"):
+        assert member in report and member in SCHEMA["properties"]
+    assert _errors(report) == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d["graded_folder"].__setitem__("commit", "abc"),
+    lambda d: d["graded_folder"].__setitem__("state", "maybe"),
+    lambda d: d["graded_folder"].__setitem__("words", "Looks fine."),
+    lambda d: d["graded_folder"].__setitem__("extra", 1),
+    lambda d: d.__setitem__("rule_set_digest", "z" * 64),
+    lambda d: d["rule_set_flags"].__setitem__("fail_below", "G"),
+    lambda d: d["rule_set_flags"].__setitem__("exclude", ["a\nb"]),
+    lambda d: d["rule_set_flags"].__setitem__("exclude", ["x"] * 21),
+    lambda d: d["rule_set_flags"].__setitem__("no_machine", "yes"),
+    lambda d: d["rule_set_flags"].__setitem__("extra", 1),
+    lambda d: d.__setitem__("date_given_by_hand", "yes"),
+])
+def test_a_changed_how_it_was_made_member_is_refused(report, change):
+    change(report)
+    assert _errors(report)
