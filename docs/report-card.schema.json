@@ -520,7 +520,8 @@
                   "check_not_finished",
                   "names_cut",
                   "scanner_skip",
-                  "names_cut_listed"
+                  "names_cut_listed",
+                  "not_text"
                 ]
               },
               "why": {

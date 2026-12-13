@@ -101,7 +101,7 @@ def test_a_submodule_whose_folder_holds_nothing_here_is_named_and_one_that_holds
     code, doc = _grade(folder, tmp_path_factory)
     named = {e["file"]: e["reason"] for e in doc["not_graded"]["files"]}
     assert named == {"tools/agents": "submodule_empty"}                # the folder with files in it is not named
-    assert doc["letter"] == "A" and code == 3                            # no cap on the letter; the grade says it is incomplete
+    assert doc["letter"] == "D" and code == 3                            # one price: the letter is capped and the grade says it is incomplete
 
 
 def test_a_modules_file_that_names_a_way_up_or_an_absolute_path_names_nothing(tmp_path_factory):
@@ -145,29 +145,30 @@ def test_a_modules_file_that_is_a_pipe_does_not_make_the_grade_wait(tmp_path_fac
     env = dict(os.environ, PYTHONPATH=ROOT, PYTHONDONTWRITEBYTECODE="1", SUNGLASSES_HOME=str(tmp_path_factory.mktemp("home")))
     proc = subprocess.run([sys.executable, "-B", "-m", "sunglasses", "grade", folder, "--no-machine", "--json"],
                           capture_output=True, text=True, env=env, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
-    assert proc.returncode == 0 and json.loads(proc.stdout)["not_graded"]["count"] == 0
+    doc = json.loads(proc.stdout)
+    assert proc.returncode == 3 and [(e["file"], e["reason"]) for e in doc["not_graded"]["files"]] == [(".gitmodules", "unreadable")]
 
 
-def test_a_modules_file_that_is_a_link_is_not_followed(tmp_path_factory):
+def test_a_modules_file_that_is_a_link_is_not_followed_and_is_named(tmp_path_factory):
     outside = tmp_path_factory.mktemp("outside")
     (outside / "m").write_text('[submodule "a"]\n\tpath = tools/agents\n', encoding="utf-8")
     folder = _tree(tmp_path_factory.mktemp("lnk"), {"CLAUDE.md": CLEAN})
     os.symlink(str(outside / "m"), os.path.join(folder, ".gitmodules"))
     code, doc = _grade(folder, tmp_path_factory)
-    assert doc["not_graded"]["count"] == 0 and code == 0
+    assert [(e["file"], e["reason"]) for e in doc["not_graded"]["files"]] == [(".gitmodules", "unreadable")] and code == 3
 
 
 def test_a_submodule_path_with_a_linked_part_is_not_looked_at(tmp_path_factory):
     outside = tmp_path_factory.mktemp("outside2")
     (outside / "sub").mkdir()
-    folder = _tree(tmp_path_factory.mktemp("mid"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = vendor/sub\n'})
-    os.symlink(str(outside), os.path.join(folder, "vendor"))                       # a link in the middle of the path
+    folder = _tree(tmp_path_factory.mktemp("mid"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = mods/sub\n'})
+    os.symlink(str(outside), os.path.join(folder, "mods"))                         # a link in the middle of the path
     code, doc = _grade(folder, tmp_path_factory)
-    assert doc["not_graded"]["count"] == 0 and code == 0
-    other = _tree(tmp_path_factory.mktemp("mid2"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = vendor/sub\n'})
-    os.makedirs(os.path.join(other, "vendor"))                                    # control: the same path with real folders is listed
+    assert [(e["file"], e["reason"]) for e in doc["not_graded"]["files"]] == [("mods", "folder_link")]       # the link is named; the path through it is not looked at
+    other = _tree(tmp_path_factory.mktemp("mid2"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = mods/sub\n'})
+    os.makedirs(os.path.join(other, "mods"))                                    # control: the same path with real folders is listed
     _, doc2 = _grade(other, tmp_path_factory)
-    assert [e["file"] for e in doc2["not_graded"]["files"]] == ["vendor/sub"]
+    assert [e["file"] for e in doc2["not_graded"]["files"]] == ["mods/sub"]
 
 
 def test_a_graded_path_that_is_itself_a_link_is_refused_before_anything_is_read(tmp_path_factory):

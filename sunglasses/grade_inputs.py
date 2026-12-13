@@ -216,6 +216,35 @@ def _run_checks(st_out, rel, data):
 
 
 _NOT_WALKED = frozenset({".git", "__pycache__"})
+
+
+_place_memo = {}
+
+
+def _agent_place(rel_dir):
+    """True when the path rules read agent files in this folder or below it (a skills, commands, agents, hooks or rules folder of a
+    tool), found by asking the rules about two names no agent file has. Inside such a place a folder's name leaves no file out, so a skill
+    called build or dist is read like any other. The top of the tree and plain source folders are not agent places."""
+    if rel_dir in ("", "."):
+        return False
+    got = _place_memo.get(rel_dir)
+    if got is None:
+        got = (_grade.section_of(rel_dir + "/zz-probe.md") is not None
+               or _grade.section_of(rel_dir + "/zz/zz-probe.md") is not None)
+        if len(_place_memo) > 50_000:
+            _place_memo.clear()
+        _place_memo[rel_dir] = got
+    return got
+
+
+def _through_left_out_name(rel_path):
+    """True when the folders above this relative path include one the grade leaves out, counting only the folders that are not
+    inside an agent place."""
+    parts = rel_path.split("/")[:-1]
+    for i, part in enumerate(parts):
+        if part in _PRUNE and not _agent_place("/".join(parts[:i])):
+            return True
+    return False
 MAX_LISTED_IN_LEFT_OUT = 1000
 MAX_COUNTED_PAST_CUT = 200_000          # past the 1,000 named, files are only counted, up to this many
 
@@ -394,16 +423,14 @@ def stage_files(root, dest, exclude=(), observe_only=False):
             rel_d = d if rel_here == "." else rel_here + "/" + d
             if os.path.islink(full_d):
                 # A link to a folder is never walked, before anything else is done with the name: an excluded or pruned folder is
-                # listed by walking it, and a walk that starts at a link lists what is outside the graded folder. A link that
-                # carries the name of a pruned folder is passed over as it always was; any other link is named.
-                if d in _PRUNE:
-                    continue
+                # listed by walking it, and a walk that starts at a link lists what is outside the graded folder. Every link to a
+                # folder is named, whatever its name is, the names of the left-out folders included.
                 if exclude:
                     used |= _excluded(rel_d, exclude)
                 st_out.links += 1
                 st_out.not_graded.append((rel_d, "folder_link"))
                 continue
-            if d in _PRUNE:
+            if d in _PRUNE and not _agent_place(rel_here if rel_here != "." else ""):
                 _name_left_out_folder(st_out, full_d, rel_d, root)
                 continue
             if exclude:
@@ -450,7 +477,7 @@ def stage_files(root, dest, exclude=(), observe_only=False):
                     left("link_outside", "links")
                     continue
                 rel_real = os.path.relpath(real, root_real).replace(os.sep, "/")
-                if any(part in _PRUNE for part in rel_real.split("/")[:-1]) or (exclude and _excluded(rel_real, exclude)):
+                if _through_left_out_name(rel_real) or (exclude and _excluded(rel_real, exclude)):
                     left("link_left_out_folder", "links")
                     continue
                 if not os.path.isfile(real):
@@ -487,6 +514,10 @@ def stage_files(root, dest, exclude=(), observe_only=False):
             st_out.read_files.append((rel, section, hashlib.sha256(data).hexdigest()))
             if _is_pointer_text(data):
                 left("pointer_text", "skipped")              # the real content is kept elsewhere: nothing here to grade
+                taken += 1
+                continue
+            if use_checks and _is_not_text(data):
+                left("not_text", "skipped")                  # a UTF-16 or UTF-32 file, or one with NUL bytes: the checks cannot read it, so it is named
                 taken += 1
                 continue
             if observe_only:
@@ -536,8 +567,94 @@ def _is_pointer_text(data):
     return any(l.startswith(b"oid sha256:") for l in lines) and any(l.startswith(b"size ") for l in lines)
 
 
-_MAX_GITMODULES = 65536
-_SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(.+?)\s*$")
+_WIDE_MARKS = (b"\xff\xfe", b"\xfe\xff")        # UTF-16 (and UTF-32 little-endian) marks; UTF-32 big-endian opens with NUL bytes
+
+
+def _is_not_text(data):
+    """True when an instruction file opens with a UTF-16 or UTF-32 mark or holds a NUL byte: the checks read bytes as UTF-8 text, so
+    such a file would pass them unseen. It is named, never graded as clean."""
+    return data[:2] in _WIDE_MARKS or b"\x00" in data
+
+
+_MAX_GITMODULES = 2 * 1024 * 1024       # as large as an instruction file may be; past it the file is read in part, and said so
+_MAX_SUBMODULE_PATHS = 2000              # as many as the grade reads files; past it the list is read in part, and said so
+_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "\\": "\\", '"': '"'}
+
+
+def _config_value(text):
+    """The value of a git config line: quoted and bare parts joined, escapes undone inside quotes, a comment (# or ;) outside quotes
+    ending it, the space around it trimmed."""
+    out, quoted, i = [], False, 0
+    while i < len(text):
+        c = text[i]
+        if quoted:
+            if c == "\\" and i + 1 < len(text):
+                out.append(_ESCAPES.get(text[i + 1], text[i + 1]))
+                i += 2
+                continue
+            if c == '"':
+                quoted = False
+            else:
+                out.append(c)
+        elif c == '"':
+            quoted = True
+        elif c in "#;":
+            break
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out).strip()
+
+
+def _config_lines(text):
+    """The logical lines of a git config file: a line that ends in a backslash goes on to the next."""
+    pending = ""
+    for raw in text.splitlines():
+        line = raw.rstrip("\r")
+        if line.endswith("\\") and (len(line) - len(line.rstrip("\\"))) % 2 == 1:
+            pending += line[:-1]
+            continue
+        yield pending + line
+        pending = ""
+    if pending:
+        yield pending
+
+
+def _submodule_paths(text):
+    """Every `path` value of a [submodule ...] section, read the way git reads a config file: section and key names in any case, any
+    spacing, a key on the section line, quoted values, comments, continued lines. Returns (paths, cut): `cut` is True past the limit."""
+    paths, in_submodule = [], False
+    for logical in _config_lines(text):
+        rest = logical.lstrip()
+        while rest:
+            if rest[0] in "#;":
+                break
+            if rest[0] == "[":
+                end, quoted, k = None, False, 1
+                while k < len(rest):
+                    ch = rest[k]
+                    if quoted and ch == "\\":
+                        k += 2
+                        continue
+                    if ch == '"':
+                        quoted = not quoted
+                    elif ch == "]" and not quoted:
+                        end = k
+                        break
+                    k += 1
+                if end is None:
+                    break
+                head = rest[1:end].strip().split('"', 1)[0].strip().split(".", 1)[0].strip().lower()
+                in_submodule = head == "submodule"
+                rest = rest[end + 1:].lstrip()
+                continue
+            name = re.match(r"([A-Za-z][A-Za-z0-9-]*)\s*(=)?", rest)
+            if name and in_submodule and name.group(2) and name.group(1).lower() == "path":
+                paths.append(_config_value(rest[name.end():]))
+                if len(paths) > _MAX_SUBMODULE_PATHS:
+                    return paths[:_MAX_SUBMODULE_PATHS], True
+            break
+    return paths, False
 
 
 def _folder_state(root, parts):
@@ -559,24 +676,35 @@ def _folder_state(root, parts):
 
 
 def _name_missing_submodules(st_out, root):
-    """Each submodule .gitmodules names whose folder holds no files here is listed (no cap in the letter; the exit says something in scope went unread):
-    its agent files were never in this folder. At most 200 paths of the file are looked at, and a longer list is cut without a count (a stated limit)."""
+    """Each submodule .gitmodules names whose folder holds no files here is listed and caps the letter like any other unread folder:
+    its agent files were never in this folder. A .gitmodules that cannot be opened, is not UTF-8 text, or is longer than the grade reads
+    is named itself, so a list that could not be read is never taken for an empty one."""
     path = os.path.join(root, ".gitmodules")
     try:
-        got = _read_bounded(path, _MAX_GITMODULES)          # opened once, no link followed, never blocks, a plain file only
+        got = _read_bounded(path, _MAX_GITMODULES, partial=True)      # opened once, no link followed, never blocks, a plain file only
+    except FileNotFoundError:
+        return
     except OSError:
+        st_out.not_graded.append((".gitmodules", "unreadable"))
+        st_out.skipped += 1
         return
     if got is None:
+        st_out.not_graded.append((".gitmodules", "unreadable"))
+        st_out.skipped += 1
         return
-    text = got[0].decode("utf-8", "replace")
+    data, _ident, truncated = got
+    if _is_not_text(data):
+        st_out.not_graded.append((".gitmodules", "not_text"))
+        st_out.skipped += 1
+        return
+    paths, cut = _submodule_paths(data.decode("utf-8", "replace"))
+    if truncated or cut:
+        st_out.not_graded.append((".gitmodules", "read_in_part"))
+        st_out.skipped += 1
     seen = set()
-    for line in text.splitlines():
-        m = _SUBMODULE_PATH.match(line)
-        if not m:
-            continue
-        raw = m.group(1).strip().strip('"')
+    for raw in paths:
         rel = raw.rstrip("/")
-        if not rel or raw.startswith(("/", "\\")) or rel in seen or ".." in rel.split("/") or "\x00" in rel or len(seen) >= 200:
+        if not rel or raw.startswith(("/", "\\")) or rel in seen or ".." in rel.split("/") or "\x00" in rel:
             continue
         seen.add(rel)
         if _folder_state(root, rel.split("/")) == "empty":
