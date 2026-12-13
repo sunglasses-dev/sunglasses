@@ -5,6 +5,24 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.36] — 2026-12-13
+
+### Security
+
+- A name and its value read the same when the sign between them is written as an escape. The fold that the regex rules read decodes a written equals sign or colon from a numeric reference, the named references `&equals;` and `&colon;`, the percent codes `%3d` and `%3a`, and the backslash escapes `\x3d`, `\x3a`, `\u003d` and `\u003a`, in either letter case. Each form is read only as the whole escape, so a longer escape that starts with a backslash and a u, and a malformed percent code, stay as written. A text without one of these forms gets the same decision as before.
+
+### Changed
+
+- The step that decides a severity downgrade places each character of a decoded view in the input. For a view that decodes a written sign, it places nothing from the first written sign on and answers unknown there, so a downgrade is decided only on positions it can place. That step cuts and redacts nothing.
+
+- The release workflow publishes the MCP registry entry from a job of its own, which signs in with the workflow run's own identity and holds no stored token or secret. The job waits for the PyPI upload, because the registry checks that the version is on PyPI. A registry problem does not turn a good upload into a failed release. The job refuses to run unless `server.json` names `io.github.sunglasses-dev/sunglasses` and carries the version of the tag.
+
+- This release adds no rule. The pattern counts, the proxy and the other rules are those of 0.6.35.
+
+### Known limits
+
+- Only the forms listed above are read. Any other way of writing the sign is read as written.
+
 ## [0.6.35] — 2026-12-11
 
 ### Security
