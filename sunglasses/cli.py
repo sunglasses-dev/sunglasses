@@ -4861,7 +4861,14 @@ def _write_report_file(path, paid):
         while data:                               # a write may take fewer bytes than it was given
             data = data[os.write(fd, data):]
         os.fsync(fd)
-    finally:
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(path)                       # this run made the file (O_EXCL): a part of a report is not left behind
+        except OSError:
+            pass
+        raise
+    else:
         os.close(fd)
 
 

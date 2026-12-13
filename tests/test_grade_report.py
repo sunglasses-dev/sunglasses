@@ -294,3 +294,21 @@ def test_the_help_names_the_exit_code(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         cli.main()
     assert "exits 4" in " ".join(out.getvalue().split())
+
+
+def test_a_write_that_fails_part_way_leaves_no_file_and_the_next_run_can_write(tmp_path, monkeypatch):
+    report = tmp_path / "report.json"
+    real_write, calls = os.write, []
+
+    def failing(fd, data):
+        calls.append(len(data))
+        if len(calls) == 1:
+            return real_write(fd, data[:10])               # a short first write
+        raise OSError(28, "no space left on device")
+    monkeypatch.setattr(os, "write", failing)
+    with pytest.raises(OSError):
+        cli._write_report_file(str(report), {"a": 1})
+    monkeypatch.undo()
+    assert not report.exists()
+    cli._write_report_file(str(report), {"a": 1})
+    assert json.loads(report.read_text()) == {"a": 1}
