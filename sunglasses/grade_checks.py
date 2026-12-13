@@ -631,7 +631,8 @@ _STRONG_PAYLOAD = re.compile(
 
 
 def _own_prefix(path):
-    p = (path or "").replace("\\", "/").lower()
+    from .grade_agent_locations import fold_name
+    p = fold_name((path or "").replace("\\", "/"))
     if p.endswith("claude.md") or ".claude/" in p:
         return "claude"
     if p.endswith("gemini.md"):
