@@ -148,3 +148,65 @@ def test_a_path_with_any_control_character_at_all_is_refused_a_trailing_newline_
     assert _errors(V_PAID, doc)
     doc["findings_all"][0]["file"] = "a b.md"
     assert _errors(V_PAID, doc) == []
+
+
+# ---- every not-graded reason the grade can write is one the schema names
+
+def _reason_enum(schema):
+    return set(schema["properties"]["not_graded"]["properties"]["files"]["items"]["properties"]["reason"]["enum"])
+
+
+@pytest.mark.parametrize("schema", [PAID, FREE], ids=["paid", "free"])
+def test_the_schema_names_every_not_graded_reason_the_grade_has(schema):
+    from sunglasses import grade
+    assert set(grade.NOT_GRADED_REASONS) <= _reason_enum(schema), sorted(set(grade.NOT_GRADED_REASONS) - _reason_enum(schema))
+
+
+def test_a_reason_the_grade_gains_that_the_schema_lacks_makes_the_row_fail(monkeypatch):
+    from sunglasses import grade
+    monkeypatch.setitem(grade.NOT_GRADED_REASONS, "a_new_reason", ("file", "left out for a new reason"))
+    assert not set(grade.NOT_GRADED_REASONS) <= _reason_enum(PAID)
+
+
+@pytest.mark.parametrize("reason", sorted(__import__("sunglasses.grade", fromlist=["x"]).NOT_GRADED_REASONS))
+def test_a_report_with_each_reason_in_its_not_graded_list_validates(monkeypatch, tmp_path, project, reason):
+    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=True)
+    doc["not_graded"] = {"count": 1, "files": [{"file": "a.md", "reason": reason, "why": "A reason."}], "files_not_shown": 0}
+    assert _errors(V_PAID, doc) == []
+    doc["not_graded"]["files"][0]["reason"] = reason + "_x"
+    assert _errors(V_PAID, doc)
+
+
+def test_an_orders_member_validates_when_present_and_a_stray_member_in_it_does_not(monkeypatch, tmp_path, project):
+    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=True)
+    doc["orders"] = {"count": 1, "files": [{"file": "CLAUDE.md", "line": 2, "id": "GLS-X-1", "name": "A name", "severity": "high"}], "files_not_shown": 0}
+    assert _errors(V_PAID, doc) == []
+    doc["orders"]["files"][0]["extra"] = 1
+    assert _errors(V_PAID, doc)
+
+
+# ---- a list of 4096 files: the schema, the signer and verify all hold it, and nothing holds 4097
+
+def _listed(n):
+    return {"count": n, "digest": "a" * 64, "files_not_shown": 0,
+            "files": [{"file": f"d{i % 50}/" + "n" * 120 + f"{i}.md", "section": "instructions_skills", "sha256": f"{i:064x}"} for i in range(n)]}
+
+
+def test_the_schema_takes_a_read_list_of_4096_files_and_refuses_4097(monkeypatch, tmp_path, project):
+    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=True)
+    doc["files_read"] = _listed(4096)
+    assert _errors(V_PAID, doc) == []
+    doc["files_read"] = _listed(4097)
+    assert _errors(V_PAID, doc)
+
+
+def test_the_signer_and_verify_hold_a_4096_file_list_at_its_size_and_the_signer_refuses_4097(tmp_path):
+    from sunglasses import attest
+    keys.init(tmp_path / "home")
+    kw = dict(date="2026-12-15", tool_version="0.6.38", formula_version=2)
+    signed = attest.sign_report({"letter": "A", "files_read": _listed(4096)}, tmp_path / "home", **kw)
+    raw = (json.dumps(signed, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    assert 500_000 < len(raw) < attest.MAX_REPORT_BYTES
+    assert attest.verify_report(raw, key_fp=signed["attestation"]["signer_fp"]).exit_code() == 0
+    with pytest.raises(attest.NotSignable):
+        attest.sign_report({"letter": "A", "files_read": _listed(4097)}, tmp_path / "home", **kw)

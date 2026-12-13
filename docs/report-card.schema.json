@@ -484,7 +484,9 @@
                   "folder_link",
                   "folder_unreadable",
                   "excluded",
-                  "left_out_folder"
+                  "left_out_folder",
+                  "excluded_file",
+                  "ignore_list"
                 ]
               },
               "why": {
@@ -627,6 +629,69 @@
           "maxLength": 300,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        }
+      }
+    },
+    "orders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "files",
+        "files_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "line",
+              "id",
+              "name",
+              "severity"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "line": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "severity": {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low",
+                  "info"
+                ]
+              }
+            }
           }
         }
       }
