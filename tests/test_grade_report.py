@@ -160,3 +160,31 @@ def test_the_report_file_is_written_to_the_end_when_a_write_takes_part_of_it(tmp
     cli._write_report_file(str(target), doc)
     assert json.loads(target.read_text()) == doc
     assert len(calls) > 20                 # red control: one call would have cut the file at seven bytes
+
+
+# ---- a report that cannot be signed still ends in one plain line -----------------------------
+
+def test_a_value_the_signed_form_refuses_gives_one_plain_line_and_an_unsigned_report(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    report = tmp_path / "report.json"
+
+    def refuse(body, home, **kw):
+        raise attest.NotSignable("$.checks[2].notes[0].file: control character U+0009")
+    monkeypatch.setattr(attest, "sign_report", refuse)
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15",
+                          "--report", str(report))
+    assert "Traceback" not in out + err
+    assert ("Not signed: the report holds a value that cannot be signed "
+            "($.checks[2].notes[0].file: control character U+0009). It is written without a signature.") in out
+    assert "cannot be used (NotSignable)" not in out         # the key line is not borrowed for this
+    doc = json.loads(report.read_text())
+    assert "attestation" not in doc and doc["check_fixes"]
+    assert f"Report written to {report}" in out
+
+
+def test_a_report_with_a_lone_surrogate_is_written_as_plain_ascii_escapes(tmp_path):
+    target = tmp_path / "out.json"
+    doc = {"letter": "B", "file": "a\udcffb"}
+    cli._write_report_file(str(target), doc)
+    assert json.loads(target.read_text()) == doc
+    assert "\\udcff" in target.read_text()

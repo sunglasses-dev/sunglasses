@@ -4821,6 +4821,8 @@ def _paid_report(path, doc):
                                        formula_version=doc["formula_version"], licence_ref=None)
         lines.append("Signed with your receipts key. Check it with: sunglasses verify " + path
                      + " --key-fp <your fingerprint>")
+    except _attest.NotSignable as exc:            # a value the signed form refuses; the report is still written
+        lines.append("Not signed: the report holds a value that cannot be signed (" + str(exc) + "). It is written without a signature.")
     except _attest.NoKey:
         lines.append("Not signed: there is no receipts key on this machine. Run `sunglasses receipts init`, write the fingerprint it prints down somewhere else, then run this again.")
     except ImportError:
@@ -4833,6 +4835,10 @@ def _paid_report(path, doc):
 def _write_report_file(path, paid):
     """Write the report to a new file, owner-only; an existing file or a link is never written over."""
     text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:                    # a lone surrogate: spell it as an escape, which is plain ASCII
+        text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
     nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
     try:
