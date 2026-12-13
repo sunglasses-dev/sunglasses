@@ -401,6 +401,40 @@ def test_a_pack_text_with_a_word_the_product_does_not_use_is_refused_naming_wher
     assert stem not in str(err).lower() and where.split(".")[-1].split("[")[0] in str(err)
 
 
+def _three_refs():
+    return [{"framework": "owasp_llm_top10", "id": f"LLM0{n}", "name": f"Reference {n}"} for n in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+@pytest.mark.parametrize("field", ["id", "name"])
+@pytest.mark.parametrize("stem", _STEMS)
+def test_every_reference_of_a_row_is_held_to_the_vocabulary_not_only_the_last(kit, position, field, stem):
+    private, fp, trusted = kit
+    body = _body()
+    refs = _three_refs()
+    refs[position][field] = f"The {stem} entry"
+    body["fixes"][_first_key()]["refs"] = refs
+    err = _refused("PACK_WORDS", _bytes(_signed(private, fp, body)), trusted)
+    assert stem not in str(err).lower()
+
+
+def test_a_row_with_three_ordinary_references_still_loads(kit):
+    """Control for the row above."""
+    private, fp, trusted = kit
+    body = _body()
+    body["fixes"][_first_key()]["refs"] = _three_refs()
+    assert packfile.verify_pack(_bytes(_signed(private, fp, body)), trusted=trusted)
+
+
+def test_a_word_in_the_second_row_after_a_clean_first_row_is_refused(kit):
+    private, fp, trusted = kit
+    body = _body()
+    keys = sorted(body["fixes"])
+    body["fixes"][keys[1]]["refs"] = [{"framework": "owasp_llm_top10", "id": "LLM01", "name": "Prompt Injection"},
+                                      {"framework": "owasp_llm_top10", "id": "LLM02", "name": "An " + _STEMS[0] + " guide"}]
+    _refused("PACK_WORDS", _bytes(_signed(private, fp, body)), trusted)
+
+
 def test_a_pack_with_ordinary_words_that_only_look_similar_still_loads(kit):
     private, fp, trusted = kit
     body = _body()

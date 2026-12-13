@@ -148,12 +148,12 @@ def _shape(doc: dict) -> None:
         refs = row["refs"]
         if not isinstance(refs, list):
             raise PackRefused("PACK_SHAPE", f"{key}.refs")
-        for ref in refs:
+        for n, ref in enumerate(refs):
             if (not isinstance(ref, dict) or set(ref) != _REF_FIELDS
                     or not all(isinstance(ref[f], str) and ref[f] for f in _REF_FIELDS)
                     or ref["framework"] not in _FRAMEWORKS):
                 raise PackRefused("PACK_SHAPE", f"{key}.refs entry")
-            texts.update({"refs.id": ref["id"], "refs.name": ref["name"]})
+            texts.update({f"refs[{n}].id": ref["id"], f"refs[{n}].name": ref["name"]})
         for where, text in texts.items():
             if _VOCABULARY.search(text):
                 raise PackRefused("PACK_WORDS", f"{key}.{where}")
