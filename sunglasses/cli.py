@@ -5023,22 +5023,37 @@ def _grade_help():
     return GRADE_HELP + f"\n\nChecks on instruction files and skills: {names}."
 
 
-def _write_badge(path, text):
-    """Write the badge whole or not at all: a temporary file beside it, then a rename."""
-    folder = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(prefix=".grade-badge-", suffix=".tmp", dir=folder)
+def _write_badge(path, text, graded_folder=None):
+    """Write the badge whole or not at all: a temporary file beside it, then a rename.
+
+    The folder is reached by the same routine the report uses (`_publish_folder`), so a badge is never written through a link that
+    sits in the graded folder or under it. The graded folder is untrusted input, and the name typed on the command line may look
+    as if it is inside it."""
+    absolute = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+    name = os.path.basename(absolute)
+    folder = _publish_folder(os.path.dirname(absolute), graded_folder, "badge")
+    temporary = ".grade-badge-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex())
+    made = False
     try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_NOFOLLOW if sys.platform != "win32" else 0), 0o600, dir_fd=folder)
+        made = True
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-        if os.path.islink(path) or os.path.isdir(path):
-            raise OSError("the badge path became a link or a folder")
-        os.replace(tmp, path)
-    except BaseException:
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+            kind = os.lstat(name, dir_fd=folder).st_mode
+        except FileNotFoundError:
+            kind = None
+        if kind is not None and (stat.S_ISLNK(kind) or stat.S_ISDIR(kind)):
+            raise OSError("the badge path became a link or a folder")
+        os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+        made = False
+    finally:
+        if made:
+            try:
+                os.unlink(temporary, dir_fd=folder)
+            except OSError:
+                pass
+        os.close(folder)
 
 
 def _paid_report(path, doc):
@@ -5160,7 +5175,7 @@ def _inside(fd, graded):
             os.close(each)
 
 
-def _report_folder_fd(folder, graded=None):
+def _report_folder_fd(folder, graded=None, what="report"):
     """An open descriptor for `folder`, reached one entry at a time from the top, each folder held before the next is opened.
 
     A link is read, never followed by the system, so every step of where it leads is taken from a held folder. A link that sits in the graded
@@ -5186,11 +5201,11 @@ def _report_folder_fd(folder, graded=None):
                 except OSError:
                     raise exc from None                 # not a link: a file where a folder was meant, or something that changed
                 if graded is not None and _inside(fd, graded):
-                    raise ReportRefused("a folder on the way to the report is a link inside the folder that was graded, "
-                                        "and a report is not written through it") from None
+                    raise ReportRefused(f"a folder on the way to the {what} is a link inside the folder that was graded, "
+                                        f"and a {what} is not written through it") from None
                 steps += 1
                 if steps > _MAX_LINK_STEPS:
-                    raise ReportRefused("the folder for the report passes through too many links, so no report was written") from None
+                    raise ReportRefused(f"the folder for the {what} passes through too many links, so no {what} was written") from None
                 if target.startswith(os.sep):
                     os.close(fd)
                     fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
@@ -5202,6 +5217,19 @@ def _report_folder_fd(folder, graded=None):
         os.close(fd)
         raise
     return fd
+
+
+def _publish_folder(folder, graded_folder=None, what="report"):
+    """The held folder a file of ours (the report or the badge) is published into, reached one entry at a time with the guard against a link
+    inside the graded folder. `graded_folder` is the folder that was graded (None when the grade came from a saved scan)."""
+    graded = None
+    if graded_folder is not None:
+        try:
+            made = os.stat(graded_folder)                    # what the graded folder is; the grade has refused a graded path that is a link
+            graded = (made.st_dev, made.st_ino)
+        except OSError:
+            graded = None
+    return _report_folder_fd(folder, graded, what)
 
 
 def _link_refusal(exc):
@@ -5228,14 +5256,7 @@ def _write_report_file(path, paid, graded_folder=None):
     nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
     absolute = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
     name = os.path.basename(absolute)
-    graded = None
-    if graded_folder is not None:
-        try:
-            graded = os.stat(graded_folder)                    # what the graded folder is; the grade has refused a graded path that is a link
-            graded = (graded.st_dev, graded.st_ino)
-        except OSError:
-            graded = None
-    folder = _report_folder_fd(os.path.dirname(absolute), graded)
+    folder = _publish_folder(os.path.dirname(absolute), graded_folder)
     temporary = ".sunglasses-report-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex())
 
     def remove(entry):
@@ -5381,9 +5402,9 @@ def cmd_grade(args):
     badge_not_written = None                        # the grade is made by now: a badge that cannot be written is not a refusal, it is exit 4
     if badge is not None:
         try:
-            _write_badge(badge, _grade.render_badge(doc))
+            _write_badge(badge, _grade.render_badge(doc), graded_folder=None if args.from_scan is not None else args.path)
         except OSError as exc:
-            badge_not_written = f"the badge could not be written ({exc.__class__.__name__})"
+            badge_not_written = str(exc) if isinstance(exc, ReportRefused) else f"the badge could not be written ({exc.__class__.__name__})"
         else:
             shown = os.path.basename(badge) if os.path.isabs(badge) else badge
             readme_line = _grade.badge_markdown(doc, shown)      # the link text is the name as given, percent-encoded

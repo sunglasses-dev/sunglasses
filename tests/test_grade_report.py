@@ -348,7 +348,7 @@ def test_without_report_the_free_grade_is_not_touched_by_the_windows_refusal(mon
 
 
 def _broken_badge(monkeypatch):
-    def boom(path, svg):
+    def boom(path, svg, graded_folder=None):
         raise PermissionError("no")
     monkeypatch.setattr(cli, "_write_badge", boom)
 
