@@ -482,3 +482,40 @@ def pytest_collection_finish(session):
         f"running against this repository, and two sessions here invent "
         f"failures in one direction and hide them in the other. Narrow the "
         f"expression, or wait.")
+
+
+# ---------------------------------------------------------------------------
+# Short ids for long parametrize values.
+#
+# pytest builds a test's id from its parameters. Older pytest (the one the
+# Python 3.9 legs install) writes a long string or bytes value into the id whole,
+# so a test that is parametrized with a 450 KB string has a 450 KB id. CI runs
+# `--durations=0`, which prints the id three times per test; one such line is
+# 4 MB, and a 3.9 leg that takes 45 minutes on 3.12 took up to six hours. This
+# hook gives a long value a short readable id (its first characters, its length
+# and a short digest, so two long values with one beginning stay distinct). A
+# value of 48 characters or fewer keeps the id pytest would have given it, and an
+# explicit `ids=` or `pytest.param(id=...)` still wins, so nothing already short
+# changes its id.
+# ---------------------------------------------------------------------------
+PARAM_ID_MAX = 48
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    import hashlib
+    import re as _re
+    if isinstance(val, _re.Pattern):
+        val = val.pattern
+    if isinstance(val, str):
+        if len(val) <= PARAM_ID_MAX and len(val.encode("unicode_escape")) <= PARAM_ID_MAX:
+            return None                    # short as pytest writes it (a non-ASCII character is written as six)
+        head = val[:30].encode("unicode_escape").decode("ascii")[:30]
+        digest = hashlib.sha1(val.encode("utf-8", "surrogatepass")).hexdigest()[:6]
+    elif isinstance(val, (bytes, bytearray)):
+        if len(val) <= PARAM_ID_MAX:
+            return None
+        head = bytes(val[:30]).decode("latin-1").encode("unicode_escape").decode("ascii")[:30]
+        digest = hashlib.sha1(bytes(val)).hexdigest()[:6]
+    else:
+        return None
+    return f"{head}~{len(val)}~{digest}"
