@@ -422,11 +422,13 @@ _PACK_WHY = {
 }
 
 
-def _refusal_words(exc: Exception) -> str:
-    """Why a pack was refused, in plain words with the checker's code after it in brackets.
-    A refusal that carries no code this module knows keeps the class name alone."""
+def _refusal_words(exc: Exception, with_code: bool = True) -> str:
+    """Why a pack was refused, in plain words, and with the checker's code after it in brackets unless `with_code` is False
+    (the install command speaks in words alone). A refusal that carries no code this module knows keeps the class name alone."""
     code = _refusal_name(exc)
     why = _PACK_WHY.get(code)
+    if not with_code:
+        return why or "the checker refused it"
     return f"{why} ({code})" if why else f"the checker refused it ({code})"
 
 
@@ -599,15 +601,22 @@ def _plain_source(path, limit: int):
     return data, None
 
 
+def _without_summary(line: str) -> str:
+    """The state line as the status command shows it. The grade prints the free summary after its own line; this command prints none,
+    so it does not promise one."""
+    tail = "; showing the free summary."
+    return line[:-len(tail)] + "." if line.endswith(tail) else line
+
+
 def status(home=None, *, today=None, trusted_keys=None, verify_pack=None, formula_version=None) -> CommandResult:
     """One plain line per state. Code 0 only when the paid report would run."""
     state = paid_state(home, today=today, trusted_keys=trusted_keys, verify_pack=verify_pack,
                        formula_version=formula_version)
     lic = state.licence
     if not lic.ok:
-        return CommandResult(False, 1, (lic.line,))
+        return CommandResult(False, 1, (_without_summary(lic.line),))
     lines = [f"Licence ok: {_short_org(lic.org)}, valid until {lic.expires} (UTC)."]
-    lines.append("Pack ok." if state.pack_status == PACK_OK else state.pack_line)
+    lines.append("Pack ok." if state.pack_status == PACK_OK else _without_summary(state.pack_line))
     return CommandResult(state.unlocked, 0 if state.unlocked else 1, tuple(lines))
 
 
@@ -1303,7 +1312,7 @@ def install(file, pack=None, *, home=None, today=None, trusted_keys=None, verify
             checked = (checker(pack_bytes) if formula_version is None
                        else checker(pack_bytes, formula_version=formula_version))
         except Exception as exc:
-            return _refused(1, f"Not installed: {_refusal_words(exc)}.")
+            return _refused(1, f"Not installed: {_refusal_words(exc, with_code=False)}.")
         issued = _date(checked.get("issued") if isinstance(checked, dict) else getattr(checked, "issued", None))
         if issued is None:
             return _refused(1, "Not installed: the pack has no issue date.")
