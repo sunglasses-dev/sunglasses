@@ -349,7 +349,7 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str, containers: bool =
     code_g, out_g, err_g = r.split("that buyer asks for the paid report: the free report still prints",
             [r.bin / "sunglasses", "grade", "--no-machine", "--report", old_report], env=env_op)
     r.judge("with no usable pack the free report prints, exit 4, no paid file",
-            code_g == 4 and out_g.startswith("Sunglasses grade") and "No paid report written" in out_g and not old_report.exists(),
+            code_g == 4 and out_g.startswith("Sunglasses grade") and "No paid report written" in out_g + err_g and not old_report.exists(),
             f"exit {code_g}; file written: {old_report.exists()}")
     # A buyer who skips step 3 still gets the report, and it says in one line that it is not signed.
     nokey_home = work / "home_without_key"
@@ -726,7 +726,18 @@ def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Pa
         code_l, out_l, _ = timed([r.bin / "sunglasses", "grade", "--date", "2026-12-12"], link_dir, r.env, 60)
         code_b, out_b, _ = timed([r.bin / "sunglasses", "grade", "--date", "2026-12-12"], bare_dir, r.env, 60)
         def machine(o):
-            return o.split("\nThis machine\n", 1)[-1].split("\n\n", 1)[0] if "\nThis machine\n" in o else ""
+            # the block under the "This machine" heading (the heading carries a note in newer versions), up to the blank line;
+            # empty when it is missing or has no guard line, so a changed heading can not make two empty blocks look equal
+            lines = o.splitlines()
+            head = next((i for i, ln in enumerate(lines) if ln.startswith("This machine")), None)
+            if head is None:
+                return ""
+            block = []
+            for ln in lines[head + 1:]:
+                if not ln.strip():
+                    break
+                block.append(ln)
+            return "\n".join(block) if any("Runtime guard" in ln for ln in block) else ""
         same_block = bool(machine(out_b)) and machine(out_l) == machine(out_b)
         r.say(f"[exit {code_l} and {code_b}] machine blocks equal: {same_block}")
         later("a link out as the project config is not read", same_block, "the guard line differs from the one with no project config: the file outside was read through the link", PROJECT_CONFIG_SAFE_IN)
