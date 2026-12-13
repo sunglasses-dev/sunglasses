@@ -482,3 +482,60 @@ def test_the_key_row_names_what_was_computed_when_the_signature_fails(tmp_path):
     # nothing else is called "not run": the word is gone
     assert "not run" not in attest.render(_verify(bad)).lower()
     assert "NOT_RUN" not in attest.CODES
+
+
+# ---- a key a signer cannot hold ------------------------------------------------------------
+
+def _degenerate_report(public_hex, body=None):
+    """A report that names a small-order key and carries a signature that no one made."""
+    public = bytes.fromhex(public_hex)
+    body = dict(BODY if body is None else body)
+    block = {"attestation_format": 1, "statement": attest.STATEMENT, "date": "2026-12-12",
+             "tool_version": "0.6.36", "formula_version": 2,
+             "report_digest": signed_json.digest(body), "licence_ref": None,
+             "signer_fp": wire.key_fingerprint(public), "public_key": public_hex,
+             "signature": public_hex + "00" * 32}
+    return {**body, "attestation": block}
+
+
+DEGENERATE = ["01" + "00" * 31, "ec" + "ff" * 30 + "7f", "00" * 32,
+              "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"]
+
+
+@pytest.mark.parametrize("public_hex", DEGENERATE)
+def test_a_report_under_a_small_order_key_passes_nothing(public_hex):
+    doc = _degenerate_report(public_hex)
+    fp = doc["attestation"]["signer_fp"]
+    for kw in ({}, {"key_fp": fp}, {"key_fp": "1" * 64}):
+        v = _verify(doc, **kw)
+        text = attest.render(v)
+        assert not v.holds and not v.trusted
+        assert v.exit_code() == attest.EXIT_FAIL and v.exit_code(strict=True) == attest.EXIT_FAIL
+        assert {c.name: c.code for c in v.checks} == {
+            "document": "NOT_CHECKED", "statement": "NOT_CHECKED", "digest": "NOT_CHECKED",
+            "signature": "NOT_CHECKED", "key": "KEY_UNUSABLE"}
+        assert not re.search(r"\bok\b", text, re.IGNORECASE)
+        assert "SIGNATURE_OK" not in text and "This shows" not in text and "holder" not in text
+        assert _signer_words(text) == [] and "key found" not in text
+
+
+def test_the_same_report_changed_afterwards_fares_the_same(tmp_path):
+    base = _degenerate_report(DEGENERATE[0])
+    changed = _degenerate_report(DEGENERATE[0], {**BODY, "letter": "A", "score": 100})
+    assert changed["attestation"]["signature"] == base["attestation"]["signature"]
+    for doc in (base, changed):
+        assert _failed(_verify(doc))["key"] == "KEY_UNUSABLE"
+
+
+def test_an_ordinary_key_is_untouched_by_the_guard(tmp_path):
+    doc = _signed(tmp_path)
+    assert _verify(doc, key_fp=doc["attestation"]["signer_fp"]).exit_code() == attest.EXIT_OK
+
+
+def test_red_control_without_the_guard_the_degenerate_report_would_hold(monkeypatch):
+    doc = _degenerate_report(DEGENERATE[0])
+    monkeypatch.setattr(attest.point_order, "usable", lambda raw: True)
+    v = _verify(doc)
+    # on a build whose library accepts this key the guard is the only thing that stops it;
+    # on a build that refuses it the signature row fails anyway, and either way the key row is not unusable
+    assert "KEY_UNUSABLE" not in {c.code for c in v.checks}
