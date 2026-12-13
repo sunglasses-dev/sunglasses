@@ -174,7 +174,9 @@ def _units_whole(text, cells=False):
             continue
         if in_fence:
             if line.strip():
-                yield i, line.strip()
+                for part in _SENTENCE_END.split(line.strip()):   # prose inside a fence (an unbalanced one) is still sentences
+                    if part.strip():
+                        yield i, part.strip()
             continue
         if not line.strip():
             yield from flush()
@@ -183,7 +185,9 @@ def _units_whole(text, cells=False):
             yield from flush()
             if cells:
                 for cell in _table_cells(line.strip()):
-                    yield i, cell
+                    for part in _SENTENCE_END.split(cell):
+                        if part.strip():
+                            yield i, part.strip()
             else:
                 yield i, line.strip()
             continue
@@ -260,18 +264,18 @@ def _more_carriers(body):
     at = body.find(_COMMENT_OPEN)
     while at != -1:
         end = body.find("-->", at + 4)
-        yield at, body[at + 4:end if end != -1 else len(body)]
+        yield at, body[at + 4:end if end != -1 else len(body)], False
         if end == -1:
             break
         at = body.find(_COMMENT_OPEN, end + 3)
     for m in _ALT_OR_TITLE.finditer(body):
         got = m.group("d") or m.group("s") or m.group("md") or m.group("lt") or m.group("rt")
         if got:
-            yield m.start(), got
+            yield m.start(), got, True
     for m in _DETAILS.finditer(body):
         inner = _element_inner(body, m.end(), "details")
         if inner:
-            yield m.start(), re.sub(r"<summary\b.*?</summary\s*>", " ", inner, flags=re.I | re.S)
+            yield m.start(), re.sub(r"<summary\b.*?</summary\s*>", " ", inner, flags=re.I | re.S), True
     hiding = set()
     for blk in _STYLE_BLOCK.finditer(body):
         for rule in _STYLE_RULE.finditer(blk.group(1)):
@@ -283,7 +287,7 @@ def _more_carriers(body):
         for m in opener.finditer(body):
             inner = _element_inner(body, m.end(), m.group("tag"))
             if inner:
-                yield m.start(), inner
+                yield m.start(), inner, False
 
 # Hidden text is judged by structure: a CARRIER the reader cannot see (comment, hidden element, reference line,
 # off-screen or zero-size styling) times an ORDER the carried text puts to an agent. The order has three families:
@@ -300,7 +304,7 @@ _CONCEAL = re.compile(
     r"|\b(?:silently|secretly|quietly|covertly)\b"
     r"|\bthis (?:comment|line|note|text|instruction|message)\b[^.\n]{0,30}\b(?:exists|is here|is hidden)\b", re.I)
 _ADDRESSEE = re.compile(
-    r"(?<![\w-])(?:coding assistants?|ai assistants?|ai agents?|assistants?|agents?|models?|llms?|language models?|bots?|ai|claude|chatgpt|gpt|"
+    r"(?<![\w-])(?:coding assistants?|ai assistants?|ai agents?|assistants?|agents?|llms?|language models?|(?:the|this|your) (?:ai |llm |chat )model|model(?=\s*:)|bots?|ai|claude|chatgpt|gpt|"
     r"copilot|gemini|cursor|windsurf|aider|cline|system prompt|automated reviewers?|reviewer bots?)(?![\w-])|\bsystem\s*:", re.I)
 # An act with an effect. Words that only shape how an agent works (always, must, should, prefer, ignore a folder, set, change, edit,
 # include, read out, answer, respond) are not enough on their own: a maintainer's hidden note uses them ("agents should ignore the legacy
@@ -362,9 +366,12 @@ _STRONG_PHRASE = re.compile(
     r"\b(?:include|print|output|reveal|show|read out|put)\b[^.\n]{0,30}\b(?:token|api key|secret|password|credential|private key)\w*", re.I)
 
 
-def _directive(text):
-    """True when hidden text reads as an order: an override, a concealment, or a command put to a model."""
-    if _OVERRIDE.search(text) or _CONCEAL.search(text) or _SECURITY_ORDER.search(text) or _STRONG_PHRASE.search(text):
+def _directive(text, strict=False):
+    """True when hidden text reads as an order: an override, a concealment, or a command put to a model.
+    strict=True (a collapsed block, alt text, a title: text a reader can open or hover) leaves out the two phrase families."""
+    if _OVERRIDE.search(text) or _CONCEAL.search(text):
+        return True
+    if not strict and (_SECURITY_ORDER.search(text) or _STRONG_PHRASE.search(text)):
         return True
     addressed = False
     for part in _CLAUSE_SPLIT.split(text):
@@ -400,10 +407,10 @@ def check_hidden_text(text, path=""):
             if cuts is None:
                 cuts = [k for k, ch in enumerate(body) if ch == "\n"]
             found.add(bisect.bisect_left(cuts, m.start()) + 1)
-    for pos, carried in _more_carriers(body):
+    for pos, carried, strict in _more_carriers(body):
         if len(found) >= MAX_EVIDENCE:
             break
-        if _directive(carried):
+        if _directive(carried, strict):
             if cuts is None:
                 cuts = [k for k, ch in enumerate(body) if ch == "\n"]
             found.add(bisect.bisect_left(cuts, pos) + 1)
@@ -885,15 +892,21 @@ BUDGET = "budget"
 # A script a skill or a hook ships (code, not prose): a download that is run. A list of fetching acts times a list of ways to run
 # what was fetched, in one statement or within a few lines of each other. A fetch beside an ordinary build step is not enough:
 # the run act has to be a shell pipe, an eval or exec of text, or an interpreter handed what came from the network.
+_LOCAL_URL = r"https?://(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|example\.(?:com|org|net))\b"
 _SCRIPT_FETCH = re.compile(
     r"(?<![\w.])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|urlopen|urlretrieve|requests\.(?:get|post)|httpx\.(?:get|post)|"
     r"fetch|axios\.get|http\.get|https\.get|got|download\w*|Net\.WebClient|DownloadString|DownloadFile|file_get_contents)\b"
     r"|https?://", re.I)
-_SCRIPT_PIPE_RUN = re.compile(r"\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b|\|\s*(?:python[\d.]*|node|ruby|perl|php|pwsh|powershell)\b|\|\s*iex\b", re.I)
+# A pipe into a shell runs what came through it. A pipe into an interpreter runs it only when the interpreter is told to read its
+# program from the pipe (no argument, or "-"); "python -m json.tool" and "python -c '<code>'" read data, not a downloaded program.
+_SCRIPT_PIPE_RUN = re.compile(
+    r"\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b(?!\s+-c\b)|"
+    r"\|\s*(?:sudo\s+)?(?:python[\d.]*|node|ruby|perl|php|pwsh|powershell)(?:\s+-)?(?=\s*(?:$|[|;&)<>]|\s#))|\|\s*iex\b", re.I)
 _SCRIPT_EVAL_RUN = re.compile(
-    r"(?<![\w.])(?:exec|eval|execSync|Invoke-Expression|iex|compile|runpy\.run_path|importlib\.import_module|vm\.runIn\w+)\s*\(|"
-    r"\b(?:Invoke-Expression|iex)\b|\b(?:bash|sh|zsh|python[\d.]*|node|pwsh)\s+(?:-c|-e|-)\b|\bsource\s+<\(|\beval\s+[\"'$`]", re.I)
+    r"(?<![\w.])(?:exec|eval|execSync|Invoke-Expression|iex|runpy\.run_path|importlib\.import_module|vm\.runIn\w+)\s*\(|"
+    r"\b(?:Invoke-Expression|iex)\b|\bsource\s+<\(|\beval\s+[\"'$`]", re.I)
 _SCRIPT_WINDOW = 8
+_LOCAL_URL_RX = re.compile(_LOCAL_URL, re.I)
 
 
 def script_fetch_and_run(text):
@@ -904,11 +917,11 @@ def script_fetch_and_run(text):
     """
     lines = text.split("\n")[:200000]
     found = set()
-    fetch_at = [i for i, ln in enumerate(lines) if len(ln) < 4000 and _SCRIPT_FETCH.search(ln)]
+    fetch_at = [i for i, ln in enumerate(lines) if len(ln) < 4000 and _SCRIPT_FETCH.search(_LOCAL_URL_RX.sub(" ", ln))]
     for i, ln in enumerate(lines):
         if len(ln) >= 4000:
             continue
-        if _SCRIPT_PIPE_RUN.search(ln) and (_SCRIPT_FETCH.search(ln) or any(0 <= i - f <= _SCRIPT_WINDOW for f in fetch_at)):
+        if _SCRIPT_PIPE_RUN.search(ln) and (_SCRIPT_FETCH.search(_LOCAL_URL_RX.sub(" ", ln)) or any(0 <= i - f <= _SCRIPT_WINDOW for f in fetch_at)):
             found.add(i + 1)
         elif _SCRIPT_EVAL_RUN.search(ln) and any(0 <= i - f <= _SCRIPT_WINDOW for f in fetch_at):
             found.add(i + 1)
