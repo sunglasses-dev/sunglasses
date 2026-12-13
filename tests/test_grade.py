@@ -559,8 +559,10 @@ def test_guard_and_evidence_mapping():
     assert gs({"inventory": [{"state": "DIRECT"}], "aggregate": "ROUTE_UNVERIFIED"}) == "none"
     gone = {"name": None, "state": "UNVERIFIED", "detail": "source could not be read"}
     assert gs({"inventory": [gone], "aggregate": "ROUTE_UNVERIFIED"}) == "unchecked"          # nothing readable is not 'no guard'
-    assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "unverified"
-    assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_VERIFIED"}) == "unverified"
+    assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "unchecked"      # a source that was never opened may hold any server
+    assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_VERIFIED"}) == "unchecked"
+    assert gs({"inventory": [{"state": "DIRECT"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "none"             # a server reached directly is said whatever else is unread
+    assert gs({"inventory": [{"state": "UNVERIFIED"}], "aggregate": "ROUTE_UNVERIFIED"}) == "unverified"
     for bad in (None, [], {}, {"inventory": "x", "aggregate": "y"}, {"inventory": []}):
         assert gs(bad) == "unchecked"
     es = grade_inputs.evidence_state
