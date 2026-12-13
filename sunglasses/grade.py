@@ -195,7 +195,9 @@ LIMIT_FILES_SKIPPED = "Files that were too large, past the file limit, or could 
 LIMIT_UNREADABLE = "A folder that could not be listed was left out, so the letter is capped."
 LIMIT_FOLDER_NOT_ENTERED = "A folder the scan did not enter held files that were not read, so the letter is capped."
 LIMIT_LINKS = "A link that points outside the folder, at nothing, at a path no rule names, or at a folder was left out, so the letter is capped."
-LIMIT_EXCLUDED = "Paths named with --exclude were left out: an agent file left out limits the letter to %s." % CAP_NOT_GRADED
+LIMIT_EXCLUDED = ("Paths named with --exclude were left out: an agent file left out limits the letter to %s. A folder left out that holds no agent file "
+                  "is listed and costs nothing only when its contents could be listed whole; one that could not be listed, or whose list was cut, "
+                  "limits the letter to %s too." % (CAP_NOT_GRADED, CAP_NOT_GRADED))
 LIMIT_NOT_GRADED = ("Every agent file that was found and not graded is listed with its reason, and each one limits the letter to %s." %
                     CAP_NOT_GRADED)
 LIMIT_OTHER_PATHS = "Findings in files that no path rule names were not counted."
