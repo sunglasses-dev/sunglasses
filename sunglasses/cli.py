@@ -1431,7 +1431,10 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
     summary["excluded_dependency_folders"] = n_dependency
     summary["excluded_tool_cache_folders"] = n_tool_cache
     incomplete = bool(files_incomplete or time_limit_list or unread_skips or folder_gaps or nothing_inspected)
-    repo_exit = (EXIT_THREAT if total_threats else
+    # A child that answers with a decision and lists no finding still holds a threat: the exit, the fold and the
+    # threat flag go by the files that hold one, and the finding count is for display.
+    threats_held = bool(total_threats or files_with_threats)
+    repo_exit = (EXIT_THREAT if threats_held else
                  EXIT_INCOMPLETE if incomplete else EXIT_CLEAN)
     policy = None
     if policy_active:
@@ -1473,10 +1476,10 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
     from .result import normalize as _normalize, worst_decision as _worst_decision
     summary.update(_normalize(
         {
-            "threat_found": bool(total_threats),
+            "threat_found": threats_held,
             # The folder says what its worst file says (allow_redacted < quarantine < block), not block for any finding.
             **({"decision": _folder_decision(file_results)}
-               if total_threats else {}),
+               if threats_held else {}),
             "extraction_complete": not incomplete,
             "warnings": ([f"{path}: {reason}" for path, reason in unread_skips]
                          + [f"{path}: {reason}" for path, reason in folder_gaps]
@@ -1600,7 +1603,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             print(f"  {RED}Baseline NOT written:{RESET} {_printable(policy['write_error'])}")
     print(f"  Scan time:       {DIM}{elapsed_ms:.0f}ms{RESET}")
 
-    if total_threats > 0:
+    if threats_held:
         print(f"\n  {BOLD}Severity Breakdown:{RESET}")
         for sev in ["critical", "high", "medium", "low"]:
             count = severity_counts[sev]

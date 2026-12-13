@@ -119,3 +119,32 @@ def test_a_review_only_folder_keeps_the_same_json_and_sarif_shape(tmp_path):
     sarif = json.loads(sf.stdout)
     assert sarif["version"] == "2.1.0" and sarif["runs"][0]["results"]
     assert sf.returncode == 1
+
+
+def _run_dir_with_decision_only_child(tmp_path, monkeypatch, capsys, *extra):
+    """The real directory summary, with the scanner answering `block` and no finding for one file."""
+    from sunglasses import cli
+    from sunglasses.engine import ScanResult, SunglassesEngine
+    (tmp_path / "a.md").write_text("hello\n")
+
+    def scan_file(self, filepath):
+        return ScanResult("block", [], "hello", "hello", "file", 0.0)
+
+    monkeypatch.setattr(SunglassesEngine, "scan_file", scan_file)
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "scan", "--dir", str(tmp_path), "--file-deadline", "0", *extra])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    return exit_info.value.code, capsys.readouterr().out
+
+
+def test_a_directory_with_one_decision_only_child_is_a_threat_in_the_summary(tmp_path, monkeypatch, capsys):
+    code, out = _run_dir_with_decision_only_child(tmp_path, monkeypatch, capsys, "--json")
+    doc = json.loads(out)
+    assert doc["decision"] == "block" and doc["threat_found"] is True and doc["is_clean"] is False
+    assert doc["files_with_threats"] == 1 and doc["total_threats"] == 0     # the finding count stays a display count
+    assert code == 1
+
+
+def test_the_human_screen_of_that_directory_does_not_say_clean(tmp_path, monkeypatch, capsys):
+    code, out = _run_dir_with_decision_only_child(tmp_path, monkeypatch, capsys)
+    assert "looks clean" not in out and code == 1
