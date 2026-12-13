@@ -293,7 +293,7 @@ def _run_config_check(st_out, rel, data):
         st_out.checks[key][rel] = sorted(set(st_out.checks[key].get(rel, [])) | set(lines))
 
 
-def stage_files(root, dest, exclude=()):
+def stage_files(root, dest, exclude=(), observe_only=False):
     """Copy the files the path rules name from `root` into `dest`; returns a Staged.
 
     Each file is opened once without following a final link, checked on the opened file
@@ -304,6 +304,9 @@ def stage_files(root, dest, exclude=()):
     a file in a left-out folder is listed. Every agent file that is found and not graded is
     listed in `not_graded` with its reason: the report names it and caps the letter. Paths
     matching `exclude` are left out and listed; only a pattern that left something out is counted.
+
+    With `observe_only` the same files are chosen, read and hashed, and nothing else happens: no check runs and nothing is
+    written to `dest` (which may then be None). A reader that only compares what was read uses this.
     """
     st_out = Staged()
     root = os.fspath(root)
@@ -416,6 +419,13 @@ def stage_files(root, dest, exclude=()):
             st_out.read_files.append((rel, section, hashlib.sha256(data).hexdigest()))
             if _is_pointer_text(data):
                 left("pointer_text", "skipped")              # the real content is kept elsewhere: nothing here to grade
+                taken += 1
+                continue
+            if observe_only:
+                if use_scan and truncated:
+                    left("too_large", "skipped")
+                elif not use_scan and truncated:
+                    left("read_in_part", "skipped")
                 taken += 1
                 continue
             if use_checks:
