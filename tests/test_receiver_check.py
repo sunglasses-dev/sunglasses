@@ -107,7 +107,8 @@ def test_an_unchanged_folder_matches_and_the_exit_is_what_verify_gives(made, mon
 def test_verify_without_the_folder_says_nothing_about_one(made, monkeypatch):
     root, report, fp = made
     code, out = _verify(monkeypatch, report, None, fp)
-    assert code == 0 and "folder" not in out.lower()
+    assert code == 0 and "does not match" not in out and "  changed" not in out and "  missing" not in out and "  new " not in out
+    assert "--folder" not in out and "files were compared" not in out.lower()          # nothing about comparing a folder; the report's own folder sentence may be there
 
 
 def test_one_changed_file_is_named_and_the_exit_is_one(made, monkeypatch):
