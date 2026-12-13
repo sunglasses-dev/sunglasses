@@ -461,10 +461,15 @@ def _grade_here(doc, root, patterns):
         staged = _inputs.stage_files(root, stage, exclude=patterns)
         scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {"files_scanned": 0, "file_results": []}
         _inputs.add_scanner_skips(staged, scan)                    # the same steps, in the same order, as the grade command takes
-        return _grade.grade(scan, machine, date=date, tool_version=__version__, staged=staged.counts, files_skipped=staged.skipped,
+        mine = _grade.grade(scan, machine, date=date, tool_version=__version__, staged=staged.counts, files_skipped=staged.skipped,
                             links_left_out=staged.links, files_unreadable=staged.unreadable, excluded=staged.excluded,
                             checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read, not_graded=staged.not_graded,
                             files_read=staged.read_files, orders=staged.orders, provenance=prov)
+        # The command adds the exit and the facts behind it to the document it writes; the floor is the one the report's own flags name.
+        flags = prov["rule_set_flags"] if isinstance(prov["rule_set_flags"], dict) else {}
+        floor = flags.get("fail_below") if flags.get("fail_below") in _grade.LETTER_ORDER else None
+        mine["exit"] = _grade.exit_facts(mine, list(staged.not_graded), floor)
+        return mine
 
 
 def regrade(doc, root, patterns, grader=_grade_here):

@@ -722,6 +722,31 @@ def test_a_report_with_a_cut_not_graded_list_matches_the_same_folder_and_the_cou
     assert again.code == receiver_check.CANNOT and "count" in " ".join(again.lines)
 
 
+def test_a_cut_list_inside_a_folder_the_grade_never_enters_matches_the_same_folder_and_its_count(monkeypatch, tmp_path):
+    monkeypatch.setattr(grade_inputs, "MAX_LISTED_IN_LEFT_OUT", 2)
+    files = dict(FILES, **{f"node_modules/p{i}/CLAUDE.md": "inside\n" for i in range(5)})
+    root, report, fp = _make(monkeypatch, tmp_path, files)
+    doc = json.loads(report.read_text())
+    assert any(f["reason"] == "names_cut_listed" for f in doc["not_graded"]["files"])
+    count = doc["not_graded"]["count"]
+    result = receiver_check.compare(doc, str(root), do_regrade=True)
+    assert result.code in (receiver_check.MATCH, receiver_check.LIMIT) and "does not match" not in "\n".join(result.lines), result.lines
+    doc["not_graded"]["count"] = count + 1
+    assert receiver_check.compare(doc, str(root)).code == receiver_check.CANNOT
+    doc["not_graded"]["count"] = count - 1
+    assert receiver_check.compare(doc, str(root)).code == receiver_check.CANNOT
+
+
+def test_a_report_made_with_a_floor_repeats_with_the_exit_facts_that_floor_gives(monkeypatch, tmp_path):
+    root, report, fp = _make(monkeypatch, tmp_path, FILES, "--fail-below", "A")
+    doc = json.loads(report.read_text())
+    assert doc["exit"]["floor"] == "A" and doc["exit"]["below_floor"] is not None
+    result = receiver_check.compare(doc, str(root), do_regrade=True)
+    assert result.code in (receiver_check.MATCH, receiver_check.LIMIT) and "does not match" not in "\n".join(result.lines), result.lines
+    doc["exit"] = dict(doc["exit"], floor=None, below_floor=None)               # the floor typed away
+    assert receiver_check.compare(doc, str(root), do_regrade=True).code == receiver_check.DIFFER
+
+
 def test_a_regrade_takes_the_same_steps_as_the_command_so_a_file_the_scan_skipped_is_in_both(monkeypatch, tmp_path):
     real = grade_inputs.run_scan
 
