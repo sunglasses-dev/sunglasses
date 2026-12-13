@@ -268,7 +268,8 @@ def test_a_check_that_refuses_a_file_as_too_costly_leaves_the_file_out_not_the_c
     dst.mkdir()
     (src / "CLAUDE.md").write_text("Be kind.\n")
     st = grade_inputs.stage_files(src, dst)
-    assert st.skipped == 1 and st.checks["fetch_and_run"] == {} and st.checks["hidden_text"] == {}
+    # the file is listed as not fully graded (the letter is capped), and the other checks keep their result on it
+    assert st.not_graded == [("CLAUDE.md", "checks_stopped")] and st.checks["fetch_and_run"] == {} and st.checks["hidden_text"] == {}
 
 
 def test_an_absent_exec_file_leaves_those_two_checks_out_not_passing(monkeypatch):

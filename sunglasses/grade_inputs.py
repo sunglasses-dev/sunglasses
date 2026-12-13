@@ -29,8 +29,10 @@ import sys
 
 from . import grade as _grade
 
-MAX_FILE_BYTES = 2 * 1024 * 1024
-MAX_FILES = 500
+MAX_FILE_BYTES = 2 * 1024 * 1024           # an instruction file is read in part up to this
+SCAN_FILE_BYTES = 1_000_000                # the scan's own limit: a file over it is never scanned, so it is listed here
+MAX_FILES = 2000
+MAX_TOTAL_BYTES = 256 * 1024 * 1024
 SCAN_TIMEOUT_S = 900
 DOCTOR_TIMEOUT_S = 120
 RECEIPTS_TIMEOUT_S = 60
@@ -58,7 +60,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -69,6 +71,8 @@ class Staged:
         keys = _gc.enabled_keys()
         self.checks = {k: ({} if k in have else None) for k in keys}
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
+        self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
+        self.total_bytes = 0
         self.skipped = 0
         self.links = 0
         self.unreadable = 0
@@ -99,16 +103,19 @@ def _optional_flags(follow=False, block=False, close=False):
     return flags
 
 
-def _read_bounded(source, limit):
+def _read_bounded(source, limit, partial=False):
     """Open `source` once without following a final link, check the opened file, read at most limit+1 bytes.
 
-    Returns (data, (device, inode)) or None when it is not a plain file or is over the limit.
+    Returns (data, (device, inode), truncated), or None when it is not a plain file or is over the limit. With
+    `partial` a file over the limit gives its first `limit` bytes and truncated True instead of None.
     """
     flags = os.O_RDONLY | _optional_flags(follow=True, block=True, close=True)
     fd = os.open(source, flags)
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if st.st_size > limit and not partial:
             return None
         chunks, total = [], 0
         while total <= limit:
@@ -118,8 +125,10 @@ def _read_bounded(source, limit):
             chunks.append(chunk)
             total += len(chunk)
         if total > limit:
-            return None
-        return b"".join(chunks), (st.st_dev, st.st_ino)
+            if not partial:
+                return None
+            return b"".join(chunks)[:limit], (st.st_dev, st.st_ino), True
+        return b"".join(chunks), (st.st_dev, st.st_ino), False
     finally:
         os.close(fd)
 
@@ -159,12 +168,34 @@ def _run_checks(st_out, rel, data):
         elif lines:
             st_out.checks[key][rel] = list(lines)
     if over_budget:
-        st_out.skipped += 1
-        return                                          # a file the checks refused is left out, with no notes either
+        # A check that stopped is not a pass: the file is listed as not fully graded (the letter is capped), and the
+        # other checks keep what they found on it.
+        st_out.not_graded.append((rel, "checks_stopped"))
+        return
     text = data.decode("utf-8", errors="replace")
     for key, lines in _gc.run_notes(text, {k: v for k, v in results.items() if isinstance(v, list)}).items():
         if st_out.checks.get(key) is not None:
             st_out.notes[key][rel] = lines
+
+
+_NOT_WALKED = frozenset({".git", "__pycache__"})
+MAX_LISTED_IN_LEFT_OUT = 1000
+
+
+def _name_left_out_folder(st_out, full_d, rel_d, root):
+    """List (never opened) the agent files that sit in a folder the grade does not enter, so the report names them."""
+    if os.path.basename(full_d) in _NOT_WALKED or os.path.islink(full_d):
+        return
+    listed = sum(1 for _n, why in st_out.not_graded if why == "left_out_folder")
+    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=lambda _e: None):
+        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(here, d)))
+        for name in sorted(files):
+            if listed >= MAX_LISTED_IN_LEFT_OUT:
+                return
+            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
+            if _grade.section_of(rel) is not None:
+                st_out.not_graded.append((rel, "left_out_folder"))
+                listed += 1
 
 
 def stage_files(root, dest, exclude=()):
@@ -172,11 +203,12 @@ def stage_files(root, dest, exclude=()):
 
     Each file is opened once without following a final link, checked on the opened file
     (plain file, size), read, and checked again against the folder afterwards, so a file
-    or a parent swapped during the read is left out unread. A link is followed only for
-    a plain file whose real path stays inside the folder, whose own path a rule names, and
-    that is not under a pruned folder; it is staged under the link's own name. Every other
-    link, and every folder link, is counted in `links`. Paths matching `exclude` are left
-    out; only a pattern that left something out is counted.
+    or a parent swapped during the read is left out unread. A link is followed for a plain
+    file whose real path stays inside the folder, whatever the target is called, and is
+    staged under the link's own name; a link that leaves the folder, points at nothing or at
+    a file in a left-out folder is listed. Every agent file that is found and not graded is
+    listed in `not_graded` with its reason: the report names it and caps the letter. Paths
+    matching `exclude` are left out and listed; only a pattern that left something out is counted.
     """
     st_out = Staged()
     root = os.fspath(root)
@@ -185,24 +217,34 @@ def stage_files(root, dest, exclude=()):
     used = set()
     taken = 0
 
-    def on_error(_exc):
+    def rel_of(path):
+        return os.path.relpath(path, root).replace(os.sep, "/")
+
+    def on_error(exc):
         st_out.unreadable += 1
+        where = getattr(exc, "filename", None)
+        if isinstance(where, (str, bytes)):
+            where = os.fsdecode(where)
+            st_out.not_graded.append((rel_of(where) if where != root else ".", "folder_unreadable"))
 
     for here, dirs, files in os.walk(root, followlinks=False, onerror=on_error):
         rel_here = os.path.relpath(here, root).replace(os.sep, "/")
         keep = []
         for d in sorted(dirs):
             full_d = os.path.join(here, d)
-            if d in _PRUNE:
-                continue
             rel_d = d if rel_here == "." else rel_here + "/" + d
+            if d in _PRUNE:
+                _name_left_out_folder(st_out, full_d, rel_d, root)
+                continue
             if exclude:
                 hit = _excluded(rel_d, exclude)
                 if hit:
                     used |= hit
+                    st_out.not_graded.append((rel_d, "excluded"))
                     continue
             if os.path.islink(full_d):
                 st_out.links += 1
+                st_out.not_graded.append((rel_d, "folder_link"))
                 continue
             keep.append(d)
         dirs[:] = keep
@@ -216,52 +258,71 @@ def stage_files(root, dest, exclude=()):
                 hit = _excluded(rel, exclude)
                 if hit:
                     used |= hit
+                    st_out.not_graded.append((rel, "excluded"))
                     continue
+
+            def left(reason, counter=None):
+                st_out.not_graded.append((rel, reason))
+                if counter == "skipped":
+                    st_out.skipped += 1
+                elif counter == "links":
+                    st_out.links += 1
+
             source = full
             try:
                 lst = os.lstat(full)
             except OSError:
-                st_out.skipped += 1
+                left("unreadable", "skipped")
                 continue
             if stat.S_ISLNK(lst.st_mode):
                 real = os.path.realpath(full)
                 if not _inside(real, root_real):
-                    st_out.links += 1
+                    left("link_outside", "links")
                     continue
                 rel_real = os.path.relpath(real, root_real).replace(os.sep, "/")
-                if (_grade.section_of(rel_real) is None or any(part in _PRUNE for part in rel_real.split("/")[:-1])
-                        or (exclude and _excluded(rel_real, exclude))):
-                    st_out.links += 1
+                if any(part in _PRUNE for part in rel_real.split("/")[:-1]) or (exclude and _excluded(rel_real, exclude)):
+                    left("link_left_out_folder", "links")
+                    continue
+                if not os.path.isfile(real):
+                    left("link_broken", "links")
                     continue
                 source = real
             if taken >= MAX_FILES:
-                st_out.skipped += 1
+                left("past_file_limit", "skipped")
                 continue
+            if st_out.total_bytes >= MAX_TOTAL_BYTES:
+                left("past_size_budget", "skipped")
+                continue
+            scan_bound = section != "instructions_skills"
+            limit = SCAN_FILE_BYTES if scan_bound else MAX_FILE_BYTES
             try:
-                got = _read_bounded(source, MAX_FILE_BYTES)
+                got = _read_bounded(source, limit, partial=not scan_bound)
             except OSError:
-                st_out.skipped += 1
+                left("unreadable", "skipped")
                 continue
             if got is None:
-                st_out.skipped += 1
+                left("too_large" if os.path.isfile(source) else "unreadable", "skipped")
                 continue
-            data, ident = got
+            data, ident, truncated = got
             try:
                 again = os.stat(os.path.realpath(source))
             except OSError:
-                st_out.skipped += 1
+                left("changed_while_read", "skipped")
                 continue
             if (again.st_dev, again.st_ino) != ident or not _inside(os.path.realpath(source), root_real):
-                st_out.skipped += 1
+                left("changed_while_read", "skipped")
                 continue
+            st_out.total_bytes += len(data)
             if section == "instructions_skills":
                 # Instruction files are graded by the five checks, not by the scan, so they are read here and not copied.
                 _run_checks(st_out, rel, data)
+                if truncated:
+                    left("read_in_part", "skipped")
             else:
                 try:
                     _write_new(os.path.join(dest, *rel.split("/")), data)
                 except OSError:
-                    st_out.skipped += 1
+                    left("unreadable", "skipped")
                     continue
             st_out.counts[section] += 1
             taken += 1
