@@ -4906,41 +4906,73 @@ class ReportRefused(OSError):
     """The report cannot be published here, and the reason is one plain sentence."""
 
 
-def _report_folder_fd(folder):
-    """An open descriptor for `folder`, a path with no link in it, reached one folder at a time without following a link.
-    Both names of the report are made relative to this one descriptor, so nothing after this goes through a path string."""
-    parts = [x for x in os.path.abspath(folder).split(os.sep) if x]
-    fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+_MAX_LINK_STEPS = 40            # the most links one report path may pass through, as the system itself allows about this many
+
+
+def _identity(fd):
+    st = os.fstat(fd)
+    return st.st_dev, st.st_ino
+
+
+def _inside(fd, graded):
+    """True when the held folder `fd` is the graded folder or lies under it, decided by what the folders are (device and inode) and not by
+    how any path was spelled, walking up through the folder's own parent entries."""
+    held = [os.dup(fd)]
     try:
-        for part in parts:
+        while True:
+            now = _identity(held[-1])
+            if now == graded:
+                return True
+            held.append(os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=held[-1]))
+            if _identity(held[-1]) == now:                  # the top: its parent is itself
+                return False
+    finally:
+        for each in held:
+            os.close(each)
+
+
+def _report_folder_fd(folder, graded=None):
+    """An open descriptor for `folder`, reached one entry at a time from the top, each folder held before the next is opened.
+
+    A link is read, never followed by the system, so every step of where it leads is taken from a held folder. A link that sits in the graded
+    folder or under it is refused, whatever the folder was called on the way there (`graded` is the graded folder's device and inode,
+    or None when nothing was graded from a folder). A link outside it is followed, the way the system's own temporary-folder link is.
+    Both names of the report are made relative to the descriptor this returns, so nothing after this goes through a path string."""
+    absolute = folder if os.path.isabs(folder) else os.path.join(os.getcwd(), folder)
+    pending = [x for x in absolute.split(os.sep) if x]
+    fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+    steps = 0
+    try:
+        while pending:
+            part = pending.pop(0)
+            if part == ".":
+                continue
             try:
-                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                nxt = os.open(".." if part == ".." else part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except OSError as exc:
-                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                    raise ReportRefused("a folder on the way to the report changed into a link, so no report was written") from None
-                raise
+                if exc.errno not in (errno.ELOOP, errno.ENOTDIR):
+                    raise
+                try:
+                    target = os.readlink(part, dir_fd=fd)
+                except OSError:
+                    raise exc from None                 # not a link: a file where a folder was meant, or something that changed
+                if graded is not None and _inside(fd, graded):
+                    raise ReportRefused("a folder on the way to the report is a link inside the folder that was graded, "
+                                        "and a report is not written through it") from None
+                steps += 1
+                if steps > _MAX_LINK_STEPS:
+                    raise ReportRefused("the folder for the report passes through too many links, so no report was written") from None
+                if target.startswith(os.sep):
+                    os.close(fd)
+                    fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+                pending[:0] = [x for x in target.split(os.sep) if x]
+                continue
             os.close(fd)
             fd = nxt
     except BaseException:
         os.close(fd)
         raise
     return fd
-
-
-def _link_inside(graded, destination_folder):
-    """The first folder of `destination_folder` below the graded folder that is a link, else None. A link the graded
-    folder itself holds is never followed to write a report; a link above it (the system's own, such as a temporary
-    folder) is not looked at here."""
-    root = os.path.abspath(graded).rstrip(os.sep)
-    here = os.path.abspath(destination_folder)
-    if here != root and not here.startswith(root + os.sep):
-        return None
-    walked = root
-    for part in [x for x in here[len(root):].split(os.sep) if x]:
-        walked = os.path.join(walked, part)
-        if os.path.islink(walked):
-            return walked
-    return None
 
 
 def _link_refusal(exc):
@@ -4965,11 +4997,16 @@ def _write_report_file(path, paid, graded_folder=None):
     takes no hard links gets no report: the final name is never written to directly."""
     data = _report_text(paid).encode("utf-8")
     nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
-    absolute = os.path.abspath(path)
+    absolute = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
     name = os.path.basename(absolute)
-    if graded_folder is not None and _link_inside(graded_folder, os.path.dirname(absolute)) is not None:
-        raise ReportRefused("a folder on the way to the report is a link inside the folder that was graded, and a report is not written through it")
-    folder = _report_folder_fd(os.path.realpath(os.path.dirname(absolute)))       # a link outside the graded folder is resolved once, here
+    graded = None
+    if graded_folder is not None:
+        try:
+            graded = os.stat(graded_folder)                    # what the graded folder is; the grade has refused a graded path that is a link
+            graded = (graded.st_dev, graded.st_ino)
+        except OSError:
+            graded = None
+    folder = _report_folder_fd(os.path.dirname(absolute), graded)
     temporary = ".sunglasses-report-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex())
 
     def remove(entry):

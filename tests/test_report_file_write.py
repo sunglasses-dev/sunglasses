@@ -197,23 +197,94 @@ def test_a_folder_that_is_a_real_folder_inside_the_graded_one_is_written(tmp_pat
     assert _left(graded / "out") == ["report.json"]
 
 
-def test_a_folder_swapped_for_a_link_after_the_path_was_resolved_is_refused(tmp_path, monkeypatch):
+def _swap_before_open(monkeypatch, victim, replace_with):
+    """Just before the walk opens the folder `victim`, move it away and put a link to `replace_with` in its place."""
+    real_open, state = os.open, {"done": False}
+
+    def swapping(path, flags, *a, **k):
+        if not state["done"] and path == victim.name and k.get("dir_fd") is not None and victim.is_dir() and not victim.is_symlink():
+            state["done"] = True
+            os.rename(victim, victim.parent / (victim.name + "_moved"))
+            os.symlink(replace_with, victim)
+        return real_open(path, flags, *a, **k)
+    monkeypatch.setattr(os, "open", swapping)
+    return state
+
+
+def test_a_folder_inside_the_graded_one_swapped_for_a_link_just_before_it_is_opened_is_refused(tmp_path, monkeypatch):
+    graded, other = tmp_path / "graded", tmp_path / "other"
+    (graded / "out").mkdir(parents=True)
+    other.mkdir()
+    state = _swap_before_open(monkeypatch, graded / "out", other)
+    with pytest.raises(cli.ReportRefused) as caught:
+        cli._write_report_file(str(graded / "out" / "report.json"), PAID, graded_folder=str(graded))
+    monkeypatch.undo()
+    assert state["done"] and "link inside the folder that was graded" in str(caught.value) and _left(other) == []
+
+
+def test_a_folder_outside_swapped_for_a_link_before_it_is_opened_is_followed_from_a_held_folder_and_leaves_nothing_behind(tmp_path, monkeypatch):
     real, other = tmp_path / "real", tmp_path / "other"
     real.mkdir()
     other.mkdir()
-    resolved = os.path.realpath
-
-    def swapping(path, *a, **k):
-        answer = resolved(path, *a, **k)
-        if os.path.basename(answer) == "real" and real.is_dir() and not real.is_symlink():
-            os.rename(real, tmp_path / "moved")
-            os.symlink(other, real)                                                # after the answer, before the open
-        return answer
-    monkeypatch.setattr(os.path, "realpath", swapping)
-    with pytest.raises(cli.ReportRefused):
-        cli._write_report_file(str(real / "report.json"), PAID)
+    state = _swap_before_open(monkeypatch, real, other)
+    cli._write_report_file(str(real / "report.json"), PAID)
     monkeypatch.undo()
-    assert _left(other) == []
+    assert state["done"] and _left(other) == ["report.json"] and _left(tmp_path / "real_moved") == []
+
+
+def test_the_same_graded_folder_under_another_spelling_is_still_the_graded_folder(tmp_path):
+    graded, elsewhere = tmp_path / "graded", tmp_path / "elsewhere"
+    graded.mkdir()
+    elsewhere.mkdir()
+    os.symlink(elsewhere, graded / "out")
+    os.symlink(graded, tmp_path / "alias")                                          # a link outside, to the graded folder itself
+    for spelled in (tmp_path / "alias" / "out", tmp_path / "graded" / "." / "out", tmp_path / "elsewhere" / ".." / "graded" / "out",
+                    tmp_path / "alias" / ".." / "alias" / "out"):
+        with pytest.raises(cli.ReportRefused) as caught:
+            cli._write_report_file(str(spelled / "report.json"), PAID, graded_folder=str(graded))
+        assert "link inside the folder that was graded" in str(caught.value)
+    assert _left(elsewhere) == []
+
+
+def test_a_link_outside_that_leads_through_a_link_inside_the_graded_folder_is_refused(tmp_path):
+    graded, elsewhere = tmp_path / "graded", tmp_path / "elsewhere"
+    graded.mkdir()
+    elsewhere.mkdir()
+    os.symlink(elsewhere, graded / "out")
+    os.symlink(graded / "out", tmp_path / "outside")                                # the system would follow both without asking
+    with pytest.raises(cli.ReportRefused):
+        cli._write_report_file(str(tmp_path / "outside" / "report.json"), PAID, graded_folder=str(graded))
+    assert _left(elsewhere) == []
+
+
+def test_the_decision_does_not_use_the_old_path_checks(tmp_path, monkeypatch):
+    graded, elsewhere = tmp_path / "graded", tmp_path / "elsewhere"
+    graded.mkdir()
+    elsewhere.mkdir()
+    os.symlink(elsewhere, graded / "out")
+    monkeypatch.setattr(os.path, "islink", lambda p: False)
+    monkeypatch.setattr(os.path, "realpath", lambda p, *a, **k: p)
+    with pytest.raises(cli.ReportRefused):
+        cli._write_report_file(str(graded / "out" / "report.json"), PAID, graded_folder=str(graded))
+    assert _left(elsewhere) == []
+
+
+def test_a_real_folder_reached_through_dots_and_a_loop_of_links_is_handled(tmp_path):
+    graded = tmp_path / "graded"
+    (graded / "out").mkdir(parents=True)
+    cli._write_report_file(str(graded / "out" / ".." / "out" / "report.json"), PAID, graded_folder=str(graded))
+    assert _left(graded / "out") == ["report.json"]
+    os.symlink(tmp_path / "b", tmp_path / "a")
+    os.symlink(tmp_path / "a", tmp_path / "b")
+    with pytest.raises(cli.ReportRefused) as caught:
+        cli._write_report_file(str(tmp_path / "a" / "report.json"), PAID)
+    assert "too many links" in str(caught.value)
+
+
+def test_a_graded_folder_that_cannot_be_looked_at_leaves_the_link_rule_to_the_rest_and_still_writes_a_real_folder(tmp_path):
+    (tmp_path / "out").mkdir()
+    cli._write_report_file(str(tmp_path / "out" / "report.json"), PAID, graded_folder=str(tmp_path / "gone"))
+    assert _left(tmp_path / "out") == ["report.json"]
 
 
 def _graded(tmp_path):
