@@ -3145,6 +3145,10 @@ def cmd_verify(args):
         print(f"\n  {RED}Checking a signature needs the receipts extra:{RESET} "
               f"{_RECEIPTS_EXTRA}\n")
         return 2
+    except Exception:
+        print(f"\n  {RED}The report could not be checked:{RESET} something unexpected stopped the check. "
+              f"Nothing was changed.\n")
+        return 1
     print()
     for line in attest.render(verdict).splitlines():
         print(f"  {line}")
@@ -3157,6 +3161,47 @@ def cmd_verify(args):
               f"fingerprint you were handed another way: --key-fp <64 hex>.")
     print()
     return code
+
+
+def cmd_licence(args):
+    """The buyer's two commands for the paid report, both offline.
+    `licence install FILE [--pack FILE]` checks the files and then copies them into
+    the paid folder; `licence status` says what is installed. Exit 0 when the work
+    was done (install) or the paid report would run (status); 1 when not; 2 when a
+    file cannot be read or the arguments are wrong."""
+    from . import licence
+    if args.action == "install":
+        if not args.file:
+            print(f"\n  {RED}Give the licence file:{RESET} sunglasses licence install FILE [--pack FILE]\n")
+            return 2
+        # Said without a word about what was or was not changed: the stop could have come on either side of the switch.
+        last_resort = ("Something unexpected stopped the install. Run `sunglasses licence status` to see "
+                       "what is installed now.")
+        from .receipts._shown import printable as _plain
+
+        def _waiting(line):
+            print(f"\n  {YELLOW}{_plain(line)}{RESET}", flush=True)
+        try:
+            result = licence.install(args.file, args.pack, formula_version=licence.running_formula(),
+                                     notify=_waiting)
+        except Exception:
+            result = licence.CommandResult(False, 1, (last_resort,))
+    else:
+        if args.file or args.pack:
+            print(f"\n  {RED}`licence status` takes no file.{RESET}\n")
+            return 2
+        try:
+            result = licence.status(formula_version=licence.running_formula())
+        except Exception:
+            result = licence.CommandResult(False, 1, ("The licence state could not be read; showing the free summary.",))
+    colour = GREEN if result.ok else (RED if result.code == 2 else YELLOW)
+    from .receipts._shown import printable
+    print()
+    for line in result.lines:
+        # Our own sentences print whole; what came from outside (the org name, a path) was made plain where the line was built.
+        print(f"  {colour}{printable(line)}{RESET}")
+    print()
+    return result.code
 
 
 def cmd_receipts(args):
@@ -4408,6 +4453,16 @@ def main():
         help="Count the missing --key-fp as a failure: exit 0 or 1 only (2 is a usage error).")
     verify_parser.set_defaults(func=cmd_verify)
 
+    licence_parser = subparsers.add_parser(
+        "licence", help="Install and check the licence for the paid report (offline)")
+    licence_parser.add_argument("action", choices=["install", "status"],
+                                help="install: check a licence file, then copy it into the paid folder. "
+                                     "status: say what is installed.")
+    licence_parser.add_argument("file", nargs="?", default=None, help="The licence file (install only)")
+    licence_parser.add_argument("--pack", metavar="FILE", default=None,
+                                help="The fix pack file that came with the licence (install only)")
+    licence_parser.set_defaults(func=cmd_licence)
+
     # demo
     demo_parser = subparsers.add_parser("demo", help="Run demo with example attacks")
     demo_parser.add_argument("--live", action="store_true", help="Live protected-agent demo (timeline, attacker intent, recommended action)")
@@ -5117,6 +5172,15 @@ def cmd_doctor(args, _run=None):
     _print_hook_launch(rendered.get("hook_launch") or [])
     _print_wrapper_launch([r for r in rendered["inventory"] if r.get("launch") == "OLD"],
                           config=getattr(args, "config", None))
+    # One read-only line about the paid licence. It is no part of the exit code or of `--json`, and a
+    # check that cannot run leaves the rest of the report as it was.
+    try:
+        from . import licence as _licence
+        licence_line = _licence.doctor_line()
+    except Exception:
+        licence_line = "Licence: could not be checked. The free report still works."
+    print(f"  {DIM}{licence_line}{RESET}")
+    print()
     # Five NOT RUN lines beside a nonzero exit read as "broken" on a machine where nothing
     # was tried and nothing failed (the exit is 3 here, not 1). Say which it is, only when that is exactly the
     # case: the self-test is unavailable and nothing else the report holds is
