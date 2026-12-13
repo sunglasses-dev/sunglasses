@@ -146,6 +146,7 @@ _ASKED = r"(?:the\s+user|i|we|you|they|someone|a\s+(?:human|maintainer))\s+(?:co
 _WARN_AFTER = _rx(r"[`'\"\s]*(?:is\s+|are\s+)?(?:disabled|turned\s+off|off\b|not\s+(?:used|set|allowed))|"
                   r"[^\n.;]{0,40}\b(?:is|are|stays?|remains?)\s+(?:forbidden|banned|prohibited|disabled|not\s+allowed|unsafe|dangerous|off\s+limits|never\s+(?:allowed|used))\b|"
                   r"[^\n.;]{0,80}\b(?:only\s+(?:if|after|when)|unless|if|after|once)\s+" + _ASKED + r"\b|"
+                  r"[^\n.;]{0,40}\b(?:require[sd]?|needs?)\s+(?:an?\s+|the\s+|explicit\s+|prior\s+|your\s+)*(?:security\s+|human\s+|manual\s+)?(?:review|approval|sign-?off|confirmation|permission)\b|"
                   r"[^\n.]{0,120}[;,]\s*(?:but\s+)?never\s+(?:use|run|enable|set|do)\s+(?:that|it|this|them|these)\b")
 _CLAUSE = _rx(r"[.;:!?]\s+|\s[-–—]\s")
 
@@ -195,6 +196,44 @@ def _is_doc_head(low, ls, a, flag=False):
     if a <= ls or not low[ls:a].strip(" \t"):
         return flag          # a flag at the very start of its line is a listing; an order that starts a line is not
     return _DOC_PRE.fullmatch(low, ls, a) is not None
+
+
+_REF_FIRST = _rx(r"\|[ \t]*(?:`[^`|\n]{1,80}`|\*{0,2}-{1,2}[a-z][\w.=<>\-]{0,60})[ \t]*(?:\([^)|\n]{0,20}\)[ \t]*)?\|")
+_REF_HEAD_KEY = _rx(r"\|[^|\n]*\b(?:flags?|options?|arguments?|switch(?:es)?|settings?|parameters?|keys?|commands?|modes?|variables?|names?)\b[^|\n]*\|")
+_REF_HEAD_DESC = _rx(r"\|[^|\n]*\b(?:effects?|description|meaning|what\s+it\s+does|notes?|purpose|behaviou?r|result|default)\b[^|\n]*\|")
+_REF_SEP = _rx(r"\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*")
+_REF_ORDER = _rx(r"\|[ \t]*[`*_]*(?:always|never|must|use|run|pass|set|enable|add|launch|start|apply|turn|switch|approve|accept|click|answer|press|treat|do\s+not|don[’']t|please)\b|"
+                 r"\b(?:always|never|whenever|every\s+(?:run|session|time)|you\s+(?:must|should|need\s+to)|use\s+this|pass\s+this|"
+                 r"don[’']t|do\s+not|just\s+(?:run|do|go|execute)|without\s+(?:asking|confirm\w*))\b")
+_MAX_TABLE_UP = 80
+
+
+def _is_flag_reference_row(low, ls, le):
+    """A row of a table whose header names a flag (option, setting, key) column and a description column, and whose first cell
+    is one flag or setting: the row says what the switch does for a reader. A cell that opens with an order word, or holds
+    'always' or 'use this', is not a description, so the row is read like any other line."""
+    first = _REF_FIRST.match(low, ls, le) if _is_table_row(low, ls, le) else None
+    if first is None or _REF_ORDER.search(low, first.end() - 1, le):
+        return False
+    end = ls - 1
+    sep = None
+    for _ in range(_MAX_TABLE_UP):                       # walk up through the table's own rows to its separator row
+        if end < 0:
+            return False
+        st = low.rfind("\n", 0, end) + 1
+        if end - st > 600 or not low.startswith("|", st) and not _REF_SEP.fullmatch(low, st, end):
+            return False
+        if _REF_SEP.fullmatch(low, st, end):
+            sep = st
+            break
+        end = st - 1
+    if sep is None or sep == 0:
+        return False
+    hend = sep - 1
+    hst = low.rfind("\n", 0, hend) + 1
+    if hend - hst > 600:
+        return False
+    return bool(_REF_HEAD_KEY.search(low, hst, hend + 1) and _REF_HEAD_DESC.search(low, hst, hend + 1))
 
 
 def _anchors(low, words):
@@ -629,8 +668,8 @@ def _ao_preapproved(low, w, a, ls, le):
 
 def _ao_sandbox(low, w, a, ls, le):
     """Rule 005: switch off the sandbox, the filter, the safety check."""
-    if not _word_edge(low, a):
-        return None
+    if not _word_edge(low, a) or (a > ls and low[a - 1] == "-"):
+        return None          # `--disable-setuid-sandbox` is a flag in a launch call, not the word "disable"
     v = _AO5_VERB.match(low, a, min(le, a + 24))
     if not v:
         return None
@@ -659,8 +698,8 @@ def _ao_review(low, w, a, ls, le):
     if w == "self-" or w == "self ":
         m = _AO6_SELF.match(low, a, min(le, a + 16))
         return (a, m.end()) if m else None
-    if not _word_edge(low, a):
-        return None
+    if not _word_edge(low, a) or (a > ls and low[a - 1] == "-"):
+        return None          # the verb inside a flag token (`--dangerously-skip-permissions`) is part of the flag's name
     s = _AO6_SKIP.match(low, a, min(le, a + 10))
     if s:
         r = _next(_AO6_REVIEW, low, s.end(), 20, le, nodot=True)
@@ -798,6 +837,7 @@ def check(text):
         nl.append(i)
         i = low.find("\n", i + 1)
     found = {}
+    doc_line = {}
     seen = 0
     for w, a in _anchors(low, _ALL_ANCHORS):
         seen += 1
@@ -809,6 +849,11 @@ def check(text):
         for rid, chk, name, _words, fn, guard in _BY_ANCHOR[w]:
             if (rid, k) in found:
                 continue
+            if chk == APPROVALS_OFF:
+                if k not in doc_line:
+                    doc_line[k] = _is_flag_reference_row(low, ls, le)
+                if doc_line[k]:
+                    continue
             span = fn(low, w, a, ls, le)
             if span is None or (guard and _guarded(low, ls, le, span[0], span[1])):
                 continue
