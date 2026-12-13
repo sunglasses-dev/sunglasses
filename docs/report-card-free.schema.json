@@ -440,7 +440,9 @@
                   "ignore_list",
                   "pointer_text",
                   "submodule_empty",
-                  "check_not_finished"
+                  "check_not_finished",
+                  "names_cut",
+                  "scanner_skip"
                 ]
               },
               "why": {
@@ -510,7 +512,8 @@
             "Not looked up: .git here is a file or a link, not a folder (a worktree or a submodule checkout does not name its commit in this version).",
             "Not looked up: the git folder points at shared settings in another folder.",
             "Not looked up: a folder here holds files laid out like the inside of a git folder.",
-            "Not looked up: the git folder could not be opened as plain files."
+            "Not looked up: the git folder could not be opened as plain files.",
+            "The folder's git files were looked at; no commit could be read from them, and the files were not compared with anything."
           ]
         }
       }
