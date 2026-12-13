@@ -245,11 +245,12 @@ def read_lists(doc):
 
     ng = doc.get("not_graded")
     ng_shape = _Refuse("the report's not-graded list is not one this tool's grade writes")
-    if not isinstance(ng, dict) or set(ng) != {"count", "files", "files_not_shown", "digest"}:
+    if not isinstance(ng, dict) or set(ng) != {"count", "files", "files_not_shown", "digest", "folders"}:
         raise ng_shape
     out.ng_count, out.ng_unshown, out.ng_digest = ng["count"], ng["files_not_shown"], ng["digest"]
+    folders = ng["folders"]
     items = ng["files"]
-    if not (_is_count(out.ng_count) and _is_count(out.ng_unshown) and isinstance(items, list) and len(items) <= _grade.MAX_NOT_GRADED_SHOWN
+    if not (_is_count(out.ng_count) and _is_count(out.ng_unshown) and _is_count(folders) and isinstance(items, list) and len(items) <= _grade.MAX_NOT_GRADED_SHOWN
             and isinstance(out.ng_digest, str) and _SHA256.match(out.ng_digest)):
         raise ng_shape
     pairs = []
@@ -261,11 +262,13 @@ def read_lists(doc):
         pairs.append((item["file"], item["reason"]))
     if pairs != sorted(set(pairs)):
         raise ng_shape
+    shown_folders = len({n for n, r in pairs if r in _grade._FOLDER_REASONS})
     if out.ng_unshown == 0:
-        agree = out.ng_count == _ng_total(pairs)
+        agree = out.ng_count == _ng_total(pairs) and folders == shown_folders
     else:                          # only part of the list is shown: the digest over all of it is what is compared; the count can only be bounded
         shown = len({n for n, _r in pairs})
-        agree = shown <= out.ng_count <= _ng_total(pairs) + out.ng_unshown * (1 + _inputs.MAX_COUNTED_PAST_CUT)
+        agree = (shown <= out.ng_count <= _ng_total(pairs) + out.ng_unshown * (1 + _inputs.MAX_COUNTED_PAST_CUT)
+                 and shown_folders <= folders <= out.ng_count)
     if not agree:
         raise _Refuse("the report's not-graded list does not agree with the count written beside it")
     if not out.ng_unshown and pairs_digest(pairs) != out.ng_digest:

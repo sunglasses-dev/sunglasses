@@ -747,6 +747,33 @@ def test_a_report_made_with_a_floor_repeats_with_the_exit_facts_that_floor_gives
     assert receiver_check.compare(doc, str(root), do_regrade=True).code == receiver_check.DIFFER
 
 
+def test_the_folder_count_beside_the_not_graded_list_is_the_one_the_list_gives(monkeypatch, tmp_path):
+    files = dict(FILES, **{"legacy/notes.txt": "no agent file here\n"})          # a folder left out by the flag with no agent file in it
+    root, report, fp = _make(monkeypatch, tmp_path, files, "--exclude", "legacy")
+    doc = json.loads(report.read_text())
+    folders = doc["not_graded"]["folders"]
+    assert folders >= 1 and receiver_check.compare(doc, str(root)).code in (receiver_check.MATCH, receiver_check.LIMIT)
+    for bent in (folders + 1, folders - 1):
+        doc["not_graded"]["folders"] = bent
+        again = receiver_check.compare(doc, str(root))
+        assert again.code == receiver_check.CANNOT and "not-graded list" in " ".join(again.lines), bent
+    del doc["not_graded"]["folders"]
+    assert receiver_check.compare(doc, str(root)).code == receiver_check.CANNOT
+
+
+def test_the_folder_count_beside_a_partly_shown_list_is_held_between_what_is_shown_and_the_count(monkeypatch, tmp_path):
+    monkeypatch.setattr(grade, "MAX_NOT_GRADED_SHOWN", 2)
+    files = dict(FILES, **{f"gone{i}/notes.txt": "no agent file\n" for i in range(5)})
+    root, report, fp = _make(monkeypatch, tmp_path, files, *[x for i in range(5) for x in ("--exclude", f"gone{i}")])
+    doc = json.loads(report.read_text())
+    assert doc["not_graded"]["files_not_shown"] > 0 and doc["not_graded"]["folders"] == 5
+    assert receiver_check.compare(doc, str(root)).code in (receiver_check.MATCH, receiver_check.LIMIT)
+    doc["not_graded"]["folders"] = doc["not_graded"]["count"] + 1                 # more folders than names
+    assert receiver_check.compare(doc, str(root)).code == receiver_check.CANNOT
+    doc["not_graded"]["folders"] = 1                                               # fewer folders than the shown list holds
+    assert receiver_check.compare(doc, str(root)).code == receiver_check.CANNOT
+
+
 def test_a_regrade_takes_the_same_steps_as_the_command_so_a_file_the_scan_skipped_is_in_both(monkeypatch, tmp_path):
     real = grade_inputs.run_scan
 
