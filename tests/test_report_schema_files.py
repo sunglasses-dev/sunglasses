@@ -87,8 +87,8 @@ def test_a_long_nested_path_and_a_path_with_a_tab_give_files_that_validate(monke
 def test_the_free_json_validates_against_the_free_schema_and_not_against_the_paid_one(monkeypatch, tmp_path, project):
     printed = json.loads(_run(monkeypatch, tmp_path, helper._locked(), str(project), "--no-machine", "--date", "2026-12-15", "--json"))
     assert _errors(V_FREE, printed) == []
-    paid_errors = _errors(V_PAID, printed)
-    assert paid_errors and all("required" in e for e in paid_errors)       # the free output lacks only the paid-only members
+    paid_errors = list(V_PAID.iter_errors(printed))
+    assert paid_errors and all(e.validator in ("required", "oneOf") for e in paid_errors)    # it lacks only the paid-only members and a signature status
 
 
 def test_the_free_schema_is_the_paid_one_without_the_paid_only_members():
@@ -96,6 +96,7 @@ def test_the_free_schema_is_the_paid_one_without_the_paid_only_members():
     for name in PAID_ONLY:
         derived["properties"].pop(name)
     derived["required"] = [k for k in derived["required"] if k not in PAID_ONLY]
+    derived.pop("oneOf", None)                                      # the free document carries no signature status
     for key in ("title", "description"):
         derived[key] = FREE[key]
     assert derived == FREE or {k: v for k, v in derived.items() if k != "$id"} == {k: v for k, v in FREE.items() if k != "$id"}
