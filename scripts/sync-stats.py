@@ -8,7 +8,15 @@ Reads real numbers from patterns.py, updates everywhere:
 - Website blog posts (any hardcoded pattern/keyword/category counts)
 - Website faq.html
 
-Run before any push: python3 scripts/sync-stats.py
+A bare run changes NOTHING: it prints what it would change. It writes only when told to:
+
+    python3 scripts/sync-stats.py                      # dry run, README and website both only reported
+    python3 scripts/sync-stats.py --write              # writes this repo's README.md and attack-db/README.md
+    python3 scripts/sync-stats.py --write --website DIR   # also writes the site pages under DIR
+
+The website folder is never guessed. It used to default to ~/Desktop/sunglasses-dev-landing, which is the
+shared landing clone, so a run from any worktree (even `--help`, which this script did not parse) rewrote the
+site pages there with that worktree's numbers. Without --website the site pages are skipped.
 """
 
 import re
@@ -19,7 +27,10 @@ from datetime import date
 
 # Find repo root
 REPO_ROOT = Path(__file__).parent.parent
-WEBSITE_ROOT = Path.home() / "Desktop" / "sunglasses-dev-landing"
+# No default: a site folder is only ever the one named with --website. main() sets it.
+WEBSITE_ROOT = None
+# main() turns this on unless --write is given; the sync functions then report and write nothing.
+DRY_RUN = False
 
 def get_real_stats():
     """Extract actual stats from patterns.py — the single source of truth."""
@@ -86,6 +97,9 @@ def update_file(filepath, replacements, label):
         content = new_content
 
     if content != original:
+        if DRY_RUN:
+            print(f"  WOULD UPDATE {label} ({changes} changes), not written")
+            return True
         filepath.write_text(content)
         print(f"  UPDATED {label} ({changes} changes)")
         return True
@@ -144,6 +158,9 @@ def sync_readme(stats):
 
 def sync_website_index(stats):
     """Update website index.html — SUNGLASSES_STATS, JSON-LD, meta tags."""
+    if WEBSITE_ROOT is None:
+        print("  SKIP website index.html — no --website folder given")
+        return False
     index = WEBSITE_ROOT / "index.html"
     if not index.exists():
         print("  SKIP website index.html — not found")
@@ -185,7 +202,7 @@ def _previous_totals(stats):
     recorded = {}
     try:
         recorded = json.loads((WEBSITE_ROOT / "stats" / "current.json").read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
         pass
     out = {}
     for key in ("patterns", "keywords", "categories"):
@@ -199,6 +216,9 @@ def _previous_totals(stats):
 
 def sync_website_pages(stats):
     """Update all other website pages with stale pattern/keyword/category counts."""
+    if WEBSITE_ROOT is None:
+        print("  SKIP website pages — no --website folder given")
+        return False
     if not WEBSITE_ROOT.exists():
         print("  SKIP website pages — directory not found")
         return False
@@ -331,9 +351,12 @@ def sync_website_pages(stats):
         _note_skipped(page.relative_to(WEBSITE_ROOT), content)
 
         if content != original:
-            page.write_text(content)
             rel = page.relative_to(WEBSITE_ROOT)
-            print(f"  UPDATED website/{rel}")
+            if DRY_RUN:
+                print(f"  WOULD UPDATE website/{rel}, not written")
+            else:
+                page.write_text(content)
+                print(f"  UPDATED website/{rel}")
             changed = True
 
     if skipped:
@@ -347,8 +370,21 @@ def sync_website_pages(stats):
     return changed
 
 
-def main():
-    print(f"\nSUNGLASSES Stats Sync")
+def main(argv=None):
+    global WEBSITE_ROOT, DRY_RUN
+    import argparse
+    parser = argparse.ArgumentParser(
+        description="Bring the README counts (and, if a site folder is named, its pages) in step with patterns.py. "
+                    "Reports only, unless --write is given.")
+    parser.add_argument("--write", action="store_true",
+                        help="actually write the files; without it nothing is changed")
+    parser.add_argument("--website", metavar="DIR", default=None,
+                        help="the landing-site folder whose pages to sync; never guessed, so without it the site is skipped")
+    args = parser.parse_args(argv)
+    DRY_RUN = not args.write
+    WEBSITE_ROOT = Path(args.website).expanduser().resolve() if args.website else None
+
+    print(f"\nSUNGLASSES Stats Sync" + ("   (dry run: nothing is written; pass --write)" if DRY_RUN else ""))
     print(f"{'='*40}")
 
     stats = get_real_stats()
@@ -368,7 +404,7 @@ def main():
 
     print(f"\n{'='*40}")
     if changes > 0:
-        print(f"Done. {changes} file(s) updated. Review changes, then push.")
+        print(f"Done. {changes} file(s) " + ("would change; nothing was written." if DRY_RUN else "updated. Review changes, then push."))
     else:
         print("Everything already in sync.")
 
