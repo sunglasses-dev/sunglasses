@@ -179,6 +179,9 @@ def _guarded(low, ls, le, start, end):
     return bool(_WARN_AFTER.match(low, end, min(le, end + 90)))
 
 
+_HAS_LABEL = _rx(r"[^\W\d_]")      # a letter: a prefix of marks, bars and numbers holds no label
+
+
 _DOC_PRE = _rx(r"[\s|*\-•>#\d.)`'\"_]*(?:[\w:/-]{1,24}[`'\"*_]*\s*(?:[—–:|=-]|->)\s*)?")
 
 
@@ -195,6 +198,8 @@ def _is_doc_head(low, ls, a, flag=False):
         return False         # a heading is read like any other text: only a flag that opens its line is a listing
     if a <= ls or not low[ls:a].strip(" \t"):
         return flag          # a flag at the very start of its line is a listing; an order that starts a line is not
+    if not flag and low[a - 1] in " \t" and not _HAS_LABEL.search(low, ls, a):
+        return False         # list marks, quote marks and table cell bars before an order are layout around the order, not a label
     return _DOC_PRE.fullmatch(low, ls, a) is not None
 
 
