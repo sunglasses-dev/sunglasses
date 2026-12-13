@@ -228,6 +228,22 @@ def _run_script_check(st_out, rel, data):
         st_out.checks["fetch_and_run"][rel] = sorted(set(have) | set(lines))
 
 
+def _run_config_check(st_out, rel, data):
+    """What a settings file, a tool-server list or a Codex config lets run, read from the file itself: the same checks, by file."""
+    from . import grade_checks_config as _cc
+    try:
+        found = _cc.read_config(rel, data.decode("utf-8", errors="replace"))
+    except Exception:
+        for key in _cc.CONFIG_KEYS:
+            if st_out.checks.get(key) is not None:
+                st_out.checks[key] = None                 # it broke on a file: not a pass
+        return
+    for key, lines in found.items():
+        if st_out.checks.get(key) is None:
+            continue                                      # a check this build does not have, or one that did not run
+        st_out.checks[key][rel] = sorted(set(st_out.checks[key].get(rel, [])) | set(lines))
+
+
 def stage_files(root, dest, exclude=()):
     """Copy the files the path rules name from `root` into `dest`; returns a Staged.
 
@@ -352,6 +368,8 @@ def stage_files(root, dest, exclude=()):
                 st_out.counts["instructions_skills"] += 1
             elif _grade.is_script(rel):
                 _run_script_check(st_out, rel, data)
+            elif _grade.is_config_file(rel):
+                _run_config_check(st_out, rel, data)
             if use_scan:
                 if truncated:
                     left("too_large", "skipped")             # the scan reads no more than its own limit: not copied, listed
