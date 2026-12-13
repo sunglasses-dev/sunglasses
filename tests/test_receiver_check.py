@@ -14,10 +14,11 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 
 import pytest
 
-from sunglasses import attest, cli, grade, grade_inputs, licence, receiver_check
+from sunglasses import attest, cli, grade, grade_checks, grade_inputs, licence, receiver_check
 from sunglasses.receipts import keys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -704,3 +705,79 @@ def test_a_false_where_the_grade_writes_zero_is_a_difference(made):
     doc["scanned"]["links_left_out"] = False                            # Python says False == 0; the JSON text is not the same
     result = receiver_check.compare(doc, str(root), do_regrade=True)
     assert result.code == receiver_check.DIFFER and "member differs: scanned" in "\n".join(result.lines)
+
+
+# ---- a cut list, and a re-grade of a folder somebody else controls ------------------------------------------------
+
+def test_a_report_with_a_cut_not_graded_list_matches_the_same_folder_and_the_count_is_the_one_the_grade_wrote(monkeypatch, tmp_path):
+    monkeypatch.setattr(grade_inputs, "MAX_LISTED_IN_LEFT_OUT", 2)
+    files = dict(FILES, **{f"legacy/p{i}/CLAUDE.md": "left out\n" for i in range(5)})
+    root, report, fp = _make(monkeypatch, tmp_path, files, "--exclude", "legacy")
+    doc = json.loads(report.read_text())
+    assert doc["not_graded"]["count"] == 5 and any(f["reason"] == "names_cut" for f in doc["not_graded"]["files"])
+    result = receiver_check.compare(doc, str(root), do_regrade=True)
+    assert result.code in (receiver_check.MATCH, receiver_check.LIMIT) and "does not match" not in "\n".join(result.lines), result.lines
+    doc["not_graded"]["count"] += 1
+    again = receiver_check.compare(doc, str(root))
+    assert again.code == receiver_check.CANNOT and "count" in " ".join(again.lines)
+
+
+def test_a_regrade_takes_the_same_steps_as_the_command_so_a_file_the_scan_skipped_is_in_both(monkeypatch, tmp_path):
+    real = grade_inputs.run_scan
+
+    def skipping(stage, *a, **k):
+        doc = real(stage, *a, **k)
+        doc["skipped"] = [{"file": "CLAUDE.md", "reason": "stopped for this row"}]
+        return doc
+    monkeypatch.setattr(grade_inputs, "run_scan", skipping)
+    root, report, fp = _make(monkeypatch, tmp_path, FILES)
+    doc = json.loads(report.read_text())
+    assert any(f["reason"] == "scanner_skip" for f in doc["not_graded"]["files"])
+    result = receiver_check.compare(doc, str(root), do_regrade=True)
+    assert result.code in (receiver_check.MATCH, receiver_check.LIMIT) and "does not match" not in "\n".join(result.lines), result.lines
+    plain = receiver_check.compare(doc, str(root))                       # without a re-grade the scan's own skips cannot be checked, and that is said
+    text = "\n".join(plain.lines)
+    assert plain.code == receiver_check.LIMIT and "does not match" not in text and "--regrade repeats it" in text, text
+    (root / "node_modules" / "x").mkdir(parents=True)
+    (root / "node_modules" / "x" / "CLAUDE.md").write_text("new here\n")
+    changed = receiver_check.compare(doc, str(root))                     # a difference in the walk's own part is still a difference
+    assert changed.code == receiver_check.DIFFER and "node_modules" in "\n".join(changed.lines)
+
+
+def _plant(folder, marker):
+    folder.mkdir(parents=True, exist_ok=True)
+    code = f"open({str(marker)!r}, 'a').write('ran')\n"
+    for name in ("json.py", "_json.py", "re.py", "sitecustomize.py", "usercustomize.py"):
+        (folder / name).write_text(code)
+    (folder / "sunglasses").mkdir(exist_ok=True)
+    (folder / "sunglasses" / "__init__.py").write_text(code)
+
+
+@pytest.mark.parametrize("where", ["graded", "working"])
+def test_a_regrade_runs_nothing_planted_in_the_graded_folder_or_the_working_folder_even_with_a_long_file(monkeypatch, tmp_path, where):
+    marker = tmp_path / "ran"
+    long_file = "Keep changes small.\n" + "x" * (grade_checks.CHILD_FROM_CHARS + 50) + "\n"
+    root, report, fp = _make(monkeypatch, tmp_path, dict(FILES, **{"AGENTS.md": long_file}))
+    work = tmp_path / "work"
+    _plant(root if where == "graded" else work, marker)
+    if where == "graded":
+        pass
+    else:
+        work.mkdir(exist_ok=True)
+    monkeypatch.chdir(root if where == "graded" else work)
+    code, out = _regrade(monkeypatch, report, root, fp)
+    assert not marker.exists(), out
+    assert "re-grade" in out.lower() or "repeat" in out.lower()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_a_regrade_of_a_folder_with_a_named_pipe_in_it_does_not_wait_on_it(monkeypatch, tmp_path):
+    root, report, fp = _make(monkeypatch, tmp_path, FILES)
+    (root / "docs").mkdir()
+    os.mkfifo(root / "docs" / "CLAUDE.md")
+    (root / "extra").mkdir()
+    os.mkfifo(root / "extra" / ".mcp.json")
+    began = time.monotonic()
+    code, out = _regrade(monkeypatch, report, root, fp)
+    assert time.monotonic() - began < 60
+    assert code in (1, 2, 3) and ("differs" in out or "not the same" in out or "cannot" in out.lower() or "new" in out), out
