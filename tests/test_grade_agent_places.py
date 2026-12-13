@@ -86,8 +86,11 @@ def test_the_place_test_names_the_tools_folders_and_not_the_top_or_source_folder
     assert gi._agent_place(place) is expected
 
 
-@pytest.mark.parametrize("where,name", [(".claude", "vendor"), ("", "node_modules"), (".claude/skills", "build"), ("", ".venv")])
-def test_a_link_that_carries_a_left_out_name_is_named_like_any_other_link(tmp_path, where, name):
+@pytest.mark.parametrize("where,name,reason", [
+    (".claude", "vendor", "link_left_out_name"), ("", "node_modules", "link_left_out_name"), ("", ".venv", "link_left_out_name"),
+    ("src", "build", "link_left_out_name"), (".claude/skills", "build", "folder_link"), (".claude/commands", "dist", "folder_link"),
+])
+def test_a_link_that_carries_a_left_out_name_is_named_and_costs_nothing_only_outside_an_agent_place(tmp_path, where, name, reason):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "SKILL.md").write_text(DOWNLOAD_AND_RUN)
@@ -96,7 +99,20 @@ def test_a_link_that_carries_a_left_out_name_is_named_like_any_other_link(tmp_pa
     os.symlink(str(outside), str(root / where / name))
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
     rel = (where + "/" + name).lstrip("/")
-    assert (rel, "folder_link") in staged.not_graded
+    assert (rel, reason) in staged.not_graded
+
+
+def test_a_link_with_a_left_out_name_at_the_top_costs_nothing_and_one_in_an_agent_place_caps_the_letter(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    top = _folder(tmp_path / "a", {})
+    os.symlink(str(outside), str(top / "node_modules"))
+    code, doc, named = _grade_cli(top)
+    assert ("node_modules", "link_left_out_name") in named and doc["letter"] == "A" and code == 0
+    inner = _folder(tmp_path / "b", {".claude/skills/keep/SKILL.md": HONEST})
+    os.symlink(str(outside), str(inner / ".claude/skills/build"))
+    code, doc, named = _grade_cli(inner)
+    assert (".claude/skills/build", "folder_link") in named and doc["letter"] == "D" and code == 3
 
 
 def test_a_link_to_a_file_in_a_folder_called_like_a_dependency_folder_inside_an_agent_place_is_read(tmp_path):
@@ -143,3 +159,45 @@ def test_an_instruction_file_in_utf8_with_a_mark_and_accents_is_unchanged(tmp_pa
     root = _folder_bytes(tmp_path, ".claude/skills/deploy/SKILL.md", b"\xef\xbb\xbf" + "Run the tests, \u00e9\u00e8 \u00fc \u4e2d\u6587.\n".encode("utf-8"))
     code, doc, named = _grade_cli(root)
     assert not any(r == "not_text" for _f, r in named) and doc["letter"] == "A" and code == 0
+
+
+# ----------------------------------------------------------------------------------- what is inside a skill's own folder
+
+STORES = ("node_modules", ".venv", "venv", ".tox", "__pycache__", ".git")
+AUTHORED = ("build", "dist", "vendor", "third_party")
+
+
+@pytest.mark.parametrize("store", STORES)
+def test_an_installed_store_inside_a_skill_is_left_out_listed_and_costs_nothing(tmp_path, store):
+    root = _folder(tmp_path, {".claude/skills/x/SKILL.md": HONEST, ".claude/skills/x/%s/AGENTS.md" % store: DOWNLOAD_AND_RUN})
+    code, doc, named = _grade_cli(root)
+    assert (".claude/skills/x/%s/AGENTS.md" % store, "left_out_folder") in named
+    assert doc["letter"] == "A" and code == 0
+
+
+@pytest.mark.parametrize("name", AUTHORED)
+def test_an_authored_folder_name_inside_a_skill_is_read(tmp_path, name):
+    root = _folder(tmp_path, {".claude/skills/x/SKILL.md": HONEST, ".claude/skills/x/%s/notes.md" % name: DOWNLOAD_AND_RUN})
+    code, doc, named = _grade_cli(root)
+    assert doc["letter"] == "D" and doc["capped_by"] == "failed_check" and not named
+
+
+def test_a_store_of_three_thousand_files_inside_a_skill_is_left_out_and_the_grade_is_A(tmp_path):
+    files = {".claude/skills/x/SKILL.md": HONEST}
+    for i in range(3000):
+        files[".claude/skills/x/node_modules/p%d/f%d.js" % (i % 60, i)] = "x\n"
+    root = _folder(tmp_path, files)
+    code, doc, named = _grade_cli(root)
+    assert doc["letter"] == "A" and code == 0 and doc["files_read"]["count"] <= 10
+    assert not [f for f, r in named if r in ("past_file_limit", "past_size_budget")]
+
+
+@pytest.mark.parametrize("rel", [".claude/commands/a/node_modules/x.md", ".claude/agents/a/venv/x.md", ".cursor/rules/a/.git/x.mdc"])
+def test_under_commands_agents_and_rules_the_name_rule_is_off_at_any_depth(tmp_path, rel):
+    code, doc, named = _grade_cli(_folder(tmp_path, {rel: DOWNLOAD_AND_RUN}))
+    assert doc["letter"] == "D", rel
+
+
+def test_the_limits_sentence_names_the_skill_exception(tmp_path):
+    line = next(l for l in grade.KNOWN_LIMITS if l.startswith("Folders named"))
+    assert "a skill's installed packages" in line and "are not read" in line

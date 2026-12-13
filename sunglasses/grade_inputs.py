@@ -237,14 +237,31 @@ def _agent_place(rel_dir):
     return got
 
 
+_STORES = frozenset({"node_modules", ".venv", "venv", ".tox", "__pycache__", ".git"})     # what a tool installs into a skill's own folder
+
+
+def _left_out_here(rel_dir, name):
+    """True when a folder called `name` that sits in `rel_dir` is one the grade leaves out. At the top of the tree and in plain source
+    folders the ten names leave a folder out. In an agent place a folder's name does not: the folder that IS a skill, a command, an
+    agent, a hook or a rule is read whatever it is called. Inside a skill's own folder the six names a tool installs packages under
+    leave a folder out again (listed, and they cost nothing); build, dist, vendor and third_party there are authored names and are read."""
+    if name not in _PRUNE:
+        return False
+    if not _agent_place(rel_dir):
+        return True
+    parts = rel_dir.split("/")
+    if parts[-1].lower() == "skills":
+        return False                                              # this folder is the skill itself
+    inside_a_skill = any(parts[i - 1].lower() == "skills" and _agent_place("/".join(parts[:i])) for i in range(1, len(parts)))
+    return inside_a_skill and name in _STORES
+
+
 def _through_left_out_name(rel_path):
-    """True when the folders above this relative path include one the grade leaves out, counting only the folders that are not
-    inside an agent place."""
+    """True when the folders above this relative path include one the grade leaves out where it sits."""
     parts = rel_path.split("/")[:-1]
-    for i, part in enumerate(parts):
-        if part in _PRUNE and not _agent_place("/".join(parts[:i])):
-            return True
-    return False
+    return any(_left_out_here("/".join(parts[:i]), part) for i, part in enumerate(parts))
+
+
 MAX_LISTED_IN_LEFT_OUT = 1000
 MAX_COUNTED_PAST_CUT = 200_000          # past the 1,000 named, files are only counted, up to this many
 
@@ -307,9 +324,10 @@ def _name_excluded_folder(st_out, full_d, root):
     return named > 0 or len(st_out.not_graded) > before
 
 
-def _name_left_out_folder(st_out, full_d, rel_d, root):
-    """List (never opened) the agent files that sit in a folder the grade does not enter, so the report names them."""
-    if os.path.basename(full_d) in _NOT_WALKED or os.path.islink(full_d):
+def _name_left_out_folder(st_out, full_d, rel_d, root, in_place=False):
+    """List (never opened) the agent files that sit in a folder the grade does not enter, so the report names them. At the top of the
+    tree .git and __pycache__ are not listed at all; inside an agent place they are listed like the others."""
+    if (os.path.basename(full_d) in _NOT_WALKED and not in_place) or os.path.islink(full_d):
         return
     already = sum(1 for _n, why in st_out.not_graded if why == "left_out_folder")
     _list_agent_files(st_out, full_d, root, "left_out_folder", already=already)
@@ -417,6 +435,7 @@ def stage_files(root, dest, exclude=(), observe_only=False):
 
     for here, dirs, files in os.walk(root, followlinks=False, onerror=on_error):
         rel_here = os.path.relpath(here, root).replace(os.sep, "/")
+        here_rel = "" if rel_here == "." else rel_here
         keep = []
         for d in sorted(dirs):
             full_d = os.path.join(here, d)
@@ -427,11 +446,16 @@ def stage_files(root, dest, exclude=(), observe_only=False):
                 # folder is named, whatever its name is, the names of the left-out folders included.
                 if exclude:
                     used |= _excluded(rel_d, exclude)
+                # A link that carries a left-out name at the top of the tree or in a plain source folder is named and costs nothing;
+                # in an agent place it is a link to a folder like any other.
+                if d in _PRUNE and not _agent_place(here_rel):
+                    st_out.not_graded.append((rel_d, "link_left_out_name"))
+                    continue
                 st_out.links += 1
                 st_out.not_graded.append((rel_d, "folder_link"))
                 continue
-            if d in _PRUNE and not _agent_place(rel_here if rel_here != "." else ""):
-                _name_left_out_folder(st_out, full_d, rel_d, root)
+            if _left_out_here(here_rel, d):
+                _name_left_out_folder(st_out, full_d, rel_d, root, in_place=_agent_place(here_rel))
                 continue
             if exclude:
                 hit = _excluded(rel_d, exclude)
