@@ -153,6 +153,13 @@ CAP_SENTENCES = {
     CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }
 
+LIMIT_CONFIG_RUNNER = ("A tool server started through a package runner with no pinned version (npx, uvx or the like) is not priced; "
+                       "what it fetches can change from one day to the next.")
+LIMIT_CONFIG_REMOTE = "A tool server reached by a remote address is not judged: the address, and what is on the other end, are not looked at."
+LIMIT_CONFIG_SECRETS = "A secret handed to a remote tool server by name, such as a token in its headers or its environment block, is not priced."
+LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind takes nothing more off: every tool allowed after every shell command "
+                           "is already allowed, or no sandbox after the questions are already off, still costs one failed check.")
+
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
@@ -163,7 +170,11 @@ KNOWN_LIMITS = (
     "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
     "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
     "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",
-    "The agent config and MCP sections price what the scan's rules find in a file; a setting that is dangerous only by what it means, such as a permission set to allow everything, is not judged unless a rule names it.",
+    "The agent config and MCP sections price what the scan's rules find in a file, and three things read from the settings themselves (the questions switched off, a download that is run, the environment sent out); any other setting that is dangerous only by what it means is not judged unless a rule names it.",
+    LIMIT_CONFIG_RUNNER,
+    LIMIT_CONFIG_REMOTE,
+    LIMIT_CONFIG_SECRETS,
+    LIMIT_CONFIG_SAME_CHECK,
     "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
