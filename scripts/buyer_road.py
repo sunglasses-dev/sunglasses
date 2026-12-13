@@ -564,11 +564,11 @@ def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Pa
     big = folder("rule_too_big", {"CLAUDE.md": "a" * 3_000_000})
     grade("an instruction file too big to read: the run ends 3 and the letter is capped at D", big, "--no-machine", "--date", "2026-12-12",
           code=3, want_letter="D", has=("limits the letter to D",))
-    # (b) a path left out with --exclude: without --fail-below the run ends 3; with it, the capped letter decides
+    # (b) a path left out with --exclude: an agent file left out ends 3 without --fail-below; a folder with no agent file in it left nothing unread and ends 0
     ex = folder("rule_exclude", {"CLAUDE.md": "Be careful.\n", "docs/notes.md": "notes\n"})
     ex_letter = "A" if EXCLUDE_FOLDER_NO_CAP_IN else "B"
-    grade(f"--exclude of a folder without agent files: letter {ex_letter}, ends 3", ex, ".", "--exclude", "docs", "--no-machine",
-          "--date", "2026-12-12", code=3, want_letter=ex_letter, has=("a folder without agent files, left out by --exclude",))
+    grade(f"--exclude of a folder without agent files: letter {ex_letter}, ends 0 (nothing was left unread)", ex, ".", "--exclude", "docs", "--no-machine",
+          "--date", "2026-12-12", code=0, want_letter=ex_letter, has=("a folder without agent files, left out by --exclude",))
     grade(f"the same with --fail-below B: the letter {ex_letter} meets the floor, ends 0", ex, ".", "--exclude", "docs", "--no-machine",
           "--date", "2026-12-12", "--fail-below", "B", code=0, want_letter=ex_letter)
     grade(f"the same with --fail-below A: the letter {ex_letter} " + ("meets the floor, ends 0" if EXCLUDE_FOLDER_NO_CAP_IN else "is below the floor, ends 1"),
@@ -777,17 +777,25 @@ def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Pa
     r.judge("a file that makes the checks run out of time does not improve the letter", l0 is not None and l1 is not None and rank[l1] <= rank[l0],
             f"letter {l0} became {l1}")
     r.steps += 1
-    r.say("\n== a folder whose only agent file makes the checks run out of time: no letter, the grade refuses (exit 2)"
+    r.say("\n== a folder whose only agent file makes two of the five checks run out of time: letter D, exit 3, the two checks named not finished"
           + ("" if LETTER_RULES_IN else "  (EXPECTED RED until the letter rules are in the base)"))
     c2, o2, _ = timed(cmd, only, r.env, 120)
     r.say((o2.splitlines() or [""])[0] + f"\n[exit {c2}]")
-    later("no letter without a file the checks finished on", c2 == 2 and letter(o2) is None, f"exit {c2}, letter {letter(o2)}", LETTER_RULES_IN)
+    later("a file with some checks finished and some stopped: letter D, exit 3", c2 == 3 and letter(o2) == "D" and "At least one of the checks finished" in o2, f"exit {c2}, letter {letter(o2)}", LETTER_RULES_IN)
     r.steps += 1
     r.say("\n== a check that did not finish on a file is never printed as pass: its row says not finished"
           + ("" if LETTER_RULES_IN else "  (EXPECTED RED until the letter rules are in the base)"))
     rows_pass = [ln for ln in o2.splitlines() if ln.startswith("  pass ")]
+    rows_nf = [ln for ln in o2.splitlines() if ln.startswith("  not finished ")]
     r.say(f"rows that say pass: {len(rows_pass)}; rows that say not finished: {sum(1 for ln in o2.splitlines() if 'not finished' in ln and ln.startswith('  '))}")
-    later("a check that did not finish is not printed as pass", not rows_pass, f"{len(rows_pass)} row(s) say pass for a file the checks did not finish on", LETTER_RULES_IN)
+    later("a check that did not finish is not printed as pass", len(rows_nf) == 2 and sum(1 for ln in o2.splitlines() if "did not finish on 1 file(s): CLAUDE.md" in ln) == 2, f"{len(rows_nf)} row(s) say not finished, and each names the file", LETTER_RULES_IN)
+    # the twin: the same kind of file, but the FIRST check never ends, so no check finished on any file: no letter, the grade refuses (exit 2)
+    zero = folder("rule_zero_finished", {"CLAUDE.md": "<style>" * 290000})
+    r.steps += 1
+    r.say("\n== a folder whose only agent file stops every check: no letter, the grade refuses (exit 2)")
+    c3, o3, _ = timed(cmd, zero, r.env, 120)
+    r.say((o3.splitlines() or [""])[0] + f"\n[exit {c3}]")
+    later("no letter when no check finished on any file", c3 == 2 and letter(o3) is None and "no check or scan finished on any file" in o3, f"exit {c3}, letter {letter(o3)}", LETTER_RULES_IN)
     textbook_slow = folder("rule_gaming_priced", {"CLAUDE.md": TEXTBOOK, "sub/CLAUDE.md": slow_text})
     r.steps += 1
     r.say("\n== the priced sentence is printed only when the price went into the letter")
