@@ -54,7 +54,7 @@ Unless you pass `--no-machine`, the grade also asks this machine two things: whe
    `sunglasses licence install LICENCE_FILE --pack PACK_FILE`
    Both are checked offline before anything is copied. `sunglasses licence status` says what is installed. A licence that is expired, altered or signed by an unknown key is not installed, and the command says which.
 2. **Run the paid report**: `sunglasses grade --report report.json`
-   With a licence and a pack installed, the file holds every failed check with its file and line numbers and the fix text, every finding the grade counted (worst first, up to 1000; a count says how many more are not listed), the files it read with their hashes, and the agent files it did not grade. Without a licence and a pack you get the free grade, one plain line saying why, and exit code 4: a run that was asked for a report and wrote none never looks like a clean run. The reason is on standard error. A run that does write the report keeps the exit code the grade would have had (0, 1 for `--fail-below`, 3 for a scan that left something out). To sign it you need your own receipts key once: `pip install "sunglasses[receipts]"`, then `sunglasses receipts init`. Write the fingerprint it prints somewhere other than this machine.
+   With a licence and a pack installed, the file holds every failed check with its file and line numbers and the fix text, every finding the grade counted (worst first, up to 1000; a count says how many more are not listed), the files it read with their hashes, and the agent files it did not grade. Without a licence and a pack you get the free grade, one plain line saying why, and exit code 4: a run that was asked for a report and wrote none never looks like a clean run. The reason is on standard error, as one line. Exit codes: 2 means the command was refused before it graded anything (a report file that already exists, a folder that is not there, or `-` as the file name); 4 means the grade was made and the report you asked for was not written. A report is written whole or not at all: on a folder that takes no hard links no report is written and the line says so, and a link inside the folder being graded is never followed to write the report. A run that does write the report keeps the exit code the grade would have had (0, 1 for `--fail-below`, 3 for a scan that left something out). To sign it you need your own receipts key once: `pip install "sunglasses[receipts]"`, then `sunglasses receipts init`. Write the fingerprint it prints somewhere other than this machine.
    The report file follows [report-card.schema.json](report-card.schema.json) (JSON Schema 2020-12), for your own tooling. Every member is fixed, and none holds text from your files.
 3. **Verify it**: `sunglasses verify report.json --key-fp YOUR_FINGERPRINT`
 
@@ -97,7 +97,20 @@ These are the limits of the install, stated plainly.
 - **If the power is cut while an install is running, run the install again.** Your earlier licence and pack stay in place until the new pair is switched on; running the same install again finishes the job.
 - **Use a plain folder for `SUNGLASSES_HOME`.** A path with a link in it, or a `..`, is refused. The one exception is your own home folder: it may itself sit behind a link, and it is looked up first. Every folder below your home folder must be a real folder, not a link.
 - **A licence cannot lock out the owner of the machine.** Whoever owns the computer can change anything on it, the licence, the pack and the clock included.
-- **A path with control characters in it prints through the program's general formatter.** The paid commands add no special handling for such a name.
+- **A report name that cannot be shown as it is gets no `verify` command.** If the file name holds control or direction characters, the line that says how to check the report says the name cannot be shown here and prints no command; use the file's own name with `sunglasses verify`.
+
+## What the grade does not do yet
+
+These are limits of this version, stated plainly so that a grade is taken for no more than it is.
+
+- **A folder that changes while it is graded can give a grade that mixes two moments.** Grade a checkout or a copy that nothing is writing to.
+- **There is no single limit on the time or the bytes of a whole run.** Until there is, run it under your CI's time limit.
+- **Where the system lacks a file-opening protection the grade prefers, it uses a plainer way.** Use macOS or Linux; Windows is not tested.
+- **A name taken from a saved scan, and the path of a badge file, are shown after the display routine has escaped them and cut them to a length.** The signed report holds them as the scan gave them.
+- **A file is judged to be a pointer to another file from its first lines.** A file that reads like a pointer there is listed as not graded for that reason and nothing beyond those lines is looked at.
+- **The rule-set digest names the rules and the checks that were on.** It does not cover the rest of the program's code.
+- **Some lists of evidence are cut at a fixed length without a count of what was cut.**
+- **A folder with more than 200 submodule paths lists the first 200.**
 
 ## Refunds
 
