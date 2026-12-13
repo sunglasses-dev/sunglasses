@@ -5,6 +5,19 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- `GLS-GHSA-PI-202` reads a bounded stretch at every wildcard. A run of blanks between the words of an order is 1 to 40 long, the address after a download command is read up to 300 characters before the secret word, and the mail address after a send verb is read in the parts an address has. Before this, the longest stretch the rule could read was as long as the text, so the search for a later match on a file of a few thousand characters was refused and a sentence the scanner had lowered stood at its first level again.
+
+### Changed
+
+- A folder summary takes the worst decision of its files.
+- A scan whose findings are all at review level, with every file read, prints one line naming `--fail-on low`.
+
+### Known limits
+
+- `GLS-GHSA-PI-202` stops reading an order that has more than 40 blanks in one run between its words, and a download address with more than 300 characters before the secret word.
+
 ## [0.6.36] — 2026-12-13
 
 ### Security
