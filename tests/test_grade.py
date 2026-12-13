@@ -1668,3 +1668,20 @@ def test_a_rule_named_for_images_is_printed_under_what_it_matches_in_a_text_file
     shown = [f for f in doc["top_findings"] if f["id"] == "GLS-MM-IMG-205"]
     assert shown and "mage" not in shown[0]["name"] and shown[0]["severity"] == "critical"
     assert "mage" not in grade.render_text(doc) and "GLS-MM-IMG-205" in grade.render_text(doc)
+
+
+def test_p2_every_agent_shaped_file_is_read_or_named_with_the_new_causes_too(tmp_path):
+    files = {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", ".clineignore": "", "docs/a/CLAUDE.md": CLEAN_MD, "docs/b/AGENTS.md": CLEAN_MD,
+             "vendor/x/CLAUDE.md": CLEAN_MD, "tests/corpus/CLAUDE.md": HIDDEN, "tests/corpus/notes.txt": "hello\n", ".claude/commands/r.md": CLEAN_MD}
+    folder = _folder(tmp_path / "f", files)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    st = grade_inputs.stage_files(folder, dst, exclude=("tests/corpus", "docs/b/AGENTS.md"))
+    read = {name for name, _s, _h in st.read_files}
+    named = {name for name, _r in st.not_graded}
+    shaped = {p for p in files if grade.section_of(p) is not None or grade.is_ignore_list(p)}
+    assert shaped - read - named == set(), shaped - read - named
+    assert not (read & named)
+    reasons = dict(st.not_graded)
+    assert reasons["tests/corpus/CLAUDE.md"] == "excluded_file" and reasons["docs/b/AGENTS.md"] == "excluded_file"
+    assert reasons[".clineignore"] == "ignore_list" and reasons["vendor/x/CLAUDE.md"] == "left_out_folder"
