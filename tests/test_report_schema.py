@@ -57,7 +57,18 @@ def test_a_real_signed_report_validates(report):
 
 def test_a_real_unsigned_report_validates(report):
     del report["attestation"]
+    report["unsigned"] = {"code": "no_receipts_key", "line": "Not signed: there is no receipts key on this machine."}
     assert _errors(report) == []
+
+
+def test_a_report_with_both_signature_statuses_or_neither_does_not_validate(report):
+    both = copy.deepcopy(report)
+    both["unsigned"] = {"code": "no_receipts_key", "line": "Not signed."}
+    assert _errors(both)                                                            # an attestation and an unsigned member together
+    neither = copy.deepcopy(report)
+    del neither["attestation"]
+    assert _errors(neither)                                                         # a report that says nothing about its signature
+    assert _errors(report) == []                                                    # control: the signed report as written
 
 
 def test_a_report_with_findings_all_validates(report):

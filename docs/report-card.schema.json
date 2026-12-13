@@ -33,7 +33,11 @@
     "guidance",
     "note_fixes",
     "files_read",
-    "not_graded"
+    "not_graded",
+    "graded_folder",
+    "rule_set_digest",
+    "rule_set_flags",
+    "date_given_by_hand"
   ],
   "properties": {
     "grade_format": {
@@ -330,7 +334,7 @@
       "properties": {
         "pack_version": {
           "type": "string",
-          "maxLength": 40,
+          "maxLength": 16384,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
@@ -848,14 +852,14 @@
       "properties": {
         "id": {
           "type": "string",
-          "maxLength": 120,
+          "maxLength": 16384,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
         },
         "name": {
           "type": "string",
-          "maxLength": 300,
+          "maxLength": 16384,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
@@ -870,7 +874,7 @@
         },
         "category": {
           "type": "string",
-          "maxLength": 120,
+          "maxLength": 16384,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
@@ -905,14 +909,14 @@
       "properties": {
         "id": {
           "type": "string",
-          "maxLength": 120,
+          "maxLength": 16384,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
         },
         "name": {
           "type": "string",
-          "maxLength": 300,
+          "maxLength": 16384,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
@@ -927,7 +931,7 @@
         },
         "category": {
           "type": "string",
-          "maxLength": 120,
+          "maxLength": 16384,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
           }
@@ -961,7 +965,7 @@
             "string",
             "null"
           ],
-          "maxLength": 100
+          "maxLength": 16384
         },
         "fix": {
           "$ref": "#/$defs/fix_or_null"
@@ -1069,7 +1073,7 @@
             "string",
             "null"
           ],
-          "maxLength": 100
+          "maxLength": 16384
         },
         "fix": {
           "$ref": "#/$defs/fix_or_null"
@@ -1204,7 +1208,7 @@
         },
         "fix_key": {
           "type": "string",
-          "maxLength": 100
+          "maxLength": 16384
         },
         "fix": {
           "$ref": "#/$defs/fix"
@@ -1353,12 +1357,34 @@
         },
         "fix_key": {
           "type": "string",
-          "maxLength": 100
+          "maxLength": 16384
         },
         "fix": {
           "$ref": "#/$defs/fix"
         }
       }
     }
-  }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "attestation"
+      ],
+      "not": {
+        "required": [
+          "unsigned"
+        ]
+      }
+    },
+    {
+      "required": [
+        "unsigned"
+      ],
+      "not": {
+        "required": [
+          "attestation"
+        ]
+      }
+    }
+  ]
 }
