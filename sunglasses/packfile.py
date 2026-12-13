@@ -52,7 +52,8 @@ STATE_KEYS = {"runtime_guard": ("unverified", "none"),
 DEFAULT = "_default"
 
 _KEY = re.compile(r"^(" + "|".join(SECTIONS) + r")\.(_default|[a-z][a-z0-9_]*)$")
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+_SIGNATURE_TEXT = re.compile(r"^[0-9a-f]{128}\Z")
 _BODY_FIELDS = {"pack_format", "pack_version", "grade_formula_version", "issued",
                 "fixes", "signed_by", "signature"}
 _ROW_FIELDS = {"title", "why", "steps", "check", "verified_on", "refs"}
@@ -114,6 +115,8 @@ def _shape(doc: dict) -> None:
     for name in ("pack_version", "signed_by", "signature"):
         if not isinstance(doc[name], str) or not doc[name]:
             raise PackRefused("PACK_SHAPE", name)
+    if not _SIGNATURE_TEXT.match(doc["signature"]):        # one spelling of a signature, as in a report
+        raise PackRefused("PACK_SHAPE", "signature")
     if not isinstance(doc["issued"], str) or not _DATE.match(doc["issued"]):
         raise PackRefused("PACK_SHAPE", "issued")
     if type(doc["grade_formula_version"]) is not int:

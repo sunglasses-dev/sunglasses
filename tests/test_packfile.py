@@ -322,3 +322,49 @@ def test_text_that_looks_like_code_starts_nothing(kit, monkeypatch):
     pack = packfile.verify_pack(_bytes(_signed(private, fp, body)), trusted=trusted)
     assert pack.fix("evidence", "broken")["steps"][1] == "$(touch marker)"
     assert seen == []
+
+
+# ---- the signature has one spelling ----------------------------------------------------------------
+
+def _respelled(kit, spell):
+    private, fingerprint, trusted = kit
+    doc = _signed(private, fingerprint)
+    doc["signature"] = spell(doc["signature"])
+    assert doc["signature"] != _signed(private, fingerprint)["signature"]
+    return _bytes(doc), trusted
+
+
+@pytest.mark.parametrize("spell", [
+    lambda s: s.upper(),
+    lambda s: next(s[:i] + s[i].upper() + s[i + 1:] for i, c in enumerate(s) if c.isalpha()),
+    lambda s: " " + s,
+    lambda s: s + " ",
+    lambda s: s + "\n",
+    lambda s: s[:2] + " " + s[2:],
+    lambda s: s[:64] + "\t" + s[64:],
+])
+def test_a_signature_in_another_spelling_is_refused(kit, spell):
+    data, trusted = _respelled(kit, spell)
+    with pytest.raises(packfile.PackRefused) as caught:
+        packfile.verify_pack(data, trusted=trusted)
+    assert caught.value.code in {"PACK_SHAPE", "PACK_UNREADABLE"}      # a control character is refused as unreadable
+
+
+def test_capitals_or_a_space_in_a_signature_are_a_shape_problem_naming_the_member(kit):
+    for spell in (lambda s: s.upper(), lambda s: " " + s, lambda s: s[:2] + " " + s[2:]):
+        data, trusted = _respelled(kit, spell)
+        assert _refused("PACK_SHAPE", data, trusted).detail == "signature"
+
+
+@pytest.mark.parametrize("short", [lambda s: s[:-2], lambda s: s + "00", lambda s: ""])
+def test_a_signature_of_another_length_is_refused(kit, short):
+    private, fingerprint, trusted = kit
+    doc = _signed(private, fingerprint)
+    doc["signature"] = short(doc["signature"])
+    with pytest.raises(packfile.PackRefused):
+        packfile.verify_pack(_bytes(doc), trusted=trusted)
+
+
+def test_the_one_spelling_still_loads(kit):
+    private, fingerprint, trusted = kit
+    assert packfile.verify_pack(_bytes(_signed(private, fingerprint)), trusted=trusted)
