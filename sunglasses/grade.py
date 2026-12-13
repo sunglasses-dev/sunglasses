@@ -138,6 +138,7 @@ MAX_NOT_GRADED_SHOWN = 20
 MACHINE_GUARD = {
     "verified": ("Every MCP server on this machine runs through the guard and the route checked out.", None, None),
     "unverified": ("Every MCP server on this machine runs through the guard; the route has not been verified.", "sunglasses doctor", "see"),
+    "route_unknown": ("The check could not tell whether at least one MCP server on this machine runs through the guard.", "sunglasses doctor", "see"),
     "none": ("At least one MCP server on this machine is reached directly, without the guard.", "sunglasses install <server name>", "change"),
     "not_present": ("This machine has no MCP server to guard.", None, None),
     "unchecked": ("Not checked on this run.", "sunglasses doctor", "see"),
@@ -475,7 +476,13 @@ def _clean_scan(scan):
             held = seen.get(key)
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
                 seen[key] = one
-    unfinished = max(incomplete, time_limited)
+    # Two causes can fall on different files: count the union of the named files, never the larger of two counts.
+    named = set()
+    for key in ("partially_read", "time_limit_list"):
+        for entry in scan.get(key) or []:
+            if isinstance(entry, dict) and isinstance(entry.get("file"), str) and entry["file"]:
+                named.add(entry["file"])
+    unfinished = max(incomplete, time_limited, len(named))
     ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
     lowered_files = sorted(entry for key, entry in lowered.items() if key not in seen)
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
