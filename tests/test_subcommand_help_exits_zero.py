@@ -16,7 +16,7 @@ import pytest
 from sunglasses.proxy import commands
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-SUBCOMMANDS = ["scan", "check", "info", "firewall-hook", "pin", "init", "receipts", "verify", "demo", "report",
+SUBCOMMANDS = ["scan", "check", "info", "firewall-hook", "pin", "init", "receipts", "verify", "licence", "demo", "report",
                "install", "uninstall", "doctor", "config", "proxy", "mcp"]
 
 

@@ -7,7 +7,10 @@ formula versions, the sha256 of the report without the member, and an Ed25519
 signature by a key. The key is the buyer's own receipts key
 (`sunglasses receipts init`); no secret of ours ever sits on a buyer machine.
 
-THE SENTENCE. STATEMENT is the whole claim and `verify` refuses any other.
+THE SENTENCE. The statement is the whole claim, and it is the one sentence report_date.py gives for the report's own case: a
+scan made now on the clock's date, a typed date, a saved scan, or both. `verify` recomputes it from the signed report (its date,
+its typed-date flag and its saved-scan flag) and accepts that sentence only; it never accepts a free choice, and it never
+accepts the old fixed sentence, which said a scan ran on a date whatever the case was.
 
 WHAT A PASS SAYS. The report's content is what the holder of the key with the
 printed fingerprint signed, and the date written inside is the one the signer
@@ -32,11 +35,10 @@ import datetime
 import json
 import re
 
-from . import point_order, signed_json
+from . import point_order, report_date, signed_json
 from .receipts import wire
 
 ATTESTATION_FORMAT = 1
-STATEMENT = "result of an automated scan on this date"
 ATTEST_DOMAIN = b"sunglasses-report-attestation/1\x00attestation\x00"
 MEMBER = "attestation"
 MAX_REPORT_BYTES = 4 * 1024 * 1024
@@ -60,14 +62,14 @@ CODES = {
     "REPORT_UNREADABLE": "the file is not a document this checker will read",
     "ATTESTATION_MISSING": "the report carries no attestation",
     "ATTESTATION_SHAPE": "the attestation has a missing, extra or malformed field",
-    "STATEMENT_CHANGED": "the sentence is not the one this tool signs",
+    "STATEMENT_CHANGED": "the sentence is not the one this tool signs for this report",
     "DIGEST_MISMATCH": "the report's content does not match the digest written in the attestation",
     "SIGNATURE_INVALID": "the signature does not hold under the key in the file",
     "KEY_INCONSISTENT": "the fingerprint in the file is not the fingerprint of its key",
     "KEY_TRUSTED": "the key matches the fingerprint you supplied",
     "KEY_UNTRUSTED": "the signature is by the key in the file; you gave no fingerprint, so who holds that key is not shown",
     "EXPECTED_KEY_MISMATCH": "the key does not match the fingerprint you supplied",
-    "STATEMENT_OK": "the sentence is the fixed one",
+    "STATEMENT_OK": "the sentence is the one for this report's own date case",
     "DIGEST_OK": "the report's content matches the digest written in the attestation",
     "SIGNATURE_OK": "the signature holds under the key in the file",
     "FORMAT_OK": "the attestation is well formed",
@@ -81,7 +83,34 @@ class NoKey(Exception):
 
 
 class NotSignable(ValueError):
-    """The report or an argument cannot be attested."""
+    """The report or an argument cannot be attested. The text is fixed words: nothing from the report or from the parser rides in it."""
+
+
+# The ending of each message the signed form's encoder and reader give, and the fixed words that stand for it. The end of the
+# message is matched, never the start, because a name from the report can stand at the start of it.
+_WHY_ENDINGS = (
+    (re.compile(r"nesting deeper than \d+$"), "it nests deeper than the signed form takes"),
+    (re.compile(r"a float has no single canonical form; use an integer$"), "it holds a number with a fraction"),
+    (re.compile(r"integer outside the signed 64 bit range$"), "it holds a whole number outside the range the signed form takes"),
+    (re.compile(r"string longer than \d+$"), "it holds a text longer than the signed form takes"),
+    (re.compile(r"control character U\+[0-9A-F]{4}$"), "it holds a control character in a text"),
+    (re.compile(r"lone surrogate U\+[0-9A-F]{4}$"), "it holds a text that is not valid Unicode"),
+    (re.compile(r"array longer than \d+$"), "it holds a list longer than the signed form takes"),
+    (re.compile(r"object with more than \d+ keys$"), "it holds an object with more members than the signed form takes"),
+    (re.compile(r"non string key$"), "it holds a member name that is not a text"),
+    (re.compile(r"has no canonical form here$"), "it holds a value the signed form has no form for"),
+    (re.compile(r"larger than \d+ bytes$"), "it is larger than verify reads"),
+    (re.compile(r"nesting too deep$"), "it nests deeper than the signed form takes"),
+)
+
+
+def _why(exc) -> str:
+    """Fixed words for a refusal of the signed form; the parser's own text is never repeated."""
+    text = str(exc)
+    for ending, words in _WHY_ENDINGS:
+        if ending.search(text):
+            return words
+    return "it holds a value the signed form does not take"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,6 +162,14 @@ def _valid_date(text) -> bool:
     return True
 
 
+def statement_for_report(date: str, body: dict) -> str:
+    """The sentence the signer writes and `verify` accepts for this report: its date and its own two flags, nothing else."""
+    flags = body.get("rule_set_flags") if isinstance(body, dict) else None
+    saved = isinstance(flags, dict) and flags.get("from_scan") is True
+    by_hand = isinstance(body, dict) and body.get("date_given_by_hand") is True
+    return report_date.statement(date, by_hand, saved)
+
+
 def _signing_bytes(block: dict) -> bytes:
     rest = {k: v for k, v in block.items() if k != "signature"}
     return ATTEST_DOMAIN + signed_json.encode(rest)
@@ -157,14 +194,14 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
     try:
         report_digest = signed_json.digest(body)
     except signed_json.NotEncodable as exc:
-        raise NotSignable(str(exc)) from exc
+        raise NotSignable("the report cannot be signed: " + _why(exc)) from exc
     signer = keys.load(home)
     if signer is None:
         raise NoKey("no receipt key; run `sunglasses receipts init` first")
     public = keys.public_path(home, signer.fingerprint).read_bytes()
     block = {
         "attestation_format": ATTESTATION_FORMAT,
-        "statement": STATEMENT,
+        "statement": statement_for_report(date, body),
         "date": date,
         "tool_version": tool_version,
         "formula_version": formula_version,
@@ -195,7 +232,7 @@ def _check_readable(signed: dict) -> None:
         for raw in (signed_json.encode(signed), _written_text(signed)):
             signed_json.parse(raw, max_bytes=MAX_REPORT_BYTES)
     except (signed_json.NotCanonical, signed_json.NotEncodable) as exc:
-        raise NotSignable("the finished report is not one verify takes: " + str(exc)[:80]) from exc
+        raise NotSignable("the finished report is not one verify takes: " + _why(exc)) from exc
 
 
 def _block_problem(block) -> bool:
@@ -261,7 +298,7 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
         return Verdict(tuple(rows), readable=True)
 
     checks = [Check("document", True, "FORMAT_OK")]
-    if block["statement"] == STATEMENT:
+    if block["statement"] == statement_for_report(block["date"], body):
         checks.append(Check("statement", True, "STATEMENT_OK"))
     else:
         checks.append(Check("statement", False, "STATEMENT_CHANGED"))
