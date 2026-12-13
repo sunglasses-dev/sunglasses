@@ -343,6 +343,34 @@ def default_sources():
             ("user", Path.home() / ".claude.json")]
 
 
+MAX_CONFIG_BYTES = 32 * 1024 * 1024        # a config file larger than this is not read (it is named as one that could not be read)
+
+
+def _read_config_bytes(path):
+    """The bytes of one user config file: a regular file only, read to a bound, never waiting on a pipe or a device.
+
+    A link IS followed here: this is the user's own home config and people link their dotfiles. The file is opened without blocking
+    and checked after it is open, so what is read is what was checked; a pipe, a device or a folder is an OSError (it is named as
+    not read), and so is a file past the bound. A missing file is FileNotFoundError, as before.
+    """
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        chunks, total = [], 0
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_CONFIG_BYTES:
+                raise OSError("config file is over the size bound")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def read_sources(sources=None, artifact=None, artifact_sha=None, hash_of=None):
     """Read every known source, classify every entry, and name what we could
     not read. Returns (entries, unreadable).
@@ -371,7 +399,7 @@ def read_sources(sources=None, artifact=None, artifact_sha=None, hash_of=None):
         # We probe by READING. An error on a real path is operational, is
         # named, and drives exit 2.
         try:
-            raw = path.read_bytes()
+            raw = _read_config_bytes(path)
         except FileNotFoundError:
             continue
         except OSError:
