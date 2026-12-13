@@ -600,3 +600,16 @@ def test_what_the_signer_returns_is_always_read_by_verify(tmp_path):
         signed = attest.sign_report(copy.deepcopy(body), tmp_path, **KW)
         for raw in (signed_json.encode(signed), attest._written_text(signed)):
             assert attest.verify_report(raw).checks[0].ok
+
+
+def test_the_signer_refuses_a_stored_public_half_that_is_not_the_keys_own(tmp_path):
+    keys.init(tmp_path)
+    fp = keys.load(tmp_path).fingerprint
+    public = keys.public_path(tmp_path, fp)
+    other = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    public.write_bytes(other)
+    with pytest.raises(attest.KeyUnusable):
+        attest.sign_report(copy.deepcopy(BODY), tmp_path, **KW)
+    public.write_bytes(b"")
+    with pytest.raises(attest.KeyUnusable):
+        attest.sign_report(copy.deepcopy(BODY), tmp_path, **KW)
