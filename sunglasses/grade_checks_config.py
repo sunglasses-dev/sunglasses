@@ -31,7 +31,8 @@ _LITERAL = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 
 
 def _is_toml(path):
-    return path.lower().endswith(".toml")
+    from .grade_agent_locations import fold_name
+    return fold_name(path).endswith(".toml")
 
 
 # ------------------------------------------------------------------------------------------------ the command line

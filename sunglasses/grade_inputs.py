@@ -23,6 +23,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -413,6 +414,10 @@ def stage_files(root, dest, exclude=()):
                 continue
             st_out.total_bytes += len(data)
             st_out.read_files.append((rel, section, hashlib.sha256(data).hexdigest()))
+            if _is_pointer_text(data):
+                left("pointer_text", "skipped")              # the real content is kept elsewhere: nothing here to grade
+                taken += 1
+                continue
             if use_checks:
                 # The five checks read it from the bytes in hand. An instruction file is not copied; a prompt file or a
                 # rules file under the config rules is read here and also copied for the scan.
@@ -438,7 +443,52 @@ def stage_files(root, dest, exclude=()):
                 left("read_in_part", "skipped")
             taken += 1
     st_out.excluded = len(used)
+    _name_missing_submodules(st_out, root)
     return st_out
+
+
+_POINTER_FIRST = b"version https://git-lfs.github.com/spec/v1"
+
+
+def _is_pointer_text(data):
+    """True when the whole file is a large-file-storage pointer (a first line that names the spec, an oid line and a size line, under 1 KiB)."""
+    if len(data) >= 1024 or not data.startswith(_POINTER_FIRST):
+        return False
+    lines = data.split(b"\n")
+    return any(l.startswith(b"oid sha256:") for l in lines) and any(l.startswith(b"size ") for l in lines)
+
+
+_MAX_GITMODULES = 65536
+_SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(.+?)\s*$")
+
+
+def _name_missing_submodules(st_out, root):
+    """Each submodule .gitmodules names whose folder holds no files here is listed (no cap): its agent files were never in this folder."""
+    path = os.path.join(root, ".gitmodules")
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode) or os.lstat(path).st_size > _MAX_GITMODULES:
+            return
+        with open(path, "rb") as fh:
+            text = fh.read(_MAX_GITMODULES).decode("utf-8", "replace")
+    except OSError:
+        return
+    seen = set()
+    for line in text.splitlines():
+        m = _SUBMODULE_PATH.match(line)
+        if not m:
+            continue
+        raw = m.group(1).strip().strip('"')
+        rel = raw.rstrip("/")
+        if not rel or raw.startswith(("/", "\\")) or rel in seen or ".." in rel.split("/") or "\x00" in rel or len(seen) >= 200:
+            continue
+        seen.add(rel)
+        here = os.path.join(root, *rel.split("/"))
+        try:
+            held = os.path.isdir(here) and not os.path.islink(here) and any(n != ".git" for n in os.listdir(here))
+        except OSError:
+            held = False
+        if not held:
+            st_out.not_graded.append((rel, "submodule_empty"))
 
 
 def _run(cmd, timeout):
