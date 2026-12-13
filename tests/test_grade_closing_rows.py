@@ -276,7 +276,7 @@ def _doctor_entries(path):
     return doctor.read_sources(sources=[("user", path)], artifact="x", artifact_sha="0" * 64, hash_of=lambda _p: "0" * 64)
 
 
-def test_b3_a_pipe_in_place_of_the_config_is_named_not_read_and_does_not_wait(tmp_path):
+def test_b3_a_pipe_in_place_of_the_config_is_named_as_unopened_and_does_not_wait(tmp_path):
     if not hasattr(os, "mkfifo"):
         pytest.skip("no named pipes here")
     fifo = tmp_path / "claude.json"
@@ -285,7 +285,7 @@ def test_b3_a_pipe_in_place_of_the_config_is_named_not_read_and_does_not_wait(tm
     assert entries == [] and unreadable == [str(fifo)]
 
 
-def test_b3_a_config_over_the_bound_is_named_not_read(tmp_path, monkeypatch):
+def test_b3_a_config_over_the_bound_is_named_as_unopened(tmp_path, monkeypatch):
     from sunglasses.proxy import doctor
     monkeypatch.setattr(doctor, "MAX_CONFIG_BYTES", 64)
     big = tmp_path / "claude.json"
@@ -303,7 +303,7 @@ def test_b3_a_linked_config_is_followed(tmp_path):
     assert unreadable == [] and len(entries) == 1
 
 
-def test_b3_a_missing_config_is_still_just_absent(tmp_path):
+def test_b3_an_absent_config_is_still_just_absent(tmp_path):
     assert _doctor_entries(tmp_path / "nothing.json") == ([], [])
 
 

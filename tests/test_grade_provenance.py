@@ -650,7 +650,7 @@ def test_the_text_report_says_how_it_was_made():
     other["rule_set_flags"] = gp.flags(formula_version=2, exclude=["a*"], fail_below="C", no_machine=True, from_scan=True)
     text = grade.render_text(_g(other))
     assert "given by hand, not read from the clock" in text
-    assert "1 pattern(s) left out, floor C, machine left out, from a saved scan" in text
+    assert "1 pattern(s) given, 0 of them left something out, floor C, machine left out, from a saved scan" in text
     assert "How this was made" not in grade.render_text(_g())
 
 
