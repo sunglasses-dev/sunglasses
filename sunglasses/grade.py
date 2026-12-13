@@ -656,6 +656,13 @@ def exit_facts(doc, not_graded, floor):
     return {"code": code, "floor": floor, "below_floor": below, "incomplete": bool(incomplete), "left_out_by_flag": bool(by_flag)}
 
 
+def not_written_words(names):
+    """The last line of a grade that was made and whose report or badge was not written: what the run ends with. `names` is a list of
+    "report" and "badge"."""
+    one = len(names) == 1
+    return "the grade was made and the %s %s not written." % (" and the ".join(names), "was" if one else "were")
+
+
 def _exit_words(facts):
     """The first line's second half: the exit code and both facts, in plain words."""
     part = []
@@ -1268,9 +1275,13 @@ def render_text(doc):
         n_on = len(_gc.enabled_checks())
         who = "The check reads" if n_on == 1 else f"The {_gc.count_word()} checks read"
         some_unfinished = any(r["state"] == "not_finished" for r in doc["checks"])
-        # "To the end" is said only when no check broke or ran out of time on any file; else it is "at least one check finished".
+        # "To the end" is said only when no check broke or ran out of time on any file and no file was cut by size; else it is "at least one check
+        # finished" or "not all of them to the end". A not-graded row we cannot see (the list is cut) may be a cut file, so it holds the claim back too.
+        ng_rows = doc["not_graded"]
+        some_cut = any(e["reason"] == "read_in_part" for e in ng_rows["files"]) or bool(ng_rows["files_not_shown"])
         lines.append((f"  At least one of the checks finished on {rc['instruction_files_finished']} instruction file(s) and skill(s) "
                       f"(the checks that did not finish are named below); " if some_unfinished else
+                      f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s), but not all of them to the end (a file read only in part is named under Not graded); " if some_cut else
                       f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s) to the end; ")
                      + f"the scan finished {rc['config_files_finished']} config file(s)."
                      + ("" if rc["instruction_files_finished"] == rc["instruction_files_read"] and rc["config_files_finished"] == rc["config_files_read"]

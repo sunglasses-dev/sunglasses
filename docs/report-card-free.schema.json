@@ -670,7 +670,8 @@
           "enum": [
             0,
             1,
-            3
+            3,
+            4
           ]
         },
         "floor": {
@@ -694,6 +695,13 @@
         },
         "left_out_by_flag": {
           "type": "boolean"
+        },
+        "not_written": {
+          "enum": [
+            "report",
+            "badge",
+            "report and badge"
+          ]
         }
       }
     }

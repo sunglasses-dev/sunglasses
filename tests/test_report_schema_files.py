@@ -312,7 +312,7 @@ def test_the_exit_member_validates_when_present_and_each_wrong_value_in_it_does_
     for ok in (EXIT_OK, dict(EXIT_OK, code=0, floor=None, below_floor=None), dict(EXIT_OK, code=1, floor="A", below_floor=True)):
         doc["exit"] = ok
         assert _errors(validator, doc) == [], ok
-    for bad in (dict(EXIT_OK, code=2), dict(EXIT_OK, code=4), dict(EXIT_OK, code="3"), dict(EXIT_OK, floor="E"), dict(EXIT_OK, incomplete=1),
+    for bad in (dict(EXIT_OK, code=2), dict(EXIT_OK, code=5), dict(EXIT_OK, code="3"), dict(EXIT_OK, floor="E"), dict(EXIT_OK, incomplete=1),
                 dict(EXIT_OK, extra=1), {k: v for k, v in EXIT_OK.items() if k != "left_out_by_flag"}):
         doc["exit"] = bad
         assert _errors(validator, doc), bad
@@ -358,3 +358,14 @@ def test_the_count_of_folders_left_out_validates_as_a_whole_number_and_is_option
         assert _errors(validator, doc), bad
     del doc["not_graded"]["folders"]
     assert _errors(validator, doc) == []
+
+
+@pytest.mark.parametrize("validator", [V_PAID, V_FREE], ids=["paid", "free"])
+def test_an_exit_member_that_says_4_and_which_file_was_not_written_validates_and_a_made_up_value_does_not(monkeypatch, tmp_path, project, validator):
+    doc = _as(validator, _report_on_disk(monkeypatch, tmp_path, project, signed=False))
+    for which in ("report", "badge", "report and badge"):
+        doc["exit"] = dict(EXIT_OK, code=4, not_written=which)
+        assert _errors(validator, doc) == [], which
+    for bad in (dict(EXIT_OK, code=4, not_written="file"), dict(EXIT_OK, code=4, not_written=None), dict(EXIT_OK, code=5)):
+        doc["exit"] = bad
+        assert _errors(validator, doc), bad

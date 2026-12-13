@@ -4922,7 +4922,7 @@ applies and carry both facts, because a 1 can hide a 3):
   0  everything in scope was read
 A folder the grade never enters (node_modules and the like) and an ignore list are named and cost nothing.
 
-With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says."""
+With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file."""
 
 
 def _grade_help():
@@ -5331,10 +5331,15 @@ def cmd_grade(args):
                 not_written = str(exc) if isinstance(exc, ReportRefused) else f"the report could not be written ({exc.__class__.__name__})"
                 paid_lines = [not_written]
                 paid = None
+    # What was asked for and not written, in the words of the last line and the "not_written" member. The signed report keeps the grade's own
+    # facts (a re-grade of the folder must find the same ones); the free JSON says the run ends 4, and the text says it on its last line.
+    asked_not_written = [name for name, failed in (("report", not_written is not None), ("badge", badge_not_written is not None)) if failed]
     if paid is not None:
         from . import paid_view as _paid_view
         sys.stdout.write(_report_text(paid) if args.json else _paid_view.render_text(paid, free_text=_grade.render_text(doc)))
     else:
+        if asked_not_written and args.json:
+            doc["exit"] = dict(facts, code=REPORT_NOT_WRITTEN, not_written=" and ".join(asked_not_written))
         sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
     if paid_lines and not_written is None:
         print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {_grade.shown_path(report)}" if paid is not None else ""),
@@ -5343,6 +5348,9 @@ def cmd_grade(args):
         # One JSON document on stdout under --json, so the README line goes to stderr there.
         print(("README line: " + readme_line) if args.json else ("\nBadge written to " + shown + "\nREADME line: " + readme_line),
               file=sys.stderr if args.json else sys.stdout)
+    if asked_not_written and not args.json:
+        # The first line keeps the grade's own facts; this last line says what the run ends with, and it wins.
+        print("Exit %d: %s" % (REPORT_NOT_WRITTEN, _grade.not_written_words(asked_not_written)))
     if badge_not_written is not None:
         print(f"sunglasses grade: --badge was asked for and no badge was written (exit {REPORT_NOT_WRITTEN}): {badge_not_written}", file=sys.stderr)
     if not_written is not None:
