@@ -168,3 +168,13 @@ def test_a_submodule_path_with_a_linked_part_is_not_looked_at(tmp_path_factory):
     os.makedirs(os.path.join(other, "vendor"))                                    # control: the same path with real folders is listed
     _, doc2 = _grade(other, tmp_path_factory)
     assert [e["file"] for e in doc2["not_graded"]["files"]] == ["vendor/sub"]
+
+
+def test_a_graded_path_that_is_itself_a_link_is_refused_before_anything_is_read(tmp_path_factory):
+    real = _tree(tmp_path_factory.mktemp("real"), {"CLAUDE.md": CLEAN})
+    code, doc = _grade(real, tmp_path_factory)
+    assert doc["letter"] == "A" and code == 0                            # control: the folder itself is graded
+    link = os.path.join(str(tmp_path_factory.mktemp("lk")), "folder")
+    os.symlink(real, link)
+    code, doc = _grade(link, tmp_path_factory)
+    assert doc == {"error": "the path is not a plain folder", "graded": False} and code != 0
