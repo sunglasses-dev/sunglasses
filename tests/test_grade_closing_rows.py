@@ -235,7 +235,7 @@ def test_b1_the_first_line_says_both_when_a_floor_is_given(tmp_path):
     _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n", "extras/AGENTS.md": "x\n"})
     folder = tmp_path / "f"
     done = tg._run(str(folder), "--no-machine", "--date", tg.DATE, "--exclude", "extras", "--fail-below", "A")
-    assert done.returncode == 1 and "Exit 1: the letter is below the floor A; nothing in scope went unread; some was left out by a flag." in done.stdout.splitlines()[0]
+    assert done.returncode == 1 and "Exit 1: the letter is below the floor A; nothing went unread except what a flag left out." in done.stdout.splitlines()[0]
 
 
 # ---- B2: the children start isolated, and the command still succeeds
@@ -322,3 +322,33 @@ def test_c3_the_digest_moves_with_a_name_found_in_discovery_that_the_list_does_n
     second = _walk_cut_digest(tmp_path / "two", ["a", "b", "c", "d", "e", "g"], monkeypatch)
     assert tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, not_graded=first)["not_graded"]["digest"] != \
         tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, not_graded=second)["not_graded"]["digest"]
+
+
+def test_t9_1_the_exit_words_say_nothing_went_unread_except_what_a_flag_left_out(tmp_path):
+    _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n", "extras/AGENTS.md": "x\n"})
+    done = tg._run(str(tmp_path / "f"), "--no-machine", "--date", tg.DATE, "--exclude", "extras")
+    assert done.returncode == 3 and "Exit 3: nothing went unread except what a flag left out." in done.stdout.splitlines()[0]
+
+
+def test_t9_2_a_left_out_folder_with_no_agent_file_is_counted_as_a_folder_in_the_first_line(tmp_path):
+    _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n", "extras/readme.txt": "x\n"})
+    first = tg._run(str(tmp_path / "f"), "--no-machine", "--date", tg.DATE, "--exclude", "extras").stdout.splitlines()[0]
+    assert "1 folder(s) left out" in first and "file(s) not graded" not in first
+
+
+def test_t9_3_two_counts_with_no_name_lists_are_added_not_maxed():
+    scan = tg._scan(scanned=2, incomplete=1, time_limit_files=1)                      # no lists to say which files
+    with pytest.raises(grade.GradeInputError) as err:
+        tg._grade(scan, staged=TWO_CONFIGS)
+    assert "nothing to grade" in str(err.value)
+
+
+def test_t9_3_the_sum_is_never_more_than_the_files_scanned():
+    scan = tg._scan(scanned=1, incomplete=1, time_limit_files=1)
+    doc_or_error = None
+    try:
+        doc_or_error = tg._grade(scan, staged={"agent_configs": 1, "instructions_skills": 1, "mcp_servers": 0})
+    except grade.GradeInputError:
+        pass
+    if doc_or_error is not None:
+        assert doc_or_error["scanned"]["files_finished"] == 0

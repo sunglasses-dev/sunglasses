@@ -23,8 +23,9 @@ an untrusted folder. It finds `sunglasses` through the package root below.
 THE PACKAGE ROOT, for a child we start ourselves. A child must still find `sunglasses` when
 its parent got the package from the current folder (an uninstalled checkout, our own test
 suite). So the parent hands the child its own package root in the start-up line, and the
-child puts it first only when the `sunglasses` it would import is not the one under that root (no
-other copy of the package, an older one installed beside the interpreter, ever wins). It is the folder that holds the package the
+child appends it to the END of the path when no copy of `sunglasses` is found, and puts it just ahead of
+the other copy's entry when one is found (an older one installed beside the interpreter never wins). It
+is never put at position 0, so it never goes ahead of the standard library. It is the folder that holds the package the
 parent itself imported, not a folder chosen by what is being scanned; it can be the scanned
 folder only when the checkout that holds the package is the thing being scanned.
 """
@@ -49,9 +50,9 @@ def package_root():
 def bootstrap(module, root=None):
     """One line of Python that drops the implicit first path entry, then runs `module` as `__main__`.
 
-    With `root`, the line also puts it FIRST on `sys.path` when the `sunglasses` the child would
-    import is not the one under `root` (or none can be imported): another copy installed beside
-    the interpreter never wins over the package the parent itself imported (see the module note). `module` and `root` are embedded as literals,
+    With `root`, the line also makes the package under it the one the child imports: appended to the
+    END of `sys.path` when no copy can be found, put just ahead of the other copy's entry when one is
+    found, and never at position 0 (see the module note). `module` and `root` are embedded as literals,
     so the child's own argv is left exactly as the caller built it.
     """
     parts = [
@@ -60,11 +61,15 @@ def bootstrap(module, root=None):
         "import importlib.util, runpy",
     ]
     if root is not None:
-        # Our own package root wins over any other copy of `sunglasses` on the path (an older one installed beside this interpreter):
-        # when the copy found is not the one under `root`, `root` goes first. It is the root of the package the parent itself imported.
-        parts.append("import os; _s = importlib.util.find_spec('sunglasses'); "
-                     "(_s is not None and _s.origin and os.path.realpath(os.path.dirname(os.path.dirname(_s.origin))) == os.path.realpath(%r)) "
-                     "or sys.path.insert(0, %r)" % (root, root))
+        # Our own package root wins over any other copy of `sunglasses` on the path (an older one installed beside this interpreter).
+        # Never position 0: no other copy found, the root is appended; another copy found, the root goes in just ahead of that copy's entry.
+        parts.append("import os")
+        parts.append("_r = %r" % (root,))
+        parts.append("_s = importlib.util.find_spec('sunglasses')")
+        parts.append("_e = os.path.realpath(os.path.dirname(os.path.dirname(_s.origin))) if _s is not None and _s.origin else None")
+        parts.append("sys.path.append(_r) if _e is None else None if _e == os.path.realpath(_r) else "
+                     "sys.path.insert(next((i for i, p in enumerate(sys.path) if isinstance(p, str) and os.path.realpath(p or '.') == _e), "
+                     "len(sys.path)), _r)")
     parts.append("runpy.run_module(%r, run_name='__main__', alter_sys=True)" % (module,))
     return "; ".join(parts)
 
