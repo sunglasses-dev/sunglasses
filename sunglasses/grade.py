@@ -604,6 +604,26 @@ def _date_words(doc):
     return "Result of an automated scan on %s UTC." % doc["date"]
 
 
+_CUT_REASONS = ("names_cut", "names_cut_listed")
+
+
+def _cut_count(name, reason):
+    """How many names one cut pair stands for (1 for any other pair)."""
+    if reason in _CUT_REASONS:
+        found = _CUT_NAME.search(name)
+        if found:
+            return max(1, int(found.group(1)))
+    return 1
+
+
+def _shown_not_graded(not_graded):
+    """The rows that are printed: the cut summaries first (a summary is never pushed out of the list by the names before it), then the rest.
+    Returns (shown rows, how many NAMES the rows left out stand for)."""
+    ordered = [e for e in not_graded if e[1] in _CUT_REASONS] + [e for e in not_graded if e[1] not in _CUT_REASONS]
+    shown, hidden = ordered[:MAX_NOT_GRADED_SHOWN], ordered[MAX_NOT_GRADED_SHOWN:]
+    return shown, sum(_cut_count(n, r) for n, r in hidden)
+
+
 def _names_not_listed(not_graded):
     """How many agent files a cut list stands for beyond the one pair that says so (a pair of the reason names_cut carries the number)."""
     more = 0
@@ -880,19 +900,20 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     inspected_instr = 0 if staged is None else (staged["instructions_skills"] if inspected is None else min(inspected, staged["instructions_skills"]))
     if not scored:
         if flagged or not_graded_files:
-            named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
-            # Each name is counted once: a file left out is both a counter and a name in the not-graded list.
-            distinct = len({n for n, r in not_graded if NOT_GRADED_REASONS[r][0] in ("file", "folder", "excluded")})
+            named = ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0])
+            # Each name is counted once: a file left out is both a counter and a name in the not-graded list; a cut summary stands for its names.
+            distinct = (len({n for n, r in not_graded if NOT_GRADED_REASONS[r][0] in ("file", "folder", "excluded")})
+                        + sum(_cut_count(n, r) - 1 for n, r in not_graded if r == "names_cut"))
             extra = max(0, files_skipped + links_left_out + files_unreadable + folders_not_entered_n - distinct)
             raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read%s" %
                                   (distinct + unfinished + extra, (": " + named) if named else ""))
         if not_graded:
             raise GradeInputError("nothing to grade: no agent-facing file was read; named and not graded: " +
-                                  ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN]))
+                                  ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0]))
         raise GradeInputError("nothing to grade: no agent-facing file was read")
     if staged is not None and sum(staged.values()) > 0 and scan_finished + inspected_instr == 0:
         # A letter needs at least one file on which a check or the scan finished; staging a file is not reading it.
-        named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
+        named = ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0])
         raise GradeInputError("nothing to grade: no check or scan finished on any file it was given" + ((": " + named) if named else ""))
     total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
     letter = _band(total)
@@ -998,8 +1019,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "machine": machine_doc,
         "top_findings": top,
         "not_graded": {"count": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
-                       "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
-                       "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN),
+                       "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in _shown_not_graded(not_graded)[0]],
+                       "files_not_shown": _shown_not_graded(not_graded)[1],
                        "digest": hashlib.sha256(_canonical([[n, r] for n, r in not_graded]).encode("utf-8")).hexdigest()},
         "orders": {"count": len(order_findings),
                    "files": [{"file": f["file"], "line": f["line"], "id": f["id"], "name": f["name"], "severity": f["severity"]}

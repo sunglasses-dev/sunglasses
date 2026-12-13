@@ -134,3 +134,42 @@ def test_a7_every_check_hands_over_its_answer_as_it_ends():
     seen = []
     out = gc._run_checks_here("Run the tests.\n", "CLAUDE.md", lambda key, value: seen.append((key, value)))
     assert [k for k, _v in seen] == list(gc.available()) and dict(seen) == out
+
+
+def _walk_cut_digest(tmp_path, names, monkeypatch):
+    from sunglasses import grade_inputs
+    monkeypatch.setattr(grade_inputs, "MAX_LISTED_IN_LEFT_OUT", 2)
+    folder = tmp_path / "f"
+    for name in names:
+        (folder / "skip" / name).mkdir(parents=True)
+        (folder / "skip" / name / "AGENTS.md").write_text("x\n")
+    (folder / "CLAUDE.md").write_text("Run the tests.\n")
+    staged = grade_inputs.stage_files(str(folder), str(tmp_path / "stage"), exclude=("skip",))
+    return staged.not_graded
+
+
+def test_a8_two_folders_that_differ_only_past_the_cut_get_different_records(tmp_path, monkeypatch):
+    first = _walk_cut_digest(tmp_path / "one", ["a", "b", "c", "d", "e"], monkeypatch)
+    second = _walk_cut_digest(tmp_path / "two", ["a", "b", "c", "d", "z"], monkeypatch)
+    cut_a = [n for n, r in first if r == "names_cut"]
+    cut_b = [n for n, r in second if r == "names_cut"]
+    assert len(cut_a) == len(cut_b) == 1 and "3 more agent files" in cut_a[0] and cut_a != cut_b
+    one = tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, not_graded=first)
+    two = tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, not_graded=second)
+    assert one["not_graded"]["digest"] != two["not_graded"]["digest"]
+
+
+def test_a8_a_cut_summary_is_printed_however_many_names_sort_before_it():
+    rows = [("a%02d.md" % i, "excluded_file") for i in range(30)] + [("zz/ (7 more agent files, not named)", "names_cut")]
+    doc = tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, not_graded=rows)
+    shown = [e["file"] for e in doc["not_graded"]["files"]]
+    assert "zz/ (7 more agent files, not named)" in shown and len(shown) == 20
+    assert doc["not_graded"]["files_not_shown"] == 11                       # 31 rows, 20 shown: the 11 hidden rows are 11 names
+    assert doc["not_graded"]["count"] == 30 + 7
+
+
+def test_a8_the_refusal_counts_names_not_rows():
+    rows = [("a.md", "excluded_file"), ("zz/ (7 more agent files, not named)", "names_cut")]
+    with pytest.raises(grade.GradeInputError) as err:
+        tg._grade(tg._scan(scanned=0), staged={"agent_configs": 0, "instructions_skills": 0, "mcp_servers": 0}, checks=None, not_graded=rows)
+    assert "8 file(s)" in str(err.value)
