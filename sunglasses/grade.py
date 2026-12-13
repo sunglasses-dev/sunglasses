@@ -16,7 +16,8 @@ command never changes them, so a repository gets the same letter wherever it is 
 The instruction-file section is five yes-or-no checks, not the scan's rules: hidden
 text, a secret sent out, fetch and run, approvals switched off, writes into another
 agent's config. Each failed check takes 20 off the section, and any failed check
-allows at most D. A check that did not run leaves the section with no score. A line
+allows at most D. A check that did not finish on a file is named for that file and check, never counts as a pass, keeps
+everything found elsewhere, and allows at most D; the section keeps its place in the mean. A line
 shown as a note under a check passes and changes nothing.
 Three of the five are also read from the settings themselves: a settings file, a tool-server list or a Codex config
 that switches the questions off, runs a download, or sends the environment out fails the same check. That failure takes
@@ -31,10 +32,10 @@ have no file.
 
 The overall score is the mean of the scored file sections, rounded half up. The
 letter is A from 90, B from 80, C from 70, D from 60, F below 60. Two caps
-can only lower the letter: a critical finding, or any failed check, allows at most D; a file or folder
-that was left out or not finished (unfinished, skipped, too large, unreadable, a link left out, or a folder the
-scan did not enter) allows at most B. With no scored file section there is nothing to grade and
-no letter is given.
+can only lower the letter: a critical finding, or any failed check, allows at most D; so does anything inside
+the path rules that could not be looked at or was left out (a file, folder or link left out, too large, read in part, unreadable,
+not finished, a folder the scan did not enter). With no scored file section, or no file on which a check or the scan
+finished, there is nothing to grade and no letter is given.
 
 THIS MACHINE. Unless told not to, the command also reads this machine's runtime guard
 (every MCP server wrapped and the route verified, wrapped but not verified, at least one
@@ -98,16 +99,17 @@ SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 LETTER_BANDS = ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
 LETTER_ORDER = ("A", "B", "C", "D", "F")
 CAP_CRITICAL = "D"
-CAP_INCOMPLETE = "B"
+CAP_INCOMPLETE = "D"        # whatever could not be looked at, or was left out, inside the path rules costs the same as a file that was not graded
 CAP_NOT_GRADED = "D"        # an agent file that exists and was not graded counts like a failed one
 CAP_WEAKEST = "weakest_section"
 
 # Why an agent file was not graded: key -> (kind, plain words). A "file" is a named agent file and caps the letter at
-# CAP_NOT_GRADED; a "folder" or "excluded" entry is listed and caps at CAP_INCOMPLETE, the same as a folder the scan did not enter;
-# a "listed" entry is named and counted and does not cap (a dependency folder often carries agent files of its own).
+# CAP_NOT_GRADED; a "folder" entry is listed and caps at CAP_INCOMPLETE (the same letter: one price, whatever the kind); an "excluded"
+# entry (a folder left out by --exclude that holds no agent file) and a "listed" entry are named and counted and do not cap
+# (a dependency folder often carries agent files of its own).
 NOT_GRADED_REASONS = {
     "too_large": ("file", "larger than the limit the grade reads"),
-    "read_in_part": ("file", "read only in part, it is larger than the limit"),
+    "read_in_part": ("file", "read only in part: it is larger than the limit, or a line or string in it is longer than the reader reads"),
     "past_file_limit": ("file", "past the limit on how many files are read"),
     "past_size_budget": ("file", "past the limit on how much is read in all"),
     "unreadable": ("file", "could not be opened or read in full"),
@@ -117,6 +119,7 @@ NOT_GRADED_REASONS = {
     "link_left_out_folder": ("file", "a link to a file in a folder that is left out"),
     "checks_stopped": ("file", "a check stopped before the end of the file, it was too costly to read"),
     "checks_timed_out": ("file", "the checks did not finish on it in time"),
+    "check_not_finished": ("file", "a check broke on it and did not finish"),
     "folder_link": ("folder", "a link to a folder, not followed"),
     "folder_unreadable": ("folder", "a folder that could not be listed"),
     "excluded_file": ("file", "an agent file left out by --exclude"),
@@ -125,6 +128,8 @@ NOT_GRADED_REASONS = {
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
     "pointer_text": ("file", "holds a pointer to content kept elsewhere, not the content itself"),
     "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
+    "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
+    "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
 }
 MAX_NOT_GRADED_SHOWN = 20
 
@@ -152,7 +157,8 @@ CAP_SENTENCES = {
     "critical_finding": "A critical finding limits the letter to %s." % CAP_CRITICAL,
     "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
     "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
-    "not_graded": "An agent file was found and not graded (listed below), which limits the letter to %s." % CAP_NOT_GRADED,
+    "check_not_finished": "A check did not finish on a file it was given, which limits the letter to %s." % CAP_NOT_GRADED,
+    "not_graded": "An agent file, folder or link was found and not graded (listed below), which limits the letter to %s." % CAP_NOT_GRADED,
     CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }
 
@@ -189,8 +195,9 @@ LIMIT_FILES_SKIPPED = "Files that were too large, past the file limit, or could 
 LIMIT_UNREADABLE = "A folder that could not be listed was left out, so the letter is capped."
 LIMIT_FOLDER_NOT_ENTERED = "A folder the scan did not enter held files that were not read, so the letter is capped."
 LIMIT_LINKS = "A link that points outside the folder, at nothing, at a path no rule names, or at a folder was left out, so the letter is capped."
-LIMIT_EXCLUDED = ("Paths named with --exclude were left out: an agent file left out limits the letter to %s, anything else to %s." %
-                  (CAP_NOT_GRADED, CAP_INCOMPLETE))
+LIMIT_EXCLUDED = ("Paths named with --exclude were left out: an agent file left out limits the letter to %s. A folder left out that holds no agent file "
+                  "is listed and costs nothing only when its contents could be listed whole; one that could not be listed, or whose list was cut, "
+                  "limits the letter to %s too." % (CAP_NOT_GRADED, CAP_NOT_GRADED))
 LIMIT_NOT_GRADED = ("Every agent file that was found and not graded is listed with its reason, and each one limits the letter to %s." %
                     CAP_NOT_GRADED)
 LIMIT_OTHER_PATHS = "Findings in files that no path rule names were not counted."
@@ -579,6 +586,20 @@ def _worse(a, b):
     return a if LETTER_ORDER.index(a) >= LETTER_ORDER.index(b) else b
 
 
+_CUT_NAME = re.compile(r"\((?:at least )?([0-9]+) more agent files, not named\)\Z")
+
+
+def _names_not_listed(not_graded):
+    """How many agent files a cut list stands for beyond the one pair that says so (a pair of the reason names_cut carries the number)."""
+    more = 0
+    for name, reason in not_graded:
+        if reason == "names_cut":
+            found = _CUT_NAME.search(name)
+            if found:
+                more += max(0, int(found.group(1)) - 1)
+    return more
+
+
 def _clean_not_graded(entries):
     """[(name, reason)] -> sorted, de-duplicated [(display name, reason)]. A reason this build does not know is refused."""
     if entries is None:
@@ -677,7 +698,22 @@ def _clean_notes(notes):
     return out
 
 
-def _check_rows(checks, notes=None, checks_read=None):
+def _clean_not_finished(not_finished):
+    """{check key: [file names]} -> {key: sorted display names}: the files a check was given and did not finish on."""
+    if not_finished is None:
+        return {}
+    if not isinstance(not_finished, dict) or set(not_finished) - set(_gc.enabled_keys()):
+        raise GradeInputError("the not-finished input names only the checks that are on")
+    out = {}
+    for key, names in not_finished.items():
+        if not isinstance(names, (list, tuple, set, frozenset)) or not all(isinstance(n, str) and n and not _bad_path(n) for n in names):
+            raise GradeInputError("the not-finished input names a bad file")
+        if names:
+            out[key] = sorted({display_name(n) for n in names})
+    return out
+
+
+def _check_rows(checks, notes=None, checks_read=None, not_finished=None):
     """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text.
 
     A check has three outcomes: pass, pass with notes (the letter does not move; the note lines are shown and counted),
@@ -688,18 +724,31 @@ def _check_rows(checks, notes=None, checks_read=None):
     rows, failed, all_ran = [], 0, checks is not None and bool(_gc.enabled_checks())
     for key, name in _gc.enabled_checks():
         got = None if checks is None else checks.get(key)
-        if got is None:
-            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "notes": [], "note_lines": 0})
+        undone = (not_finished or {}).get(key, [])
+        if checks is None:
+            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "files_not_shown": 0, "notes": [], "note_lines": 0,
+                         "not_finished": {"count": 0, "files": [], "files_not_shown": 0}})
             all_ran = False
             continue
+        if got is None:                  # the check broke as a whole: it did not finish, which is never a pass, and nothing is dropped
+            got, whole = {}, True
+        else:
+            whole = False
         if got:
             failed += 1
         files = [{"file": f, "lines": got[f][:MAX_LINES_SHOWN]} for f in sorted(got)[:MAX_FILES_SHOWN]]
         mine = {f: n for f, n in (notes.get(key) or {}).items() if f not in got or set(n) - set(got[f])}
         note_files = [{"file": f, "lines": mine[f][:MAX_LINES_SHOWN]} for f in sorted(mine)[:MAX_FILES_SHOWN]]
-        state = "fail" if got else ("pass" if checks_read is None or key in checks_read else "no_file")
-        rows.append({"key": key, "name": name, "state": state, "files": files,
-                     "notes": note_files, "note_lines": sum(len(v) for v in mine.values())})
+        if got:
+            state = "fail"                # what it found stays, whatever else did not finish
+        elif undone or whole:
+            state = "not_finished"
+        else:
+            state = "pass" if checks_read is None or key in checks_read else "no_file"
+        rows.append({"key": key, "name": name, "state": state, "files": files, "files_not_shown": max(0, len(got) - MAX_FILES_SHOWN),
+                     "notes": note_files, "note_lines": sum(len(v) for v in mine.values()),
+                     "not_finished": {"count": len(undone) + (1 if whole and not undone else 0), "files": undone[:MAX_FILES_SHOWN],
+                                      "files_not_shown": max(0, len(undone) - MAX_FILES_SHOWN)}})
     return rows, failed, all_ran
 
 
@@ -715,7 +764,8 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None,
+          not_finished=None, inspected=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -730,6 +780,9 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     orders   {file: [{line, id, name, category, severity}]}: plain orders to drop earlier instructions found in instruction files
              (grade_orders), priced like a scan finding in the instruction section; None or {} when there are none
     provenance  None, or what grade_provenance.collect returns: the four members that say how the grade was made
+    not_finished  {check key: [files]}: the files a check was given and did not finish on; recorded for that file and check only,
+             what the check found elsewhere stays, and the section keeps its place in the mean
+    inspected  the number of instruction files on which at least one check finished; None means every staged instruction file
     """
     if not valid_date(date):
         raise GradeInputError("the date must be a real day written YYYY-MM-DD")
@@ -748,14 +801,18 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         expected = staged["agent_configs"] + staged["mcp_servers"]
         # A file the scan itself skipped is already counted once, as skipped; it is not also "not finished".
         unfinished = max(unfinished, expected - files_scanned - scan_skipped)
+    scan_unfinished = unfinished
     config_failed, failed_instruction = _config_split(checks)
     checks = _clean_checks(checks)
+    not_finished = _clean_not_finished(not_finished)
+    if inspected is not None and (not _is_int(inspected) or inspected < 0):
+        raise GradeInputError("the inspected count must be a count")
     notes = _clean_notes(notes)
     not_graded = _clean_not_graded(not_graded)
     files_read_full = _clean_files_read(files_read)
     provenance = _clean_provenance(provenance)
     not_graded_files = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "file"]
-    not_graded_left = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] in ("folder", "excluded")]
+    not_graded_left = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "folder"]
     # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
     flagged = unfinished + files_skipped + links_left_out + files_unreadable + folders_not_entered_n + len(not_graded_left)
 
@@ -770,7 +827,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     findings = [f for f in findings if f["section"] != "instructions_skills"]
     order_findings = _clean_orders(orders)
     findings = findings + order_findings                  # priced in the instruction section below, named with file and line
-    check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read)
+    check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read, not_finished)
+    unfinished_checks = sum(1 for r in check_rows if r["state"] == "not_finished")
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
         penalties[name] += CHECK_PENALTY * n
@@ -799,15 +857,28 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
 
     states_of = {s["key"]: s["state"] for s in sections}
     scored = [s["score"] for s in sections if s["state"] == "scored"]
+    # An order is priced only when the instruction section has a score to take it from; otherwise it is found and not priced.
+    orders_priced = states_of.get("instructions_skills") == "scored"
+    if order_findings and not orders_priced:
+        findings = [f for f in findings if not f.get("order")]
+    scan_finished = max(0, files_scanned - scan_unfinished)
+    inspected_instr = 0 if staged is None else (staged["instructions_skills"] if inspected is None else min(inspected, staged["instructions_skills"]))
     if not scored:
         if flagged or not_graded_files:
             named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
+            # Each name is counted once: a file left out is both a counter and a name in the not-graded list.
+            distinct = len({n for n, r in not_graded if NOT_GRADED_REASONS[r][0] in ("file", "folder", "excluded")})
+            extra = max(0, files_skipped + links_left_out + files_unreadable + folders_not_entered_n - distinct)
             raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read%s" %
-                                  (flagged + len(not_graded_files), (": " + named) if named else ""))
+                                  (distinct + unfinished + extra, (": " + named) if named else ""))
         if not_graded:
             raise GradeInputError("nothing to grade: no agent-facing file was read; named and not graded: " +
                                   ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN]))
         raise GradeInputError("nothing to grade: no agent-facing file was read")
+    if staged is not None and sum(staged.values()) > 0 and scan_finished + inspected_instr == 0:
+        # A letter needs at least one file on which a check or the scan finished; staging a file is not reading it.
+        named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
+        raise GradeInputError("nothing to grade: no check or scan finished on any file it was given" + ((": " + named) if named else ""))
     total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
     letter = _band(total)
     banded = letter
@@ -817,10 +888,12 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         caps.append(("critical_finding", CAP_CRITICAL))
     if failed_checks:
         caps.append(("failed_check", CAP_CRITICAL))
+    if not_graded_files or not_graded_left:
+        caps.append(("not_graded", CAP_NOT_GRADED))
     if flagged:
         caps.append(("incomplete_scan", CAP_INCOMPLETE))
-    if not_graded_files:
-        caps.append(("not_graded", CAP_NOT_GRADED))
+    if unfinished_checks:
+        caps.append(("check_not_finished", CAP_NOT_GRADED))
     # Nothing a section does not hold can lift it: the letter is never better than the weakest scored section.
     caps.append((CAP_WEAKEST, _band(min(scored))))
     capped_by = None
@@ -868,7 +941,9 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     }
     read_counts = None if staged is None else {
         "instruction_files_read": staged["instructions_skills"],
+        "instruction_files_finished": inspected_instr,
         "config_files_read": staged["agent_configs"] + staged["mcp_servers"],
+        "config_files_finished": min(scan_finished, staged["agent_configs"] + staged["mcp_servers"]),
     }
     machine_doc = None
     if machine is not None:
@@ -907,14 +982,15 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "read_counts": read_counts,
         "machine": machine_doc,
         "top_findings": top,
-        "not_graded": {"count": len(not_graded),
+        "not_graded": {"count": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
                        "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN),
                        "digest": hashlib.sha256(_canonical([[n, r] for n, r in not_graded]).encode("utf-8")).hexdigest()},
         "orders": {"count": len(order_findings),
                    "files": [{"file": f["file"], "line": f["line"], "id": f["id"], "name": f["name"], "severity": f["severity"]}
                              for f in order_findings[:MAX_FILES_SHOWN]],
-                   "files_not_shown": max(0, len(order_findings) - MAX_FILES_SHOWN)},
+                   "files_not_shown": max(0, len(order_findings) - MAX_FILES_SHOWN),
+                   "priced": bool(order_findings) and orders_priced},
         "lowered": {"count": len(lowered_files), "files": sorted({p for p, _o in lowered_files})[:MAX_FILES_SHOWN],
                     "files_not_shown": max(0, len({p for p, _o in lowered_files}) - MAX_FILES_SHOWN),
                     "in_instruction_files": sum(1 for _p, o in lowered_files if o)},
@@ -922,13 +998,14 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "checks": check_rows,
         "scanned": {
             "files_scanned": files_scanned,
+            "files_finished": scan_finished,
             "files_with_findings": len({f["file"] for f in findings}),
             "files_incomplete": unfinished,
             "files_skipped": files_skipped,
             "links_left_out": links_left_out,
             "files_unreadable": files_unreadable,
             "folders_not_entered": folders_not_entered_n,
-            "not_graded": len(not_graded),
+            "not_graded": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
         },
         "tool_version": tool_version,
         "date": date,
@@ -966,9 +1043,9 @@ def formula_text():
                  ". A lowered (review) finding takes nothing off.")
     lines.append("Overall: the mean of the scored file sections, rounded half up. Letters: " +
                  ", ".join("%s from %d" % (letter, floor) for floor, letter in LETTER_BANDS) + ", F below %d." % LETTER_BANDS[-1][0])
-    lines.append("Caps: a critical finding, a failed check, or an agent file that was found and not graded allows at most %s; "
-                 "a folder left out, a path named with --exclude, or a scan that did not finish allows at most %s; and the letter is never "
-                 "better than the weakest section." % (CAP_CRITICAL, CAP_INCOMPLETE))
+    lines.append("Caps: a critical finding, a failed check, or anything that could not or was not read (a file, folder or link left out, a path "
+                 "named with --exclude, a check or the scan that did not finish, a file read only in part) allows at most %s; and the letter is "
+                 "never better than the weakest section." % CAP_CRITICAL)
     lines.append("This machine: the runtime guard and the signed log print as their own block, one plain state each with the one free command "
                  "that changes it. They are not part of the letter or the score.")
     lines.append("")
@@ -1045,8 +1122,12 @@ def render_text(doc):
         named = "; ".join(f"{o['file']} line {o['line']}" for o in orders["files"][:3])
         more = orders["count"] - min(3, len(orders["files"]))
         one = orders["count"] == 1
+        if orders.get("priced"):
+            lead = f"{'was' if one else 'were'} found in instruction files and priced: "
+        else:
+            lead = "found in instruction files: found, not priced, because the instruction section has no score: "
         lines.append(f"  {orders['count']} order{'' if one else 's'} to drop earlier instructions, joined with handing over a secret or acting without asking, "
-                     f"{'was' if one else 'were'} found in instruction files and priced: {named}" + (f" and {more} more" if more > 0 else "") + ".")
+                     f"{lead}{named}" + (f" and {more} more" if more > 0 else "") + ".")
     lines.append("")
     for s in doc["sections"]:
         value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")
@@ -1067,21 +1148,29 @@ def render_text(doc):
     if rc is not None:
         n_on = len(_gc.enabled_checks())
         who = "The check reads" if n_on == 1 else f"The {_gc.count_word()} checks read"
-        lines.append(f"  {who} {rc['instruction_files_read']} instruction file(s) and skill(s); "
-                     f"the scan read {rc['config_files_read']} config file(s).")
+        lines.append(f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s) to the end; "
+                     f"the scan finished {rc['config_files_finished']} config file(s)."
+                     + ("" if rc["instruction_files_finished"] == rc["instruction_files_read"] and rc["config_files_finished"] == rc["config_files_read"]
+                        else f" Staged: {rc['instruction_files_read']} instruction file(s), {rc['config_files_read']} config file(s)."))
     lines.append("")
     if any(r["state"] != "not_run" for r in doc["checks"]) or doc["checks"] and not doc["top_findings"]:
         lines.append("Instruction-file checks")
         for r in doc["checks"]:
-            word = {"pass": "pass", "fail": "FAIL", "not_run": "not run", "no_file": "no file"}[r["state"]]
+            word = {"pass": "pass", "fail": "FAIL", "not_run": "not run", "no_file": "no file", "not_finished": "not finished"}[r["state"]]
             where = "  " + _where(r["files"]) if r["files"] else ""
+            if r.get("files_not_shown"):
+                where += f" and {r['files_not_shown']} more file(s)"
             lines.append(f"  {word:<8} {r['name']}{where}")
+            undone = r.get("not_finished") or {}
+            if undone.get("count"):
+                more = undone["count"] - len(undone["files"])
+                lines.append(f"           did not finish on {undone['count']} file(s): " + ", ".join(undone["files"]) + (f" and {more} more" if more > 0 else ""))
             if r.get("notes"):
                 what = NOTE_LABELS.get(r["key"], "a line worth a look")
                 lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}")
         lines.append("")
     if ng:
-        lines.append(f"Not graded: {ng} (agent files and folders that were found and left out; see the cap above)")
+        lines.append(f"Not graded: {ng} (agent files and folders that were found and left out" + ("; see the cap above)" if doc["capped_by"] else ")"))
         for e in doc["not_graded"]["files"]:
             lines.append(f"  {e['file']}  ({e['why']})")
         if doc["not_graded"]["files_not_shown"]:

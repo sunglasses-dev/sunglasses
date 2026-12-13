@@ -178,3 +178,24 @@ def test_a_graded_path_that_is_itself_a_link_is_refused_before_anything_is_read(
     os.symlink(real, link)
     code, doc = _grade(link, tmp_path_factory)
     assert doc == {"error": "the path is not a plain folder", "graded": False} and code != 0
+
+
+def test_a_long_file_is_read_by_a_child_that_loads_nothing_from_the_graded_folder(tmp_path_factory):
+    from sunglasses import _launch
+    folder = str(tmp_path_factory.mktemp("planted"))
+    marker = os.path.join(str(tmp_path_factory.mktemp("marker")), "ran")
+    with open(os.path.join(folder, "json.py"), "w", encoding="utf-8") as fh:                     # a standard-library name, planted
+        fh.write("open(%r, 'w').close()\nraise ImportError('planted')\n" % marker)
+    with open(os.path.join(folder, "CLAUDE.md"), "w", encoding="utf-8") as fh:                   # longer than the in-process limit
+        fh.write(CLEAN + ("Keep the notes short.\n" * 4000))
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", SUNGLASSES_HOME=str(tmp_path_factory.mktemp("home")))
+    proc = subprocess.run(_launch.child_argv("sunglasses") + ["grade", ".", "--no-machine", "--json"], capture_output=True, text=True,
+                          env=env, cwd=folder, timeout=120, stdin=subprocess.DEVNULL)
+    assert not os.path.exists(marker)                                    # the planted module was never loaded
+    assert json.loads(proc.stdout)["letter"] == "A"                      # and the long file was still read and graded
+
+
+def test_the_nothing_to_grade_refusal_counts_each_name_once(tmp_path_factory):
+    folder = _tree(tmp_path_factory.mktemp("once"), {"CLAUDE.md": _pointer_for(BAD)})
+    code, doc = _grade(folder, tmp_path_factory)
+    assert doc["graded"] is False and "1 file(s), folder(s) or link(s) were left out" in doc["error"] and doc["error"].endswith(": CLAUDE.md")

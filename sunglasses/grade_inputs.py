@@ -28,8 +28,10 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
+from . import child_env
 from . import grade as _grade
 
 MAX_FILE_BYTES = 2 * 1024 * 1024           # an instruction file is read in part up to this
@@ -64,7 +66,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -77,6 +79,9 @@ class Staged:
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
         self.orders = {}            # {file: [{line, id, name, category, severity}]}: plain orders to drop earlier instructions, priced
         self.orders_seconds = 0.0
+        # A check that did not finish on a file is recorded for that file and check only; what it found elsewhere stays.
+        self.not_finished = {k: set() for k in keys}
+        self.inspected = 0          # instruction files on which at least one check finished
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -171,6 +176,8 @@ def _run_checks(st_out, rel, data):
         st_out.check_seconds += time.monotonic() - began
     over_budget = False
     timed_out = False
+    broke = False
+    finished = False
     st_out.checks_read.update(_gc.enabled_keys())
     for key in _gc.enabled_keys():
         if st_out.checks.get(key) is None:
@@ -178,12 +185,19 @@ def _run_checks(st_out, rel, data):
         lines = results.get(key)
         if lines == _gc.BUDGET_TIME:
             timed_out = True
+            st_out.not_finished[key].add(rel)
         elif lines == _gc.BUDGET:
             over_budget = True                          # too costly to read: the file is left out, counted once
+            st_out.not_finished[key].add(rel)
         elif lines is None:
-            st_out.checks[key] = None                   # it broke on a file: not a pass
-        elif lines:
-            st_out.checks[key][rel] = list(lines)
+            broke = True                                # it broke on this file: not a pass, for this file and check only
+            st_out.not_finished[key].add(rel)
+        else:
+            finished = True
+            if lines:
+                st_out.checks[key][rel] = list(lines)
+    if finished:
+        st_out.inspected += 1
     if timed_out:
         st_out.not_graded.append((rel, "checks_timed_out"))
         return
@@ -191,6 +205,9 @@ def _run_checks(st_out, rel, data):
         # A check that stopped is not a pass: the file is listed as not fully graded (the letter is capped), and the
         # other checks keep what they found on it.
         st_out.not_graded.append((rel, "checks_stopped"))
+        return
+    if broke:
+        st_out.not_graded.append((rel, "check_not_finished"))
         return
     text = data.decode("utf-8", errors="replace")
     for key, lines in _gc.run_notes(text, {k: v for k, v in results.items() if isinstance(v, list)}).items():
@@ -200,37 +217,67 @@ def _run_checks(st_out, rel, data):
 
 _NOT_WALKED = frozenset({".git", "__pycache__"})
 MAX_LISTED_IN_LEFT_OUT = 1000
+MAX_COUNTED_PAST_CUT = 200_000          # past the 1,000 named, files are only counted, up to this many
+
+
+def cut_name(folder, extra, at_least=False):
+    """The one pair that stands for the agent files of a folder past the list cut: the grade reads the number back out of it."""
+    return f"{folder}/ ({'at least ' if at_least else ''}{extra} more agent files, not named)"
+
+
+def _list_agent_files(st_out, full_d, root, reason, already=0):
+    """Name (never open) the agent files under a folder that is left out, one pair each, up to MAX_LISTED_IN_LEFT_OUT. Returns how many
+    were named. Past the cut the files are only counted, and one pair says how many more there were. A folder that cannot be listed
+    is named as such, and a link inside is named and not followed."""
+    named, extra = 0, 0
+
+    def on_error(exc):
+        where = getattr(exc, "filename", None)
+        if isinstance(where, (str, bytes)):
+            st_out.unreadable += 1
+            st_out.not_graded.append((os.path.relpath(os.fsdecode(where), root).replace(os.sep, "/"), "folder_unreadable"))
+    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=on_error):
+        keep = []
+        for d in sorted(dirs):
+            if os.path.islink(os.path.join(here, d)):
+                st_out.links += 1
+                st_out.not_graded.append((os.path.relpath(os.path.join(here, d), root).replace(os.sep, "/"), "folder_link"))
+            else:
+                keep.append(d)
+        dirs[:] = keep
+        for name in sorted(files):
+            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
+            if _grade.section_of(rel) is None:
+                continue
+            if already + named < MAX_LISTED_IN_LEFT_OUT:
+                st_out.not_graded.append((rel, reason))
+                named += 1
+            else:
+                extra += 1
+                if extra >= MAX_COUNTED_PAST_CUT:
+                    break
+        if extra >= MAX_COUNTED_PAST_CUT:
+            break
+    if extra:
+        rel_d = os.path.relpath(full_d, root).replace(os.sep, "/")
+        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT), "names_cut"))
+    return named
 
 
 def _name_excluded_folder(st_out, full_d, root):
-    """Name every agent file in a folder that --exclude leaves out; True when there was at least one (never opened)."""
-    named = 0
-    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=lambda _e: None):
-        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(here, d)))
-        for name in sorted(files):
-            if named >= MAX_LISTED_IN_LEFT_OUT:
-                return True
-            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
-            if _grade.section_of(rel) is not None:
-                st_out.not_graded.append((rel, "excluded_file"))
-                named += 1
-    return named > 0
+    """Name every agent file in a folder that --exclude leaves out; True when there was at least one (never opened) or the folder
+    could not be fully listed, so it is never called a folder without agent files by mistake."""
+    before = len(st_out.not_graded)
+    named = _list_agent_files(st_out, full_d, root, "excluded_file")
+    return named > 0 or len(st_out.not_graded) > before
 
 
 def _name_left_out_folder(st_out, full_d, rel_d, root):
     """List (never opened) the agent files that sit in a folder the grade does not enter, so the report names them."""
     if os.path.basename(full_d) in _NOT_WALKED or os.path.islink(full_d):
         return
-    listed = sum(1 for _n, why in st_out.not_graded if why == "left_out_folder")
-    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=lambda _e: None):
-        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(here, d)))
-        for name in sorted(files):
-            if listed >= MAX_LISTED_IN_LEFT_OUT:
-                return
-            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
-            if _grade.section_of(rel) is not None:
-                st_out.not_graded.append((rel, "left_out_folder"))
-                listed += 1
+    already = sum(1 for _n, why in st_out.not_graded if why == "left_out_folder")
+    _list_agent_files(st_out, full_d, root, "left_out_folder", already=already)
 
 
 ORDER_SECONDS_TOTAL = 60
@@ -269,11 +316,15 @@ def _run_script_check(st_out, rel, data):
     try:
         lines = _gc.script_fetch_and_run(data.decode("utf-8", errors="replace"))
     except Exception:
-        st_out.checks["fetch_and_run"] = None            # it broke on a file: not a pass
+        st_out.not_finished["fetch_and_run"].add(rel)    # it broke on this file: not a pass, and nothing else is dropped
+        st_out.not_graded.append((rel, "check_not_finished"))
         return
     if lines:
         have = st_out.checks["fetch_and_run"].get(rel, [])
         st_out.checks["fetch_and_run"][rel] = sorted(set(have) | set(lines))
+    if _gc.script_read_in_part(data.decode("utf-8", errors="replace")):
+        st_out.not_graded.append((rel, "read_in_part"))   # a line or a count of lines past what the reader reads: said, not silent
+        st_out.skipped += 1
 
 
 def _run_config_check(st_out, rel, data):
@@ -285,12 +336,16 @@ def _run_config_check(st_out, rel, data):
     except Exception:
         for key in _cc.CONFIG_KEYS:
             if st_out.checks.get(key) is not None:
-                st_out.checks[key] = None                 # it broke on a file: not a pass
+                st_out.not_finished[key].add(rel)         # it broke on this file: not a pass, and nothing else is dropped
+        st_out.not_graded.append((rel, "check_not_finished"))
         return
     for key, lines in found.items():
         if st_out.checks.get(key) is None:
             continue                                      # a check this build does not have, or one that did not run
         st_out.checks[key][rel] = sorted(set(st_out.checks[key].get(rel, [])) | set(lines))
+    if _cc.read_in_part(data.decode("utf-8", errors="replace")):
+        st_out.not_graded.append((rel, "read_in_part"))   # a string or a nesting past what the reader follows: said, not silent
+        st_out.skipped += 1
 
 
 def stage_files(root, dest, exclude=(), observe_only=False):
@@ -331,6 +386,17 @@ def stage_files(root, dest, exclude=(), observe_only=False):
         for d in sorted(dirs):
             full_d = os.path.join(here, d)
             rel_d = d if rel_here == "." else rel_here + "/" + d
+            if os.path.islink(full_d):
+                # A link to a folder is never walked, before anything else is done with the name: an excluded or pruned folder is
+                # listed by walking it, and a walk that starts at a link lists what is outside the graded folder. A link that
+                # carries the name of a pruned folder is passed over as it always was; any other link is named.
+                if d in _PRUNE:
+                    continue
+                if exclude:
+                    used |= _excluded(rel_d, exclude)
+                st_out.links += 1
+                st_out.not_graded.append((rel_d, "folder_link"))
+                continue
             if d in _PRUNE:
                 _name_left_out_folder(st_out, full_d, rel_d, root)
                 continue
@@ -342,10 +408,6 @@ def stage_files(root, dest, exclude=(), observe_only=False):
                     if not _name_excluded_folder(st_out, full_d, root):
                         st_out.not_graded.append((rel_d, "excluded"))
                     continue
-            if os.path.islink(full_d):
-                st_out.links += 1
-                st_out.not_graded.append((rel_d, "folder_link"))
-                continue
             keep.append(d)
         dirs[:] = keep
         for name in sorted(files):
@@ -515,13 +577,42 @@ def _name_missing_submodules(st_out, root):
 
 
 def _run(cmd, timeout):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    """Run one child of the grade. It starts in a fresh empty folder of ours, never in the folder the person ran the command from
+    and never in the graded folder, so a file there is not found by the child's own start-up or by what it reads of "here"."""
+    with tempfile.TemporaryDirectory(prefix="sunglasses-child-") as neutral:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=neutral,
+                              env=child_env.scan_child_env())
 
 
 def _child(*args):
     """argv for a child we start: this interpreter, with the folder it runs in kept off the import path."""
     from . import _launch
     return _launch.child_argv("sunglasses") + list(args)
+
+
+def scanner_skips(scan):
+    """[(name, "scanner_skip")] for every file the scan itself declined, read only in part, or stopped on at its time limit, by file.
+    The scan names them with their causes; the grade keeps the names so the report can say which file, not only how many."""
+    out = set()
+    if not isinstance(scan, dict):
+        return []
+    for key in ("skipped", "partially_read", "time_limit_list"):
+        rows = scan.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            name = row.get("file") if isinstance(row, dict) else None
+            if isinstance(name, str) and name and not _grade._bad_path(name) and "\x00" not in name:
+                out.add((name, "scanner_skip"))
+    return sorted(out)
+
+
+def add_scanner_skips(staged, scan):
+    """Put the scan's own skips, by file, into the staged not-graded list. Returns how many were added."""
+    have = set(staged.not_graded)
+    added = [p for p in scanner_skips(scan) if p not in have]
+    staged.not_graded.extend(added)
+    return len(added)
 
 
 def run_scan(stage_dir, runner=_run):
@@ -547,7 +638,8 @@ def guard_state(doctor_doc):
 
     A source that doctor could not open is not a server and not a guard: it never counts as one. With nothing
     readable the state is 'unchecked'. Every readable server wrapped: 'verified' when the route passed its
-    live check, else 'unverified'. Any server reached directly: 'none'.
+    live check, else 'unverified'. Any server reached directly: 'none'. A server whose route is not known, and no server
+    reached directly: 'unverified'. A source that could not be read, with no server reached directly: 'unchecked'.
     """
     if not isinstance(doctor_doc, dict):
         return "unchecked"
@@ -560,9 +652,13 @@ def guard_state(doctor_doc):
     if not entries:
         return "unchecked" if unread else "not_present"
     states = {e.get("state") for e in entries}
+    if "DIRECT" in states:
+        return "none"                          # a server reached directly is a fact whatever else could not be read
+    if unread:
+        return "unchecked"                     # a source that could not be read may hold any server: nothing is said about the machine
     if states == {"WRAPPED"}:
-        return "verified" if aggregate == "ROUTE_VERIFIED" and not unread else "unverified"
-    return "none"
+        return "verified" if aggregate == "ROUTE_VERIFIED" else "unverified"
+    return "unverified"                        # a server whose route is not known is neither wrapped nor reached directly
 
 
 # The receipts exit codes that mean the chain itself failed, as opposed to a log we could not open.

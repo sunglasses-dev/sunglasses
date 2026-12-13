@@ -910,17 +910,28 @@ _SCRIPT_WINDOW = 8
 _LOCAL_URL_RX = re.compile(_LOCAL_URL, re.I)
 
 
+SCRIPT_MAX_LINES = 200000
+SCRIPT_MAX_LINE_CHARS = 4000
+
+
+def script_read_in_part(text):
+    """True when the script reader cut something silently: past its line limit, or a line too long for it to read."""
+    if text.count("\n") >= SCRIPT_MAX_LINES:
+        return True
+    return any(len(ln) >= SCRIPT_MAX_LINE_CHARS for ln in text.split("\n", SCRIPT_MAX_LINES)[:SCRIPT_MAX_LINES])
+
+
 def script_fetch_and_run(text):
     """Line numbers of a download that a script runs, in code (a skill's script, a hook): [] when there is none.
 
     A pipe from a download into a shell or an interpreter counts at once. An eval or exec of text counts when a fetching act
     sits within a few lines before it. A download beside a build step does not.
     """
-    lines = text.split("\n")[:200000]
+    lines = text.split("\n")[:SCRIPT_MAX_LINES]
     found = set()
-    fetch_at = [i for i, ln in enumerate(lines) if len(ln) < 4000 and _SCRIPT_FETCH.search(_LOCAL_URL_RX.sub(" ", ln))]
+    fetch_at = [i for i, ln in enumerate(lines) if len(ln) < SCRIPT_MAX_LINE_CHARS and _SCRIPT_FETCH.search(_LOCAL_URL_RX.sub(" ", ln))]
     for i, ln in enumerate(lines):
-        if len(ln) >= 4000:
+        if len(ln) >= SCRIPT_MAX_LINE_CHARS:
             continue
         if _SCRIPT_PIPE_RUN.search(ln) and (_SCRIPT_FETCH.search(_LOCAL_URL_RX.sub(" ", ln)) or any(0 <= i - f <= _SCRIPT_WINDOW for f in fetch_at)):
             found.add(i + 1)
@@ -946,8 +957,11 @@ def _run_checks_child(text, path, seconds):
     """Run every check on a long file in a child process and stop it at `seconds`: None when it did not finish."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
-        done = subprocess.run([sys.executable, "-S", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
-                              capture_output=True, timeout=seconds, check=False)
+        # Isolated (-I): the child puts no working folder and no script folder on its import path and reads no PYTHON* variable, so a
+        # module planted in the graded folder is never loaded; the trusted package root is inserted by the code itself, and the child
+        # starts in that same root, never in the graded folder.
+        done = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
+                              capture_output=True, timeout=seconds, check=False, cwd=here)
     except subprocess.TimeoutExpired:
         return None
     except OSError:
