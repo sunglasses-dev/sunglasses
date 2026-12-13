@@ -345,3 +345,67 @@ def test_without_report_the_free_grade_is_not_touched_by_the_windows_refusal(mon
     monkeypatch.setattr(cli, "_on_windows", lambda: True)
     code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15")
     assert code in (None, 0, 1, 3) and out.startswith("Sunglasses grade")
+
+
+def _broken_badge(monkeypatch):
+    def boom(path, svg):
+        raise PermissionError("no")
+    monkeypatch.setattr(cli, "_write_badge", boom)
+
+
+def test_a_badge_that_cannot_be_written_after_grading_still_delivers_the_grade_and_the_report_and_exits_4(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    report, badge = tmp_path / "report.json", tmp_path / "grade.svg"
+    _broken_badge(monkeypatch)
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15",
+                          "--report", str(report), "--badge", str(badge))
+    assert code == 4 and report.exists() and "Report written to" in out and "Fix instructions_skills" in out
+    assert err.count("exit 4") == 1 and "--badge was asked for and no badge was written" in err and "(PermissionError)" in err
+    assert "README line" not in out + err
+
+
+def test_a_badge_alone_that_cannot_be_written_prints_the_free_grade_and_exits_4_not_2(monkeypatch, tmp_path, project):
+    _broken_badge(monkeypatch)
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--badge", str(tmp_path / "grade.svg"))
+    assert code == 4 and "Result of an automated scan on 2026-12-15 UTC." in out and "README line" not in out + err
+    assert err.count("exit 4") == 1
+    code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--badge", str(tmp_path / "grade.svg"), "--json")
+    assert code == 4 and json.loads(out)["letter"]                                         # one JSON document, the grade, whatever the badge did
+
+
+def test_a_badge_that_is_refused_before_grading_is_still_exit_2_with_no_grade(monkeypatch, tmp_path, project):
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15",
+                          "--badge", str(tmp_path / "no_such_folder" / "b.svg"))
+    assert code == 2 and out == "" and "folder for --badge does not exist" in err
+
+
+def test_a_badge_and_a_report_that_both_fail_give_two_lines_one_for_each_and_the_grade(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    _broken_badge(monkeypatch)
+    def broken(path, paid, **kw):
+        raise PermissionError("no")
+    monkeypatch.setattr(cli, "_write_report_file", broken)
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15",
+                          "--report", str(tmp_path / "r.json"), "--badge", str(tmp_path / "grade.svg"))
+    assert code == 4 and "Result of an automated scan on 2026-12-15 UTC." in out
+    assert "--badge was asked for" in err and "--report was asked for" in err and err.count("exit 4") == 2
+
+
+def _help_text(monkeypatch):
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", "--help"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    return " ".join(out.getvalue().split())
+
+
+@pytest.mark.parametrize("sentence", [
+    "2 also means the command was refused before any grading",
+    "4 means the grade was made and a file asked for (the report or the badge) was not written",
+    "a badge that cannot be written once the grade is made leaves the grade printed and exits 4",
+    "A command refused before any grading (a file that exists, a folder that is not there) exits 2",
+    "the command exits 4: the grade was made and the report asked for was not",
+])
+def test_the_help_says_what_exit_2_and_exit_4_each_mean_in_these_words(monkeypatch, sentence):
+    assert sentence in _help_text(monkeypatch)

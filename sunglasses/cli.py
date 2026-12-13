@@ -4471,7 +4471,9 @@ def main():
                                    "reads nothing else and checks no machine state")
     grade_parser.add_argument("--badge", metavar="FILE",
                               help="Also write a small SVG badge for the grade to FILE and print the one README line "
-                                   "that shows it. Made on this machine; no network call")
+                                   "that shows it. Made on this machine; no network call. A name that cannot be used "
+                                   "is refused before any grading (exit 2); a badge that cannot be written once the "
+                                   "grade is made leaves the grade printed and exits 4")
     grade_parser.add_argument("--report", metavar="FILE",
                               help="With a licence and its fix pack installed: write the paid report to FILE "
                                    "(fix texts, signed attestation) and print it. Without them the free grade "
@@ -4779,9 +4781,10 @@ leaves your machine and no key is needed. The same input and date give the same 
 Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
 3 a file was left out or unfinished (the grade is printed and capped). When more
 than one applies the order is 2, then 1, then 3: a grade below --fail-below exits
-1 even when a file was left out, and nothing to grade exits 2. With --report, 2 also
-means the command was refused before any grading (a file that exists, a folder that is
-not there), and 4 means the grade was made and the report asked for was not written."""
+1 even when a file was left out, and nothing to grade exits 2. With --report or --badge,
+2 also means the command was refused before any grading (a file that exists, a folder that is
+not there), and 4 means the grade was made and a file asked for (the report or the badge)
+was not written."""
 
 
 def _grade_help():
@@ -4997,7 +5000,7 @@ def _on_windows() -> bool:
     return sys.platform == "win32"
 
 
-REPORT_NOT_WRITTEN = 4        # `grade --report FILE` ran, and no report was written; no other grade exit uses it
+REPORT_NOT_WRITTEN = 4        # the grade was made and a file asked for (the report or the badge) was not written; no other grade exit uses it
 
 
 def cmd_grade(args):
@@ -5083,14 +5086,16 @@ def cmd_grade(args):
         return refuse(str(exc))
 
     readme_line = None
+    badge_not_written = None                        # the grade is made by now: a badge that cannot be written is not a refusal, it is exit 4
     if badge is not None:
         try:
             _write_badge(badge, _grade.render_badge(doc))
         except OSError as exc:
-            return refuse(f"the badge could not be written ({exc.__class__.__name__})")
-        shown = os.path.basename(badge) if os.path.isabs(badge) else badge
-        readme_line = _grade.badge_markdown(doc, shown)          # the link text is the name as given, percent-encoded
-        shown = _grade.shown_path(shown)                         # what is printed to the screen goes through the display routine
+            badge_not_written = f"the badge could not be written ({exc.__class__.__name__})"
+        else:
+            shown = os.path.basename(badge) if os.path.isabs(badge) else badge
+            readme_line = _grade.badge_markdown(doc, shown)      # the link text is the name as given, percent-encoded
+            shown = _grade.shown_path(shown)                     # what is printed to the screen goes through the display routine
     paid, paid_lines = (None, [])
     not_written = None                              # why a report that was asked for was not written
     if report is not None:
@@ -5116,11 +5121,14 @@ def cmd_grade(args):
         # One JSON document on stdout under --json, so the README line goes to stderr there.
         print(("README line: " + readme_line) if args.json else ("\nBadge written to " + shown + "\nREADME line: " + readme_line),
               file=sys.stderr if args.json else sys.stdout)
+    if badge_not_written is not None:
+        print(f"sunglasses grade: --badge was asked for and no badge was written (exit {REPORT_NOT_WRITTEN}): {badge_not_written}", file=sys.stderr)
     if not_written is not None:
         # The one thing asked for that was not delivered has its own exit code, so a script can tell it
         # from a low grade (1) and from an incomplete scan (3).
         print(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): "
               f"{_grade.shown_path(not_written)}", file=sys.stderr)
+    if badge_not_written is not None or not_written is not None:
         return REPORT_NOT_WRITTEN
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
