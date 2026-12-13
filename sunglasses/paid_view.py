@@ -61,7 +61,8 @@ def _refs_from_taxonomy(entry):
     for framework in FRAMEWORKS:
         for item in (entry or {}).get(framework, []) or []:
             if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("name"), str):
-                refs.append({"framework": framework, "id": item["id"], "name": item["name"]})
+                from .grade import scan_text
+                refs.append({"framework": framework, "id": scan_text(item["id"]), "name": scan_text(item["name"])})
     return refs
 
 

@@ -37,6 +37,7 @@ from .receipts import wire
 PACK_FORMAT = 1
 PACK_DOMAIN = b"sunglasses-report-card-pack/1\x00pack\x00"
 MAX_PACK_BYTES = 2 * 1024 * 1024
+MAX_PACK_VERSION = 64        # characters of a pack version; the report schemas say the same number
 
 # (fingerprint, raw public key as hex). Public halves only. Empty until the
 # pack key is made on the maintainer's own terminal and added by a reviewed PR;
@@ -127,6 +128,8 @@ def _shape(doc: dict) -> None:
     fixes = doc["fixes"]
     if not isinstance(fixes, dict) or not fixes:
         raise PackRefused("PACK_SHAPE", "fixes")
+    if len(doc["pack_version"]) > MAX_PACK_VERSION:
+        raise PackRefused("PACK_SHAPE", "pack_version")
     if _VOCABULARY.search(doc["pack_version"]):
         raise PackRefused("PACK_WORDS", "pack_version")
     for key, row in fixes.items():

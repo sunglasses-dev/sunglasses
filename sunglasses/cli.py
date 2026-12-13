@@ -5089,7 +5089,8 @@ def cmd_grade(args):
         except OSError as exc:
             return refuse(f"the badge could not be written ({exc.__class__.__name__})")
         shown = os.path.basename(badge) if os.path.isabs(badge) else badge
-        readme_line = _grade.badge_markdown(doc, shown)
+        readme_line = _grade.badge_markdown(doc, shown)          # the link text is the name as given, percent-encoded
+        shown = _grade.shown_path(shown)                         # what is printed to the screen goes through the display routine
     paid, paid_lines = (None, [])
     not_written = None                              # why a report that was asked for was not written
     if report is not None:
@@ -5109,7 +5110,7 @@ def cmd_grade(args):
     else:
         sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
     if paid_lines and not_written is None:
-        print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {_grade.display_name(report)}" if paid is not None else ""),
+        print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {_grade.shown_path(report)}" if paid is not None else ""),
               file=sys.stderr if args.json else sys.stdout)
     if readme_line is not None:
         # One JSON document on stdout under --json, so the README line goes to stderr there.
@@ -5119,7 +5120,7 @@ def cmd_grade(args):
         # The one thing asked for that was not delivered has its own exit code, so a script can tell it
         # from a low grade (1) and from an incomplete scan (3).
         print(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): "
-              f"{_grade.display_name(not_written[:300])}", file=sys.stderr)
+              f"{_grade.shown_path(not_written)}", file=sys.stderr)
         return REPORT_NOT_WRITTEN
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
