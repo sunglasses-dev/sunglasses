@@ -453,7 +453,7 @@ def _clean_scan(scan):
             if section is None:
                 ignored += 1
                 continue
-            shown_file = display_name(path)
+            shown_file = scan_text(path)                      # a name the scan supplied: escaped and cut like every other scan string
             # One match is one finding, the way the scan counts its own total: rules that fire on the
             # same text in the same file count once, at the worst severity. A masked secret carries
             # its rule id in the mask; that id is taken out so two rules on one secret count once.

@@ -187,3 +187,40 @@ def test_the_loader_takes_a_pack_version_at_the_limit_and_refuses_one_more():
     with pytest.raises(packfile.PackRefused) as caught:
         make("v" * (packfile.MAX_PACK_VERSION + 1))
     assert caught.value.code == "PACK_SHAPE"
+
+
+# ---- a file name the scan supplied is escaped and cut like every other string it supplies
+
+def _saved_scan_with_a_long_file_name(tmp_path, name):
+    import test_grade
+    path = tmp_path / "long.json"
+    path.write_text(json.dumps(test_grade._scan((name, [("M-1", "high")]))))
+    return path
+
+
+def test_a_finding_file_name_in_a_saved_scan_is_cut_and_the_report_still_validates_signs_and_verifies(monkeypatch, tmp_path):
+    import test_grade_report as helper
+    import test_report_schema_files as schema_files
+    from sunglasses import attest
+    from sunglasses.receipts import keys
+    keys.init(tmp_path / "home")
+    long_name = "d/" * 9000 + ".mcp.json"                                               # a relative path well past the schema's own limit
+    saved = _saved_scan_with_a_long_file_name(tmp_path, long_name)
+    report = tmp_path / "r.json"
+    code, out, err = helper._run(monkeypatch, tmp_path, helper._unlocked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15",
+                                 "--report", str(report))
+    assert report.exists() and (code or 0) in (0, 1, 3), (code, err[-200:])
+    doc = json.loads(report.read_text())
+    names = [f["file"] for f in doc["findings_all"]]
+    assert names and all(len(n) <= grade.MAX_SCAN_TEXT for n in names) and names[0].endswith("…")
+    assert schema_files._errors(schema_files.V_PAID, doc) == []
+    assert attest.verify_report(report.read_bytes(), key_fp=doc["attestation"]["signer_fp"]).holds
+    assert long_name not in report.read_text() and long_name not in out
+
+
+def test_a_short_finding_file_name_is_shown_whole_and_a_control_name_with_a_tab_is_escaped_not_cut(monkeypatch, tmp_path):
+    import test_grade_report as helper
+    saved = _saved_scan_with_a_long_file_name(tmp_path, "a\t/.mcp.json")
+    code, out, err = helper._run(monkeypatch, tmp_path, helper._locked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15", "--json")
+    names = [f["file"] for f in json.loads(out)["top_findings"]]
+    assert names == ["a\\t/.mcp.json"]
