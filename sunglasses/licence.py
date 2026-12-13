@@ -417,6 +417,7 @@ _PACK_WHY = {
     "PACK_FORMULA_MISMATCH": "the pack was written for a different grade formula",
     "PACK_INCOMPLETE": "the pack lacks a fix the grade needs",
     "FORMULA_UNKNOWN": "this version cannot tell which grade formula it runs",
+    "PACK_WORDS": "a text in the pack uses a word this product does not use",
 }
 
 
