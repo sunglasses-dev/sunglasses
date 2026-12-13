@@ -629,7 +629,7 @@ def guard_state(doctor_doc):
     A source that doctor could not open is not a server and not a guard: it never counts as one. With nothing
     readable the state is 'unchecked'. Every readable server wrapped: 'verified' when the route passed its
     live check, else 'unverified'. Any server reached directly: 'none'. A server whose route is not known, and no server
-    reached directly: 'unverified'. A source that could not be read, with no server reached directly: 'unchecked'.
+    reached directly: 'route_unknown'. A source that could not be read, with no server reached directly: 'unchecked'.
     """
     if not isinstance(doctor_doc, dict):
         return "unchecked"
@@ -648,7 +648,7 @@ def guard_state(doctor_doc):
         return "unchecked"                     # a source that could not be read may hold any server: nothing is said about the machine
     if states == {"WRAPPED"}:
         return "verified" if aggregate == "ROUTE_VERIFIED" else "unverified"
-    return "unverified"                        # a server whose route is not known is neither wrapped nor reached directly
+    return "route_unknown"                     # a server whose route is not known is neither wrapped nor reached directly: said so, not printed as wrapped
 
 
 # The receipts exit codes that mean the chain itself failed, as opposed to a log we could not open.
