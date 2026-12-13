@@ -1641,3 +1641,21 @@ def test_an_ignore_list_is_named_and_not_graded_and_a_refusal_names_what_it_foun
     assert {"file": ".clineignore", "reason": "ignore_list", "why": grade.NOT_GRADED_REASONS["ignore_list"][1]} in doc["not_graded"]["files"]
     assert doc["letter"] == "A" and doc["capped_by"] is None            # listed, never a cap
     assert grade.is_ignore_list(".clineignore") and not grade.is_ignore_list("docs/ignore") and not grade.is_ignore_list("CLAUDE.md")
+
+
+def test_a_check_that_read_no_file_says_no_file_and_never_pass(tmp_path):
+    only_config = _folder(tmp_path / "c", {".mcp.json": "{}\n"})
+    code, doc = _json_run(only_config)
+    states = {r["key"]: r["state"] for r in doc["checks"]}
+    # the config reader reads the file for three checks; the two prose checks read nothing and do not claim a pass
+    assert states["hidden_text"] == "no_file" and states["writes_other_agent_config"] == "no_file", states
+    assert states["approvals_off"] == "pass" and states["fetch_and_run"] == "pass" and states["secret_sent_out"] == "pass", states
+    res = _run(str(only_config), "--no-machine", "--date", DATE)
+    assert "no file" in res.stdout and "pass     Hidden text" not in res.stdout
+    nothing = _folder(tmp_path / "n", {".clineignore": "", "AGENTS.md": CLEAN_MD})
+    assert "no_file" not in {r["state"] for r in _json_run(nothing)[1]["checks"]}
+    only_script = _folder(tmp_path / "s", {".claude/hooks/release.sh": "#!/bin/sh\necho hi\n"})
+    states = {r["key"]: r["state"] for r in _json_run(only_script)[1]["checks"]}
+    assert states["fetch_and_run"] == "pass" and states["hidden_text"] == "no_file"      # the script rule read it; the prose checks read nothing
+    prose = _folder(tmp_path / "p", {"CLAUDE.md": CLEAN_MD})
+    assert {r["state"] for r in _json_run(prose)[1]["checks"]} == {"pass"}
