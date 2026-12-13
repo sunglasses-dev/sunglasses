@@ -50,7 +50,10 @@ def _row(pack, key):
 
 
 def _profile(category):
-    return getattr(taxonomy, "_CATEGORY_PROFILE", {}).get(category)
+    """The pack's row suffix for a category: the taxonomy's profile code in lower case, which is the only
+    spelling the pack loader takes."""
+    code = getattr(taxonomy, "_CATEGORY_PROFILE", {}).get(category)
+    return code.lower() if isinstance(code, str) and code else None
 
 
 def _refs_from_taxonomy(entry):

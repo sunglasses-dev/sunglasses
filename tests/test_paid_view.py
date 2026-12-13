@@ -113,10 +113,13 @@ def test_findings_fall_back_to_the_section_default_and_never_carry_matched_text(
 
 
 def test_a_profile_row_beats_the_default(pack):
-    fixes = dict(pack.fixes, **{"mcp_servers.EXFIL": _row("exfil")})
+    fixes = dict(pack.fixes, **{"mcp_servers.exfil": _row("exfil")})
     own = packfile.Pack(pack.version, pack.issued, pack.formula_version, pack.signed_by, fixes)
+    assert packfile._KEY.match("mcp_servers.exfil") and not packfile._KEY.match("mcp_servers.EXFIL")   # the loader's own spelling
     found = paid_view.build(_free(), own, findings_all=[_finding()])["findings_all"][0]
-    assert found["fix_key"] == "mcp_servers.EXFIL" and found["fix"]["title"] == "Fix exfil"
+    assert found["fix_key"] == "mcp_servers.exfil" and found["fix"]["title"] == "Fix exfil"
+    other = paid_view.build(_free(), own, findings_all=[_finding(category="no_such_category")])["findings_all"][0]
+    assert other["fix_key"] == "mcp_servers._default"
 
 
 def test_same_inputs_same_bytes_whatever_the_input_order(pack):
