@@ -81,7 +81,34 @@ class NoKey(Exception):
 
 
 class NotSignable(ValueError):
-    """The report or an argument cannot be attested."""
+    """The report or an argument cannot be attested. The text is fixed words: nothing from the report or from the parser rides in it."""
+
+
+# The ending of each message the signed form's encoder and reader give, and the fixed words that stand for it. The end of the
+# message is matched, never the start, because a name from the report can stand at the start of it.
+_WHY_ENDINGS = (
+    (re.compile(r"nesting deeper than \d+$"), "it nests deeper than the signed form takes"),
+    (re.compile(r"a float has no single canonical form; use an integer$"), "it holds a number with a fraction"),
+    (re.compile(r"integer outside the signed 64 bit range$"), "it holds a whole number outside the range the signed form takes"),
+    (re.compile(r"string longer than \d+$"), "it holds a text longer than the signed form takes"),
+    (re.compile(r"control character U\+[0-9A-F]{4}$"), "it holds a control character in a text"),
+    (re.compile(r"lone surrogate U\+[0-9A-F]{4}$"), "it holds a text that is not valid Unicode"),
+    (re.compile(r"array longer than \d+$"), "it holds a list longer than the signed form takes"),
+    (re.compile(r"object with more than \d+ keys$"), "it holds an object with more members than the signed form takes"),
+    (re.compile(r"non string key$"), "it holds a member name that is not a text"),
+    (re.compile(r"has no canonical form here$"), "it holds a value the signed form has no form for"),
+    (re.compile(r"larger than \d+ bytes$"), "it is larger than verify reads"),
+    (re.compile(r"nesting too deep$"), "it nests deeper than the signed form takes"),
+)
+
+
+def _why(exc) -> str:
+    """Fixed words for a refusal of the signed form; the parser's own text is never repeated."""
+    text = str(exc)
+    for ending, words in _WHY_ENDINGS:
+        if ending.search(text):
+            return words
+    return "it holds a value the signed form does not take"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -157,7 +184,7 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
     try:
         report_digest = signed_json.digest(body)
     except signed_json.NotEncodable as exc:
-        raise NotSignable(str(exc)) from exc
+        raise NotSignable("the report cannot be signed: " + _why(exc)) from exc
     signer = keys.load(home)
     if signer is None:
         raise NoKey("no receipt key; run `sunglasses receipts init` first")
@@ -195,7 +222,7 @@ def _check_readable(signed: dict) -> None:
         for raw in (signed_json.encode(signed), _written_text(signed)):
             signed_json.parse(raw, max_bytes=MAX_REPORT_BYTES)
     except (signed_json.NotCanonical, signed_json.NotEncodable) as exc:
-        raise NotSignable("the finished report is not one verify takes: " + str(exc)[:80]) from exc
+        raise NotSignable("the finished report is not one verify takes: " + _why(exc)) from exc
 
 
 def _block_problem(block) -> bool:
