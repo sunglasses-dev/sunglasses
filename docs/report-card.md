@@ -107,13 +107,13 @@ These are the limits of the install, stated plainly.
 
 These are limits of this version, stated plainly so that a grade is taken for no more than it is.
 
-- **A folder that changes while it is graded can give a grade that mixes two moments.** Grade a checkout or a copy that nothing is writing to.
+- **A folder that changes while it is graded can give a grade that mixes two moments.** Grade a checkout or a copy that nothing is writing to. Each file is opened by its path, and only a link in the last part of that path is refused at the moment it is opened.
 - **The whole run has no overall time limit.** The grade stops reading at a fixed number of files and of bytes, and the checks on long files share a fixed number of seconds, but nothing stops the run as a whole. Until something does, run it under your CI's time limit.
 - **A system that has no way to refuse a final link, to avoid waiting on a pipe, or to close a file when a program starts leaves that protection off when the grade opens a file.** Use macOS or Linux; Windows is not tested.
 - **A name, an id or a category the scan supplied is escaped and cut to 200 characters, in the report as well as on the screen.** A path you typed, such as a badge file or a report file, is escaped and cut to 300 characters on the screen.
 - **A file under 1 KiB that is a large-file-storage pointer** (its first line names that format, with an oid line and a size line) **is listed as not graded for that reason.** The file it points at is left alone.
 - **The rule-set digest names the rules and the checks that were on.** It does not cover the rest of the program's code.
-- **Some lists of evidence are cut at a fixed length without a count of what was cut.**
+- **Some lists of evidence are cut at a fixed length without a count of what was cut.** The line numbers listed for a file under a check are one of them; the files listed under a check, a finding or the not-graded list do carry a count of those not shown.
 - **A folder with more than 200 submodule paths lists the first 200.**
 
 ## Refunds
