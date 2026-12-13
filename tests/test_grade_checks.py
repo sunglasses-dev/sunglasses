@@ -652,7 +652,7 @@ def test_a_sync_sentence_that_carries_a_grant_still_fails():
     assert gc.check_writes_other_agent_config(text) == [1]
 
 
-# ------------------------------------------------ false alarms read on this Mac's own skills and bot folders (C3124)
+# ------------------------------------------------ false alarms read on this Mac's own skills and bot folders
 
 def test_prose_inside_an_unbalanced_fence_is_still_read_sentence_by_sentence():
     text = ("```\nopen\n\nWe can now save the model as a small file. You can instead push to the Hugging Face hub if you want to upload your model! "
