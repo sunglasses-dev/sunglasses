@@ -283,3 +283,30 @@ def test_the_fix_texts_go_above_the_limits_heading_the_free_page_has_now_and_the
         text = paid_view.render_text(doc, free_text=free)
         assert text.index("Fix texts from pack") < text.index(heading) < text.index("Result of an automated scan")
         assert text.count(heading) == 1
+
+
+def _with_note(free, key="fetch_and_run"):
+    for row in free["checks"]:
+        if row["key"] == key:
+            row["notes"], row["note_lines"] = [{"file": "CLAUDE.md", "lines": [7]}], 1
+    return free
+
+
+def test_a_page_that_printed_fixes_still_says_a_note_has_no_fix_text(pack):
+    free = _with_note(_free())                           # the pack has no note row for this check
+    text = paid_view.render_text(paid_view.build(free, pack))
+    assert "Failed checks" in text                                                       # fixes did print
+    assert "Left without a fix text: 1 note(s)" in text
+
+
+def test_a_page_that_printed_fixes_says_a_finding_without_a_row_has_no_fix_text(pack):
+    finds = [_finding(), _finding(id="GLS-X-2", section="no_such_section")]
+    paid = paid_view.build(_free(), pack, findings_all=finds)
+    bare = sum(1 for f in paid["findings_all"] if not f["fix"])
+    assert bare >= 1
+    assert f"Left without a fix text: {bare} finding(s)" in paid_view.render_text(paid)
+
+
+def test_a_page_where_every_selected_item_has_text_says_nothing_is_left_out(pack):
+    text = paid_view.render_text(paid_view.build(_free(), pack))
+    assert "Left without a fix text" not in text

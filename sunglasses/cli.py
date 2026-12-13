@@ -4837,7 +4837,7 @@ def _paid_report(path, doc):
 
     def unsigned(code, line):
         """The report is written without a signature, and the file says so, with the reason."""
-        paid["unsigned"] = {"code": code, "line": _UNSIGNED_LINES[code]}
+        paid["unsigned"] = {"code": code, "line": _UNSIGNED_LINES[code], "statement": _paid.date_statement(paid)}
         lines.append(line)
 
     try:
@@ -4851,7 +4851,7 @@ def _paid_report(path, doc):
         paid = signed
         fingerprint = paid["attestation"]["signer_fp"]
         lines.append("Signed with your receipts key, fingerprint " + fingerprint + ". Write it down somewhere other than this machine. "
-                     "Check the report with: sunglasses verify " + _verify_path_hint(path) + " --key-fp " + fingerprint)
+                     + _verify_sentence(path, fingerprint))
     except _attest.NotSignable as exc:            # a value the signed form refuses; the report is still written
         unsigned("value_not_signable", "Not signed: the report holds a value that cannot be signed (" + _grade.display_name(str(exc)[:200])
                  + "). It is written without a signature, and the file says so.")
@@ -4874,12 +4874,19 @@ _UNSIGNED_LINES = {
 }
 
 
-def _verify_path_hint(path):
-    """The report's path as it can be pasted after `sunglasses verify`: quoted, or a plain name when the path holds
-    a control or direction character, which is never sent to a terminal as it is."""
+def _verify_sentence(path, fingerprint):
+    """The line that tells the buyer how to check the report. A name that cannot be shown as it is (a control or
+    direction character, a mark that hides text, a name that is not valid text) gets no command: a command printed
+    with a changed name would not work, so the line says the name cannot be shown and where to look instead."""
     import shlex
-    from . import paid_view as _pv
-    return shlex.quote(path) if not _pv._CONTROLISH.search(path) else "<the report file>"
+    from . import grade as _g
+    shown = _g.display_name(path)
+    if shown != path or path.startswith("-"):
+        if shown != path:
+            return ("The report file's name cannot be shown here, so no command is printed for it. Check the report with `sunglasses verify`, "
+                    "the file's own name and --key-fp " + fingerprint + ".")
+        path = "./" + path                       # a name that starts with a dash is not taken as an option
+    return "Check the report with: sunglasses verify " + shlex.quote(path) + " --key-fp " + fingerprint
 
 
 def _report_text(paid):
@@ -5023,6 +5030,8 @@ def cmd_grade(args):
     if report is not None:
         if _on_windows():
             return refuse(WINDOWS_REPORT_LINE)
+        if report == "-" or report == "":
+            return refuse("--report takes a file name; a dash or an empty name is not one")
         if os.path.lexists(report):
             return refuse("--report names a file that already exists; it is never written over")
         if not os.path.isdir(os.path.dirname(os.path.abspath(report))):

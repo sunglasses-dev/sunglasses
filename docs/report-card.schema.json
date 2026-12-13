@@ -630,7 +630,8 @@
       "additionalProperties": false,
       "required": [
         "code",
-        "line"
+        "line",
+        "statement"
       ],
       "properties": {
         "code": {
@@ -642,6 +643,13 @@
           ]
         },
         "line": {
+          "type": "string",
+          "maxLength": 300,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "statement": {
           "type": "string",
           "maxLength": 300,
           "not": {
