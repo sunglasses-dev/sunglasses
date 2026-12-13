@@ -283,3 +283,14 @@ def test_the_finished_counts_and_the_priced_flag_are_what_the_command_writes_and
         wrong["orders"]["priced"] = "yes"
         assert _errors(V_PAID, wrong)
     assert _errors(V_PAID, doc) == []
+
+
+def test_an_empty_pack_version_is_refused_by_the_schema_as_the_loader_refuses_it(monkeypatch, tmp_path, project):
+    from sunglasses import packfile
+    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=False)
+    assert _errors(V_PAID, doc) == []                                                  # control: the unmodified file validates
+    for version in ("", "x", "v" * packfile.MAX_PACK_VERSION):
+        doc["pack"]["pack_version"] = version
+        assert (_errors(V_PAID, doc) == []) == (version != "")
+    doc["pack"]["pack_version"] = "v" * (packfile.MAX_PACK_VERSION + 1)
+    assert _errors(V_PAID, doc) != []

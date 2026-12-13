@@ -4943,6 +4943,21 @@ def _link_inside(graded, destination_folder):
     return None
 
 
+def _link_refusal(exc):
+    """One sentence for why the last step of publishing a report failed, chosen by the cause the system gave; fixed words only."""
+    import errno as _errno
+    code = exc.errno
+    if code in tuple(c for c in (getattr(_errno, "EPERM", None), getattr(_errno, "ENOTSUP", None), getattr(_errno, "EOPNOTSUPP", None),
+                                 getattr(_errno, "ENOSYS", None), getattr(_errno, "EXDEV", None)) if c is not None):
+        return ("this folder takes no hard links, so a report cannot be published whole here; "
+                "choose a folder on another disk")
+    if code in tuple(c for c in (getattr(_errno, "ENOSPC", None), getattr(_errno, "EDQUOT", None)) if c is not None):
+        return "the disk is full or over its quota, so the report was not published; free some space and run it again"
+    if code in tuple(c for c in (getattr(_errno, "EACCES", None), getattr(_errno, "EROFS", None)) if c is not None):
+        return "this folder cannot be written to (no permission, or it is read-only), so the report was not published"
+    return "the report could not be published here (%s)" % (_errno.errorcode.get(code, "unknown cause") if isinstance(code, int) else "unknown cause")
+
+
 def _write_report_file(path, paid, graded_folder=None):
     """Publish the report as a new owner-only file. It is written and synced under a temporary name in the folder it
     is meant for, and then linked to the final name without replacing anything: the final name never holds a part of a
@@ -4985,8 +5000,7 @@ def _write_report_file(path, paid, graded_folder=None):
             except FileExistsError:
                 raise
             except OSError as exc:
-                raise ReportRefused("this folder takes no hard links, so a report cannot be published whole here; "
-                                    "choose a folder on another disk") from exc
+                raise ReportRefused(_link_refusal(exc)) from exc
         finally:
             remove(temporary)
     finally:

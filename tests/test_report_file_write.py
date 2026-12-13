@@ -272,3 +272,18 @@ def test_a_report_that_could_not_be_written_after_the_grade_was_made_exits_4_wit
     monkeypatch.setattr(cli, "_write_report_file", lambda *a, **k: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")))
     code, out, err = _command(monkeypatch, tmp_path, "grade", str(root), "--no-machine", "--date", "2026-12-15", "--report", str(tmp_path / "r.json"))
     assert code == 4 and out.startswith("Sunglasses grade") and len(err.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("code,words", [
+    (errno.EPERM, "takes no hard links"), (errno.ENOTSUP, "takes no hard links"), (errno.ENOSPC, "disk is full"),
+    (errno.EDQUOT, "disk is full"), (errno.EACCES, "cannot be written to"), (errno.EROFS, "cannot be written to"),
+    (errno.EIO, "could not be published here (EIO)"), (None, "(unknown cause)")])
+def test_the_last_step_of_publishing_says_what_the_system_said_and_not_always_that_there_are_no_hard_links(monkeypatch, tmp_path, code, words):
+    def refused(*a, **k):
+        raise OSError(code, "x") if code is not None else OSError("x")
+    monkeypatch.setattr(os, "link", refused)
+    with pytest.raises(cli.ReportRefused) as caught:
+        cli._write_report_file(str(tmp_path / "report.json"), {"a": 1}, graded_folder=None)
+    assert words in str(caught.value) and list(tmp_path.iterdir()) == []
+    others = [w for w in ("takes no hard links", "disk is full", "cannot be written to") if w != words]
+    assert not any(w in str(caught.value) for w in others)

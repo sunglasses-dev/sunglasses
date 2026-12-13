@@ -352,7 +352,8 @@
           "maxLength": 64,
           "not": {
             "pattern": "[\\u0000-\\u001f\\u007f]"
-          }
+          },
+          "minLength": 1
         },
         "signed_by": {
           "type": "string",
