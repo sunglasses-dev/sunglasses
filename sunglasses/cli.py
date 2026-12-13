@@ -4915,7 +4915,7 @@ def cmd_grade(args):
             doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
                                staged=staged.counts, files_skipped=staged.skipped, links_left_out=staged.links,
                                files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read,
-                               not_graded=staged.not_graded, files_read=staged.read_files,
+                               not_graded=staged.not_graded, files_read=staged.read_files, orders=staged.orders,
                                provenance=_prov.collect(root, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
                                                         fail_below=floor, no_machine=args.no_machine, from_scan=False,
                                                         date_by_hand=args.date is not None))
