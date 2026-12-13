@@ -167,7 +167,7 @@ def test_a_new_pack_replaces_older_pack_files(tmp_path, home, vendor):
     result = _install(home, source, vendor, pack=pack)
     assert result.ok
     assert [p.name for p in _live(home).glob("*.sgpack")] == ["report-card-pack-new.sgpack"]
-    assert list(folder.glob("*.sgpack")) == []                       # the loose one is gone too
+    assert [p.name for p in folder.glob("*.sgpack")] == ["report-card-pack-old.sgpack"]       # the loose one was not written by this program: it stays
 
 
 def test_a_renewal_replaces_a_licence_that_ends_sooner(tmp_path, home, vendor):
