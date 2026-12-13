@@ -4833,9 +4833,12 @@ def _paid_report(path, doc):
 def _write_report_file(path, paid):
     """Write the report to a new file, owner-only; an existing file or a link is never written over."""
     text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
     try:
-        os.write(fd, text.encode("utf-8"))
+        data = text.encode("utf-8")
+        while data:                               # a write may take fewer bytes than it was given
+            data = data[os.write(fd, data):]
         os.fsync(fd)
     finally:
         os.close(fd)

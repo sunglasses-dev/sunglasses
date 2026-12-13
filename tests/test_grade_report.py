@@ -143,3 +143,20 @@ def test_a_plain_install_line_gets_its_fix_text_as_a_note_and_the_letter_does_no
     doc = json.loads(report.read_text())
     assert doc["check_fixes"] == [] and doc["note_fixes"][0]["fix_key"] == "instructions_skills.note_fetch_and_run"
     assert "example.com" not in report.read_text()
+
+
+def test_the_report_file_is_written_to_the_end_when_a_write_takes_part_of_it(tmp_path, monkeypatch):
+    from sunglasses import cli
+    real = os.write
+    calls = []
+
+    def short(fd, data):
+        calls.append(len(data))
+        return real(fd, data[:7])          # at most seven bytes per call
+
+    monkeypatch.setattr(os, "write", short)
+    target = tmp_path / "out.json"
+    doc = {"letter": "B", "pad": "x" * 200}
+    cli._write_report_file(str(target), doc)
+    assert json.loads(target.read_text()) == doc
+    assert len(calls) > 20                 # red control: one call would have cut the file at seven bytes
