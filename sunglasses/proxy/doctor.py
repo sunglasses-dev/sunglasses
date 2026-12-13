@@ -796,7 +796,7 @@ def default_sources():
             ("user", Path.home() / ".claude.json")]
 
 
-MAX_CONFIG_BYTES = 32 * 1024 * 1024        # a config file larger than this is not read (it is named as one that could not be read)
+MAX_CONFIG_BYTES = 32 * 1024 * 1024        # a config file larger than this is left out (named as one that could not be opened)
 
 
 def _read_config_bytes(path):
@@ -804,7 +804,7 @@ def _read_config_bytes(path):
 
     A link IS followed here: this is the user's own home config and people link their dotfiles. The file is opened without blocking
     and checked after it is open, so what is read is what was checked; a pipe, a device or a folder is an OSError (it is named as
-    not read), and so is a file past the bound. A missing file is FileNotFoundError, as before.
+    one that could not be opened), and so is a file past the bound. A file that is absent is FileNotFoundError, as before.
     """
     fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     try:

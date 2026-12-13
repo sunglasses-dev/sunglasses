@@ -126,7 +126,7 @@ NOT_GRADED_REASONS = {
     "excluded": ("excluded", "a folder without agent files, left out by --exclude"),
     "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
-    "pointer_text": ("file", "holds a pointer to content kept elsewhere, not the content itself"),
+    "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
     "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
     "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name"),
@@ -1291,7 +1291,7 @@ def render_text(doc):
             lines.append(f"  Folder   the folder's HEAD file names commit {gf['commit'][:12]}; the files were not compared with it")
         else:
             lines.append("  Folder   " + gf["words"])
-        lines.append(f"  Rules    set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")
+        lines.append(f"  Rules    rule data set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")
         set_flags = ([f"{rf['exclude_count']} pattern(s) given, {doc['scanned']['patterns_that_left_something_out']} of them left something out"] if rf["exclude_count"] else []) + \
                     (["floor " + rf["fail_below"]] if rf["fail_below"] else []) + (["machine left out"] if rf["no_machine"] else []) + \
                     (["from a saved scan"] if rf["from_scan"] else [])

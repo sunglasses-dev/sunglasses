@@ -549,7 +549,8 @@ def _folder_state(root, parts):
 
 
 def _name_missing_submodules(st_out, root):
-    """Each submodule .gitmodules names whose folder holds no files here is listed (no cap): its agent files were never in this folder."""
+    """Each submodule .gitmodules names whose folder holds no files here is listed (no cap in the letter; the exit says something in scope went unread):
+    its agent files were never in this folder. At most 200 paths of the file are looked at, and a longer list is cut without a count (a stated limit)."""
     path = os.path.join(root, ".gitmodules")
     try:
         got = _read_bounded(path, _MAX_GITMODULES)          # opened once, no link followed, never blocks, a plain file only
