@@ -281,7 +281,21 @@ def test_a_child_finds_an_uninstalled_checkout_through_the_root_the_parent_hands
     done = subprocess.run(argv, capture_output=True, text=True, cwd=str(folder), env=env, timeout=120)
     assert done.returncode == 0 and "sunglasses" in (done.stdout + done.stderr).lower(), done.stderr[-300:]
     assert not marker.exists(), "the planted sunglasses folder was imported"
-    assert "append(" in _launch.bootstrap("sunglasses", root=ROOT), "the root is added to the END of the path"
+    line = _launch.bootstrap("sunglasses", root=ROOT)
+    assert "sys.path.insert(0," in line and "realpath" in line, "the root goes first only when the copy found is not the one under it"
+
+
+def test_another_copy_of_the_package_on_the_path_never_wins_over_the_roots_own(tmp_path):
+    """An older `sunglasses` installed beside the interpreter (here: one on PYTHONPATH) is passed over: the root the parent hands down is used."""
+    shadow = tmp_path / "shadow" / "sunglasses"
+    shadow.mkdir(parents=True)
+    marker = tmp_path / "SHADOW_RAN"
+    (shadow / "__init__.py").write_text(f"open({str(marker)!r}, 'a').write('ran')\n", encoding="utf-8")
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "PYTHONPATH": str(tmp_path / "shadow")}
+    argv = [sys.executable, "-B", "-c", _launch.bootstrap("sunglasses", root=ROOT), "--version"]
+    done = subprocess.run(argv, capture_output=True, text=True, cwd=str(tmp_path), env=env, timeout=120)
+    assert done.returncode == 0 and "sunglasses" in (done.stdout + done.stderr).lower(), done.stderr[-300:]
+    assert not marker.exists(), "the other copy of the package was imported"
 
 
 # ------------------------------------------------------------------ published MCP start files
