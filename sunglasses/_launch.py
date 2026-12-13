@@ -50,7 +50,9 @@ class LaunchRefused(OSError):
 
 def refusal(platform=None, env=None):
     """One sentence when this environment would make a child of ours a program we did not choose, else None."""
-    if (platform or sys.platform) != "darwin" or EXECUTABLE_VARIABLE not in (os.environ if env is None else env):
+    if (platform or sys.platform) != "darwin":
+        return None
+    if not ((EXECUTABLE_VARIABLE in os.environ) if env is None else (EXECUTABLE_VARIABLE in env)):
         return None
     return (f"the {EXECUTABLE_VARIABLE} variable is set, and on macOS it decides which program starts as this Python, so the checks "
             f"could not be run as ours; unset {EXECUTABLE_VARIABLE} and run the command again.")
