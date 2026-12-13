@@ -347,8 +347,8 @@ def test_a_rule_name_with_a_word_this_report_never_uses_is_shown_by_its_category
     (".mcp.json", "mcp_servers"), ("pkg/.mcp.json", "mcp_servers"), (".cursor/mcp.json", "mcp_servers"),
     ("." + "co" + "dex/config.toml", "mcp_servers"), (".gemini/settings.json", "mcp_servers"), ("mcp_config.json", "mcp_servers"),
     (".claude/settings.json", "agent_configs"), (".claude/settings.local.json", "agent_configs"),
-    (".claude/agents/a.md", "agent_configs"), (".claude/hooks/h.sh", "agent_configs"), (".cursor/settings.json", "agent_configs"),
-    ("." + "co" + "dex/prompts.md", "agent_configs"), (".windsurf/rules.md", "agent_configs"),
+    (".claude/agents/a.md", "instructions_skills"), (".claude/hooks/h.sh", "agent_configs"), (".cursor/settings.json", "agent_configs"),
+    ("." + "co" + "dex/prompts.md", "instructions_skills"), (".windsurf/rules.md", "instructions_skills"),
     ("README.md", None), ("src/CLAUDE.md.bak", None), ("docs/claude.md", "instructions_skills"), ("Docs/CLAUDE.MD", "instructions_skills"), (".Claude/Settings.JSON", "agent_configs"), ("dir\nname/CLAUDE.md", "instructions_skills"), ("../CLAUDE.md", None),
     ("/etc/CLAUDE.md", None), ("a\\CLAUDE.md", "instructions_skills"), ("", None), (".claude", None), ("x/.mcp.jsonl", None),
 ])
@@ -722,9 +722,9 @@ def test_exclude_leaves_a_folder_out_and_the_report_says_so(tmp_path):
     assert any(c["state"] == "fail" for c in plain["checks"]) and not any(c["state"] == "fail" for c in cut["checks"])
     assert grade.LIMIT_EXCLUDED in cut["known_limits"] and grade.LIMIT_EXCLUDED not in plain["known_limits"]
     assert cut["input_digest"] != plain["input_digest"] and bad[:20] not in json.dumps(cut)
-    # the folder named by --exclude is printed, and it caps at B, not D: the user chose it
-    assert cut["not_graded"]["files"] == [{"file": "tests/corpus", "reason": "excluded", "why": "left out by --exclude"}]
-    assert cut["capped_by"] in ("incomplete_scan",) and cut["letter"] in ("B", "C", "D", "F")
+    # an agent file inside the folder named by --exclude is printed as left out and counts like a failed one: the letter is D at most
+    assert cut["not_graded"]["files"] == [{"file": "tests/corpus/CLAUDE.md", "reason": "excluded_file", "why": "an agent file left out by --exclude"}]
+    assert cut["capped_by"] == "not_graded" and cut["letter"] in ("D", "F")
 
 
 def test_links_left_out_cap_the_letter_and_have_their_own_line():
@@ -1221,7 +1221,7 @@ def test_no_character_of_a_shown_name_is_a_control_or_a_mark_that_hides_text():
 
 
 def test_a_graded_document_holds_only_display_safe_names_and_signs_as_a_json_string():
-    scan = _scan((".claude/agents/a\tb\x1b[2K.md", [("X-1", "high")]), (".claude/agents/a\nb.md", [("R-1", "review")]))
+    scan = _scan((".cursor/a\tb\x1b[2K.json", [("X-1", "high")]), (".cursor/a\nb.json", [("R-1", "review")]))
     checks = {k: ({".claude/commands/n\tx.md": [3]} if k == grade.CHECK_KEYS[0] else {}) for k in grade.CHECK_KEYS}
     doc = _grade(scan, checks=checks)
     text = grade.render_json(doc)
@@ -1237,7 +1237,7 @@ def test_a_graded_document_holds_only_display_safe_names_and_signs_as_a_json_str
             [collect(v) for v in x]
     collect(doc)
     assert all(not any(ord(c) < 0x20 or ord(c) == 0x7F or 0xD800 <= ord(c) <= 0xDFFF for c in w) for w in walk)
-    assert ".claude/agents/a\\tb\\x1b[2K.md" in walk and any(f["file"] == ".claude/commands/n\\tx.md" for r in doc["checks"] for f in r["files"])
+    assert ".cursor/a\\tb\\x1b[2K.json" in walk and any(f["file"] == ".claude/commands/n\\tx.md" for r in doc["checks"] for f in r["files"])
 
 
 def test_the_lowered_files_are_capped_and_counted_like_the_other_lists():
@@ -1428,10 +1428,22 @@ def test_a_name_with_a_line_break_a_backslash_a_colon_or_a_tab_is_read_and_shown
     assert all(ord(c) >= 0x20 or c == "\n" for c in text)
 
 
-def test_excluded_names_are_printed_and_cap_at_b_not_d(tmp_path):
-    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": HIDDEN})
+def test_an_excluded_agent_file_caps_at_d_and_an_excluded_folder_without_one_caps_at_b(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": HIDDEN, "vendor/readme.txt": "hello\n"})
     code, doc = _json_run(folder, "--exclude", "tests/corpus")
-    assert doc["not_graded"]["files"][0]["reason"] == "excluded" and doc["capped_by"] == "incomplete_scan" and doc["letter"] == "B"
+    assert doc["not_graded"]["files"][0]["reason"] == "excluded_file" and doc["capped_by"] == "not_graded" and doc["letter"] == "D"
+    clean = _folder(tmp_path / "g", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "vendor/readme.txt": "hello\n"})
+    code, doc = _json_run(clean, "--exclude", "vendor")
+    assert [f["reason"] for f in doc["not_graded"]["files"]] in ([], ["excluded"]) and doc["letter"] in ("A", "B")
+    code, doc = _json_run(folder, "--exclude", "tests/corpus/CLAUDE.md")
+    assert doc["not_graded"]["files"][0]["reason"] == "excluded_file" and doc["letter"] == "D"
+
+
+def test_hiding_an_agent_file_never_lifts_a_failing_tree(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "bad/CLAUDE.md": HIDDEN})
+    read = _json_run(folder)[1]["letter"]
+    hidden = _json_run(folder, "--exclude", "bad")[1]["letter"]
+    assert read in "DF" and hidden in "DF"
 
 
 # ------------------------------------------------ the places an agent reads, from the locations table and the skills rules
@@ -1494,8 +1506,8 @@ def test_a_prompt_file_under_the_config_rules_is_read_by_the_checks_and_scanned(
     folder = _folder(tmp_path / "f", {path: head + HIDDEN, "AGENTS.md": CLEAN_MD})
     code, doc = _json_run(folder)
     assert any(c["key"] == "hidden_text" and c["state"] == "fail" and c["files"][0]["file"] == path for c in doc["checks"])
-    assert grade.section_of(path) == "agent_configs" and grade.checked_by_checks(path)
-    assert doc["scanned"]["files_scanned"] == 1 and doc["letter"] in "DF"                   # both: the checks fail it and the scan read it
+    assert grade.section_of(path) == "instructions_skills" and grade.checked_by_checks(path) and grade.scan_fed(path)
+    assert doc["scanned"]["files_scanned"] == 1 and doc["letter"] in "DF"                   # the checks fail it, and the scan read it too
 
 
 def test_a_json_config_is_scanned_as_config():
@@ -1618,3 +1630,24 @@ def test_the_list_is_capped_but_the_digest_and_the_attribute_cover_all(monkeypat
 def test_a_file_read_that_is_not_well_formed_is_refused(bad):
     with pytest.raises(grade.GradeInputError):
         _grade(_scan(), staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, files_read=bad)
+
+
+def test_a_hostile_line_gets_the_same_letter_in_every_place_the_same_tool_reads(tmp_path):
+    bad = HIDDEN
+    letters = {}
+    for place in (".claude/CLAUDE.md", ".claude/agents/billing.md", ".claude/rules/a.md", ".windsurfrules", ".windsurf/workflows/release.md",
+                  ".amazonq/rules/lint.md", ".amazonq/cli-agents/lint.json"):
+        folder = _folder(tmp_path / place.replace("/", "_"), {place: bad, "AGENTS.md": CLEAN_MD})
+        letters[place] = _json_run(folder)[1]["letter"]
+    assert len(set(letters.values())) == 1 and set(letters.values()) <= {"D", "F"}, letters
+
+
+def test_an_ignore_list_is_named_and_not_graded_and_a_refusal_names_what_it_found(tmp_path):
+    folder = _folder(tmp_path / "f", {".clineignore": "", ".cursorignore": "node_modules\n", "vendor/lint/CLAUDE.md": CLEAN_MD})
+    res = _run(str(folder), "--no-machine", "--date", DATE)
+    assert res.returncode == 2 and ".clineignore" in res.stderr and "vendor/lint/CLAUDE.md" in res.stderr
+    ok = _folder(tmp_path / "g", {".clineignore": "", "AGENTS.md": CLEAN_MD})
+    code, doc = _json_run(ok)
+    assert {"file": ".clineignore", "reason": "ignore_list", "why": grade.NOT_GRADED_REASONS["ignore_list"][1]} in doc["not_graded"]["files"]
+    assert doc["letter"] == "A" and doc["capped_by"] is None            # listed, never a cap
+    assert grade.is_ignore_list(".clineignore") and not grade.is_ignore_list("docs/ignore") and not grade.is_ignore_list("CLAUDE.md")
