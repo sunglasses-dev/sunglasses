@@ -478,12 +478,17 @@ def _clean_scan(scan):
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
                 seen[key] = one
     # Two causes can fall on different files: count the union of the named files, never the larger of two counts.
-    named = set()
+    by_cause = {}
     for key in ("partially_read", "time_limit_list"):
-        for entry in scan.get(key) or []:
-            if isinstance(entry, dict) and isinstance(entry.get("file"), str) and entry["file"]:
-                named.add(entry["file"])
-    unfinished = max(incomplete, time_limited, len(named))
+        by_cause[key] = {entry["file"] for entry in (scan.get(key) or [])
+                         if isinstance(entry, dict) and isinstance(entry.get("file"), str) and entry["file"]}
+    named = by_cause["partially_read"] | by_cause["time_limit_list"]
+    if len(by_cause["partially_read"]) >= incomplete and len(by_cause["time_limit_list"]) >= time_limited:
+        unfinished = max(incomplete, time_limited, len(named))          # the lists cover the counts: the union of the names is exact
+    else:
+        # A count the names do not cover (a saved scan with no lists, or a short one): the two causes may be on different files, so
+        # they are added, to no more than the files scanned. Never the larger of the two.
+        unfinished = max(len(named), min(_count(scan, "files_scanned") or incomplete + time_limited, incomplete + time_limited))
     ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
     lowered_files = sorted(entry for key, entry in lowered.items() if key not in seen)
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
@@ -633,9 +638,12 @@ def _exit_words(facts):
     part = []
     if facts["floor"] is not None:
         part.append("the letter is below the floor %s" % facts["floor"] if facts["below_floor"] else "the letter is at or above the floor %s" % facts["floor"])
-    part.append("something in scope was not read" if facts["incomplete"] else "nothing in scope went unread")
-    if facts["left_out_by_flag"]:
-        part.append("some was left out by a flag")
+    if facts["incomplete"]:
+        part.append("something in scope was not read" + ("; some was left out by a flag" if facts["left_out_by_flag"] else ""))
+    elif facts["left_out_by_flag"]:
+        part.append("nothing went unread except what a flag left out")
+    else:
+        part.append("nothing in scope went unread")
     return "   Exit %d: %s." % (facts["code"], "; ".join(part))
 
 
@@ -647,6 +655,8 @@ def _date_words(doc):
 
 
 _CUT_REASONS = ("names_cut", "names_cut_listed")
+# The reasons whose name is a folder (or a submodule folder), not a file: the first line counts these as folders.
+_FOLDER_REASONS = ("excluded", "folder_link", "folder_unreadable", "submodule_empty")
 
 
 def _cut_count(name, reason):
@@ -1061,6 +1071,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "machine": machine_doc,
         "top_findings": top,
         "not_graded": {"count": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
+                       "folders": len({n for n, r in not_graded if r in _FOLDER_REASONS}),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in _shown_not_graded(not_graded)[0]],
                        "files_not_shown": _shown_not_graded(not_graded)[1],
                        "digest": hashlib.sha256(_canonical([[n, r] for n, r in not_graded]).encode("utf-8")).hexdigest()},
@@ -1192,7 +1203,8 @@ def render_text(doc):
     ng = doc["not_graded"]["count"]
     low = doc["lowered"]["in_instruction_files"]
     lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
-             (f"   {ng} file(s) not graded" if ng else "") +
+             (f"   {ng - doc['not_graded']['folders']} file(s) not graded" if ng - doc["not_graded"]["folders"] else "") +
+             (f"   {doc['not_graded']['folders']} folder(s) left out" if doc["not_graded"]["folders"] else "") +
              (f"   {low} lowered finding(s) in instruction files, listed below" if low else "") +
              (_exit_words(doc["exit"]) if doc.get("exit") else "")]
     if doc["capped_by"]:
