@@ -70,9 +70,33 @@ def test_a_point_off_the_curve_is_refused():
     raise AssertionError("no off-curve y found in range")
 
 
-def test_the_arithmetic_agrees_with_the_library_on_the_order_of_a_real_key():
-    # eight times a real key's point is not the neutral point; the neutral point's is
-    public = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
-    point = point_order._decode(public)
-    assert point is not None and point != (0, 1)
+def _doubled(point, times):
+    for _ in range(times):
+        point = point_order._add(point, point)
+    return point
+
+
+def test_eight_times_a_point_is_the_neutral_point_only_for_a_small_order_point():
+    # The doubling itself is called: an order-eight point is not neutral after two doublings
+    # and is neutral after three; an order-four point is neutral after two; a real key's never.
+    eight = point_order._decode(bytes.fromhex(SMALL_ORDER["order eight a"]))
+    four = point_order._decode(bytes.fromhex(SMALL_ORDER["order four"]))
+    assert _doubled(eight, 2) != (0, 1) and _doubled(eight, 3) == (0, 1)
+    assert _doubled(four, 1) != (0, 1) and _doubled(four, 2) == (0, 1)
+    for _ in range(20):
+        public = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+        point = point_order._decode(public)
+        assert point is not None and point != (0, 1) and _doubled(point, 3) != (0, 1)
     assert point_order._decode(bytes.fromhex(SMALL_ORDER["neutral point"])) == (0, 1)
+
+
+def test_the_check_calls_the_doubling_three_times(monkeypatch):
+    calls = []
+    real = point_order._add
+    monkeypatch.setattr(point_order, "_add", lambda a, b: calls.append(1) or real(a, b))
+    assert point_order.has_small_order(bytes.fromhex(SMALL_ORDER["order eight a"])) is True
+    assert len(calls) == 3
+    calls.clear()
+    public = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    assert point_order.has_small_order(public) is False
+    assert len(calls) == 3

@@ -119,6 +119,54 @@ def test_wrong_and_unknown_keys(kit):
     _refused("PACK_KEY_UNKNOWN", data, [(fp, other_pub.hex())])
 
 
+def test_an_unknown_key_is_named_in_fixed_words_and_carries_nothing_from_the_file(kit):
+    private, fp, _ = kit
+    _, other_pub, other_fp = _key()
+    refused = _refused("PACK_KEY_UNKNOWN", _bytes(_signed(private, fp)), [(other_fp, other_pub.hex())])
+    assert "names a key this version does not trust" in str(refused)
+    assert refused.detail == "" and fp[:8] not in str(refused)
+
+
+def test_the_module_says_content_not_bytes_about_what_is_signed():
+    text = (packfile.__doc__ or "").lower().replace("\n", " ")
+    assert "byte for byte" not in text and "byte-for-byte" not in text
+    assert "the content is what the holder of a pack key signed" in text
+    assert "these bytes" not in " ".join(packfile.CODES.values())
+
+
+_ANY_JSON = [None, True, False, 0, 7, "", "x", [], [1], ["owasp_llm_top10"], {}, {"a": 1}]
+
+
+@pytest.mark.parametrize("where", ["top", "row", "ref"])
+def test_whatever_json_a_field_holds_the_loader_raises_only_a_pack_refusal(kit, where):
+    _, fp, trusted = kit
+    for field in list(_body()) if where == "top" else (list(_row("x")) if where == "row" else ["framework", "id", "name"]):
+        for value in _ANY_JSON:
+            body = _body(signed_by="0" * 64, signature="0" * 128)
+            container = {"top": body, "row": body["fixes"]["evidence.limit"],
+                         "ref": body["fixes"]["evidence.limit"]["refs"][0]}[where]
+            original = container[field]
+            container[field] = value
+            try:
+                packfile.verify_pack(json.dumps(body).encode(), trusted=trusted)
+            except packfile.PackRefused as refused:
+                # A value of another JSON type than the field holds is a shape refusal, whichever
+                # field it is in: the body names an unknown signer, so a dropped shape check would
+                # end in the key refusal instead, and this row would go red.
+                if type(value) is not type(original):
+                    assert refused.code == "PACK_SHAPE", (where, field, value, refused.code)
+            else:
+                pytest.fail(f"{where}.{field} = {value!r} was accepted")
+
+
+@pytest.mark.parametrize("framework", [[], {}, ["owasp_llm_top10"]])
+def test_a_framework_that_is_not_text_is_a_shape_refusal(kit, framework):
+    _, _, trusted = kit
+    body = _body(signed_by="0" * 64, signature="0" * 128)
+    body["fixes"]["evidence.limit"]["refs"] = [{"framework": framework, "id": "a", "name": "b"}]
+    assert _refused("PACK_SHAPE", json.dumps(body).encode(), trusted).code == "PACK_SHAPE"
+
+
 def test_with_no_vendor_key_configured_nothing_is_accepted(kit, monkeypatch):
     private, fp, _ = kit
     monkeypatch.setattr(packfile, "VENDOR_PACK_KEYS", ())
@@ -134,7 +182,7 @@ def test_a_signature_made_for_another_kind_of_document_is_refused(kit):
 def test_format_formula_and_absent_rows(kit):
     private, fp, trusted = kit
     _refused("PACK_FORMAT_UNKNOWN", _bytes(_signed(private, fp, _body(pack_format=2))), trusted)
-    _refused("PACK_FORMAT_UNKNOWN", _bytes(_signed(private, fp, _body(pack_format=True))), trusted)
+    _refused("PACK_SHAPE", _bytes(_signed(private, fp, _body(pack_format=True))), trusted)      # a wrong type is a shape refusal
     good = _bytes(_signed(private, fp))
     _refused("PACK_FORMULA_MISMATCH", good, trusted, formula_version=2)
     thin = _body()
@@ -197,8 +245,22 @@ def test_the_public_tree_holds_no_pack_no_private_key_and_a_consistent_key_list(
     found = [p for p in (TREE / "sunglasses").rglob("*") if p.suffix == ".sgpack"]
     assert found == []
     assert [p for p in (TREE / "sunglasses").rglob("*.ed25519")] == []
-    for fingerprint, public_hex in packfile.VENDOR_PACK_KEYS:
+    _assert_key_list_consistent(packfile.VENDOR_PACK_KEYS)
+
+
+def _assert_key_list_consistent(keys):
+    for fingerprint, public_hex in keys:
         assert wire.key_fingerprint(bytes.fromhex(public_hex)) == fingerprint
+
+
+def test_the_key_list_check_has_teeth_on_a_non_empty_list():
+    _, public, fingerprint = _key()
+    _assert_key_list_consistent([(fingerprint, public.hex())])                 # a list with a key in it passes
+    _, other_public, _ = _key()
+    with pytest.raises(AssertionError):                                        # a pair that does not belong together fails
+        _assert_key_list_consistent([(fingerprint, other_public.hex())])
+    with pytest.raises(AssertionError):                                        # one wrong pair among right ones fails
+        _assert_key_list_consistent([(fingerprint, public.hex()), (fingerprint, other_public.hex())])
 
 
 def test_no_banned_word_in_the_loader_text():
@@ -325,3 +387,65 @@ def test_a_signature_of_another_length_is_refused(kit, short):
 def test_the_one_spelling_still_loads(kit):
     private, fingerprint, trusted = kit
     assert packfile.verify_pack(_bytes(_signed(private, fingerprint)), trusted=trusted)
+
+
+# ---- every wrong type of every field names its own code, and no code carries what the file chose ---------
+
+_WRONG = {"a text where a number goes": "2", "a list": [2], "a mapping": {"x": 1}, "null": None, "a boolean": True}
+_MARK = "zq-file-chosen-9x"
+
+
+@pytest.mark.parametrize("label", sorted(_WRONG))
+def test_a_wrong_type_in_pack_format_is_a_shape_refusal(kit, label):
+    private, fp, trusted = kit
+    refused = _refused("PACK_SHAPE", _bytes(_signed(private, fp, _body(pack_format=_WRONG[label]))), trusted)
+    assert refused.detail == "pack format"
+
+
+@pytest.mark.parametrize("value,code", [(1, None), (2, "PACK_FORMAT_UNKNOWN"), (0, "PACK_FORMAT_UNKNOWN"),
+                                        ("1", "PACK_SHAPE"), (None, "PACK_SHAPE"),
+                                        ([1], "PACK_SHAPE"), (True, "PACK_SHAPE")])
+def test_each_value_of_pack_format_names_its_own_code(kit, value, code):
+    private, fp, trusted = kit
+    data = _bytes(_signed(private, fp, _body(pack_format=value)))
+    if code is None:
+        assert packfile.verify_pack(data, trusted=trusted).issued
+    else:
+        assert _refused(code, data, trusted).code == code
+
+
+def _marked(edit):
+    def go(body):
+        edit(body)
+        return body
+    return go
+
+
+@pytest.mark.parametrize("edit", [
+    lambda b: b["fixes"].update({_MARK: _row("x")}),                                   # a row key the file chose
+    lambda b: b["fixes"].update({"evidence." + _MARK: _row("x")}),
+    lambda b: b["fixes"]["evidence.broken"].update({_MARK: "x"}),                       # a row field the file chose
+    lambda b: b["fixes"]["evidence.broken"].update(title=[_MARK]),
+    lambda b: b["fixes"]["evidence.broken"].update(steps=[_MARK, 3]),
+    lambda b: b["fixes"]["evidence.broken"].update(refs=[{"framework": _MARK, "id": "a", "name": "b"}]),
+    lambda b: b.update({_MARK: 1}),                                                    # a top level name the file chose
+    lambda b: b.update(issued=_MARK),
+    lambda b: b.update(pack_version=[_MARK]),
+])
+def test_a_refusal_never_carries_a_name_or_value_the_file_chose(kit, edit):
+    _, _, trusted = kit
+    body = _body(signed_by="0" * 64, signature="0" * 128)
+    edit(body)
+    with pytest.raises(packfile.PackRefused) as caught:
+        packfile.verify_pack(json.dumps(body).encode(), trusted=trusted)
+    assert caught.value.code == "PACK_SHAPE"
+    assert _MARK not in str(caught.value) and _MARK not in caught.value.detail
+
+
+def test_a_file_that_is_not_json_carries_no_parser_words(kit):
+    _, _, trusted = kit
+    for data in (b"{" + _MARK.encode(), (_MARK + "\x00").encode(), b'{"a": 1, "a": 2, "' + _MARK.encode() + b'": 3}'):
+        with pytest.raises(packfile.PackRefused) as caught:
+            packfile.verify_pack(data, trusted=trusted)
+        assert caught.value.code == "PACK_UNREADABLE" and caught.value.detail == ""
+        assert _MARK not in str(caught.value)
