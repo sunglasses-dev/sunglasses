@@ -338,3 +338,12 @@ def test_the_unfinished_section_is_there_when_it_is_the_only_thing_on_the_page(p
             row["state"], row["files"] = "pass", []
     text = paid_view.render_text(paid_view.build(free, pack))
     assert "Checks that did not finish" in text and "Nothing in this run needs a fix text" not in text
+
+
+def test_a_check_that_found_something_and_did_not_finish_on_another_file_is_named_in_the_section_and_keeps_its_fix_text(pack):
+    free = _free()
+    row = next(r for r in free["checks"] if r["state"] == "fail")
+    row["not_finished"] = {"count": 2, "files": ["z.md"], "files_not_shown": 1}
+    text = paid_view.render_text(paid_view.build(free, pack))
+    assert "Checks that did not finish" in text and f"{row['name']}: z.md and 1 more file(s)" in text
+    assert "stays capped until it finishes" in text

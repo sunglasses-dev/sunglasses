@@ -214,3 +214,23 @@ def test_a_check_that_did_not_finish_is_counted_in_its_own_words_and_a_report_wi
     path, fp = _write(tmp_path / "plain", BODY)
     _, plain = _verify(monkeypatch, str(path), "--key-fp", fp)
     assert "did not finish" not in plain                                              # control: no such row, no such words
+
+
+def test_a_check_that_found_something_and_did_not_finish_on_another_file_is_counted_as_one_that_did_not_finish(monkeypatch, tmp_path):
+    body = copy.deepcopy(BODY)
+    body["checks"][1]["not_finished"] = {"count": 3, "files": ["a.md"], "files_not_shown": 2}          # a fail row with files undone
+    path, fp = _write(tmp_path, body)
+    _, out = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert "2 check(s) failed; 1 check(s) did not finish" in out
+
+
+def test_checks_that_did_not_run_are_counted_in_their_own_words(monkeypatch, tmp_path):
+    path, fp = _write(tmp_path, BODY)                                                     # the body holds one check in state not_run
+    _, out = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert "2 check(s) failed; 1 check(s) did not run" in out
+    (tmp_path / "all").mkdir()
+    body = copy.deepcopy(BODY)
+    body["checks"] = [{"key": "hidden_text", "state": "pass"}]
+    path, fp = _write(tmp_path / "all", body)
+    _, plain = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert "did not run" not in plain

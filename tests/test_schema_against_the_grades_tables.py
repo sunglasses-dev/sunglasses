@@ -56,7 +56,9 @@ def test_every_machine_state_the_grade_has_is_in_the_schema(schema):
 def test_every_state_a_check_row_is_given_in_the_grade_is_in_the_schema(schema):
     source = inspect.getsource(grade._check_rows)
     written = set(re.findall(r'"state": "(\w+)"', source)) | set(re.findall(r'state = "(\w+)"', source))
-    assert {"pass", "fail", "not_run", "no_file", "not_finished"} <= written or written          # the source gives something to compare
+    # The states are read from the function's source with a regex: a state set through a variable is not seen here, so the real-command rows
+    # below are what catch one.
+    assert written
     assert written <= _enum(schema, "check_row", "state")
 
 

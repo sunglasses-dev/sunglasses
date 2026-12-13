@@ -24,6 +24,11 @@ def _count(value):
     return value
 
 
+def _unfinished_on_a_file(row):
+    undone = row.get("not_finished")
+    return isinstance(undone, dict) and (_count(undone.get("count")) or 0) > 0
+
+
 def _member(doc, name):
     value = doc.get(name)
     return value if isinstance(value, dict) else {}
@@ -56,9 +61,12 @@ def lines(doc) -> tuple:
     rows = doc.get("checks")
     if isinstance(rows, list) and len(rows) <= 100 and all(isinstance(r, dict) for r in rows):
         parts.append("%d check(s) failed" % sum(1 for r in rows if r.get("state") == "fail"))
-        unfinished = sum(1 for r in rows if r.get("state") == "not_finished")
+        unfinished = sum(1 for r in rows if r.get("state") == "not_finished" or _unfinished_on_a_file(r))
         if unfinished:
             parts.append("%d check(s) did not finish" % unfinished)
+        not_run = sum(1 for r in rows if r.get("state") == "not_run")
+        if not_run:
+            parts.append("%d check(s) did not run" % not_run)
     if parts:
         out.append("counts     " + "; ".join(parts))
     digest = doc.get("rule_set_digest")

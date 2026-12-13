@@ -230,9 +230,15 @@ def _fix_sections(doc: dict) -> list:
     return lines
 
 
+def _unfinished_files(row):
+    undone = row.get("not_finished")
+    return isinstance(undone, dict) and isinstance(undone.get("count"), int) and not isinstance(undone.get("count"), bool) and undone["count"] > 0
+
+
 def _unfinished_checks(doc):
-    """A check that did not finish has no fix text, and is not a pass: the page says which, so the letter's cap is not a mystery."""
-    rows = [r for r in doc.get("checks", []) if isinstance(r, dict) and r.get("state") == "not_finished"]
+    """A check that did not finish on a file is not a pass for it: the page says which checks and which files, whether the check found
+    something elsewhere (state fail) or nothing (state not_finished), so the letter's cap is not a mystery."""
+    rows = [r for r in doc.get("checks", []) if isinstance(r, dict) and (r.get("state") == "not_finished" or _unfinished_files(r))]
     if not rows:
         return []
     lines = ["Checks that did not finish"]
@@ -242,7 +248,7 @@ def _unfinished_checks(doc):
         where = ", ".join(_term_safe(f) for f in files[:5]) if files else "on the whole run"
         more = undone.get("files_not_shown")
         lines.append(f"  {row['name']}: {where}" + (f" and {more} more file(s)" if isinstance(more, int) and more > 0 else ""))
-    lines.append("  A check that did not finish is not a pass, and it has no fix text here: the letter is capped until it does.")
+    lines.append("  A check that did not finish on a file is not a pass for that file, and the letter stays capped until it finishes.")
     lines.append("")
     return lines
 
