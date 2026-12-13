@@ -28,6 +28,10 @@ Agent settings and hooks, instruction files and skills (for example `CLAUDE.md`,
 
 A is 90 and up, B 80, C 70, D 60, F below. A failed check or a critical finding limits the letter to D. A scan that left a file or folder out, or could not finish one, limits it to B. The formula is published and deterministic: the same files and the same date give the same grade.
 
+## The date on the report
+
+A grade made on this machine reads "Result of an automated scan on DATE UTC." with the date of the run. A date you type with `--date` is printed as "Graded on DATE (date entered by hand)." and the report does not claim the scan ran on it. A grade made from a saved scan with `--from-scan` says "Graded on DATE from a saved scan; when the scan ran is not known." With both, it says both: "Graded on DATE (date entered by hand), from a saved scan; when the scan ran is not known."
+
 ## The checks on instruction files
 
 Each check is a pass or a fail, and a fail names the file and the line numbers. The report prints the checks that run on that date.
