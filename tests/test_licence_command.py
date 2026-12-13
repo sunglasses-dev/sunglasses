@@ -138,7 +138,7 @@ def test_a_pack_that_is_not_a_pack_is_refused_in_plain_words(tmp_path, home, ven
     result = licence.install(source, pack, home=home, today=TODAY, trusted_keys=[_raw(vendor)],
                              verify_pack=verify, formula_version=1)
     assert not result.ok
-    assert result.lines == ("Not installed: the file is not a fix pack (PACK_SHAPE).",)
+    assert result.lines == ("Not installed: the file is not a fix pack.",)
 
 
 def test_install_licence_and_pack_together(tmp_path, home, vendor):
@@ -1103,7 +1103,7 @@ def test_install_refuses_a_correctly_signed_pack_for_another_formula(tmp_path, h
     verify = _real_verifier(pack_key)
     result = licence.install(source, pack, home=home, today=TODAY, trusted_keys=[_raw(vendor)],
                              verify_pack=verify, formula_version=2)
-    assert not result.ok and "PACK_FORMULA_MISMATCH" in result.lines[0]
+    assert not result.ok and "different grade formula" in result.lines[0] and "PACK_" not in result.lines[0]
     assert not (home / "paid").exists()
     result = licence.install(source, pack, home=home, today=TODAY, trusted_keys=[_raw(vendor)],
                              verify_pack=verify, formula_version=1)
@@ -1116,7 +1116,7 @@ def test_install_by_default_holds_the_pack_to_the_running_formula(tmp_path, home
     verify = _real_verifier(pack_key)
     monkeypatch.setattr(licence, "running_formula", lambda: 2)
     result = licence.install(source, pack, home=home, today=TODAY, trusted_keys=[_raw(vendor)], verify_pack=verify)
-    assert not result.ok and "PACK_FORMULA_MISMATCH" in result.lines[0]
+    assert not result.ok and "different grade formula" in result.lines[0] and "PACK_" not in result.lines[0]
     monkeypatch.setattr(licence, "running_formula", lambda: 1)
     assert licence.install(source, pack, home=home, today=TODAY, trusted_keys=[_raw(vendor)], verify_pack=verify).ok
 
@@ -1143,7 +1143,7 @@ def test_without_a_formula_number_no_pack_is_accepted(tmp_path, home, vendor, pa
     source = _write(tmp_path / "licence.json", _licence(vendor))
     pack = _write(tmp_path / "p.sgpack", _real_pack(pack_key))
     result = licence.install(source, pack, home=home, today=TODAY, trusted_keys=[_raw(vendor)])
-    assert not result.ok and "FORMULA_UNKNOWN" in result.lines[0]
+    assert not result.ok and "cannot tell which grade formula" in result.lines[0] and "FORMULA_UNKNOWN" not in result.lines[0]
     assert licence.install(source, None, home=home, today=TODAY, trusted_keys=[_raw(vendor)]).ok
     (_live(home) / "p.sgpack").write_text(pack.read_text())
     state = licence.status(home, today=TODAY, trusted_keys=[_raw(vendor)])
@@ -1163,7 +1163,7 @@ def test_both_command_line_calls_hold_the_pack_to_the_running_formula(
                          keys=[_raw(vendor)])
     assert code == install_code
     if install_code:
-        assert "PACK_FORMULA_MISMATCH" in out
+        assert "different grade formula" in out and "PACK_" not in out
         assert _main(monkeypatch, capsys, home, "licence", "install", str(source), keys=[_raw(vendor)])[0] == 0
         (_live(home) / "p.sgpack").write_text(pack.read_text())
     code, out, _ = _main(monkeypatch, capsys, home, "licence", "status", keys=[_raw(vendor)])
@@ -1888,3 +1888,31 @@ def test_the_command_prints_the_notice_before_it_prints_the_result(tmp_path, hom
     monkeypatch.setattr(licence, "install", fake_install)
     code, out, _ = _main(monkeypatch, capsys, home, "licence", "install", str(source), keys=[_raw(vendor)])
     assert seen and code == 0 and out.index("waiting up to 5 seconds") < out.index("Licence installed")
+
+
+# ---------------------------------------------------------------- words: the status line promises no summary; install speaks in words alone
+
+def test_status_with_no_licence_says_so_and_promises_no_summary(home):
+    result = licence.status(home, today=TODAY, trusted_keys=[])
+    assert not result.ok and result.lines == ("No licence file found.",)
+
+
+def test_status_lines_for_every_licence_state_end_without_a_promised_summary(tmp_path, home, vendor):
+    source = _write(tmp_path / "licence.json", _dated(vendor))
+    assert _install(home, source, vendor).ok
+    # a pack that is not there: the licence is good, the pack line must not promise a summary either
+    result = licence.status(home, today=TODAY, trusted_keys=[_raw(vendor)])
+    assert result.lines[0].startswith("Licence ok") and all("free summary" not in line for line in result.lines)
+    expired = licence.status(home, today="2099-01-01", trusted_keys=[_raw(vendor)])
+    assert expired.lines and all("free summary" not in line and line.endswith(".") for line in expired.lines)
+
+
+def test_an_altered_pack_is_refused_in_words_with_no_code_word(tmp_path, home, vendor, pack_key):
+    source = _write(tmp_path / "licence.json", _licence(vendor))
+    document = json.loads(_real_pack(pack_key))
+    document["pack_version"] = "2026.12.16"                                   # changed after it was signed
+    pack = _write(tmp_path / "p.sgpack", json.dumps(document))
+    result = licence.install(source, pack, home=home, today=TODAY, trusted_keys=[_raw(vendor)],
+                             verify_pack=_real_verifier(pack_key), formula_version=1)
+    assert result.lines == ("Not installed: the pack does not match its signature.",)
+    assert not (home / "paid").exists()
