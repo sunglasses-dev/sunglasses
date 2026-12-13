@@ -5,18 +5,24 @@ name: buyer-road
 # prints or exits differently than the page says. It uses no secret: the licence, the pack and the signing key
 # are made inside the job with test keys and thrown away, and the real key lists are never touched (the script
 # works on a copy of the tree). The only network use is pip fetching the wheel's dependencies.
+#
+# It runs on every pull request, on every push to main and to the two branches the paid report is built on, and on
+# the release tag build, so a release cannot go out without a green road. A first step proves the road can fail
+# (it plants two broken steps and requires both to be counted), and the job writes one receipt line, in the log and
+# in the job summary, saying what ran, on which runner, on which head, and the result.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: [main, paid-report-view, paid-report-stack]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions: {}
 
 concurrency:
   group: buyer-road-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   road:
@@ -43,5 +49,18 @@ jobs:
       - name: Install the key maker's one dependency
         run: python3 -m pip install --quiet "cryptography>=41"
 
+      - name: Prove the road can fail
+        run: python3 -I scripts/buyer_road.py --selftest
+
       - name: Walk the buyer road
-        run: python3 -I scripts/buyer_road.py --tree . --work "$RUNNER_TEMP/buyer-road"
+        env:
+          ROAD_RUNNER: ${{ matrix.os }}
+          ROAD_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I scripts/buyer_road.py --tree . --work "$RUNNER_TEMP/buyer-road" --receipt "$RUNNER_TEMP/e1-receipt.txt"
+
+      - name: Show the receipt in the job summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/e1-receipt.txt" ]; then
+            cat "$RUNNER_TEMP/e1-receipt.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi

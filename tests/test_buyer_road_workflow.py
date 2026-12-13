@@ -88,3 +88,58 @@ def test_the_real_key_lists_are_still_assignments_the_helper_can_find():
             isinstance(n, (ast.Assign, ast.AnnAssign))
             and getattr(n.target if isinstance(n, ast.AnnAssign) else n.targets[0], "id", None) == name
             for n in ast.parse(text).body), name
+
+
+def test_it_runs_on_every_pull_request_main_the_two_paid_branches_and_release_tags():
+    code = _code(WORKFLOW)
+    assert re.search(r"pull_request:\n\s+types: \[opened, synchronize, reopened\]", code)
+    assert "branches: [main, paid-report-view, paid-report-stack]" in code
+    assert "tags: ['v[0-9]+.[0-9]+.[0-9]+']" in code
+    # a push must never cancel the run of an earlier push: only a newer push to the same pull request may
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in code
+
+
+def test_the_road_proves_it_can_fail_before_it_walks():
+    code = _code(WORKFLOW)
+    assert code.index("buyer_road.py --selftest") < code.index('buyer_road.py --tree .')
+
+
+def test_the_job_writes_one_receipt_line_even_when_the_road_fails():
+    code = _code(WORKFLOW)
+    assert '--receipt "$RUNNER_TEMP/e1-receipt.txt"' in code
+    assert re.search(r"if: always\(\)\n\s+run: \|\n\s+if \[ -f \"\$RUNNER_TEMP/e1-receipt.txt\" \]", code)
+    assert '>> "$GITHUB_STEP_SUMMARY"' in code
+    assert "ROAD_RUNNER: ${{ matrix.os }}" in code
+
+
+def test_the_selftest_passes_and_the_road_it_checks_can_be_broken(monkeypatch, capsys):
+    mod = _helper()
+    assert mod.selftest() == 0
+    assert "the road can fail" in capsys.readouterr().out
+
+    class NeverFails(mod.Road):
+        def run(self, title, argv, code=0, has=(), lacks=(), cwd=None, env=None, any_of=()):
+            self.steps += 1
+            return ""
+
+    monkeypatch.setattr(mod, "Road", NeverFails)
+    assert mod.selftest() == 1  # a road that cannot fail is caught
+    assert "DID NOT FAIL" in capsys.readouterr().out
+
+
+def test_the_receipt_line_names_the_run_the_runner_the_steps_the_head_and_the_result(monkeypatch):
+    mod = _helper()
+    for key, value in {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_EVENT_NAME": "push",
+                       "GITHUB_REF": "refs/heads/paid-report-view", "ROAD_RUNNER": "macos-15", "RUNNER_OS": "macOS",
+                       "RUNNER_ARCH": "ARM64"}.items():
+        monkeypatch.setenv(key, value)
+
+    class Done:
+        steps, failed = 37, 0
+
+    line = mod.receipt_line(Done, "a" * 40)
+    for part in ("E1 receipt:", "result=pass", "steps=37", "failed=0", "run=123", "attempt=2", "event=push",
+                 "ref=refs/heads/paid-report-view", "runner=macos-15", "os=macOS_ARM64", "head=" + "a" * 40):
+        assert part in line, part
+    Done.failed = 1
+    assert "result=fail" in mod.receipt_line(Done, "b" * 40)

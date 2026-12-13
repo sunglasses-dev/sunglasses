@@ -30,11 +30,13 @@ import datetime
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 
@@ -189,7 +191,7 @@ class Road:
             self.say("FAILED STEP: " + title + " | " + why)
 
 
-def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
+def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> "Road":
     kit_dir = work / "kit"
     made = make_kit(tree, kit_dir)
     r = Road(work, python)
@@ -411,24 +413,71 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
 
     (work / "transcript.txt").write_text("\n".join(r.lines) + "\n", encoding="utf-8")
     r.say(f"\nbuyer road: {r.steps} steps, {r.failed} failed")
-    return 1 if r.failed else 0
+    return r
+
+
+def selftest() -> int:
+    """Prove the road can fail: run one step that must pass and two planted broken steps (a line that is never printed,
+    an exit code that is never returned) against a stub program in a throwaway folder. The road has to count exactly
+    two failures and say FAILED STEP for each. Returns 0 only when it did; nothing outside the throwaway folder is touched."""
+    with tempfile.TemporaryDirectory(prefix="buyer-road-selftest-") as tmp:
+        work = pathlib.Path(tmp)
+        stub = work / "stub.py"
+        stub.write_text("print('a plain line')\n", encoding="utf-8")
+        r = Road(work, sys.executable)
+        r.repo.mkdir()
+        print_lines, r.say = [], (lambda text="": print_lines.append(text))
+        r.run("a step that passes", [sys.executable, stub], has=("a plain line",))
+        r.run("planted broken step: a line that is never printed", [sys.executable, stub], has=("a line the stub never prints",))
+        r.run("planted broken step: an exit code that is never returned", [sys.executable, stub], code=3)
+        marks = [line for line in print_lines if line.startswith("FAILED STEP: planted broken step")]
+        ok = r.steps == 3 and r.failed == 2 and len(marks) == 2
+    print(f"buyer road selftest: {r.steps} steps, {r.failed} planted failures counted, "
+          f"{'the road can fail' if ok else 'THE ROAD DID NOT FAIL WHEN IT SHOULD HAVE'}")
+    return 0 if ok else 1
+
+
+def receipt_line(r: "Road", head: str) -> str:
+    """One line a person can read from a job log: what ran, where, on what, and the result."""
+    env = os.environ
+    parts = [("result", "pass" if not r.failed else "fail"), ("steps", r.steps), ("failed", r.failed),
+             ("run", env.get("GITHUB_RUN_ID", "local")), ("attempt", env.get("GITHUB_RUN_ATTEMPT", "0")),
+             ("event", env.get("GITHUB_EVENT_NAME", "local")), ("ref", env.get("GITHUB_REF", "local")),
+             ("runner", env.get("ROAD_RUNNER", "local")), ("os", f"{env.get('RUNNER_OS', sys.platform)} {env.get('RUNNER_ARCH', '')}".strip()),
+             ("python", platform.python_version()), ("head", head), ("pr_head", env.get("ROAD_PR_HEAD") or "none")]
+    return "E1 receipt: " + " ".join(f"{k}={str(v).replace(' ', '_')}" for k, v in parts)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--tree", required=True, help="the source tree to build the wheel from (never changed)")
-    ap.add_argument("--work", required=True, help="a new or empty folder for the run")
+    ap.add_argument("--tree", help="the source tree to build the wheel from (never changed)")
+    ap.add_argument("--work", help="a new or empty folder for the run")
+    ap.add_argument("--receipt", help="write one line saying what ran and the result to this file")
+    ap.add_argument("--selftest", action="store_true", help="prove the road can fail, without building anything")
     args = ap.parse_args(argv)
+    if args.selftest:
+        return selftest()
+    if not (args.tree and args.work):
+        raise SystemExit("buyer road: --tree and --work are required")
     tree, work = pathlib.Path(args.tree).resolve(), pathlib.Path(args.work).resolve()
     if work.exists() and any(work.iterdir()):
         raise SystemExit(f"buyer road: {work} is not empty")
     if work == tree or tree in work.parents:
         raise SystemExit("buyer road: --work must be outside --tree")
     work.mkdir(parents=True, exist_ok=True)
+    try:
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              timeout=30).stdout.strip() or os.environ.get("GITHUB_SHA", "unknown")
+    except (OSError, subprocess.SubprocessError):
+        head = os.environ.get("GITHUB_SHA", "unknown")
     copy = work / "tree"
     shutil.copytree(tree, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "build", "dist",
                                                              "*.egg-info", ".pytest_cache"))
-    return road(copy, work, sys.executable)
+    r = road(copy, work, sys.executable)
+    if args.receipt:
+        pathlib.Path(args.receipt).write_text(receipt_line(r, head) + "\n", encoding="utf-8")
+        print(receipt_line(r, head), flush=True)
+    return 1 if r.failed else 0
 
 
 if __name__ == "__main__":
