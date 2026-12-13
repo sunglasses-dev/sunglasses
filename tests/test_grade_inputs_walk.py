@@ -58,10 +58,7 @@ def test_a_folder_link_is_never_the_start_of_a_walk(tmp_path, monkeypatch, kind)
     assert os.fspath(folder / name) not in starts
     names = [n for n, _r in staged.not_graded]
     assert not any("outside" in n or "deep" in n for n in names), names
-    if kind != "pruned_name":
-        assert (name, "folder_link") in staged.not_graded
-    else:
-        assert not staged.not_graded                                   # a link with a pruned folder's name is passed over, as it always was
+    assert (name, "folder_link") in staged.not_graded                   # every link to a folder is named, the left-out names included
 
 
 def test_a_link_to_an_excluded_folder_still_counts_the_pattern_as_used(tmp_path):

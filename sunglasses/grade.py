@@ -128,7 +128,8 @@ NOT_GRADED_REASONS = {
     "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
     "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
-    "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
+    "not_text": ("file", "opens with a UTF-16 or UTF-32 mark or holds NUL bytes, so it cannot be graded as text; it is named and not graded"),
+    "submodule_empty": ("folder", "a submodule named in .gitmodules whose folder holds no files here"),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
     "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name"),
     "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
@@ -175,7 +176,7 @@ LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind tak
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
-    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out; an agent file inside one is named and not graded, and costs nothing.",   # the list the collector skips
+    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out at the top of the tree and in plain source folders; an agent file inside one is named and not graded, and costs nothing, except inside .git and __pycache__, which are not listed. Inside an agent place (a skills, commands, agents, hooks or rules folder) a folder's name leaves no file out.",   # the list the collector skips
     "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
