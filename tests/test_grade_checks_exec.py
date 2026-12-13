@@ -164,7 +164,9 @@ def test_no_released_module_imports_the_checks():
     import pathlib
     root = pathlib.Path(patterns.__file__).parent
     users = [p.name for p in root.glob("*.py") if p.name != "grade_checks_exec.py" and "grade_checks_exec" in p.read_text(encoding="utf-8")]
-    assert users == [] or users == ["grade.py"] or users == ["grade_inputs.py"]
+    # Only the grade modules may load them (the grade command, its inputs, and the registry that lists its checks); the
+    # scan, the proxy, the CLI and every other released module do not.
+    assert all(u.startswith("grade") for u in users), users
 
 
 def test_an_order_behind_a_long_run_of_filler_on_the_same_line_is_still_found():
