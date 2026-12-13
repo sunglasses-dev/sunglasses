@@ -223,7 +223,26 @@ def _fix_sections(doc: dict) -> list:
         lines.append("")
     if len(lines) == 2:
         lines += _nothing_selected(doc)
+    else:
+        lines += _left_without_text(doc)
     return lines
+
+
+def _unrowed_notes(doc):
+    with_row = {item["key"] for item in doc["note_fixes"]}
+    return sum(1 for row in doc.get("checks", []) if row.get("notes") and row.get("key") not in with_row)
+
+
+def _left_without_text(doc):
+    """Said on a page that printed fixes: what the pack holds no text for, so a page of some fixes does not stand for all of them."""
+    findings = sum(1 for item in doc["findings_all"] if not item["fix"])
+    notes = _unrowed_notes(doc)
+    checks = sum(1 for item in doc["check_fixes"] if not item["fix"])
+    parts = ([f"{findings} finding(s)"] if findings else []) + ([f"{notes} note(s)"] if notes else []) + \
+            ([f"{checks} failed check(s)"] if checks else [])
+    if not parts:
+        return []
+    return ["Left without a fix text: " + " and ".join(parts) + " have none in this pack. They are counted in the grade.", ""]
 
 
 def _nothing_selected(doc):
@@ -232,8 +251,7 @@ def _nothing_selected(doc):
     incomplete = any(scanned.get(k) for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable",
                                                 "folders_not_entered", "not_graded"))
     incomplete = incomplete or bool((doc.get("coverage") or {}).get("not_checked"))
-    with_row = {item["key"] for item in doc["note_fixes"]}
-    unrowed_notes = sum(1 for row in doc.get("checks", []) if row.get("notes") and row.get("key") not in with_row)
+    unrowed_notes = _unrowed_notes(doc)
     if not incomplete and not unrowed_notes:
         return ["Nothing in this run needs a fix text.", ""]
     why = []
@@ -248,19 +266,41 @@ def _nothing_selected(doc):
 _LIMITS_HEADINGS = ("\nWhat this letter does not cover\n", "\nKnown limits\n")
 
 
+def date_statement(doc: dict) -> str:
+    """The one sentence about when this was graded. The scan's own date is only claimed when the clock gave it
+    and the scan was made here; a typed date and a saved scan are each said as what they are."""
+    date = doc.get("date")
+    by_hand = doc.get("date_given_by_hand") is True
+    saved = isinstance(doc.get("rule_set_flags"), dict) and doc["rule_set_flags"].get("from_scan") is True
+    if not by_hand and not saved:
+        return f"Result of an automated scan on {date} UTC."
+    text = f"Graded on {date}"
+    if by_hand:
+        text += " (date entered by hand)"
+    text += ", " if by_hand and saved else " "
+    if saved:
+        text += "from a saved scan; when the scan ran is not known"
+    return text.rstrip() + "."
+
+
+_STATEMENT_LINE = re.compile(r"^Result of an automated scan on \S+ UTC\.", re.M)
+
+
 def render_text(doc: dict, free_text: str = None) -> str:
     """Plain lines for the terminal. File names, line numbers and the pack's own
     texts only; no text from a scanned file. With `free_text` (the free grade's own
     text) the buyer reads one page: the free view, the fix texts placed before its
     limits."""
     fixes = "\n".join(_fix_sections(doc)) + "\n"
+    said = date_statement(doc)
     if free_text is not None:
+        free_text = _STATEMENT_LINE.sub(lambda m: said, free_text, count=1)
         for marker in _LIMITS_HEADINGS:
             at = free_text.find(marker)
             if at >= 0:
                 return free_text[:at + 1] + fixes + free_text[at + 1:]
         return free_text + "\n" + fixes
-    lines = [f"Report Card, paid view. Result of an automated scan on {doc['date']} UTC.", f"Letter {doc['letter']}.", ""]
+    lines = [f"Report Card, paid view. {said}", f"Letter {doc['letter']}.", ""]
     lines += _fix_sections(doc)
     lines += ["What this letter does not cover"] + [f"  - {t}" for t in doc.get("known_limits", [])]
     return "\n".join(lines) + "\n"

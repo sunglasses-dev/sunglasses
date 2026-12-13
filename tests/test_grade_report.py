@@ -102,7 +102,8 @@ def test_without_a_key_the_report_is_written_unsigned_with_the_plain_line(monkey
     assert "no receipts key on this machine" in out and "sunglasses receipts init" in out and "somewhere else" in out
     doc = json.loads(report.read_text())
     assert "attestation" not in doc and doc["check_fixes"]
-    assert doc["unsigned"] == {"code": "no_receipts_key", "line": "This report is not signed: there was no receipts key on the machine that made it."}
+    assert doc["unsigned"] == {"code": "no_receipts_key", "line": "This report is not signed: there was no receipts key on the machine that made it.",
+                               "statement": "Graded on 2026-12-15 (date entered by hand)."}
     assert "new file name" in out and "never written over" in out         # the retry does not run into the file just written
     assert attest.verify_report(report.read_bytes()).exit_code() == 1      # an unsigned report does not pass verify
 
