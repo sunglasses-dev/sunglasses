@@ -454,7 +454,8 @@
                   "names_cut",
                   "scanner_skip",
                   "names_cut_listed",
-                  "not_text"
+                  "not_text",
+                  "link_left_out_name"
                 ]
               },
               "why": {

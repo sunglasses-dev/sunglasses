@@ -122,6 +122,7 @@ NOT_GRADED_REASONS = {
     "checks_timed_out": ("file", "the checks did not finish on it in time"),
     "check_not_finished": ("file", "a check broke on it and did not finish"),
     "folder_link": ("folder", "a link to a folder, not followed"),
+    "link_left_out_name": ("listed", "a link that carries the name of a folder the grade never enters; not followed"),
     "folder_unreadable": ("folder", "a folder that could not be listed"),
     "excluded_file": ("file", "an agent file left out by --exclude"),
     "excluded": ("excluded", "a folder without agent files, left out by --exclude"),
@@ -176,7 +177,7 @@ LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind tak
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
-    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out at the top of the tree and in plain source folders; an agent file inside one is named and not graded, and costs nothing, except inside .git and __pycache__, which are not listed. Inside an agent place (a skills, commands, agents, hooks or rules folder) a folder's name leaves no file out.",   # the list the collector skips
+    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out at the top of the tree and in plain source folders; an agent file inside one is named and not graded, and costs nothing, except inside .git and __pycache__ there, which are not listed. In an agent place (a skills, commands, agents, hooks or rules folder) a folder's name leaves no file out, with one exception: a skill's installed packages (node_modules, .venv, venv, .tox, __pycache__ and .git inside a skill's own folder) are not read; an agent file in one is named, and costs nothing.",
     "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
@@ -629,7 +630,7 @@ _CUT_NAME = re.compile(r"\((?:at least )?([0-9]+) more agent files, not named\)\
 _LEFT_BY_FLAG = ("excluded", "excluded_file", "names_cut")
 # Reasons that cost nothing and change no exit: an ignore list and a folder the grade never enters. (A submodule folder with no files
 # here is listed and costs nothing in the letter, but it is something in scope that went unread, so the exit says so.)
-_COSTS_NOTHING = ("ignore_list", "left_out_folder", "names_cut_listed")
+_COSTS_NOTHING = ("ignore_list", "left_out_folder", "names_cut_listed", "link_left_out_name")
 
 
 def exit_facts(doc, not_graded, floor):
@@ -678,7 +679,7 @@ def _date_words(doc):
 
 _CUT_REASONS = ("names_cut", "names_cut_listed")
 # The reasons whose name is a folder (or a submodule folder), not a file: the first line counts these as folders.
-_FOLDER_REASONS = ("excluded", "folder_link", "folder_unreadable", "submodule_empty")
+_FOLDER_REASONS = ("excluded", "folder_link", "folder_unreadable", "submodule_empty", "link_left_out_name")
 
 
 def _cut_count(name, reason):
