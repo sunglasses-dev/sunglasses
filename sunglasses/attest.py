@@ -82,6 +82,10 @@ class NoKey(Exception):
     """No receipt key exists. Signing never makes one; `receipts init` does."""
 
 
+class KeyUnusable(ValueError):
+    """The receipts key on this machine cannot produce a signature `verify` will take."""
+
+
 class NotSignable(ValueError):
     """The report or an argument cannot be attested. The text is fixed words: nothing from the report or from the parser rides in it."""
 
@@ -199,6 +203,13 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
     if signer is None:
         raise NoKey("no receipt key; run `sunglasses receipts init` first")
     public = keys.public_path(home, signer.fingerprint).read_bytes()
+    try:
+        own = wire.key_fingerprint(public) == signer.fingerprint
+    except wire.NotEncodable:
+        own = False
+    if not own:
+        # The stored public half is not the key's own: a file signed now would be one verify refuses.
+        raise KeyUnusable("the public half stored beside your receipts key is not that key's")
     block = {
         "attestation_format": ATTESTATION_FORMAT,
         "statement": statement_for_report(date, body),

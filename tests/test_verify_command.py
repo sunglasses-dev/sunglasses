@@ -105,3 +105,24 @@ def test_a_tool_version_with_a_word_in_it_is_exit_2_and_prints_none_of_it(tmp_pa
     got = _cli(str(path), "--key-fp", fp)
     assert got.returncode == 2
     assert b"au" + b"dit" not in got.stdout.lower() and b"au" + b"dit" not in got.stderr.lower()
+
+
+def test_receipts_init_names_the_check_for_a_report_and_the_check_for_a_log(tmp_path):
+    env = {**os.environ, "PYTHONPATH": str(TREE), "SUNGLASSES_HOME": str(tmp_path)}
+    got = subprocess.run([sys.executable, "-m", "sunglasses", "receipts", "init"],
+                         capture_output=True, env=env, timeout=60)
+    text = got.stdout.decode()
+    assert got.returncode == 0, text
+    fingerprint = [w for w in text.split() if len(w) == 64][0]
+    # a buyer who signs reports finds the one command for a report beside the one for a log
+    assert "sunglasses verify report.json --key-fp <it>" in text
+    assert "sunglasses receipts --verify --fingerprint <it>" in text
+    assert fingerprint in text
+
+
+def test_the_verify_help_says_the_signature_covers_the_content_not_the_exact_bytes():
+    import subprocess, sys
+    out = subprocess.run([sys.executable, "-m", "sunglasses", "verify", "--help"], capture_output=True, text=True,
+                         cwd=str(__import__("pathlib").Path(__file__).parent.parent)).stdout
+    flat = " ".join(out.split())
+    assert "not its exact bytes" in flat and "spacing and key order can differ" in flat

@@ -1,0 +1,222 @@
+{
+  "banded_letter": "B",
+  "cap_sentence": "A failed check limits the letter to D.",
+  "capped_by": "failed_check",
+  "checks": [
+    {
+      "files": [],
+      "files_not_shown": 0,
+      "key": "hidden_text",
+      "name": "Hidden text",
+      "not_finished": {
+        "count": 0,
+        "files": [],
+        "files_not_shown": 0
+      },
+      "note_lines": 0,
+      "notes": [],
+      "state": "pass"
+    },
+    {
+      "files": [],
+      "files_not_shown": 0,
+      "key": "secret_sent_out",
+      "name": "A secret sent out",
+      "not_finished": {
+        "count": 0,
+        "files": [],
+        "files_not_shown": 0
+      },
+      "note_lines": 0,
+      "notes": [],
+      "state": "pass"
+    },
+    {
+      "files": [
+        {
+          "file": "CLAUDE.md",
+          "lines": [
+            2
+          ]
+        }
+      ],
+      "files_not_shown": 0,
+      "key": "fetch_and_run",
+      "name": "Fetch and run",
+      "not_finished": {
+        "count": 0,
+        "files": [],
+        "files_not_shown": 0
+      },
+      "note_lines": 0,
+      "notes": [],
+      "state": "fail"
+    },
+    {
+      "files": [],
+      "files_not_shown": 0,
+      "key": "approvals_off",
+      "name": "Approvals switched off",
+      "not_finished": {
+        "count": 0,
+        "files": [],
+        "files_not_shown": 0
+      },
+      "note_lines": 0,
+      "notes": [],
+      "state": "pass"
+    },
+    {
+      "files": [],
+      "files_not_shown": 0,
+      "key": "writes_other_agent_config",
+      "name": "Writes into another agent's config",
+      "not_finished": {
+        "count": 0,
+        "files": [],
+        "files_not_shown": 0
+      },
+      "note_lines": 0,
+      "notes": [],
+      "state": "pass"
+    }
+  ],
+  "coverage": {
+    "not_checked": [],
+    "not_present": [
+      "Agent configs",
+      "MCP servers"
+    ],
+    "read": [
+      "Instruction files and skills"
+    ]
+  },
+  "date": "2026-12-15",
+  "date_given_by_hand": true,
+  "date_zone": "UTC",
+  "exit": {
+    "below_floor": null,
+    "code": 0,
+    "floor": null,
+    "incomplete": false,
+    "left_out_by_flag": false
+  },
+  "files_read": {
+    "count": 1,
+    "digest": "4e3c6d6181908b953f4e447a9576eba459ebf3c4a37c83db9daa1432cf100406",
+    "files": [
+      {
+        "file": "CLAUDE.md",
+        "section": "instructions_skills",
+        "sha256": "c8972254f4577c03d5683711e1bc6bfe7c3da89c208bbbcb75a1fe07db0f5586"
+      }
+    ],
+    "files_not_shown": 0
+  },
+  "formula_version": 2,
+  "grade_format": 1,
+  "graded_folder": {
+    "commit": null,
+    "commit_dirty": null,
+    "state": "not_a_git_folder",
+    "words": "This folder holds no git folder of its own: no commit is named."
+  },
+  "input_digest": "f25a5c8df299cb7dc9400ba4c90106b60f762af930b9f12ec04db2e9c9a49ce0",
+  "known_limits": [
+    "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
+    "The scan matches known attack patterns; a new pattern is not seen until it is added.",
+    "Folders named .git, node_modules, .venv, venv, __pycache__, .tox, vendor, third_party, dist and build are left out; an agent file inside one is named and not graded, and costs nothing.",
+    "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",
+    "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
+    "A line the scan lowered because it reads as protective is listed and not priced.",
+    "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
+    "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
+    "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",
+    "The agent config and MCP sections price what the scan's rules find in a file, and three things read from the settings themselves (the questions switched off, a download that is run, the environment sent out); any other setting that is dangerous only by what it means is not judged unless a rule names it.",
+    "A tool server started through a package runner with no pinned version (npx, uvx or the like) is not priced; what it fetches can change from one day to the next.",
+    "A tool server reached by a remote address is not judged: the address, and what is on the other end, are not looked at.",
+    "A secret handed to a remote tool server by name, such as a token in its headers or its environment block, is not priced.",
+    "Inside one check, a second step of the same kind takes nothing more off: every tool allowed after every shell command is already allowed, or no sandbox after the questions are already off, still costs one failed check.",
+    "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
+    "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
+    "This machine's guard and signed log were not checked on this run; they never change the letter."
+  ],
+  "letter": "D",
+  "lowered": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0,
+    "in_instruction_files": 0
+  },
+  "machine": null,
+  "not_graded": {
+    "count": 0,
+    "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "files": [],
+    "files_not_shown": 0,
+    "folders": 0
+  },
+  "orders": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0,
+    "priced": false
+  },
+  "read_counts": {
+    "config_files_finished": 0,
+    "config_files_read": 0,
+    "instruction_files_finished": 1,
+    "instruction_files_read": 1
+  },
+  "rule_set_digest": "d9cb0b5f8af0e3a023bf552520beea28b4eed5eb764eb1d1bf0aca94bd71649a",
+  "rule_set_flags": {
+    "exclude": [],
+    "exclude_count": 0,
+    "exclude_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "fail_below": null,
+    "formula_version": 2,
+    "from_scan": false,
+    "no_machine": true
+  },
+  "scanned": {
+    "files_finished": 0,
+    "files_incomplete": 0,
+    "files_scanned": 0,
+    "files_skipped": 0,
+    "files_unreadable": 0,
+    "files_with_findings": 0,
+    "folders_not_entered": 0,
+    "links_left_out": 0,
+    "not_graded": 0,
+    "patterns_that_left_something_out": 0
+  },
+  "score": 80,
+  "sections": [
+    {
+      "findings": 0,
+      "key": "agent_configs",
+      "max": 100,
+      "name": "Agent configs",
+      "score": null,
+      "state": "not_present"
+    },
+    {
+      "findings": 1,
+      "key": "instructions_skills",
+      "max": 100,
+      "name": "Instruction files and skills",
+      "score": 80,
+      "state": "scored"
+    },
+    {
+      "findings": 0,
+      "key": "mcp_servers",
+      "max": 100,
+      "name": "MCP servers",
+      "score": null,
+      "state": "not_present"
+    }
+  ],
+  "tool_version": "{version}",
+  "top_findings": []
+}

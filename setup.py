@@ -34,7 +34,7 @@ setup(
     install_requires=[],
     extras_require={
         # cryptography is in dev so the receipts tests run in CI, not skip.
-        "dev": ["pytest", "PyYAML", "cryptography>=41"],
+        "dev": ["pytest", "PyYAML", "cryptography>=41", "jsonschema"],
         "image": ["Pillow", "pytesseract"],
         "pdf": ["PyPDF2"],
         "qr": ["pyzbar", "Pillow"],
