@@ -1005,7 +1005,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             "links_left_out": links_left_out,
             "files_unreadable": files_unreadable,
             "folders_not_entered": folders_not_entered_n,
-            "not_graded": len({n for n, _r in not_graded}),
+            "not_graded": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
         },
         "tool_version": tool_version,
         "date": date,
