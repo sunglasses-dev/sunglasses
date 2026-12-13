@@ -439,7 +439,7 @@ scan, and errors). `0` is a claim, so it is reserved for scans that earned it.
 | code | meaning |
 |---|---|
 | `0` | Inspection completed in the supported scope, and nothing matched. Not a statement that the file is safe, only that everything we could read was read, and no pattern fired. |
-| `1` | Threat found. Incompleteness, if any, is still reported alongside it. With `--fail-on` or `--baseline`, only a finding that reaches the level and is not listed in the baseline exits `1`. |
+| `1` | Threat found. Incompleteness, if any, is still reported alongside it. With `--fail-on` or `--baseline`, only a finding that reaches the level and is not listed in the baseline exits `1`; a finding at `review` (a rule written down, an order quoted in a guide) reaches no level, so `--fail-on low` exits `0` for a scan with nothing else. |
 | `2` | Usage or operational error, **nothing was scanned in the scope this invocation was asked for**. A path that does not exist, a directory, a socket, an unreadable file, an invalid argument, a failed deep scan. For an aggregate (a repository, an email with attachments) a *part* that could not be read is reported as incomplete (`3`) with that part named. `2` is for the case where the whole request failed. |
 | `3` | **Incomplete.** Found nothing in the part that could be read. An archive we do not extract, a PDF whose text layer needs `sunglasses[media]`, audio without `--deep`, or input past the size cap. |
 
@@ -607,6 +607,7 @@ and `--dir` is where it is made.
 
 ```bash
 sunglasses scan --dir . --fail-on high                      # exit 1 only for high or critical
+sunglasses scan --dir . --fail-on low                       # exit 0 when every finding is at review level, which stay in the report
 sunglasses scan --dir . --write-baseline ../sunglasses.baseline.json    # keep it outside the scan root
 sunglasses scan --dir . --baseline ../sunglasses.baseline.json  # exit 1 only for findings not listed (a critical one stays new unless --accept-critical names its rule)
 ```

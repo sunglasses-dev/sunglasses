@@ -1636,6 +1636,9 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                 if remaining > 0:
                     print(f"    {DIM}... and {remaining} more findings{RESET}")
                 break
+        _hint = _review_only_line(args, (item["finding"].get("severity", "low") for item in all_findings))
+        if _hint:
+            print(f"\n  {DIM}{_hint}{RESET}")
         if incomplete:
             # A finding never cancels a coverage failure -- the invariant this
             # release exists for, stated on the surface a human actually reads.
@@ -1974,6 +1977,19 @@ def _annotate_single_policy(args, output):
     output["findings"] = marked
 
 
+def _review_only_line(args, severities):
+    """One dim line when every finding of a scan sits at `review` and no level was chosen: a finding the
+    scanner lowers (a rule written down, a quoted order) exits `1` at the default, and `--fail-on low` is the
+    one option that lets such a scan pass CI while the finding stays in every report."""
+    severities = list(severities)
+    if getattr(args, "fail_on", None) is not None or not severities:
+        return None
+    if any(sev != "review" for sev in severities):
+        return None
+    return ("Every finding here is at review level (a mention the scanner lowers). "
+            "`--fail-on low` exits 0 for these and still reports them.")
+
+
 def _print_single_policy(args, result):
     """The human screen's one line for --fail-on on a single file or text."""
     if getattr(args, "fail_on", None) is None:
@@ -2052,6 +2068,9 @@ def _emit_scan_result(args, result, source):
         print(f"  {DIM}{mode_line}{RESET}")
     print_result(result, verbose=args.verbose, show_secrets=getattr(args, "show_secrets", False))
     _print_single_policy(args, result)
+    _hint = _review_only_line(args, (f.get("severity", "low") for f in result.reported_findings()))
+    if _hint:
+        print(f"  {DIM}{_hint}{RESET}")
     _print_extraction_warnings(result)
     _print_report_line(result)
     sys.exit(_single_exit_code(args, result))
