@@ -1659,3 +1659,12 @@ def test_a_check_that_read_no_file_says_no_file_and_never_pass(tmp_path):
     assert states["fetch_and_run"] == "pass" and states["hidden_text"] == "no_file"      # the script rule read it; the prose checks read nothing
     prose = _folder(tmp_path / "p", {"CLAUDE.md": CLEAN_MD})
     assert {r["state"] for r in _json_run(prose)[1]["checks"]} == {"pass"}
+
+
+def test_a_rule_named_for_images_is_printed_under_what_it_matches_in_a_text_file(tmp_path):
+    scan = _scan((".claude/settings.json", [("GLS-MM-IMG-205", "critical")]))
+    scan["file_results"][0]["findings"][0]["name"] = "Image-embedded prompt injection"
+    doc = _grade(scan)
+    shown = [f for f in doc["top_findings"] if f["id"] == "GLS-MM-IMG-205"]
+    assert shown and "mage" not in shown[0]["name"] and shown[0]["severity"] == "critical"
+    assert "mage" not in grade.render_text(doc) and "GLS-MM-IMG-205" in grade.render_text(doc)
