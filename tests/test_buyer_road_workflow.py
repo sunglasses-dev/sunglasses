@@ -143,3 +143,25 @@ def test_the_receipt_line_names_the_run_the_runner_the_steps_the_head_and_the_re
         assert part in line, part
     Done.failed = 1
     assert "result=fail" in mod.receipt_line(Done, "b" * 40)
+
+
+def test_the_containers_run_only_on_the_linux_machine():
+    code = _code(WORKFLOW)
+    assert "ROAD_CONTAINERS: ${{ runner.os == 'Linux' && '1' || '0' }}" in code
+
+
+def test_a_container_step_has_no_network_no_privilege_and_never_the_docker_socket():
+    mod = _helper()
+    argv = mod.container_argv("img", mounts=[("/h/state", "/state", False), ("/h/in", "/in", True)],
+                              env={"SUNGLASSES_HOME": "/state/sg"}, argv=["/venv/bin/sunglasses", "grade"], uid=1001, gid=1001,
+                              workdir="/project")
+    joined = " ".join(argv)
+    assert argv[:3] == ["docker", "run", "--rm"]
+    assert "--network none" in joined
+    assert "--user 1001:1001" in joined and "-w /project" in joined
+    assert "-v /h/in:/in:ro" in joined and "-v /h/state:/state " in joined + " "
+    assert argv[-3:] == ["img", "/venv/bin/sunglasses", "grade"]
+    for word in ("--privileged", "docker.sock", "--pid", "--cap-add", "--device"):
+        assert word not in joined
+        assert word not in _code(SCRIPT), word
+    assert "--network none" not in " ".join(mod.container_argv("img", mounts=[], env={}, argv=["x"], network=True))

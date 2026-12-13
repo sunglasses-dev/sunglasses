@@ -4,7 +4,10 @@ name: buyer-road
 # real Linux machine it does what a buyer does after checkout (scripts/buyer_road.py) and fails if any step
 # prints or exits differently than the page says. It uses no secret: the licence, the pack and the signing key
 # are made inside the job with test keys and thrown away, and the real key lists are never touched (the script
-# works on a copy of the tree). The only network use is pip fetching the wheel's dependencies.
+# works on a copy of the tree). The only network use is pip fetching the wheel's dependencies and, on the Linux
+# machine, one container that downloads the wheels once; every step a buyer does after that runs in an empty
+# Linux container with no network (the licence and the pack installed from two files, the gate and the report as two
+# steps, the check in a second container).
 #
 # It runs on every pull request, on every push to main and to the two branches the paid report is built on, and on
 # the release tag build, so a release cannot go out without a green road. A first step proves the road can fail
@@ -55,6 +58,7 @@ jobs:
       - name: Walk the buyer road
         env:
           ROAD_RUNNER: ${{ matrix.os }}
+          ROAD_CONTAINERS: ${{ runner.os == 'Linux' && '1' || '0' }}
           ROAD_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 -I scripts/buyer_road.py --tree . --work "$RUNNER_TEMP/buyer-road" --receipt "$RUNNER_TEMP/e1-receipt.txt"
 

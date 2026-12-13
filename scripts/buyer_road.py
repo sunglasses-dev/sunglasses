@@ -115,8 +115,11 @@ def make_kit(tree: pathlib.Path, kit: pathlib.Path) -> dict:
     pack = {"pack_format": 1, "pack_version": today.strftime("%Y.%m.%d") + "-test",
             "grade_formula_version": 2, "issued": today.isoformat(), "signed_by": pfp,
             "fixes": {k: row(k) for k in packfile.required_keys()}}
+    old_pack = dict(pack, grade_formula_version=1, pack_version="2026.01.01-test-old")  # a pack for an older formula
     pack["signature"] = pack_key.sign(packfile.signing_bytes(pack)).hex()
     (kit / "test-pack.sgpack").write_text(json.dumps(pack, indent=1) + "\n")
+    old_pack["signature"] = pack_key.sign(packfile.signing_bytes(old_pack)).hex()
+    (kit / "test-pack-old.sgpack").write_text(json.dumps(old_pack, indent=1) + "\n")
 
     _replace_assignment(tree / "sunglasses" / "licence.py", "VENDOR_LICENCE_KEYS",
                         f"VENDOR_LICENCE_KEYS: tuple = (bytes.fromhex('{lpub.hex()}'),)")
@@ -144,11 +147,11 @@ class Road:
         self.lines.append(text)
         print(text, flush=True)
 
-    def run(self, title, argv, code=0, has=(), lacks=(), cwd=None, env=None, any_of=()):
+    def run(self, title, argv, code=0, has=(), lacks=(), cwd=None, env=None, any_of=(), shown=None):
         """Run one buyer step. `has` and `lacks` are plain strings that must / must not be in the output;
         `any_of` is a tuple of strings of which at least one must be (for a line a release may word two ways)."""
         self.steps += 1
-        shown = " ".join(str(a) for a in argv)
+        shown = shown or " ".join(str(a) for a in argv)
         self.say(f"\n== {title}\n$ {shown}")
         proc = subprocess.run([str(a) for a in argv], cwd=cwd or self.repo, env=env or self.env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
@@ -172,10 +175,10 @@ class Road:
     def sg(self, title, *args, **kw):
         return self.run(title, [self.bin / "sunglasses", *args], **kw)
 
-    def split(self, title, argv, cwd=None, env=None):
+    def split(self, title, argv, cwd=None, env=None, shown=None):
         """Run one step keeping stdout and stderr apart. Returns (exit code, stdout, stderr); the caller judges."""
         self.steps += 1
-        self.say(f"\n== {title}\n$ " + " ".join(str(a) for a in argv))
+        self.say(f"\n== {title}\n$ " + (shown or " ".join(str(a) for a in argv)))
         proc = subprocess.run([str(a) for a in argv], cwd=cwd or self.repo, env=env or self.env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=600)
         self.say(proc.stdout.rstrip("\n"))
@@ -191,7 +194,85 @@ class Road:
             self.say("FAILED STEP: " + title + " | " + why)
 
 
-def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> "Road":
+CONTAINER_IMAGE = "python:3.12-slim"
+
+
+def container_argv(image, *, mounts, env, argv, network=False, uid=None, gid=None, workdir="/tmp"):
+    """The docker command for one step on an empty Linux machine. `mounts` is a list of (host, inside, read_only).
+    Never privileged, never given the docker control file, no network unless asked for; the user is the caller's, never root."""
+    out = ["docker", "run", "--rm"]
+    if not network:
+        out += ["--network", "none"]
+    out += ["--user", f"{os.getuid() if uid is None else uid}:{os.getgid() if gid is None else gid}", "-w", workdir]
+    for key, value in env.items():
+        out += ["-e", f"{key}={value}"]
+    for host, inside, read_only in mounts:
+        out += ["-v", f"{host}:{inside}" + (":ro" if read_only else "")]
+    return out + [image, *[str(a) for a in argv]]
+
+
+def ci_containers(r: "Road", work: pathlib.Path, dl: pathlib.Path, wheel: pathlib.Path) -> None:
+    """The paid report on a build machine that starts empty and has no network: an empty Linux container for each step,
+    the licence and the pack as two files in a folder, SUNGLASSES_HOME naming where the install goes, the gate and the
+    report as two separate steps, and the check in a second empty container. Only the wheels are fetched, in a first
+    container that has a network; everything a buyer does runs with none."""
+    if not shutil.which("docker"):
+        r.say("FAILED STEP: --containers was asked for and docker is not on this machine")
+        r.failed += 1
+        return
+    wheelhouse, venv, state, out = (work / n for n in ("wheelhouse", "ci_venv", "ci_state", "ci_out"))
+    for d in (wheelhouse, venv, state, out):
+        d.mkdir()
+    uid_env = {"HOME": "/state/home", "SUNGLASSES_HOME": "/state/sg", "NO_COLOR": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    (state / "home").mkdir()
+    base_mounts = [(state, "/state", False), (dl, "/in", True), (r.repo, "/project", True), (out, "/out", False),
+                   (venv, "/venv", False), (wheelhouse, "/wheelhouse", True)]
+    sg = "/venv/bin/sunglasses"
+
+    def step(title, argv, shown, **kw):
+        return r.run(title, container_argv(CONTAINER_IMAGE, mounts=base_mounts, env=uid_env, argv=argv, workdir="/project"),
+                     shown=shown, **kw)
+
+    r.run("ci: fetch the wheels the empty machine will need (the only step with a network)",
+          container_argv(CONTAINER_IMAGE, mounts=[(wheelhouse, "/wheelhouse", False), (wheel.parent, "/wheel", True)],
+                         env={"HOME": "/tmp", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}, network=True,
+                         argv=["python", "-m", "pip", "download", "-q", "--dest", "/wheelhouse", f"/wheel/{wheel.name}[receipts]"]),
+          shown="pip download (the only step with a network)")
+    step("ci: an empty machine with no network installs the wheels", ["sh", "-c",
+         "python -m venv /venv && /venv/bin/pip install -q --no-index --find-links /wheelhouse 'sunglasses[receipts]'"],
+         shown='pip install "sunglasses[receipts]"  (no network)')
+    step("ci: install the licence and the pack from two files", [sg, "licence", "install", "/in/licence.json", "--pack", "/in/test-pack.sgpack"],
+         shown="sunglasses licence install licence.json --pack PACK_FILE", has=("Licence installed", "Pack installed"))
+    key = step("ci: make the signing key on this machine", [sg, "receipts", "init"], shown="sunglasses receipts init",
+               has=("Receipt key created", "fingerprint"))
+    found = HEX64.findall(key)
+    fp = found[0] if found else "0" * 64
+    if not found:
+        r.say("FAILED STEP: no fingerprint printed in the container")
+        r.failed += 1
+    step("ci: the gate fails the pipeline when the letter is below the bar", [sg, "grade", "--no-machine", "--fail-below", "B"],
+         shown="sunglasses grade --no-machine --fail-below B", code=1, has=("Sunglasses grade",))
+    step("ci: the report is a second step and writes the signed file", [sg, "grade", "--no-machine", "--report", "/out/report.json"],
+         shown="sunglasses grade --no-machine --report report.json", has=("Fix texts from pack", "Signed with your receipts key"))
+    # A second empty machine: nothing installed, no licence, no pack, no key; the file and the fingerprint only.
+    second = work / "ci_state2"
+    (second / "home").mkdir(parents=True)
+    r.run("ci: a second empty machine checks the report with the fingerprint from the first run",
+          container_argv(CONTAINER_IMAGE, mounts=[(second, "/state", False), (out, "/out", True), (venv, "/venv", True)],
+                         env=uid_env, argv=[sg, "verify", "/out/report.json", "--key-fp", fp], workdir="/out"),
+          shown="sunglasses verify report.json --key-fp YOUR_FINGERPRINT", has=("KEY_TRUSTED",))
+    nothing = work / "ci_state3"
+    (nothing / "home").mkdir(parents=True)
+    code, o, e = r.split("ci: a machine with no licence asks for the report",
+                         container_argv(CONTAINER_IMAGE, mounts=[(nothing, "/state", False), (r.repo, "/project", True),
+                                                                 (out, "/out", False), (venv, "/venv", True)],
+                                        env=uid_env, argv=[sg, "grade", "--no-machine", "--report", "/out/none.json"], workdir="/project"),
+                         shown="sunglasses grade --no-machine --report report.json")
+    r.judge("ci: no licence gives exit 4 and no paid file", code == 4 and not (out / "none.json").exists(),
+            f"exit {code}; file written: {(out / 'none.json').exists()}")
+
+
+def road(tree: pathlib.Path, work: pathlib.Path, python: str, containers: bool = False) -> "Road":
     kit_dir = work / "kit"
     made = make_kit(tree, kit_dir)
     r = Road(work, python)
@@ -202,7 +283,7 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> "Road":
         p.write_text(text)
     dl = work / "downloads"  # what the buyer saves from the order
     dl.mkdir()
-    for name in ("licence.json", "test-pack.sgpack"):
+    for name in ("licence.json", "test-pack.sgpack", "test-pack-old.sgpack"):
         shutil.copy(kit_dir / name, dl / name)
 
     r.say(f"platform: {sys.platform} {os.uname().machine if hasattr(os, 'uname') else ''} · python {sys.version.split()[0]}")
@@ -211,7 +292,8 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> "Road":
     wheels = sorted((work / "wheel").glob("sunglasses-*.whl"))
     if len(wheels) != 1:
         r.say(f"FAILED STEP: expected one wheel, found {len(wheels)}")
-        return 1
+        r.failed += 1
+        return r
     r.run("make a clean virtual environment", [python, "-m", "venv", r.venv], cwd=work)
     r.run('step 0: pip install "sunglasses[receipts]" (from the local test wheel)',
           [r.bin / "python", "-m", "pip", "install", "-q", f"{wheels[0]}[receipts]"], cwd=work)
@@ -254,6 +336,20 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> "Road":
             wrong.append(f"cannot read the paid folder ({type(exc).__name__})")
         r.say(f"\n== the paid folder is owner only: every folder 0700, every file 0600\n(read) {paid_dir}: {seen} entries, wrong: {wrong or 'none'}")
         r.judge("the paid folder is owner only", seen > 0 and not wrong, "; ".join(wrong) or "the folder is empty")
+    # A buyer with a pack made for an older formula: observe what the buyer sees (the judgement is added once seen).
+    oldpack_home = work / "home_old_pack"
+    oldpack_home.mkdir()
+    env_op = dict(r.env, HOME=str(oldpack_home), USERPROFILE=str(oldpack_home))
+    code_i, out_i, err_i = r.split("a buyer installs the licence with a pack made for an older formula",
+            [r.bin / "sunglasses", "licence", "install", dl / "licence.json", "--pack", dl / "test-pack-old.sgpack"], env=env_op)
+    r.judge("an old formula pack is refused with one line that says why",
+            code_i == 1 and "different grade formula" in out_i + err_i, f"exit {code_i}: {out_i.strip()[:120]}")
+    old_report = work / "report_old_pack.json"
+    code_g, out_g, err_g = r.split("that buyer asks for the paid report: the free report still prints",
+            [r.bin / "sunglasses", "grade", "--no-machine", "--report", old_report], env=env_op)
+    r.judge("with no usable pack the free report prints, exit 4, no paid file",
+            code_g == 4 and out_g.startswith("Sunglasses grade") and "No paid report written" in out_g and not old_report.exists(),
+            f"exit {code_g}; file written: {old_report.exists()}")
     # A buyer who skips step 3 still gets the report, and it says in one line that it is not signed.
     nokey_home = work / "home_without_key"
     nokey_home.mkdir()
@@ -411,6 +507,9 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> "Road":
     r.run("fail below a letter exits 1 when the letter is worse",
           [r.bin / "sunglasses", "grade", "--no-machine", "--fail-below", "A"], code=1)
 
+    if containers:
+        ci_containers(r, work, dl, wheels[0])
+
     (work / "transcript.txt").write_text("\n".join(r.lines) + "\n", encoding="utf-8")
     r.say(f"\nbuyer road: {r.steps} steps, {r.failed} failed")
     return r
@@ -453,6 +552,8 @@ def main(argv=None) -> int:
     ap.add_argument("--tree", help="the source tree to build the wheel from (never changed)")
     ap.add_argument("--work", help="a new or empty folder for the run")
     ap.add_argument("--receipt", help="write one line saying what ran and the result to this file")
+    ap.add_argument("--containers", action="store_true",
+                    help="also run the paid report in empty Linux containers with no network (needs docker; also ROAD_CONTAINERS=1)")
     ap.add_argument("--selftest", action="store_true", help="prove the road can fail, without building anything")
     args = ap.parse_args(argv)
     if args.selftest:
@@ -473,7 +574,7 @@ def main(argv=None) -> int:
     copy = work / "tree"
     shutil.copytree(tree, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "build", "dist",
                                                              "*.egg-info", ".pytest_cache"))
-    r = road(copy, work, sys.executable)
+    r = road(copy, work, sys.executable, containers=args.containers or os.environ.get("ROAD_CONTAINERS") == "1")
     if args.receipt:
         pathlib.Path(args.receipt).write_text(receipt_line(r, head) + "\n", encoding="utf-8")
         print(receipt_line(r, head), flush=True)
