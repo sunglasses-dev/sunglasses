@@ -51,6 +51,10 @@ def _repo(path, files=None):
 # The commit is found by this module's own code from plain files; no git program is started. Git is used below only to make
 # the folders the rows look at.
 
+# folder_state runs in its own interpreter so a wait that never ends is a timeout here and not a stuck test run
+CHILD = "import json,sys\nfrom sunglasses import grade_provenance as gp\nprint(json.dumps(gp.folder_state(sys.argv[1])))\n"
+
+
 def _state(folder):
     return gp.folder_state(folder)
 
@@ -76,9 +80,26 @@ def test_the_files_are_not_compared_with_the_commit(tmp_path):
 
 
 @needs_git
-def test_a_folder_below_the_top_of_the_git_folder_names_the_same_commit(tmp_path):
+def test_a_git_folder_higher_up_is_never_named_as_the_graded_folders(tmp_path):
+    """A repository above the graded folder (a home folder that is itself a repository, a monorepo) names no commit for it."""
     repo = _repo(tmp_path / "r", {"sub/CLAUDE.md": "x\n", "other/notes.md": "y\n"})
-    assert _state(repo / "sub")["commit"] == _git(repo, "rev-parse", "HEAD") == _state(repo / "other")["commit"]
+    assert _state(repo)["commit"] == _git(repo, "rev-parse", "HEAD")                 # control: the top of the repository
+    for below in (repo / "sub", repo / "other", repo / "sub" / "deeper"):
+        below.mkdir(parents=True, exist_ok=True)
+        assert _state(below) == {"state": "not_a_git_folder", "commit": None, "commit_dirty": None,
+                                 "words": gp.WORDS["not_a_git_folder"]}
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_nothing_above_the_graded_folder_is_opened(tmp_path):
+    above = tmp_path / "above"
+    (above / "g").mkdir(parents=True)
+    os.mkfifo(above / ".git")                                    # a wait for ever if anything above were opened
+    (above / "HEAD").write_text("x\n")
+    (above / "objects").mkdir()
+    done = subprocess.run([sys.executable, "-c", CHILD, str(above / "g")], cwd=ROOT, capture_output=True, timeout=20,
+                          stdin=subprocess.DEVNULL, env=dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1"))
+    assert done.returncode == 0 and json.loads(done.stdout)["state"] == "not_a_git_folder"
 
 
 @needs_git
@@ -168,14 +189,6 @@ def test_the_parts_of_a_git_folder_beside_an_empty_dot_git_are_not_looked_up(tmp
         (shutil.copytree if src.is_dir() else shutil.copy2)(src, recv / name)
     (recv / ".git").mkdir()
     _unavailable(_state(recv), "git_parts")
-
-
-@needs_git
-def test_a_folder_between_the_graded_one_and_the_git_folder_that_holds_those_parts_is_not_looked_up(tmp_path):
-    repo = _repo(tmp_path / "r", {"mid/deep/CLAUDE.md": "x\n"})
-    (repo / "mid" / "HEAD").write_text("ref: refs/heads/main\n")
-    (repo / "mid" / "objects").mkdir()
-    _unavailable(_state(repo / "mid" / "deep"), "git_parts")
 
 
 @needs_git
@@ -295,8 +308,6 @@ def test_a_link_in_place_of_a_folder_on_the_way_to_a_ref_is_not_followed(tmp_pat
     _unavailable(_state(repo), "unreadable")
 
 
-# folder_state runs in its own interpreter so a wait that never ends is a timeout here and not a stuck test run
-CHILD = "import json,sys\nfrom sunglasses import grade_provenance as gp\nprint(json.dumps(gp.folder_state(sys.argv[1])))\n"
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
@@ -651,7 +662,7 @@ def test_the_text_report_says_why_a_folder_was_not_looked_up():
 
 def test_the_text_report_says_plainly_when_no_commit_is_named():
     nogit = _prov(graded_folder={"state": "not_a_git_folder", "commit": None, "commit_dirty": None, "words": gp.WORDS["not_a_git_folder"]})
-    assert "Not a git folder: no commit is named." in grade.render_text(_g(nogit))
+    assert gp.WORDS["not_a_git_folder"] in grade.render_text(_g(nogit))
 
 
 def test_the_published_formula_text_still_matches_the_constants():
