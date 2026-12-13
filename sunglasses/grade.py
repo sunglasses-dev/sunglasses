@@ -1011,7 +1011,9 @@ def render_text(doc):
     lines.append("")
     for s in doc["sections"]:
         value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")
-        extra = f"   {s['findings']} finding(s)" if s["findings"] else ""
+        # The instruction section is priced by checks, which are not findings: its count says so.
+        word = "failed check(s)" if s["key"] == "instructions_skills" else "finding(s)"
+        extra = f"   {s['findings']} {word}" if s["findings"] else ""
         lines.append(f"  {s['name']:<30} {value}{extra}")
     cov = doc["coverage"]
     parts = []
