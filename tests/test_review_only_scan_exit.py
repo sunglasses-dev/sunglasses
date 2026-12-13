@@ -75,8 +75,27 @@ def test_a_finding_above_review_keeps_exit_one_and_no_hint(folders):
     assert r.returncode == 1 and HINT not in r.stdout
 
 
-def test_json_carries_no_hint_line(folders):
-    assert HINT not in run("--dir", str(folders["review"]), "--json").stdout
+def test_an_unread_member_gets_no_hint_on_the_default_screen_and_the_exit_matches(folders):
+    r = run("--dir", str(folders["unread"]))
+    assert HINT not in r.stdout and r.returncode == 1
+    assert run("--dir", str(folders["unread"]), "--fail-on", "low").returncode == 3
+
+
+def test_json_is_a_document_with_the_finding_and_no_hint(folders):
+    r = run("--dir", str(folders["review"]), "--json")
+    doc = json.loads(r.stdout)
+    assert doc["threat_found"] is True and doc["decision"] == "allow_redacted"
+    assert any(f["severity"] == "review" for fr in doc["file_results"] for f in fr["findings"])
+    assert HINT not in r.stdout
+    r = run("--dir", str(folders["review"]), "--json", "--fail-on", "low")
+    assert r.returncode == 0 and json.loads(r.stdout)["fail_on"] == "low"
+
+
+def test_sarif_is_a_document_with_the_finding_and_no_hint(folders):
+    r = run("--dir", str(folders["review"]), "-o", "sarif")
+    doc = json.loads(r.stdout)
+    assert doc["version"] == "2.1.0" and doc["runs"][0]["results"]
+    assert HINT not in r.stdout and r.returncode == 1
 
 
 def test_a_single_file_scan_gets_the_same_line(folders):
@@ -84,3 +103,4 @@ def test_a_single_file_scan_gets_the_same_line(folders):
     assert r.returncode == 1 and r.stdout.count(HINT) == 1
     assert run("--file", str(folders["review"] / "CLAUDE.md"), "--fail-on", "low").returncode == 0
     assert HINT not in run("--file", str(folders["mixed"] / "notes.md")).stdout
+    assert HINT not in run("--file", str(folders["unread"] / "bundle.zip")).stdout

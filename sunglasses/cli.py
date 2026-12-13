@@ -1475,7 +1475,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
         {
             "threat_found": bool(total_threats),
             # The folder says what its worst file says (allow_redacted < quarantine < block), not block for any finding.
-            **({"decision": _worst_decision(entry["decision"] for entry in file_results if entry["threats"])}
+            **({"decision": _folder_decision(file_results)}
                if total_threats else {}),
             "extraction_complete": not incomplete,
             "warnings": ([f"{path}: {reason}" for path, reason in unread_skips]
@@ -1636,7 +1636,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                 if remaining > 0:
                     print(f"    {DIM}... and {remaining} more findings{RESET}")
                 break
-        _hint = _review_only_line(args, (item["finding"].get("severity", "low") for item in all_findings))
+        _hint = _review_only_line(args, (item["finding"].get("severity", "low") for item in all_findings), not incomplete)
         if _hint:
             print(f"\n  {DIM}{_hint}{RESET}")
         if incomplete:
@@ -1977,13 +1977,21 @@ def _annotate_single_policy(args, output):
     output["findings"] = marked
 
 
-def _review_only_line(args, severities):
+def _folder_decision(file_results):
+    """The decision a folder carries: the worst decision of every child that holds a threat, whether or not the
+    child lists a finding (a child that answers with a decision and no finding still counts)."""
+    from .result import worst_decision
+    return worst_decision(entry["decision"] for entry in file_results
+                          if entry["threats"] or entry["decision"] != "allow")
+
+
+def _review_only_line(args, severities, complete):
     """One dim line when every finding of a scan sits at `review` and no level was chosen: a finding the
     scanner lowers (a rule written down, a quoted order) exits `1` at the default, and `--fail-on low` is the
     one option that lets such a scan pass CI while the finding stays in every report."""
     severities = list(severities)
-    if getattr(args, "fail_on", None) is not None or not severities:
-        return None
+    if getattr(args, "fail_on", None) is not None or not severities or not complete:
+        return None             # an unread part keeps exit 3 with `--fail-on low`, so no exit 0 is promised
     if any(sev != "review" for sev in severities):
         return None
     return ("Every finding here is at review level (a mention the scanner lowers). "
@@ -2068,7 +2076,8 @@ def _emit_scan_result(args, result, source):
         print(f"  {DIM}{mode_line}{RESET}")
     print_result(result, verbose=args.verbose, show_secrets=getattr(args, "show_secrets", False))
     _print_single_policy(args, result)
-    _hint = _review_only_line(args, (f.get("severity", "low") for f in result.reported_findings()))
+    _hint = _review_only_line(args, (f.get("severity", "low") for f in result.reported_findings()),
+                             bool(getattr(result, "inspection_complete", True)) and not getattr(result, "extraction_warnings", None))
     if _hint:
         print(f"  {DIM}{_hint}{RESET}")
     _print_extraction_warnings(result)

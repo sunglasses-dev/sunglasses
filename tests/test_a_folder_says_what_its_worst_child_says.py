@@ -76,3 +76,46 @@ def test_worst_decision_by_the_engine_order():
     assert worst_decision(["allow"]) == "allow_redacted"   # a file with a finding is at least allow_redacted
     assert worst_decision([]) == "block"
     assert worst_decision(["something-new"]) == "block"
+
+
+def _entry(decision, threats):
+    return {"file": "x", "decision": decision, "threats": threats, "findings": []}
+
+
+@pytest.mark.parametrize("children,want", [
+    ([_entry("block", 0), _entry("allow_redacted", 1)], "block"),            # a child with a decision and no finding
+    ([_entry("allow_redacted", 1), _entry("block", 0)], "block"),
+    ([_entry("quarantine", 0), _entry("allow_redacted", 1)], "quarantine"),
+    ([_entry("allow_redacted", 1), _entry("allow_redacted", 2)], "allow_redacted"),
+    ([_entry("allow", 0), _entry("allow_redacted", 1)], "allow_redacted"),   # a clean child does not count
+    ([_entry("quarantine", 1), _entry("block", 2), _entry("allow", 0)], "block"),
+])
+def test_the_directory_summary_folds_every_threat_bearing_child(children, want):
+    from sunglasses.cli import _folder_decision
+    assert _folder_decision(children) == want
+
+
+def test_the_directory_summary_and_the_library_fold_agree_on_a_decision_only_child():
+    from sunglasses.cli import _folder_decision
+    kids = []
+    for i, (decision, text) in enumerate([("block", CLEAN), ("allow_redacted", REDACTED)]):
+        r = ENGINE.scan(text, channel="file")
+        r.decision = decision
+        kids.append((f"f{i}", text, r))
+    lib = aggregate(kids, source="folder")["decision"]
+    cli = _folder_decision([{"decision": r.decision, "threats": len(r.findings)} for _, _, r in kids])
+    assert lib == cli == "block"
+
+
+def test_a_review_only_folder_keeps_the_same_json_and_sarif_shape(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("# Rules\n" + REDACTED + "\n")
+    js = subprocess.run([sys.executable, "-m", "sunglasses", "scan", "--dir", str(tmp_path), "--json"],
+                        capture_output=True, text=True)
+    doc = json.loads(js.stdout)
+    assert doc["decision"] == "allow_redacted" and doc["threat_found"] is True and doc["total_threats"] >= 1
+    assert js.returncode == 1
+    sf = subprocess.run([sys.executable, "-m", "sunglasses", "scan", "--dir", str(tmp_path), "-o", "sarif"],
+                        capture_output=True, text=True)
+    sarif = json.loads(sf.stdout)
+    assert sarif["version"] == "2.1.0" and sarif["runs"][0]["results"]
+    assert sf.returncode == 1
