@@ -74,7 +74,7 @@ def test_with_a_licence_the_report_is_written_signed_and_verifies(monkeypatch, t
     assert code in (None, 0, 1, 3), (code, out[-300:], err[-300:])
     assert "Fix instructions_skills.fetch_and_run" in out and "CLAUDE.md" in out
     assert "Instruction-file checks" in out and "Coverage" in out        # the free view is still on the page
-    assert out.index("Fix texts from pack") < out.index("Known limits")   # the fixes come before the limits
+    assert out.index("Fix texts from pack") < out.index("What this letter does not cover")   # the fixes come before the limits
     assert "Signed with your receipts key" in out and f"Report written to {report}" in out
     doc = json.loads(report.read_text())
     assert doc["paid_format"] == 1 and doc["pack"]["pack_version"] == "2026.12.15"

@@ -271,3 +271,12 @@ def test_a_name_already_in_display_form_is_not_written_twice(pack):
     assert paid["findings_all"][0]["file"] == once                 # unchanged, not doubled again
     plain = paid_view.build(_free(), pack, findings_all=[_finding(file="dir/sub.md")])
     assert plain["findings_all"][0]["file"] == "dir/sub.md"
+
+
+def test_the_fix_texts_go_above_the_limits_heading_the_free_page_has_now_and_the_older_one(pack):
+    doc = paid_view.build(_free(), pack)
+    for heading in ("What this letter does not cover", "Known limits"):
+        free = f"Sunglasses grade  D\n\n{heading}\n  - one\n\nResult of an automated scan on 2026-12-15.\n"
+        text = paid_view.render_text(doc, free_text=free)
+        assert text.index("Fix texts from pack") < text.index(heading) < text.index("Result of an automated scan")
+        assert text.count(heading) == 1

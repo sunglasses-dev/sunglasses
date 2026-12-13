@@ -42,3 +42,33 @@ def test_contract_the_real_grade_into_the_real_signer_one_odd_file_name(monkeypa
     assert verdict.holds and verdict.exit_code() == 0
     bad = [c for c in out + err if (ord(c) < 32 and c not in "\n") or ord(c) == 0x7F or c == "‮"]
     assert not bad, [hex(ord(c)) for c in bad]
+
+
+def test_contract_the_signed_report_lists_every_finding_and_file_the_grade_counted(monkeypatch, tmp_path):
+    """The grade's own full lists reach the signed report: every finding (not the top few), every file read
+    in the digest, and verify accepts the result."""
+    from sunglasses import cli, licence
+    from test_grade import _grade, _scan
+
+    scan = _scan(*[("pkg%d/mcp.json" % i, [("R-%d" % i, "high")]) for i in range(7)], ("sub/.mcp.json", [("R-x", "critical")]))
+    names = [f"pkg{i}/mcp.json" for i in range(7)] + ["sub/.mcp.json", "CLAUDE.md"]
+    files = [(n, "mcp_servers" if n.endswith("json") else "instructions_skills", f"{i:064x}") for i, n in enumerate(names)]
+    doc = _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 8}, files_read=files)
+    assert len(doc["top_findings"]) == 3 and len(doc.all_findings) == 8
+    monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(licence, "paid_state", lambda *a, **k: _unlocked())
+    keys.init(tmp_path / "home")
+    report = tmp_path / "report.json"
+    paid, lines = cli._paid_report(str(report), doc)
+    assert paid is not None and "Signed with your receipts key" in " ".join(lines)
+    assert [f["id"] for f in paid["findings_all"]][0] == "R-x"                      # worst first
+    assert len(paid["findings_all"]) == 8 and paid["findings_not_shown"] == 0
+    assert paid["files_read"]["digest"] == doc["files_read"]["digest"] and paid["files_read"]["count"] == 9
+    cli._write_report_file(str(report), paid)
+    verdict = attest.verify_report(report.read_bytes(), key_fp=paid["attestation"]["signer_fp"])
+    assert verdict.holds and verdict.exit_code() == 0
+    # a changed digest or a dropped finding breaks the signature
+    for change in (lambda d: d["files_read"].__setitem__("digest", "0" * 64), lambda d: d["findings_all"].pop()):
+        other = json.loads(report.read_text())
+        change(other)
+        assert not attest.verify_report(json.dumps(other).encode(), key_fp=paid["attestation"]["signer_fp"]).holds

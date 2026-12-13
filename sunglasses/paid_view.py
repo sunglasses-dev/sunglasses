@@ -204,19 +204,23 @@ def _fix_sections(doc: dict) -> list:
     return lines
 
 
+# The heading the free page puts before the limits (the new one first); the fix texts go right above it.
+_LIMITS_HEADINGS = ("\nWhat this letter does not cover\n", "\nKnown limits\n")
+
+
 def render_text(doc: dict, free_text: str = None) -> str:
     """Plain lines for the terminal. File names, line numbers and the pack's own
     texts only; no text from a scanned file. With `free_text` (the free grade's own
     text) the buyer reads one page: the free view, the fix texts placed before its
-    known limits."""
+    limits."""
     fixes = "\n".join(_fix_sections(doc)) + "\n"
     if free_text is not None:
-        marker = "\nKnown limits\n"
-        at = free_text.find(marker)
-        if at < 0:
-            return free_text + "\n" + fixes
-        return free_text[:at + 1] + fixes + free_text[at + 1:]
+        for marker in _LIMITS_HEADINGS:
+            at = free_text.find(marker)
+            if at >= 0:
+                return free_text[:at + 1] + fixes + free_text[at + 1:]
+        return free_text + "\n" + fixes
     lines = [f"Report Card, paid view. Result of an automated scan on {doc['date']}.", f"Letter {doc['letter']}.", ""]
     lines += _fix_sections(doc)
-    lines += ["Known limits"] + [f"  - {t}" for t in doc.get("known_limits", [])]
+    lines += ["What this letter does not cover"] + [f"  - {t}" for t in doc.get("known_limits", [])]
     return "\n".join(lines) + "\n"

@@ -31,7 +31,9 @@
     "findings_all",
     "findings_not_shown",
     "guidance",
-    "note_fixes"
+    "note_fixes",
+    "files_read",
+    "not_graded"
   ],
   "properties": {
     "grade_format": {
@@ -157,7 +159,8 @@
       "required": [
         "count",
         "files",
-        "files_not_shown"
+        "files_not_shown",
+        "in_instruction_files"
       ],
       "properties": {
         "count": {
@@ -172,6 +175,10 @@
           }
         },
         "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "in_instruction_files": {
           "type": "integer",
           "minimum": 0
         }
@@ -203,7 +210,8 @@
         "files_skipped",
         "links_left_out",
         "files_unreadable",
-        "folders_not_entered"
+        "folders_not_entered",
+        "not_graded"
       ],
       "properties": {
         "files_scanned": {
@@ -231,6 +239,10 @@
           "minimum": 0
         },
         "folders_not_entered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_graded": {
           "type": "integer",
           "minimum": 0
         }
@@ -310,6 +322,127 @@
       "maxItems": 10,
       "items": {
         "$ref": "#/$defs/note_fix"
+      }
+    },
+    "files_read": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "digest",
+            "files",
+            "files_not_shown"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "files_not_shown": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 4096,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "file",
+                  "section",
+                  "sha256"
+                ],
+                "properties": {
+                  "file": {
+                    "$ref": "#/$defs/path"
+                  },
+                  "section": {
+                    "enum": [
+                      "agent_configs",
+                      "instructions_skills",
+                      "mcp_servers"
+                    ]
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "not_graded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "files",
+        "files_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "reason",
+              "why"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "reason": {
+                "enum": [
+                  "too_large",
+                  "read_in_part",
+                  "past_file_limit",
+                  "past_size_budget",
+                  "unreadable",
+                  "changed_while_read",
+                  "link_outside",
+                  "link_broken",
+                  "link_left_out_folder",
+                  "checks_stopped",
+                  "checks_timed_out",
+                  "folder_link",
+                  "folder_unreadable",
+                  "excluded",
+                  "left_out_folder"
+                ]
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 300,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+              }
+            }
+          }
+        }
       }
     }
   },
