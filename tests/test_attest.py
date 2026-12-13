@@ -115,7 +115,7 @@ def test_domain_separation(tmp_path):
         moved = copy.deepcopy(doc)
         moved["attestation"]["signature"] = private.sign(
             domain + signed_json.encode(rest)).hex()
-        assert _failed(_verify(moved)) == {"signature": "SIGNATURE_INVALID"}
+        assert _failed(_verify(moved)) == {"signature": "SIGNATURE_INVALID", "key": "NOT_RUN"}
 
 
 @pytest.mark.parametrize("edit", [
@@ -124,7 +124,6 @@ def test_domain_separation(tmp_path):
     lambda b: b.update(signature=b["signature"].upper()),
     lambda b: b.update(date="2026-02-30"),
     lambda b: b.update(date="26-12-15"),
-    lambda b: b.update(tool_version="0.6 36"),
     lambda b: b.update(licence_ref="a b"),
     lambda b: b.update(licence_ref="x" * 65),
     lambda b: b.update(attestation_format=2),
@@ -158,7 +157,6 @@ def test_no_attestation_is_a_failure_not_a_pass():
     pytest.param(b'{"score":NaN}', id="not-a-number"),
     pytest.param(b'{"score":1e3}', id="exponent-score"),
     pytest.param(b"[" * 5000 + b"]" * 5000, id="deep-nesting"),
-    pytest.param(b'{"x":"' + b"a" * (attest.MAX_REPORT_BYTES + 1) + b'"}', id="over-the-limit"),
 ])
 def test_unreadable_input_is_exit_2_never_a_grade_or_a_pass(raw):
     v = attest.verify_report(raw)
@@ -179,6 +177,11 @@ def test_signing_without_a_key_writes_nothing(tmp_path):
     (BODY, {"date": "2026-13-01"}),
     (BODY, {"date": "today"}),
     (BODY, {"tool_version": "v 1"}),
+    (BODY, {"tool_version": "0.6.37 audit"}),
+    (BODY, {"tool_version": "certified"}),
+    (BODY, {"tool_version": "1.0+local"}),
+    (BODY, {"tool_version": "1." + "0" * 40}),
+    (BODY, {"tool_version": ""}),
     (BODY, {"formula_version": "1"}),
     (BODY, {"licence_ref": "no spaces"}),
 ])
@@ -238,3 +241,148 @@ def test_red_control_the_digest_check_is_what_catches_a_body_edit(tmp_path, monk
 def test_canonical_bytes_equal_the_receipt_wire_where_both_apply():
     for rec in ({"a": 1, "b": [True, None, "é"], "c": {"z": 0, "y": "x"}}, {}):
         assert signed_json.encode(rec) == wire.encode(rec)
+
+
+def _oversize_but_valid():
+    """Valid JSON, every string and array inside the other limits, bigger than the file limit."""
+    return json.dumps({"pad": ["a" * 16000] * 300}).encode()
+
+
+def test_oversize_file_alone_is_refused_by_the_size_guard(monkeypatch):
+    raw = _oversize_but_valid()
+    assert len(raw) > attest.MAX_REPORT_BYTES
+    # the document itself is fine: the same bytes parse when the limit is lifted
+    assert signed_json.parse(raw, max_bytes=len(raw)) == json.loads(raw)
+    v = attest.verify_report(raw)
+    assert not v.readable and v.exit_code() == attest.EXIT_USAGE
+    # red control: with the size guard lifted the file is read, and only lacks an attestation
+    monkeypatch.setattr(attest, "MAX_REPORT_BYTES", len(raw))
+    assert _failed(attest.verify_report(raw)) == {"document": "ATTESTATION_MISSING"}
+
+
+# ---- every failure renders only true rows ---------------------------------------------
+
+def _flip(sig):
+    return ("0" if sig[0] != "0" else "1") + sig[1:]
+
+
+def _cases(tmp_path):
+    """(label, document, verify kwargs): one per failure code the checker can print."""
+    good = _signed(tmp_path)
+    fp = good["attestation"]["signer_fp"]
+    out = []
+
+    def make(label, edit, **kw):
+        doc = copy.deepcopy(good)
+        edit(doc)
+        out.append((label, doc, kw))
+
+    make("digest", lambda d: d.update(letter="A"))
+    make("signature", lambda d: d["attestation"].update(
+        signature=_flip(d["attestation"]["signature"])))
+    make("signature-pinned", lambda d: d["attestation"].update(
+        signature=_flip(d["attestation"]["signature"])), key_fp=fp)
+    make("statement", lambda d: d["attestation"].update(statement="a different sentence"))
+    other = ed25519.Ed25519PrivateKey.generate()
+    other_pub = other.public_key().public_bytes_raw()
+    make("key-swapped", lambda d: d["attestation"].update(public_key=other_pub.hex()))
+    make("wrong-pin", lambda d: None, key_fp="1" * 64)
+    make("no-attestation", lambda d: d.pop("attestation"))
+    make("shape", lambda d: d["attestation"].update(extra=1))
+    return out
+
+
+def test_each_failure_code_renders_only_rows_that_are_true(tmp_path):
+    for label, doc, kw in _cases(tmp_path):
+        v = _verify(doc, **kw)
+        text = attest.render(v)
+        rows = {c.name: c for c in v.checks}
+        assert not v.holds, label
+        # no success sentence, and no signer line, unless every check held
+        assert "This shows" not in text, label
+        sig = rows.get("signature")
+        if sig is not None and not sig.ok:
+            # the signature failed: no key row says ok, and no line names a signer
+            assert not rows["key"].ok, label
+            assert "signer " not in text and "valid under" not in text, label
+        if "key" in rows and rows["key"].code == "KEY_INCONSISTENT":
+            assert "signer " not in text, label
+        # the digest rows say what they compared and never claim a signature
+        for c in v.checks:
+            if c.name == "digest":
+                assert "signed" not in c.text and "signature" not in c.text, label
+
+
+def test_a_failed_signature_never_prints_a_key_row_that_says_ok(tmp_path):
+    doc = _signed(tmp_path)
+    doc["attestation"]["signature"] = _flip(doc["attestation"]["signature"])
+    v = _verify(doc)
+    assert _failed(v) == {"signature": "SIGNATURE_INVALID", "key": "NOT_RUN"}
+    text = attest.render(v)
+    assert "KEY_UNTRUSTED" not in text and "KEY_TRUSTED" not in text
+    assert "signer " not in text
+    pinned = _verify(doc, key_fp=doc["attestation"]["signer_fp"])
+    assert "KEY_TRUSTED" not in attest.render(pinned) and not pinned.trusted
+    # red control: a signature that holds does print the key row and the signer line
+    again = tmp_path / "again"
+    again.mkdir()
+    t = attest.render(_verify(_signed(again)))
+    assert "KEY_UNTRUSTED" in t and "signer " in t
+
+
+def test_inconsistent_key_prints_no_signer_line(tmp_path):
+    doc = _signed(tmp_path)
+    other = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    doc["attestation"]["public_key"] = other.hex()
+    v = _verify(doc)
+    assert "KEY_INCONSISTENT" in {c.code for c in v.checks}
+    assert "signer " not in attest.render(v) and v.signer_fp == ""
+
+
+def test_signer_line_prints_when_the_signature_held_under_the_wrong_pin(tmp_path):
+    doc = _signed(tmp_path)
+    v = _verify(doc, key_fp="1" * 64)
+    assert _failed(v) == {"key": "EXPECTED_KEY_MISMATCH"}
+    assert doc["attestation"]["signer_fp"][:16] in attest.render(v)
+
+
+def test_the_pass_says_content_not_bytes(tmp_path):
+    text = attest.render(_verify(_signed(tmp_path)))
+    assert "Any change to the report's content fails this check" in text
+    assert "spacing and key order are not content" in text
+    assert "byte for byte" not in text and "byte for byte" not in attest.__doc__
+
+
+# ---- the tool version field cannot carry a word into the output ------------------------
+
+@pytest.mark.parametrize("version", ["0.6.37", "1.0", "2.0a1", "1.2.3rc4", "0.6.37.post1",
+                                     "0.6.37.dev0", "3.1.4.1"])
+def test_plain_versions_sign_and_verify(tmp_path, version):
+    doc = _signed(tmp_path, tool_version=version)
+    assert _verify(doc).holds
+
+
+@pytest.mark.parametrize("word", ["au" + "dit", "cert" + "ified", "assess" + "ment",
+                                  "0.6.37-" + "au" + "dit", "0.6.37.post" + "x", "1.0.final"])
+def test_a_tool_version_that_is_not_plain_is_unreadable_and_prints_nothing_of_it(tmp_path, word):
+    doc = _signed(tmp_path)
+    private = ed25519.Ed25519PrivateKey.from_private_bytes(
+        keys.private_path(tmp_path).read_bytes())
+    # even a file the real key signed with the word in the field is refused
+    doc["attestation"]["tool_version"] = word
+    doc["attestation"] = _resign(doc["attestation"], private)
+    v = _verify(doc)
+    assert not v.readable and v.exit_code() == attest.EXIT_USAGE
+    assert v.exit_code(strict=True) == attest.EXIT_USAGE
+    assert word not in attest.render(v) and v.tool_version == ""
+    # red control: the same file with a plain version is read and holds
+    doc["attestation"]["tool_version"] = "0.6.37"
+    doc["attestation"] = _resign(doc["attestation"], private)
+    assert _verify(doc).holds
+
+
+def test_a_non_string_tool_version_is_unreadable_too(tmp_path):
+    doc = _signed(tmp_path)
+    doc["attestation"]["tool_version"] = ["0.6.37"]
+    v = _verify(doc)
+    assert not v.readable and v.exit_code() == attest.EXIT_USAGE
