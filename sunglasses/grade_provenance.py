@@ -6,7 +6,7 @@ HEAD file names, which rule set and which flags produced it, and whether the dat
 
   graded_folder      {"state", "commit", "commit_dirty", "words"}
                        state "git": the folder holds a git folder and its HEAD file names a commit; commit is the 40 hex
-                       (None when HEAD names a branch that has no commit yet). The files were not compared with that
+                       (None when no commit could be read: an unborn branch, or a ref this reader does not follow). The files were not compared with that
                        commit, so commit_dirty is always None and the words say so.
                        state "not_a_git_folder": the folder holds no `.git` of its own (said so, nothing is guessed; a git folder higher up
                        on the machine is never looked at, so it is never named as this folder's)
@@ -45,7 +45,7 @@ _REF_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+@=,-]*")
 
 WORDS = {
     "git": "The folder's HEAD file names this commit; the files were not compared with it.",
-    "git_no_commit": "The folder's HEAD file names a branch that has no commit yet; the files were not compared with anything.",
+    "git_no_commit": "No commit could be read from this folder's git files; the files were not compared with anything.",
     "not_a_git_folder": "This folder holds no git folder of its own: no commit is named.",
     "no_folder": "Graded from a saved scan document: no folder was read, so no commit is named.",
     "git_file": "Not looked up: .git here is a file or a link, not a folder (a worktree or a submodule checkout does not name its commit in this version).",
