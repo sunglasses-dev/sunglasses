@@ -5072,6 +5072,12 @@ def cmd_grade(args):
         # One JSON document on stdout under --json, so the README line goes to stderr there.
         print(("README line: " + readme_line) if args.json else ("\nBadge written to " + shown + "\nREADME line: " + readme_line),
               file=sys.stderr if args.json else sys.stdout)
+    if not_written is not None:
+        # The one thing asked for that was not delivered has its own exit code, so a script can tell it
+        # from a low grade (1) and from an incomplete scan (3).
+        print(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): "
+              f"{_grade.display_name(not_written[:300])}", file=sys.stderr)
+        return REPORT_NOT_WRITTEN
     return facts["code"]
 
 
