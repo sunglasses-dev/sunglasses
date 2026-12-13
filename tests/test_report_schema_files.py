@@ -344,3 +344,17 @@ def test_the_guard_state_route_unknown_and_the_reason_names_cut_listed_validate_
     assert _errors(validator, doc) == []
     doc["not_graded"]["files"][0]["reason"] = "names_cut_unlisted"
     assert _errors(validator, doc)
+
+
+@pytest.mark.parametrize("validator", [V_PAID, V_FREE], ids=["paid", "free"])
+def test_the_count_of_folders_left_out_validates_as_a_whole_number_and_is_optional(monkeypatch, tmp_path, project, validator):
+    doc = _as(validator, _report_on_disk(monkeypatch, tmp_path, project, signed=False))
+    assert _errors(validator, doc) == []
+    for ok in (0, 4):
+        doc["not_graded"]["folders"] = ok
+        assert _errors(validator, doc) == [], ok
+    for bad in (-1, 1.5, "1", None, True):
+        doc["not_graded"]["folders"] = bad
+        assert _errors(validator, doc), bad
+    del doc["not_graded"]["folders"]
+    assert _errors(validator, doc) == []

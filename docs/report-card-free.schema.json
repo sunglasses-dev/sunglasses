@@ -410,6 +410,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "folders": {
+          "type": "integer",
+          "minimum": 0
+        },
         "files": {
           "type": "array",
           "maxItems": 4096,
