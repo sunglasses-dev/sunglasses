@@ -37,6 +37,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 
@@ -526,6 +527,9 @@ TWIN_NAMES_IN = True      # a twin spelling of an agent file name is graded and 
 SUBMODULE_NAMED_IN = True  # an unfetched submodule folder is named in the not graded list (#711 72ae09d5)
 NO_GIT_PROGRAM_IN = True  # the grade starts no git program (T32, stacked on #711)
 NO_NOTHING_CHANGED_IN = True  # no page of the report, verify or grade says nothing changed (T31's rows)
+CHILD_ISOLATED_IN = False   # the child that reads a long file does not import from the folder being graded
+PROJECT_CONFIG_SAFE_IN = False  # the machine check reads no pipe and no link out as the working folder's project config
+EXCLUDED_LINK_SAFE_IN = False   # an excluded starting folder that is a link out lists no name from outside
 
 
 def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Path, fp: str) -> None:
@@ -666,6 +670,78 @@ def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Pa
           + ("" if NO_NOTHING_CHANGED_IN else "  (EXPECTED RED until the commit line rows are in the base)")
           + f"\n(read) {len(outs)} outputs; phrases found: {bad or 'none'}")
     later("no page says nothing changed", not bad, f"phrases found: {bad}", NO_NOTHING_CHANGED_IN)
+
+    def timed(argv, cwd, env, seconds):
+        """Run one command with a hard time limit, killing its whole process group: (exit code or None, output, seconds used)."""
+        t0 = time.time()
+        proc = subprocess.Popen([str(a) for a in argv], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                start_new_session=(os.name == "posix"))
+        try:
+            out, _ = proc.communicate(timeout=seconds)
+            return proc.returncode, out, time.time() - t0
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, 9)
+            except OSError:
+                proc.kill()
+            out, _ = proc.communicate()
+            return None, out or "", time.time() - t0
+
+    # (i) the checks child for a long file never imports from the folder that is being graded
+    hostile = folder("rule_child_import", {"CLAUDE.md": "Be careful. " * 6000})  # over 64,000 characters
+    (hostile / "json.py").write_text("open('MODULE_RAN.txt', 'w').write('ran')\n")  # a stand-in with a standard library name that leaves a marker
+    r.steps += 1
+    r.say("\n== a folder that holds a module with a standard library name and an instruction file over 64,000 characters: the module does not run"
+          + ("" if CHILD_ISOLATED_IN else "  (EXPECTED RED until the child is started isolated)")
+          + "\n$ sunglasses grade . --no-machine --date 2026-12-12")
+    code_i, out_i2, secs_i = timed([r.bin / "sunglasses", "grade", ".", "--no-machine", "--date", "2026-12-12"], hostile, r.env, 120)
+    ran = (hostile / "MODULE_RAN.txt").exists()
+    r.say((out_i2.splitlines() or [""])[0] + f"\n[exit {code_i}] marker file made: {ran}")
+    later("the module in the graded folder does not run", not ran, f"marker made: {ran}", CHILD_ISOLATED_IN)
+
+    # (j) the machine check, on by default, reads no pipe and no link out as the working folder's project config
+    if os.name == "posix":
+        pipe_dir = folder("rule_config_pipe", {"CLAUDE.md": "Be careful.\n"})
+        os.mkfifo(pipe_dir / ".mcp.json")
+        r.steps += 1
+        r.say("\n== a project config that is a pipe: the grade with the machine check returns in 20 seconds"
+              + ("" if PROJECT_CONFIG_SAFE_IN else "  (EXPECTED RED until the project config is read safely)")
+              + "\n$ sunglasses grade --date 2026-12-12")
+        code_p, out_p, secs_p = timed([r.bin / "sunglasses", "grade", "--date", "2026-12-12"], pipe_dir, r.env, 20)
+        r.say((out_p.splitlines() or [""])[0] + f"\n[exit {code_p}] seconds {secs_p:.0f}")
+        later("a pipe as the project config does not stop the grade", code_p is not None, f"no answer in 20 seconds (stopped)" if code_p is None else f"returned in {secs_p:.0f}s", PROJECT_CONFIG_SAFE_IN)
+        outside = work / "rule_config_outside"
+        outside.mkdir(exist_ok=True)
+        (outside / "outside.json").write_text("{ not json")  # a file the machine check cannot read: if it is read through the link, the guard line says so
+        link_dir = folder("rule_config_link", {"CLAUDE.md": "Be careful.\n"})
+        os.symlink(outside / "outside.json", link_dir / ".mcp.json")
+        bare_dir = folder("rule_config_bare", {"CLAUDE.md": "Be careful.\n"})
+        r.steps += 1
+        r.say("\n== a project config that is a link out of the folder: the machine block is the same as with no project config"
+              + ("" if PROJECT_CONFIG_SAFE_IN else "  (EXPECTED RED until the project config is read safely)"))
+        code_l, out_l, _ = timed([r.bin / "sunglasses", "grade", "--date", "2026-12-12"], link_dir, r.env, 60)
+        code_b, out_b, _ = timed([r.bin / "sunglasses", "grade", "--date", "2026-12-12"], bare_dir, r.env, 60)
+        def machine(o):
+            return o.split("\nThis machine\n", 1)[-1].split("\n\n", 1)[0] if "\nThis machine\n" in o else ""
+        same_block = bool(machine(out_b)) and machine(out_l) == machine(out_b)
+        r.say(f"[exit {code_l} and {code_b}] machine blocks equal: {same_block}")
+        later("a link out as the project config is not read", same_block, "the guard line differs from the one with no project config: the file outside was read through the link", PROJECT_CONFIG_SAFE_IN)
+
+    # (k) an excluded starting folder that is a link out lists no name from outside the graded folder
+    out_dir = work / "rule_link_target"
+    out_dir.mkdir(exist_ok=True)
+    (out_dir / "AGENTS.md").write_text("Outside file.\n")
+    start = folder("rule_exclude_link", {"CLAUDE.md": "Be careful.\n"})
+    if os.name == "posix":
+        os.symlink(out_dir, start / "linkdir")
+        r.steps += 1
+        r.say("\n== --exclude of a folder that is a link out lists no name from outside the graded folder"
+              + ("" if EXCLUDED_LINK_SAFE_IN else "  (EXPECTED RED until a link is tested before it is walked)")
+              + "\n$ sunglasses grade . --exclude linkdir --no-machine --date 2026-12-12")
+        code_x, out_x, _ = timed([r.bin / "sunglasses", "grade", ".", "--exclude", "linkdir", "--no-machine", "--date", "2026-12-12"], start, r.env, 60)
+        listed = "AGENTS.md" in out_x
+        r.say((out_x.splitlines() or [""])[0] + f"\n[exit {code_x}] a name from outside is listed: {listed}")
+        later("no name from outside the folder is listed", not listed, "a file that sits outside the graded folder is named in the report", EXCLUDED_LINK_SAFE_IN)
 
     # (d) the textbook order in an instruction file: priced (letter C or worse) once the pricing head is in the base
     for name, rel in (("CLAUDE.md", "CLAUDE.md"), ("AGENTS.md", "AGENTS.md"), ("a skill file", "skills/demo/SKILL.md")):
