@@ -200,6 +200,11 @@ def files_digest(entries):
     return hashlib.sha256(_grade._canonical([[e["file"], e["section"], e["sha256"]] for e in entries]).encode("utf-8")).hexdigest()
 
 
+def _ng_total(pairs):
+    """The count the grade writes for a not-graded list: its distinct names, plus the files a cut list stands for."""
+    return len({n for n, _r in pairs}) + _grade._names_not_listed(pairs)
+
+
 def pairs_digest(pairs):
     return hashlib.sha256(_grade._canonical([[n, r] for n, r in pairs]).encode("utf-8")).hexdigest()
 
@@ -256,7 +261,12 @@ def read_lists(doc):
         pairs.append((item["file"], item["reason"]))
     if pairs != sorted(set(pairs)):
         raise ng_shape
-    if out.ng_count != len(pairs) + out.ng_unshown:
+    if out.ng_unshown == 0:
+        agree = out.ng_count == _ng_total(pairs)
+    else:                          # only part of the list is shown: the digest over all of it is what is compared; the count can only be bounded
+        shown = len({n for n, _r in pairs})
+        agree = shown <= out.ng_count <= _ng_total(pairs) + out.ng_unshown * (1 + _inputs.MAX_COUNTED_PAST_CUT)
+    if not agree:
         raise _Refuse("the report's not-graded list does not agree with the count written beside it")
     if not out.ng_unshown and pairs_digest(pairs) != out.ng_digest:
         raise _Refuse("the report's not-graded list does not agree with the digest written beside it")
@@ -368,9 +378,17 @@ def compare_lists(lists, entries, pairs):
     # The not-graded list: the digest covers all of it, so a cut list is still compared whole.
     report_ng = set(lists.ng)
     here_set = set(pairs)
-    ng_same = pairs_digest(pairs) == lists.ng_digest and len(pairs) == lists.ng_count
+    ng_same = pairs_digest(pairs) == lists.ng_digest and _ng_total(pairs) == lists.ng_count
+    scan_skips = sorted(p for p in report_ng if p[1] == "scanner_skip")
+    core_report = report_ng - set(scan_skips)
+    core_same = scan_skips and (core_report <= here_set if lists.ng_unshown else core_report == here_set)
     if ng_same:
         rows.append(_row("ok", "not graded", f"the {lists.ng_count} agent file(s) or folder(s) left out are the same here, for the same reasons"))
+    elif core_same:
+        # The files the scan itself declined are known only to a run of the scan: this comparison does not start one.
+        rows.append(_row("ok", "not graded", "the agent files left out by the folder walk are the same here, for the same reasons"))
+        rows.append(_row("limit", "not graded", f"{len(scan_skips)} file(s) the report says the scan itself declined cannot be checked without "
+                         "repeating the scan; --regrade repeats it", _pair_lines("scan skips", scan_skips, limit=10)))
     else:
         details = []
         if not lists.ng_unshown:
@@ -442,6 +460,7 @@ def _grade_here(doc, root, patterns):
     with tempfile.TemporaryDirectory(prefix="sunglasses-verify-") as stage:
         staged = _inputs.stage_files(root, stage, exclude=patterns)
         scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {"files_scanned": 0, "file_results": []}
+        _inputs.add_scanner_skips(staged, scan)                    # the same steps, in the same order, as the grade command takes
         return _grade.grade(scan, machine, date=date, tool_version=__version__, staged=staged.counts, files_skipped=staged.skipped,
                             links_left_out=staged.links, files_unreadable=staged.unreadable, excluded=staged.excluded,
                             checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read, not_graded=staged.not_graded,
