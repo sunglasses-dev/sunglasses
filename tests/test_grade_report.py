@@ -102,6 +102,8 @@ def test_without_a_key_the_report_is_written_unsigned_with_the_plain_line(monkey
     assert "no receipts key on this machine" in out and "sunglasses receipts init" in out and "somewhere else" in out
     doc = json.loads(report.read_text())
     assert "attestation" not in doc and doc["check_fixes"]
+    assert doc["unsigned"] == {"code": "no_receipts_key", "line": "This report is not signed: there was no receipts key on the machine that made it."}
+    assert "new file name" in out and "never written over" in out         # the retry does not run into the file just written
     assert attest.verify_report(report.read_bytes()).exit_code() == 1      # an unsigned report does not pass verify
 
 
@@ -175,10 +177,11 @@ def test_a_value_the_signed_form_refuses_gives_one_plain_line_and_an_unsigned_re
                           "--report", str(report))
     assert "Traceback" not in out + err
     assert ("Not signed: the report holds a value that cannot be signed "
-            "($.checks[2].notes[0].file: control character U+0009). It is written without a signature.") in out
+            "($.checks[2].notes[0].file: control character U+0009). It is written without a signature, and the file says so.") in out
     assert "cannot be used (NotSignable)" not in out         # the key line is not borrowed for this
     doc = json.loads(report.read_text())
     assert "attestation" not in doc and doc["check_fixes"]
+    assert doc["unsigned"]["code"] == "value_not_signable" and "not signed" in doc["unsigned"]["line"]
     assert f"Report written to {report}" in out
 
 

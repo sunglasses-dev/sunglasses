@@ -176,7 +176,7 @@ def test_with_the_free_text_the_page_keeps_the_free_view_and_puts_fixes_before_t
     assert text.startswith("Sunglasses grade  D") and "Coverage  read: x." in text
     assert text.index("Fix texts from pack") < text.index("Known limits") < text.index("Result of an automated scan")
     assert text.count("Known limits") == 1
-    assert "FILE is the file named on the line above them" in text
+    assert "FILE stands for each file named on the line above them, in turn." in text
 
 
 def test_a_clean_run_says_no_fix_text_is_needed(pack):

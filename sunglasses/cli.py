@@ -2805,9 +2805,9 @@ def _receipts_init(home):
     print(f"  {DIM}Keep this fingerprint somewhere other than this machine. The key "
           f"beside a log\n  gives portability, not trust.\n"
           f"  To check a receipts log: `sunglasses receipts --verify --fingerprint <it>` "
-          f"says KEY_TRUSTED.\n"
+          f"says KEY_TRUSTED when the log also passes its checks.\n"
           f"  To check a signed report: `sunglasses verify report.json --key-fp <it>` "
-          f"exits 0.{RESET}\n")
+          f"exits 0 when the report also passes its checks.{RESET}\n")
     return 0
 
 
@@ -4377,7 +4377,10 @@ def main():
     receipts_parser.set_defaults(func=cmd_receipts)
 
     verify_parser = subparsers.add_parser(
-        "verify", help="Check the signed attestation inside a report file")
+        "verify", help="Check the signed attestation inside a report file",
+        description="Check the signed attestation inside a report file. The signature covers the report's "
+                    "content as the file parses, not its exact bytes: spacing and key order can differ "
+                    "and the check still holds; any change to a value, or to which members exist, fails it.")
     verify_parser.add_argument("report", help="The report file, or - for standard input")
     verify_parser.add_argument(
         "--key-fp", metavar="FP", default=None,
@@ -4828,6 +4831,12 @@ def _paid_report(path, doc):
     lines = []
     from . import attest as _attest              # stdlib only; the signature code loads inside sign_report
     from .firewall import sunglasses_home
+
+    def unsigned(code, line):
+        """The report is written without a signature, and the file says so, with the reason."""
+        paid["unsigned"] = {"code": code, "line": _UNSIGNED_LINES[code]}
+        lines.append(line)
+
     try:
         ref = state.licence.licence_id
         try:
@@ -4837,17 +4846,37 @@ def _paid_report(path, doc):
             signed = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
                                          formula_version=doc["formula_version"], licence_ref=None)
         paid = signed
-        lines.append("Signed with your receipts key. Check it with: sunglasses verify " + path
-                     + " --key-fp <your fingerprint>")
+        fingerprint = paid["attestation"]["signer_fp"]
+        lines.append("Signed with your receipts key, fingerprint " + fingerprint + ". Write it down somewhere other than this machine. "
+                     "Check the report with: sunglasses verify " + _verify_path_hint(path) + " --key-fp " + fingerprint)
     except _attest.NotSignable as exc:            # a value the signed form refuses; the report is still written
-        lines.append("Not signed: the report holds a value that cannot be signed (" + str(exc) + "). It is written without a signature.")
+        unsigned("value_not_signable", "Not signed: the report holds a value that cannot be signed (" + _grade.display_name(str(exc)[:200])
+                 + "). It is written without a signature, and the file says so.")
     except _attest.NoKey:
-        lines.append("Not signed: there is no receipts key on this machine. Run `sunglasses receipts init`, write the fingerprint it prints down somewhere else, then run this again.")
+        unsigned("no_receipts_key", "Not signed: there is no receipts key on this machine. The report is written without a signature, and the file says so. "
+                 "To get a signed one: run `sunglasses receipts init`, write the fingerprint it prints down somewhere else, then run this command again "
+                 "with a new file name (a report file is never written over, so remove this one or choose another name).")
     except ImportError:
-        lines.append("Not signed: signing needs the receipts extra: " + _RECEIPTS_EXTRA)
+        unsigned("receipts_extra_missing", "Not signed: signing needs the receipts extra: " + _RECEIPTS_EXTRA)
     except Exception as exc:                      # a key the owner alone must read, or a key that cannot sign
-        lines.append("Not signed: your receipts key cannot be used (" + exc.__class__.__name__ + ").")
+        unsigned("key_unusable", "Not signed: your receipts key cannot be used (" + exc.__class__.__name__ + ").")
     return paid, lines
+
+
+_UNSIGNED_LINES = {
+    "no_receipts_key": "This report is not signed: there was no receipts key on the machine that made it.",
+    "value_not_signable": "This report is not signed: it holds a value the signed form does not take.",
+    "receipts_extra_missing": "This report is not signed: signing needs the receipts extra, which was not installed.",
+    "key_unusable": "This report is not signed: the receipts key on the machine that made it could not be used.",
+}
+
+
+def _verify_path_hint(path):
+    """The report's path as it can be pasted after `sunglasses verify`: quoted, or a plain name when the path holds
+    a control or direction character, which is never sent to a terminal as it is."""
+    import shlex
+    from . import paid_view as _pv
+    return shlex.quote(path) if not _pv._CONTROLISH.search(path) else "<the report file>"
 
 
 def _report_text(paid):
@@ -4861,24 +4890,60 @@ def _report_text(paid):
 
 
 def _write_report_file(path, paid):
-    """Write the report to a new file, owner-only; an existing file or a link is never written over."""
-    text = _report_text(paid)
+    """Publish the report as a new owner-only file. It is written and synced under a temporary name in the
+    same folder and then linked to the final name without replacing anything, so the final name never holds
+    a part of a report, an existing file or a link is never written over, and a failure leaves nothing behind."""
+    import errno
+    data = _report_text(paid).encode("utf-8")
     nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+    final = os.path.abspath(path)
+    parent = os.path.realpath(os.path.dirname(final))      # one resolved folder for both names below
+    final = os.path.join(parent, os.path.basename(final))
+    temporary = os.path.join(parent, ".sunglasses-report-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex()))
+
+    def remove(name):
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
     try:
-        data = text.encode("utf-8")
-        while data:                               # a write may take fewer bytes than it was given
-            data = data[os.write(fd, data):]
+        view = data
+        while view:                                # a write may take fewer bytes than it was given, never none
+            taken = os.write(fd, view)
+            if taken <= 0:
+                raise OSError(errno.EIO, "a write made no progress")
+            view = view[taken:]
         os.fsync(fd)
     except BaseException:
         os.close(fd)
-        try:
-            os.unlink(path)                       # this run made the file (O_EXCL): a part of a report is not left behind
-        except OSError:
-            pass
+        remove(temporary)
         raise
-    else:
-        os.close(fd)
+    os.close(fd)
+    try:
+        try:
+            os.link(temporary, final)              # fails if the name exists, a link included: nothing is replaced
+        except FileExistsError:
+            raise
+        except OSError:
+            # a folder that takes no hard links: make the final name directly, whole or removed again
+            out = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+            try:
+                view = data
+                while view:
+                    taken = os.write(out, view)
+                    if taken <= 0:
+                        raise OSError(errno.EIO, "a write made no progress")
+                    view = view[taken:]
+                os.fsync(out)
+            except BaseException:
+                os.close(out)
+                remove(final)
+                raise
+            os.close(out)
+    finally:
+        remove(temporary)
 
 
 WINDOWS_REPORT_LINE = "No report written: on Windows this version cannot lock the report file to your account yet."
@@ -4994,12 +5059,11 @@ def cmd_grade(args):
                 paid = None
     if paid is not None:
         from . import paid_view as _paid_view
-        sys.stdout.write(json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n" if args.json
-                         else _paid_view.render_text(paid, free_text=_grade.render_text(doc)))
+        sys.stdout.write(_report_text(paid) if args.json else _paid_view.render_text(paid, free_text=_grade.render_text(doc)))
     else:
         sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
     if paid_lines:
-        print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {report}" if paid is not None else ""),
+        print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {_grade.display_name(report)}" if paid is not None else ""),
               file=sys.stderr if args.json else sys.stdout)
     if readme_line is not None:
         # One JSON document on stdout under --json, so the README line goes to stderr there.

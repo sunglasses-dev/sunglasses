@@ -118,3 +118,11 @@ def test_receipts_init_names_the_check_for_a_report_and_the_check_for_a_log(tmp_
     assert "sunglasses verify report.json --key-fp <it>" in text
     assert "sunglasses receipts --verify --fingerprint <it>" in text
     assert fingerprint in text
+
+
+def test_the_verify_help_says_the_signature_covers_the_content_not_the_exact_bytes():
+    import subprocess, sys
+    out = subprocess.run([sys.executable, "-m", "sunglasses", "verify", "--help"], capture_output=True, text=True,
+                         cwd=str(__import__("pathlib").Path(__file__).parent.parent)).stdout
+    flat = " ".join(out.split())
+    assert "not its exact bytes" in flat and "spacing and key order can differ" in flat

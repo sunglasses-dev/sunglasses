@@ -27,6 +27,7 @@ same bytes.
 from __future__ import annotations
 
 import copy
+import re
 
 from . import taxonomy
 
@@ -144,6 +145,24 @@ def build(free_doc: dict, pack, *, findings_all=None, findings_total=None) -> di
     return doc
 
 
+_CONTROLISH = re.compile("[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ud800-\udfff]")
+
+
+def _display_name(text):
+    from .grade import display_name
+    return display_name(text)
+
+
+def _term_safe(text):
+    """A file name as it is written to a terminal: unchanged when it holds no control or direction character,
+    else in the grade's display form. The data keeps the name as the grade gave it."""
+    return _display_name(text) if isinstance(text, str) and _CONTROLISH.search(text) else text
+
+
+def _where(files):
+    return "; ".join(f"{_term_safe(f['file'])} line {', '.join(str(n) for n in f['lines'])}" for f in files)
+
+
 def _fix_lines(fix, indent="    "):
     lines = [f"{indent}{fix['title']}", f"{indent}{fix['why']}"]
     lines += [f"{indent}{n}. {step}" for n, step in enumerate(fix["steps"], 1)]
@@ -168,25 +187,25 @@ def _ref_lines(refs, indent):
 def _fix_sections(doc: dict) -> list:
     lines = [f"Fix texts from pack {doc['pack']['pack_version']}", ""]
     if doc["check_fixes"] or doc["note_fixes"] or doc["findings_all"]:
-        lines += ["In the commands below, FILE is the file named on the line above them.", ""]
+        lines += ["In the commands below, FILE stands for each file named on the line above them, in turn.", ""]
     if doc["check_fixes"]:
         lines.append("Failed checks")
         for item in doc["check_fixes"]:
-            where = "; ".join(f"{f['file']} line {', '.join(str(n) for n in f['lines'])}" for f in item["files"])
+            where = _where(item["files"])
             lines.append(f"  {item['name']}: {where}" if where else f"  {item['name']}")
             lines += _fix_lines(item["fix"]) if item["fix"] else ["    No fix text in this pack for this check."]
         lines.append("")
     if doc["note_fixes"]:
         lines.append("Notes (the letter does not move)")
         for item in doc["note_fixes"]:
-            where = "; ".join(f"{f['file']} line {', '.join(str(n) for n in f['lines'])}" for f in item["files"])
+            where = _where(item["files"])
             lines.append(f"  {item['name']}: {where}")
             lines += _fix_lines(item["fix"])
         lines.append("")
     if doc["findings_all"]:
         lines.append("Findings")
         for item in doc["findings_all"]:
-            at = (item["file"] if item["file"] else "(no file named)") + (f" line {item['line']}" if item["line"] else "")
+            at = (_term_safe(item["file"]) if item["file"] else "(no file named)") + (f" line {item['line']}" if item["line"] else "")
             lines.append(f"  [{item['severity']}] {item['name']}: {at}")
             if item["fix"]:
                 lines += _fix_lines(item["fix"])
@@ -200,8 +219,26 @@ def _fix_sections(doc: dict) -> list:
             lines += _fix_lines(item["fix"])
         lines.append("")
     if len(lines) == 2:
-        lines += ["Nothing in this run needs a fix text.", ""]
+        lines += _nothing_selected(doc)
     return lines
+
+
+def _nothing_selected(doc):
+    """What to say when no fix text was selected: 'nothing needs one' only when that is the whole truth."""
+    scanned = doc.get("scanned") or {}
+    incomplete = any(scanned.get(k) for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable",
+                                                "folders_not_entered", "not_graded"))
+    incomplete = incomplete or bool((doc.get("coverage") or {}).get("not_checked"))
+    with_row = {item["key"] for item in doc["note_fixes"]}
+    unrowed_notes = sum(1 for row in doc.get("checks", []) if row.get("notes") and row.get("key") not in with_row)
+    if not incomplete and not unrowed_notes:
+        return ["Nothing in this run needs a fix text.", ""]
+    why = []
+    if incomplete:
+        why.append("the scan did not cover everything (see the coverage lines above)")
+    if unrowed_notes:
+        why.append(f"{unrowed_notes} note(s) have no fix text in this pack")
+    return ["No fix text was selected for this run. That does not mean nothing needs attention: " + "; ".join(why) + ".", ""]
 
 
 # The heading the free page puts before the limits (the new one first); the fix texts go right above it.
@@ -220,7 +257,7 @@ def render_text(doc: dict, free_text: str = None) -> str:
             if at >= 0:
                 return free_text[:at + 1] + fixes + free_text[at + 1:]
         return free_text + "\n" + fixes
-    lines = [f"Report Card, paid view. Result of an automated scan on {doc['date']}.", f"Letter {doc['letter']}.", ""]
+    lines = [f"Report Card, paid view. Result of an automated scan on {doc['date']} UTC.", f"Letter {doc['letter']}.", ""]
     lines += _fix_sections(doc)
     lines += ["What this letter does not cover"] + [f"  - {t}" for t in doc.get("known_limits", [])]
     return "\n".join(lines) + "\n"
