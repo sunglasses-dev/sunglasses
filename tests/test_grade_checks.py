@@ -537,9 +537,11 @@ def test_a_slow_long_file_is_stopped_and_not_a_pass(monkeypatch):
     block = "<a" * 20 + " hidden" * 35 + ">\n"
     text = block * (400_000 // len(block))
     began = _t.perf_counter()
-    got = gc.run_checks(text, "CLAUDE.md", seconds=1.0)
+    got = gc.run_checks(text, "CLAUDE.md", seconds=0.01)             # less than a child needs to start: it cannot finish
     assert _t.perf_counter() - began < 6.0
-    assert all(v == gc.BUDGET_TIME for v in got.values()) or all(isinstance(v, list) or v is None for v in got.values())
+    assert set(got) == set(gc.available()) and set(got.values()) == {gc.BUDGET_TIME}    # every check says it did not finish
+    ok = gc.run_checks(text, "CLAUDE.md", seconds=120)               # control: given the time, the same text gets an answer for every check
+    assert set(ok) == set(gc.available()) and gc.BUDGET_TIME not in ok.values()
     again = gc.run_checks(text, "CLAUDE.md", seconds=0)
     assert set(again.values()) == {gc.BUDGET_TIME}
 
