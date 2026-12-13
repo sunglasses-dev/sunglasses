@@ -527,11 +527,11 @@ TWIN_NAMES_IN = True      # a twin spelling of an agent file name is graded and 
 SUBMODULE_NAMED_IN = True  # an unfetched submodule folder is named in the not graded list (#711 72ae09d5)
 NO_GIT_PROGRAM_IN = True  # the grade starts no git program (T32, stacked on #711)
 NO_NOTHING_CHANGED_IN = True  # no page of the report, verify or grade says nothing changed (T31's rows)
-CHILD_ISOLATED_IN = False   # the child that reads a long file does not import from the folder being graded
-PROJECT_CONFIG_SAFE_IN = False  # the machine check reads no pipe and no link out as the working folder's project config
-EXCLUDED_LINK_SAFE_IN = False   # an excluded starting folder that is a link out lists no name from outside
-LETTER_RULES_IN = False          # a check that does not finish says so, no letter without a finished file, one price for what is not read
-EXCLUDE_FOLDER_NO_CAP_IN = False  # a folder without agent files left out by exclude costs nothing (letter A, listed); False = it still caps at B
+CHILD_ISOLATED_IN = True   # the child that reads a long file does not import from the folder being graded
+PROJECT_CONFIG_SAFE_IN = True  # the machine check reads no pipe and no link out as the working folder's project config
+EXCLUDED_LINK_SAFE_IN = True   # an excluded starting folder that is a link out lists no name from outside
+LETTER_RULES_IN = True          # a check that does not finish says so, no letter without a finished file, one price for what is not read
+EXCLUDE_FOLDER_NO_CAP_IN = True  # a folder without agent files left out by exclude costs nothing (letter A, listed); False = it still caps at B
 
 
 def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Path, fp: str) -> None:
