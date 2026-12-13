@@ -260,7 +260,9 @@ def _list_agent_files(st_out, full_d, root, reason, already=0):
             break
     if extra:
         rel_d = os.path.relpath(full_d, root).replace(os.sep, "/")
-        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT), "names_cut"))
+        # A folder the grade never enters (a dependency folder) is listed and costs nothing, cut or not; a folder the path rules cover is not.
+        cut_reason = "names_cut_listed" if reason == "left_out_folder" else "names_cut"
+        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT), cut_reason))
     return named
 
 
@@ -343,7 +345,7 @@ def _run_config_check(st_out, rel, data):
         if st_out.checks.get(key) is None:
             continue                                      # a check this build does not have, or one that did not run
         st_out.checks[key][rel] = sorted(set(st_out.checks[key].get(rel, [])) | set(lines))
-    if _cc.read_in_part(data.decode("utf-8", errors="replace")):
+    if _cc.read_in_part(data.decode("utf-8", errors="replace"), rel):
         st_out.not_graded.append((rel, "read_in_part"))   # a string or a nesting past what the reader follows: said, not silent
         st_out.skipped += 1
 

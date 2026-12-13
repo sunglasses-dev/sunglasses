@@ -129,6 +129,7 @@ NOT_GRADED_REASONS = {
     "pointer_text": ("file", "holds a pointer to content kept elsewhere, not the content itself"),
     "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
+    "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name"),
     "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
 }
 MAX_NOT_GRADED_SHOWN = 20
@@ -173,7 +174,7 @@ LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind tak
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
-    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out.",   # the list the collector skips
+    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out; an agent file inside one is named and not graded, and costs nothing.",   # the list the collector skips
     "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
@@ -600,7 +601,7 @@ def _names_not_listed(not_graded):
     """How many agent files a cut list stands for beyond the one pair that says so (a pair of the reason names_cut carries the number)."""
     more = 0
     for name, reason in not_graded:
-        if reason == "names_cut":
+        if reason in ("names_cut", "names_cut_listed"):
             found = _CUT_NAME.search(name)
             if found:
                 more += max(0, int(found.group(1)) - 1)

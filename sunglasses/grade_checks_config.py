@@ -59,8 +59,15 @@ _READS = re.compile(r"(?<![\w-])(?:cat|base64|tar|zip|gzip|xxd|openssl\s+enc|les
 _MAX_DEPTH = 40
 
 
-def read_in_part(text):
-    """True when the config reader cut something silently: a string longer than it reads, or nesting deeper than it follows."""
+_MAX_ROWS = 200000                # a TOML file is read to this many lines
+_MAX_JOIN = 200                   # a TOML value that runs over lines is joined to this many lines
+
+
+def read_in_part(text, path=""):
+    """True when the config reader cut something silently: a string longer than it reads, nesting deeper than it follows,
+    or (a TOML file) lines past the row limit or a value that runs over more lines than are joined."""
+    if path and _is_toml(path) and _toml_cut(text):
+        return True
     if any(len(m.group()) > _MAX_COMMAND + 2 for m in _LITERAL.finditer(text)):
         return True
     depth, in_str, esc = 0, False, False
@@ -362,11 +369,22 @@ def _balanced(value):
     return depth <= 0
 
 
-def _toml_items(text):
+def _toml_cut(text):
+    """True when `_toml_items` stops short: more lines than the row limit, or a value still open after the join limit."""
+    rows = text.split("\n")
+    if len(rows) > _MAX_ROWS:
+        return True
+    cut = []
+    for _ in _toml_items(text, cut):
+        pass
+    return bool(cut)
+
+
+def _toml_items(text, cut=None):
     """(line, table name, key, value text) for every key line; a value that runs over lines is joined (to a bound)."""
     rows = text.split("\n")
     table, i = "", 0
-    while i < len(rows) and i < 200000:
+    while i < len(rows) and i < _MAX_ROWS:
         row = rows[i]
         stripped = row.strip()
         i += 1
@@ -383,10 +401,12 @@ def _toml_items(text):
         key = kv.group(1).strip().strip('"').strip("'")
         value = _strip_comment(kv.group(2))
         joined = 0
-        while not _balanced(value) and i < len(rows) and joined < 200:
+        while not _balanced(value) and i < len(rows) and joined < _MAX_JOIN:
             value += "\n" + _strip_comment(rows[i])
             i += 1
             joined += 1
+        if cut is not None and joined >= _MAX_JOIN and not _balanced(value):
+            cut.append(line)
         yield line, table, key, value.strip()
 
 

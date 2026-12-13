@@ -97,7 +97,7 @@ def test_the_cut_for_pruned_folders_is_counted_across_them(tmp_path, monkeypatch
     folder = _tree(tmp_path / "f", files)
     staged = grade_inputs.stage_files(str(folder), str(tmp_path / "stage"))
     listed = [p for p in staged.not_graded if p[1] == "left_out_folder"]
-    assert len(listed) == 4 and any(r == "names_cut" and "2 more agent files" in n for n, r in staged.not_graded)
+    assert len(listed) == 4 and any(r == "names_cut_listed" and "2 more agent files" in n for n, r in staged.not_graded)
 
 
 def test_below_the_limit_no_cut_is_recorded(tmp_path):
