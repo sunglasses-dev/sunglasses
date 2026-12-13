@@ -46,6 +46,7 @@ LICENCE_FILE = "licence.json"
 PACK_SUFFIX = ".sgpack"
 PAID_DIR = "paid"
 POINTER_FILE = "CURRENT"
+WRITTEN_FILE = "installed-files.list"      # inside each folder this program makes: the names it put there, one per line
 _GEN_NAME = re.compile(r"gen-[0-9a-f]{16}")                   # used with fullmatch: no line break at the end
 _POINTER_TEMP = re.compile(r"\.pointer\.[0-9]+\.[0-9a-f]{8}\.tmp")       # what an install that was stopped leaves behind
 MAX_LICENCE_BYTES = 8 * 1024
@@ -180,9 +181,10 @@ class _Unstable(ValueError):
     """The file could not be read completely, or changed while it was read. `renamed` is True
     when the name pointed at another file (or none) once the bytes were read."""
 
-    def __init__(self, text, renamed=False):
+    def __init__(self, text, renamed=False, grew=False):
         super().__init__(text)
         self.renamed = renamed
+        self.grew = grew                       # the file passed the size check, then grew past the limit while it was read
 
 
 def _read_some(fd: int, count: int) -> bytes:
@@ -217,21 +219,22 @@ def _read_regular(path, limit: int, *, dir_fd=None) -> bytes | None:
             chunks.append(chunk)
             total += len(chunk)
             if total > limit:
-                raise ValueError("too large")
+                raise _Unstable("the file grew past the size limit while it was read", grew=True)
         data = b"".join(chunks)
         after = os.fstat(fd)
+        if len(data) != opened.st_size or after.st_size != opened.st_size:
+            raise _Unstable("the file ended early or changed while it was read")
+        # The name once more, after the bytes and while the file is still held open (a held file's number cannot be given to
+        # another file): it must still designate the file that was read.
+        try:
+            named = os.lstat(path, dir_fd=dir_fd)
+        except OSError:
+            raise _Unstable("the name no longer designates the file that was read", renamed=True) from None
+        if (not stat.S_ISREG(named.st_mode) or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
+                or named.st_size != len(data)):
+            raise _Unstable("the name designates another file than the one that was read", renamed=True)
     finally:
         os.close(fd)
-    if len(data) != opened.st_size or after.st_size != opened.st_size:
-        raise _Unstable("the file ended early or changed while it was read")
-    # The name once more, after the bytes: it must still designate the file that was read.
-    try:
-        named = os.lstat(path, dir_fd=dir_fd)
-    except OSError:
-        raise _Unstable("the name no longer designates the file that was read", renamed=True) from None
-    if (not stat.S_ISREG(named.st_mode) or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
-            or named.st_size != len(data)):
-        raise _Unstable("the name designates another file than the one that was read", renamed=True)
     return data
 
 
@@ -514,33 +517,35 @@ def load_pack(licence: LicenceResult, home=None, *, verify_pack=None,
     return PaidState(licence, PACK_OK, _pack_line(PACK_OK), pack)
 
 
+def _read_pair(home, folder, today, trusted_keys, verify_pack, formula_version):
+    licence = check_licence(home, today=today, trusted_keys=trusted_keys, path=folder / LICENCE_FILE)
+    return licence, load_pack(licence, home, verify_pack=verify_pack, formula_version=formula_version, folder=folder)
+
+
 def paid_state(home=None, *, today=None, trusted_keys=None, verify_pack=None,
                formula_version=None) -> PaidState:
     """Licence first, then the pack, both from the one folder the pointer names.
     Anything short of both = the free summary.
 
-    A renewal can finish between the two reads and remove the folder being read. When the licence
-    or the pack is gone, the pointer is read once more and, if it names another folder, both files
-    are read again from it."""
-    state = None
-    for attempt in (0, 1):
-        try:
-            folder = live_folder(home)
-        except (ValueError, OSError):
-            licence = _result(MALFORMED)
-            return PaidState(licence, PACK_NOT_CHECKED, licence.line)
-        licence = check_licence(home, today=today, trusted_keys=trusted_keys, path=folder / LICENCE_FILE)
-        state = load_pack(licence, home, verify_pack=verify_pack, formula_version=formula_version, folder=folder)
-        gone = licence.status == ABSENT or (licence.ok and state.pack_status == PACK_ABSENT)
-        if attempt == 0 and gone:
-            try:
-                again = live_folder(home)
-            except (ValueError, OSError):
-                return state
-            if again != folder:
-                continue
+    A renewal can finish while the pair is being read: the pointer moves, and a file of the folder that was
+    named goes away or is seen to change. Whenever the first read is not a good pair, the pointer is read ONCE
+    more; if it names another folder, both files are read again from that folder, and that second read is the
+    answer. The pointer is read twice in all."""
+    try:
+        folder = live_folder(home)
+    except (ValueError, OSError):
+        licence = _result(MALFORMED)
+        return PaidState(licence, PACK_NOT_CHECKED, licence.line)
+    licence, state = _read_pair(home, folder, today, trusted_keys, verify_pack, formula_version)
+    if licence.ok and state.pack_status in (PACK_OK, PACK_TOO_NEW):
         return state
-    return state
+    try:
+        again = live_folder(home)
+    except (ValueError, OSError):
+        return state
+    if again == folder:
+        return state
+    return _read_pair(home, again, today, trusted_keys, verify_pack, formula_version)[1]
 
 
 # ------------------------------------------------------------------ the buyer's commands
@@ -637,6 +642,8 @@ SYNC_LINE = ("The new files could not be confirmed as written to disk (the folde
              "If the computer loses power soon, run this command again.")
 DOTDOT_LINE = ("Not installed: SUNGLASSES_HOME has a '..' in it. Set it to a plain folder path with no '..' "
                "and no links in it, or leave it unset.")
+SWITCHED_LINE = ("The new licence is installed, but a later step stopped. Run `sunglasses licence status` to see what the "
+                 "paid report reads now.")
 CHANGED_LINE = ("Not installed: the paid folder changed while the files were being written. "
                 "Your earlier licence and pack are unchanged.")
 SEARCH_ONLY_LINE = ("Not installed: a folder on the way to the paid folder cannot be listed. Copy the licence "
@@ -795,6 +802,9 @@ def _current_file(dir_fd: int, name: str, limit: int, what: str):
     try:
         return _read_regular(name, limit, dir_fd=dir_fd)
     except _Unstable as moved:
+        if moved.grew:
+            raise _Refuse(f"Not installed: the {what} file grew past its size limit while it was being read, run again. "
+                          f"Your earlier licence and pack are unchanged.") from None
         if moved.renamed:
             raise _Refuse(f"Not installed: the {what} file changed while it was being read, run again. "
                           f"Your earlier licence and pack are unchanged.") from None
@@ -831,64 +841,117 @@ def _live_dir(root_fd: int):
         raise _unreadable("licence and pack folder") from None
 
 
+class _GenLeft(OSError):
+    """Making the new folder failed, and the part-made folder could not be removed either; `name` is what stays."""
+
+    def __init__(self, name):
+        super().__init__(errno.EIO, "a folder made for this install could not be set up")
+        self.name = name
+
+
 def _make_gen(root_fd: int) -> tuple:
-    """A new owner-only folder for the next pair: (name, descriptor)."""
+    """A new owner-only folder for the next pair: (name, descriptor, (device, number)). When setting it up fails
+    and the folder cannot be removed, _GenLeft names what stays, so the install can say so."""
     name = "gen-" + secrets.token_hex(8)
     os.mkdir(name, 0o700, dir_fd=root_fd)
+    fd = None
     try:
         fd = os.open(name, os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW, dir_fd=root_fd)
-    except BaseException:
-        _remove_gen(root_fd, name)
-        raise
-    try:
         os.fchmod(fd, 0o700)
-    except BaseException:
-        os.close(fd)
-        _remove_gen(root_fd, name)
+        held = os.fstat(fd)
+        return name, fd, (held.st_dev, held.st_ino)
+    except BaseException as why:
+        if fd is not None:
+            os.close(fd)
+        if not _remove_gen(root_fd, name):
+            raise _GenLeft(name) from why
         raise
-    return name, fd
 
 
-def _remove_gen(root_fd: int, name: str, written=()) -> bool:
-    """Remove one generation folder: the licence and pack files this program writes into it (and
-    any other name `written` lists, for the install that is making it), then the folder. Anything
-    else in it stays, and so does the folder. False when the folder stays."""
+def _listed_names(fd: int):
+    """The names our own list file in this folder gives, or None when there is no usable list. Only names of the shape this
+    program writes are taken: plain names, with no path part; any other line makes the whole list unusable."""
+    try:
+        raw = _read_regular(WRITTEN_FILE, 4096, dir_fd=fd)
+    except (ValueError, OSError):
+        return None
+    if raw is None:
+        return None
+    try:
+        names = raw.decode("utf-8").split("\n")
+    except UnicodeError:
+        return None
+    if names and names[-1] == "":
+        names.pop()
+    if not names or len(names) > 64 or len(set(names)) != len(names):
+        return None
+    for name in names:
+        if not name or name in (".", "..", WRITTEN_FILE) or "/" in name or "\x00" in name or len(name) > 255:
+            return None
+    return names
+
+
+def _remove_gen(root_fd: int, name: str, expect=None) -> bool:
+    """Remove one generation folder this program made: exactly the files its own list file names, the list, then the
+    folder if nothing else is in it. A folder with no list of ours is only removed when it is empty. With `expect`
+    (device, number) the folder must still be the one this install made. False when the folder stays."""
     try:
         fd = os.open(name, os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW, dir_fd=root_fd)
     except FileNotFoundError:
         return True
     except OSError:
-        try:                                            # a folder this process cannot open: an empty one can still go
-            os.rmdir(name, dir_fd=root_fd)
-            return True
+        fd = None
+    if fd is not None:
+        try:
+            held = os.fstat(fd)
+            if expect is not None and (held.st_dev, held.st_ino) != tuple(expect):
+                return False
+            names = _listed_names(fd)
+            if names is not None:
+                gone = True
+                for entry in names:
+                    try:
+                        if stat.S_ISREG(os.lstat(entry, dir_fd=fd).st_mode):
+                            os.unlink(entry, dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        gone = False
+                if not gone:
+                    return False                  # our list stays until every file it names is gone, so a later sweep can finish
+                try:
+                    os.unlink(WRITTEN_FILE, dir_fd=fd)
+                except OSError:
+                    return False
         except OSError:
             return False
-    try:
-        try:
-            stays = False
-            for entry in os.listdir(fd):
-                if entry != LICENCE_FILE and not entry.endswith(PACK_SUFFIX) and entry not in written:
-                    stays = True
-                    continue
-                try:
-                    os.unlink(entry, dir_fd=fd)
-                except OSError:
-                    stays = True
         finally:
             os.close(fd)
-        if stays:
+    try:
+        if expect is not None and not _same_dir(root_fd, name, expect):
             return False
         os.rmdir(name, dir_fd=root_fd)
+    except FileNotFoundError:
+        return True
     except OSError:
         return False
     return True
+
+
+def _same_dir(root_fd: int, name: str, ident) -> bool:
+    try:
+        now = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISDIR(now.st_mode) and (now.st_dev, now.st_ino) == tuple(ident)
 
 
 def _sweep(root_fd: int, keep: str, previous):
     """After the new pair is live: remove older generation folders. The folder this install
     replaced stays (a reader may still be in it); it goes with the next install. A licence or pack
     left loose in the paid folder (put there by hand, before any install) goes: the pointer now
-    decides what is read, and a reader that finds a loose file gone reads the pointer again. Returns (how many items
+    decides what is read, and a reader that finds a loose file gone reads the pointer again. A generation folder goes only
+    through its own list file (see _remove_gen); one without our list stays and is counted. Returns (how many items
     stay, True), or (0, False) when the paid folder could not be listed."""
     stuck = 0
     try:
@@ -914,23 +977,32 @@ def _sweep(root_fd: int, keep: str, previous):
 
 
 def _carried_packs(live_fd, pack_bytes) -> list:
-    """The packs of the current pair that move into the new one when no new pack is given."""
+    """The packs of the current pair that move into the new one when no new pack is given. Every name that ends in the
+    pack suffix counts: whether a pack is expected is decided from the names, before anything is read. One that is not a
+    plain file, is empty or is over the size bound refuses the install (it is never left behind), and so do two packs
+    (the reader refuses a folder with two)."""
     if pack_bytes is not None or live_fd is None:
         return []
     try:
         names = sorted(n for n in os.listdir(live_fd) if n.endswith(PACK_SUFFIX))
     except OSError:
         raise _unreadable("pack") from None
+    if len(names) > 1:
+        raise _Refuse("Not installed: the pack kept from your earlier install is refused (there is more than one pack file; "
+                      "keep only the newest). Run this command again with --pack FILE and the current pack from your order. "
+                      "Your earlier licence and pack are unchanged.")
     carried = []
     for name in names:
         try:
-            if not stat.S_ISREG(os.lstat(name, dir_fd=live_fd).st_mode):
-                continue
+            plain = stat.S_ISREG(os.lstat(name, dir_fd=live_fd).st_mode)
         except OSError:
             raise _unreadable("pack") from None
-        data = _current_file(live_fd, name, MAX_PACK_BYTES, "pack")
-        if data:
-            carried.append((name, data))
+        data = _current_file(live_fd, name, MAX_PACK_BYTES, "pack") if plain else None
+        if not data:
+            raise _Refuse("Not installed: the pack kept from your earlier install is empty, too large or not a plain file. "
+                          "Run this command again with --pack FILE and the current pack from your order. "
+                          "Your earlier licence and pack are unchanged.")
+        carried.append((name, data))
     return carried
 
 
@@ -964,6 +1036,8 @@ class _Progress:
 
     def __init__(self):
         self.notes = []
+        self.sync_failed = False               # a folder did not accept a sync: nothing older is deleted in this run
+        self.switched = False                  # the pointer has moved: the new pair is what is read now
 
     def note(self, line: str) -> None:
         if line not in self.notes:
@@ -974,6 +1048,7 @@ def _sync(fd: int, progress: _Progress) -> None:
     try:
         os.fsync(fd)
     except OSError:
+        progress.sync_failed = True
         progress.note(SYNC_LINE)
 
 
@@ -1014,17 +1089,17 @@ def _publish(root_fd, walk, folder, data, new, pack_bytes, pack_name, progress, 
             os.close(live_fd)
     os.fchmod(root_fd, 0o700)                                  # only after every check above passed
 
-    gen_name = gen_fd = pointer_temp = None
-    written = []
+    gen_name = gen_fd = gen_ident = pointer_temp = None
+    left_name = None
     try:
         try:
-            gen_name, gen_fd = _make_gen(root_fd)
+            gen_name, gen_fd, gen_ident = _make_gen(root_fd)
+            put = [LICENCE_FILE] + ([pack_name] if pack_bytes is not None else []) + [n for n, _kept in carried]
+            _stage(gen_fd, ("\n".join(put) + "\n").encode("utf-8"), "list", name=WRITTEN_FILE)      # first: a stop leaves the list naming what may be there
             _stage(gen_fd, data, "licence", name=LICENCE_FILE)
             if pack_bytes is not None:
-                written.append(pack_name)
                 _stage(gen_fd, pack_bytes, "pack", name=pack_name)
             for name, kept in carried:
-                written.append(name)
                 _stage(gen_fd, kept, "pack", name=name)
             _sync(gen_fd, progress)
             if not _path_held(walk) or not _name_holds(root_fd, gen_name, gen_fd):
@@ -1039,12 +1114,15 @@ def _publish(root_fd, walk, folder, data, new, pack_bytes, pack_name, progress, 
                 raise _Refuse(CHANGED_LINE)
             try:
                 os.replace(pointer_temp, POINTER_FILE, src_dir_fd=root_fd, dst_dir_fd=root_fd)     # the one step that switches the pair
+                progress.switched = True
             except OSError:
                 raise _Refuse("Not installed: the files could not be put in place. "
                               "Your earlier licence and pack are unchanged.") from None
         except _Refuse as refusal:
             line = refusal.line
-        except OSError:
+        except OSError as why:
+            if isinstance(why, _GenLeft):
+                left_name = why.name
             line = "Not installed: the files could not be written. Your earlier licence and pack are unchanged."
         else:
             line = None
@@ -1058,10 +1136,12 @@ def _publish(root_fd, walk, folder, data, new, pack_bytes, pack_name, progress, 
         if pointer_temp is not None:
             _forget(root_fd, pointer_temp)
         extra = ()
-        if gen_name is not None and not _remove_gen(root_fd, gen_name, written):
-            extra = (f"A folder made for this install ({gen_name}) was left in place in the paid folder; "
+        if gen_name is not None and not _remove_gen(root_fd, gen_name, expect=gen_ident):
+            left_name = gen_name
+        if left_name is not None:
+            extra = (f"A folder made for this install ({left_name}) was left in place in the paid folder; "
                      f"the paid report does not use it, so delete it when you can.",)
-        return CommandResult(False, 1, (line,) + extra)
+        return CommandResult(False, 1, (line,) + extra + tuple(progress.notes))
 
     # From here the new pair is live. Nothing below may say the earlier files are unchanged.
     lines = [f"Licence installed: {_short_org(new.org)}, valid until {new.expires} (UTC)."]
@@ -1073,19 +1153,26 @@ def _publish(root_fd, walk, folder, data, new, pack_bytes, pack_name, progress, 
         lines.append("Pack kept.")
     try:
         _sync(root_fd, progress)
-        stuck, listed = _sweep(root_fd, gen_name, live_name)
+        if progress.sync_failed:
+            stuck, listed = 0, True                  # a folder did not accept a sync: nothing older is deleted in this run
+        else:
+            stuck, listed = _sweep(root_fd, gen_name, live_name)
     except Exception:
         stuck, listed = 0, None
     lines.extend(progress.notes)
     if listed is None:
         lines.append(f"Tidying up the older files stopped early; the paid report does not use them. "
                      f"Folder: {printable(str(folder))}")
+    elif progress.sync_failed:
+        lines.append("Older files were left in place because the new files could not be confirmed on disk; the paid report "
+                     "does not use them. Run this command again once it can.")
     elif not listed:
         lines.append(f"Older files in the paid folder could not be listed, so none were tidied up; the paid report "
                      f"does not use them. Folder: {printable(str(folder))}")
     elif stuck:
-        lines.append(f"{stuck} older folder(s) or file(s) in the paid folder were left in place; the paid report "
-                     f"does not use them, so delete them when you can. Folder: {printable(str(folder))}")
+        lines.append(f"{stuck} older folder(s) or file(s) in the paid folder were left in place: they hold files this program "
+                     f"did not write, or could not be removed. The paid report does not use them, so delete them when you "
+                     f"can. Folder: {printable(str(folder))}")
     return CommandResult(True, 0, tuple(lines))
 
 
@@ -1172,10 +1259,14 @@ def install(file, pack=None, *, home=None, today=None, trusted_keys=None, verify
             _take_lock(dir_fd, lock_wait, notify)
             result = _publish(dir_fd, walk, folder, data, new, pack_bytes, pack_name, progress, today=today,
                               trusted_keys=trusted_keys, verify_pack=verify_pack, formula_version=formula_version)
-        except _Refuse as refusal:
-            result = _refused(1, refusal.line)
-        except OSError:
-            result = _refused(1, "Not installed: the files could not be written. Your earlier licence and pack are unchanged.")
+        except (_Refuse, OSError) as why:
+            if progress.switched:
+                # The pointer has moved: the new pair is what is read now, whatever stopped after it.
+                result = CommandResult(True, 0, (SWITCHED_LINE,) + tuple(progress.notes))
+            elif isinstance(why, _Refuse):
+                result = _refused(1, why.line)
+            else:
+                result = _refused(1, "Not installed: the files could not be written. Your earlier licence and pack are unchanged.")
         return result if result.ok else _undone(walk, result)
     finally:
         walk.close()

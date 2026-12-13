@@ -851,7 +851,7 @@ def test_only_the_new_pair_is_left_after_an_install(tmp_path, home, vendor):
     second = _live(home).name
     # the live folder, and the one it replaced (a reader may still be in it); nothing else
     assert sorted(os.listdir(home / "paid")) == sorted(["CURRENT", first, second])
-    assert sorted(os.listdir(_live(home))) == ["licence.json", "new.sgpack"]
+    assert sorted(os.listdir(_live(home))) == [licence.WRITTEN_FILE, "licence.json", "new.sgpack"]       # the pair and our own list of what we put there
     again = _write(tmp_path / "c.json", _licence(vendor, expires="2029-01-01", licence_id="L-NEWER"))
     assert _install(home, again, vendor, pack=new_pack).ok
     assert sorted(os.listdir(home / "paid")) == sorted(["CURRENT", second, _live(home).name])      # the oldest is gone now
@@ -895,9 +895,10 @@ def test_an_older_item_that_cannot_be_removed_after_a_good_install_is_a_note_wit
 def test_a_folder_with_a_pack_name_left_in_the_paid_folder_is_reported_like_a_file(tmp_path, home, vendor):
     source = _write(tmp_path / "licence.json", _licence(vendor))
     folder = home / "paid"
-    (folder / "stale.sgpack").mkdir(parents=True)
+    assert _install(home, source, vendor).ok                                  # a pointer now decides what is read
+    (folder / "stale.sgpack").mkdir()
     (folder / "stale.sgpack" / "inside.txt").write_text("x")
-    result = _install(home, source, vendor)
+    result = _install(home, _write(tmp_path / "l2.json", _licence(vendor, expires="2028-01-01", licence_id="L-2")), vendor)
     assert result.ok
     assert any(line.startswith("1 older folder(s) or file(s)") and "left in place" in line for line in result.lines)
     assert (folder / "stale.sgpack" / "inside.txt").read_text() == "x"       # what this program did not write is not deleted
@@ -907,10 +908,11 @@ def test_a_folder_with_a_pack_name_left_in_the_paid_folder_is_reported_like_a_fi
 def test_a_stale_file_named_with_a_banned_word_puts_no_banned_word_in_the_output(tmp_path, home, vendor):
     source = _write(tmp_path / "licence.json", _licence(vendor))
     folder = home / "paid"
+    assert _install(home, source, vendor).ok
     for bad in ("audit.sgpack", "certified.sgpack", "assessment.sgpack"):
         (folder / bad).mkdir(parents=True, exist_ok=True)
         (folder / bad / "inside.txt").write_text("x")
-    result = _install(home, source, vendor)
+    result = _install(home, _write(tmp_path / "l2.json", _licence(vendor, expires="2028-01-01", licence_id="L-2")), vendor)
     assert result.ok
     for line in result.lines:
         assert not any(word in line.lower() for word in BANNED), line
@@ -1493,7 +1495,7 @@ def test_no_pack_anywhere_still_installs_the_licence_and_says_how_to_add_one(tmp
 def test_the_folder_replaced_by_an_install_is_still_whole_after_it(tmp_path, home, vendor):
     first = _installed_with_strict_pack(tmp_path, home, vendor)
     assert _install(home, _renewal(tmp_path, vendor), vendor, verify=_verify_strict).ok
-    assert sorted(os.listdir(first)) == ["kept.sgpack", "licence.json"]       # both files, readable by anyone who was in it
+    assert sorted(os.listdir(first)) == [licence.WRITTEN_FILE, "kept.sgpack", "licence.json"]       # both files, readable by anyone who was in it
     third = _write(tmp_path / "third.json", _licence(vendor, expires="2030-06-01", licence_id="L-THIRD"))
     assert _install(home, third, vendor, verify=_verify_strict).ok
     assert not first.exists()                                               # one install later it goes
@@ -1709,7 +1711,7 @@ def test_a_folder_sync_that_fails_is_said_once_and_the_replaced_pair_is_still_th
     assert len(hits) == 2                                                    # the new folder and the paid folder both failed
     assert result.ok and result.lines.count(licence.SYNC_LINE) == 1
     assert "could not be confirmed as written to disk" in licence.SYNC_LINE and "run this command again" in licence.SYNC_LINE
-    assert sorted(os.listdir(first)) == ["licence.json", "old.sgpack"]       # the pair that was live is whole
+    assert sorted(os.listdir(first)) == [licence.WRITTEN_FILE, "licence.json", "old.sgpack"]       # the pair that was live is whole
     assert _pair(home, vendor) == ("L-NEW", "2026.12.16")
 
 
