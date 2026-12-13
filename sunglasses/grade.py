@@ -597,6 +597,13 @@ def _worse(a, b):
 _CUT_NAME = re.compile(r"\((?:at least )?([0-9]+) more agent files, not named\)\Z")
 
 
+def _date_words(doc):
+    """What the date on a letter is. A saved scan was made earlier by someone else: the date is the day it was graded, not the day it was scanned."""
+    if (doc.get("rule_set_flags") or {}).get("from_scan"):
+        return "Graded on %s UTC from a saved scan; the day the scan was made is not carried." % doc["date"]
+    return "Result of an automated scan on %s UTC." % doc["date"]
+
+
 def _names_not_listed(not_graded):
     """How many agent files a cut list stands for beyond the one pair that says so (a pair of the reason names_cut carries the number)."""
     more = 0
@@ -1080,7 +1087,7 @@ def render_badge(doc):
     if letter not in BADGE_COLORS or not valid_date(date):
         raise GradeInputError("the badge needs a graded document")
     width = _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH
-    title = "Sunglasses grade %s. Result of an automated scan on %s UTC." % (letter, date)
+    title = "Sunglasses grade %s. %s" % (letter, _date_words(doc))
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s">\n'
         '<title>%s</title>\n'
@@ -1156,8 +1163,12 @@ def render_text(doc):
     if rc is not None:
         n_on = len(_gc.enabled_checks())
         who = "The check reads" if n_on == 1 else f"The {_gc.count_word()} checks read"
-        lines.append(f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s) to the end; "
-                     f"the scan finished {rc['config_files_finished']} config file(s)."
+        some_unfinished = any(r["state"] == "not_finished" for r in doc["checks"])
+        # "To the end" is said only when no check broke or ran out of time on any file; else it is "at least one check finished".
+        lines.append((f"  At least one of the checks finished on {rc['instruction_files_finished']} instruction file(s) and skill(s) "
+                      f"(the checks that did not finish are named below); " if some_unfinished else
+                      f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s) to the end; ")
+                     + f"the scan finished {rc['config_files_finished']} config file(s)."
                      + ("" if rc["instruction_files_finished"] == rc["instruction_files_read"] and rc["config_files_finished"] == rc["config_files_read"]
                         else f" Staged: {rc['instruction_files_read']} instruction file(s), {rc['config_files_read']} config file(s)."))
     lines.append("")
@@ -1226,5 +1237,5 @@ def render_text(doc):
     lines.append("What this letter does not cover")
     lines.extend(f"  - {t}" for t in doc["known_limits"])
     lines.append("")
-    lines.append(f"Result of an automated scan on {doc['date']} UTC.  Input digest {doc['input_digest']}")
+    lines.append(f"{_date_words(doc)}  Input digest {doc['input_digest']}")
     return "\n".join(lines) + "\n"
