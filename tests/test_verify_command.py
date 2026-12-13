@@ -105,3 +105,16 @@ def test_a_tool_version_with_a_word_in_it_is_exit_2_and_prints_none_of_it(tmp_pa
     got = _cli(str(path), "--key-fp", fp)
     assert got.returncode == 2
     assert b"au" + b"dit" not in got.stdout.lower() and b"au" + b"dit" not in got.stderr.lower()
+
+
+def test_receipts_init_names_the_check_for_a_report_and_the_check_for_a_log(tmp_path):
+    env = {**os.environ, "PYTHONPATH": str(TREE), "SUNGLASSES_HOME": str(tmp_path)}
+    got = subprocess.run([sys.executable, "-m", "sunglasses", "receipts", "init"],
+                         capture_output=True, env=env, timeout=60)
+    text = got.stdout.decode()
+    assert got.returncode == 0, text
+    fingerprint = [w for w in text.split() if len(w) == 64][0]
+    # a buyer who signs reports finds the one command for a report beside the one for a log
+    assert "sunglasses verify report.json --key-fp <it>" in text
+    assert "sunglasses receipts --verify --fingerprint <it>" in text
+    assert fingerprint in text

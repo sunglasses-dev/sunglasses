@@ -2803,9 +2803,11 @@ def _receipts_init(home):
     print(f"\n  {GREEN}Receipt key created.{RESET}")
     print(f"  fingerprint  {BOLD}{fingerprint}{RESET}")
     print(f"  {DIM}Keep this fingerprint somewhere other than this machine. The key "
-          f"beside a log\n  gives portability, not trust: "
-          f"`sunglasses receipts --verify --fingerprint <it>`\n  is how a "
-          f"verification says KEY_TRUSTED.{RESET}\n")
+          f"beside a log\n  gives portability, not trust.\n"
+          f"  To check a receipts log: `sunglasses receipts --verify --fingerprint <it>` "
+          f"says KEY_TRUSTED.\n"
+          f"  To check a signed report: `sunglasses verify report.json --key-fp <it>` "
+          f"exits 0.{RESET}\n")
     return 0
 
 
