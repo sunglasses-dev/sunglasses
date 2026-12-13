@@ -802,8 +802,11 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     if not scored:
         if flagged or not_graded_files:
             named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
+            # Each name is counted once: a file left out is both a counter and a name in the not-graded list.
+            distinct = len({n for n, r in not_graded if NOT_GRADED_REASONS[r][0] in ("file", "folder", "excluded")})
+            extra = max(0, files_skipped + links_left_out + files_unreadable + folders_not_entered_n - distinct)
             raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read%s" %
-                                  (flagged + len(not_graded_files), (": " + named) if named else ""))
+                                  (distinct + unfinished + extra, (": " + named) if named else ""))
         if not_graded:
             raise GradeInputError("nothing to grade: no agent-facing file was read; named and not graded: " +
                                   ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN]))
