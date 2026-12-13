@@ -92,12 +92,19 @@ def _with_flags(doc, from_scan):
 def test_a5_a_saved_scan_is_not_dated_as_an_automated_scan_of_today():
     doc = _with_flags(tg._grade(tg._scan()), True)
     svg = grade.render_badge(doc)
-    assert "Graded on " + tg.DATE + " UTC from a saved scan" in svg and "automated scan" not in svg
+    assert "Graded on " + tg.DATE + " from a saved scan; when the scan ran is not known." in svg and "automated scan" not in svg
+    assert svg.count("from a saved scan") == 2                                       # the title and the label say it alike
 
 
 def test_a5_a_scan_made_by_this_run_keeps_the_old_words():
     doc = _with_flags(tg._grade(tg._scan()), False)
     assert "Result of an automated scan on " + tg.DATE + " UTC." in grade.render_badge(doc)
+
+
+def test_a5_a_typed_date_is_said_to_be_entered_by_hand_in_the_text_and_the_badge():
+    doc = dict(tg._grade(tg._scan()), date_given_by_hand=True)
+    assert "Graded on " + tg.DATE + " (date entered by hand)." in grade.render_text(doc)
+    assert "date entered by hand" in grade.render_badge(doc) and "automated scan" not in grade.render_badge(doc)
 
 
 def test_a6_to_the_end_is_not_said_when_a_check_did_not_finish_on_a_file():
@@ -298,3 +305,20 @@ def test_b3_a_linked_config_is_followed(tmp_path):
 
 def test_b3_a_missing_config_is_still_just_absent(tmp_path):
     assert _doctor_entries(tmp_path / "nothing.json") == ([], [])
+
+
+def test_c4_a_pattern_that_matched_nothing_is_not_printed_as_left_out(tmp_path):
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "CLAUDE.md").write_text("Run the tests.\n")
+    (folder / ".mcp.json").write_text("{}\n")
+    done = tg._run(str(folder), "--no-machine", "--date", tg.DATE, "--exclude", "nothing-here")
+    text = " ".join(done.stdout.split())
+    assert "1 pattern(s) given, 0 of them left something out" in text and "pattern(s) left out" not in text
+
+
+def test_c3_the_digest_moves_with_a_name_found_in_discovery_that_the_list_does_not_show(tmp_path, monkeypatch):
+    first = _walk_cut_digest(tmp_path / "one", ["a", "b", "c", "d", "e", "f"], monkeypatch)
+    second = _walk_cut_digest(tmp_path / "two", ["a", "b", "c", "d", "e", "g"], monkeypatch)
+    assert tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, not_graded=first)["not_graded"]["digest"] != \
+        tg._grade(tg._scan(), staged=tg.ALL_STAGED, checks=tg.ALL_PASS, not_graded=second)["not_graded"]["digest"]

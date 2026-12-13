@@ -617,10 +617,11 @@ def exit_facts(doc, not_graded, floor):
                   or any(r["state"] == "not_finished" for r in doc["checks"])
                   or any(r not in _LEFT_BY_FLAG and r not in _COSTS_NOTHING for r in reasons))
     by_flag = any(r in _LEFT_BY_FLAG for r in reasons)
+    unread_by_flag = any(r in ("excluded_file", "names_cut") for r in reasons)     # a folder with no agent file in it left nothing unread
     below = None if floor is None else LETTER_ORDER.index(doc["letter"]) > LETTER_ORDER.index(floor)
     if below:
         code = 1
-    elif incomplete or (floor is None and by_flag):
+    elif incomplete or (floor is None and unread_by_flag):
         code = 3
     else:
         code = 0
@@ -639,10 +640,10 @@ def _exit_words(facts):
 
 
 def _date_words(doc):
-    """What the date on a letter is. A saved scan was made earlier by someone else: the date is the day it was graded, not the day it was scanned."""
-    if (doc.get("rule_set_flags") or {}).get("from_scan"):
-        return "Graded on %s UTC from a saved scan; the day the scan was made is not carried." % doc["date"]
-    return "Result of an automated scan on %s UTC." % doc["date"]
+    """What the date on a letter is: the one sentence for the four cases (live or saved scan, clock or typed date), the same in the text, the badge
+    title and its label. A saved scan or a typed date is never called a scan made on that day."""
+    from . import report_date
+    return report_date.statement_for(doc)
 
 
 _CUT_REASONS = ("names_cut", "names_cut_listed")
@@ -1082,6 +1083,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             "links_left_out": links_left_out,
             "files_unreadable": files_unreadable,
             "folders_not_entered": folders_not_entered_n,
+            "patterns_that_left_something_out": excluded,
             "not_graded": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
         },
         "tool_version": tool_version,
@@ -1290,7 +1292,7 @@ def render_text(doc):
         else:
             lines.append("  Folder   " + gf["words"])
         lines.append(f"  Rules    set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")
-        set_flags = ([f"{rf['exclude_count']} pattern(s) left out"] if rf["exclude_count"] else []) + \
+        set_flags = ([f"{rf['exclude_count']} pattern(s) given, {doc['scanned']['patterns_that_left_something_out']} of them left something out"] if rf["exclude_count"] else []) + \
                     (["floor " + rf["fail_below"]] if rf["fail_below"] else []) + (["machine left out"] if rf["no_machine"] else []) + \
                     (["from a saved scan"] if rf["from_scan"] else [])
         lines.append("  Flags    " + (", ".join(set_flags) if set_flags else "none"))
