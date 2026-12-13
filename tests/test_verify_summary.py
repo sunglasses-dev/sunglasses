@@ -53,24 +53,59 @@ def test_a_full_pass_prints_the_commit_the_counts_and_the_rule_set(monkeypatch, 
     path, fp = _write(tmp_path, BODY)
     code, out = _verify(monkeypatch, str(path), "--key-fp", fp)
     assert code == 0
-    assert "graded     commit 0123456789ab; changes outside it" in out
+    assert "graded     the folder's HEAD file names commit 0123456789ab; the files were not compared with it" in out
     assert "counts     41 file(s) read; 2 agent file(s) not graded; 7 finding(s); 2 check(s) failed" in out
     assert "rules      set abababababab; date given by hand" in out
 
 
-def test_a_clean_folder_says_no_changes_outside_the_commit(monkeypatch, tmp_path):
+@pytest.mark.parametrize("dirty", [True, False, None])
+def test_the_report_never_says_nothing_changed_whatever_the_changed_flag_holds(monkeypatch, tmp_path, dirty):
     body = copy.deepcopy(BODY)
-    body["graded_folder"]["commit_dirty"] = False
+    body["graded_folder"]["commit_dirty"] = dirty
     body["date_given_by_hand"] = False
     path, fp = _write(tmp_path, body)
     _, out = _verify(monkeypatch, str(path), "--key-fp", fp)
-    assert "commit 0123456789ab; no changes outside it" in out and "date given by hand" not in out
+    graded = [line.strip() for line in out.splitlines() if line.strip().startswith("graded")]
+    assert graded == ["graded     the folder's HEAD file names commit 0123456789ab; the files were not compared with it"]
+    assert "no changes" not in out and "outside it" not in out and "date given by hand" not in out
+
+
+@pytest.mark.parametrize("state,line", [
+    ("no_folder", "graded     made from a saved scan document: no folder was read"),
+    ("not_a_git_folder", "graded     not a git folder: no commit is named"),
+    ("unavailable", "graded     the commit was not looked up"),
+])
+def test_a_report_with_no_commit_says_in_one_fixed_line_why(monkeypatch, tmp_path, state, line):
+    body = copy.deepcopy(BODY)
+    body["graded_folder"] = {"state": state, "commit": None, "commit_dirty": None, "words": "any words at all"}
+    body["files_read"] = None
+    path, fp = _write(tmp_path, body)
+    code, out = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert code == 0 and [x.strip() for x in out.splitlines() if x.strip().startswith("graded")] == [line]
+    assert "any words at all" not in out
+
+
+@pytest.mark.parametrize("state", ["", "git ", "GIT", "elsewhere", 7, None, ["git"]])
+def test_a_folder_state_outside_the_list_prints_no_graded_line_and_none_of_its_text(monkeypatch, tmp_path, state):
+    body = copy.deepcopy(BODY)
+    body["graded_folder"] = {"state": state, "commit": None, "commit_dirty": None, "words": "w"}
+    path, fp = _write(tmp_path, body)
+    _, out = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert not [x for x in out.splitlines() if x.strip().startswith("graded")]
+
+
+def test_a_git_state_with_a_commit_that_is_not_a_commit_prints_no_graded_line(monkeypatch, tmp_path):
+    body = copy.deepcopy(BODY)
+    body["graded_folder"]["commit"] = "main"
+    path, fp = _write(tmp_path, body)
+    _, out = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert not [x for x in out.splitlines() if x.strip().startswith("graded")]
 
 
 def test_the_lines_come_with_exit_3_too_when_no_fingerprint_was_given(monkeypatch, tmp_path):
     path, _ = _write(tmp_path, BODY)
     code, out = _verify(monkeypatch, str(path))
-    assert code == 3 and "graded     commit 0123456789ab" in out
+    assert code == 3 and "graded     the folder's HEAD file names commit 0123456789ab" in out
 
 
 @pytest.mark.parametrize("change", [
