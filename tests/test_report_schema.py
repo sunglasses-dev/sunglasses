@@ -138,3 +138,20 @@ def test_the_lowered_list_carries_how_many_files_it_leaves_out(report):
         assert _errors(report), bad
     del report["lowered"]["files_not_shown"]
     assert _errors(report)
+
+
+def test_findings_not_shown_is_a_required_count(report):
+    assert report["findings_not_shown"] == 0 and _errors(report) == []
+    for bad in (-1, "0", 1.5, None):
+        report["findings_not_shown"] = bad
+        assert _errors(report), bad
+    del report["findings_not_shown"]
+    assert _errors(report)
+
+
+def test_a_finding_with_no_file_validates_and_a_file_name_with_a_control_character_does_not(report):
+    report["findings_all"] = [{"id": "R-1", "name": "n", "severity": "low", "category": "c", "section": "mcp_servers",
+                               "file": None, "line": None, "fix_key": None, "fix": None, "refs": []}]
+    assert _errors(report) == []
+    report["findings_all"][0]["file"] = "a\tb.md"
+    assert _errors(report)

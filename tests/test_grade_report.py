@@ -188,3 +188,64 @@ def test_a_report_with_a_lone_surrogate_is_written_as_plain_ascii_escapes(tmp_pa
     cli._write_report_file(str(target), doc)
     assert json.loads(target.read_text()) == doc
     assert "\\udcff" in target.read_text()
+
+
+# ---- the paid report carries every finding the grade counted ------------------------------------
+
+class _Doc(dict):
+    """What the grade hands the paid path: the free document, plus every finding it counted."""
+    all_findings = None
+
+
+def _wrap_grade(monkeypatch, every=None, mcp_count=0, top=0):
+    from sunglasses import grade
+    real = grade.grade
+
+    def wrapped(*a, **k):
+        doc = _Doc(real(*a, **k))
+        for section in doc["sections"]:
+            if section["key"] == "mcp_servers":
+                section["findings"] = mcp_count
+        doc["top_findings"] = [{"id": f"T-{n}", "name": "n", "severity": "high", "category": "c",
+                                "section": "mcp_servers", "file": f"t{n}.json"} for n in range(top)]
+        doc.all_findings = every
+        return doc
+    monkeypatch.setattr(grade, "grade", wrapped)
+
+
+def _finds(count):
+    return [{"id": f"R-{n:04d}", "name": "n", "severity": "low", "category": "c", "section": "mcp_servers",
+             "file": f"f{n}.json", "line": n + 1} for n in range(count)]
+
+
+def test_every_finding_the_grade_hands_over_is_in_the_signed_report_worst_first_and_capped_after_the_sort(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    every = _finds(1200) + [{"id": "R-CRIT", "name": "n", "severity": "critical", "category": "c",
+                             "section": "mcp_servers", "file": "late.json", "line": 2}]
+    _wrap_grade(monkeypatch, every=every, mcp_count=1201, top=3)
+    report = tmp_path / "report.json"
+    _, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15",
+                       "--report", str(report))
+    doc = json.loads(report.read_text())
+    assert len(doc["findings_all"]) == 1000 and doc["findings_not_shown"] == 201
+    assert doc["findings_all"][0]["id"] == "R-CRIT"
+    verdict = attest.verify_report(report.read_bytes(), key_fp=doc["attestation"]["signer_fp"])
+    assert verdict.holds and verdict.exit_code() == 0           # the signed form takes the whole list
+    assert "201 more finding(s) are counted" in out
+
+
+def test_a_grade_that_hands_over_only_the_top_few_says_how_many_more_it_counted(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    _wrap_grade(monkeypatch, every=None, mcp_count=10, top=3)
+    report = tmp_path / "report.json"
+    _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    doc = json.loads(report.read_text())
+    assert len(doc["findings_all"]) == 3 and doc["findings_not_shown"] == 7
+
+
+def test_the_free_json_is_byte_equal_with_and_without_the_extra_list(monkeypatch, tmp_path, project):
+    plain = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--json")[1]
+    _wrap_grade(monkeypatch, every=_finds(5), mcp_count=0, top=0)
+    wrapped = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15", "--json")[1]
+    assert json.loads(wrapped)["letter"] == json.loads(plain)["letter"]
+    assert "all_findings" not in wrapped and "findings_not_shown" not in wrapped

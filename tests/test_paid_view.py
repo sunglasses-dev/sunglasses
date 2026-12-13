@@ -69,7 +69,8 @@ def test_free_document_is_kept_exactly_and_inputs_are_not_changed(pack):
     paid = paid_view.build(free, pack, findings_all=finds)
     assert (free, finds) == before
     assert {k: paid[k] for k in free} == free
-    assert set(paid) - set(free) == {"paid_format", "pack", "check_fixes", "note_fixes", "findings_all", "guidance"}
+    assert set(paid) - set(free) == {"paid_format", "pack", "check_fixes", "note_fixes", "findings_all", "findings_not_shown",
+                                      "guidance"}
     assert paid["pack"] == {"pack_version": "2026.12.15", "signed_by": pack.signed_by}
 
 
@@ -207,3 +208,66 @@ def test_a_note_gets_its_fix_text_when_the_pack_has_a_row_for_it(pack):
 def test_a_note_with_no_row_in_the_pack_adds_nothing(pack):
     assert paid_view.build(_with_note(_free()), pack)["note_fixes"] == []
     assert "Notes (the letter" not in paid_view.render_text(paid_view.build(_with_note(_free()), pack))
+
+
+# ---- every finding the grade counted, worst first, cut after the sort ------------------------
+
+def _many(count, **over):
+    return [_finding(id=f"R-{n:04d}", file=f"f{n}.json", line=n + 1, severity="low", **over) for n in range(count)]
+
+
+def test_the_cap_is_applied_after_the_sort_so_the_worst_stay(pack):
+    finds = _many(1200) + [_finding(id="R-CRIT", severity="critical", file="late.json", line=3)]
+    paid = paid_view.build(_free(), pack, findings_all=finds)
+    assert len(paid["findings_all"]) == paid_view.MAX_FINDINGS
+    assert paid["findings_all"][0]["id"] == "R-CRIT" and paid["findings_all"][0]["severity"] == "critical"
+    assert paid["findings_not_shown"] == 1201 - paid_view.MAX_FINDINGS
+    # red control: a cut before the sort would have dropped the last item, the critical one
+    assert "R-CRIT" in [f["id"] for f in paid["findings_all"]]
+
+
+def test_nothing_is_left_out_below_the_cap_and_the_count_says_so(pack):
+    paid = paid_view.build(_free(), pack, findings_all=_many(7))
+    assert len(paid["findings_all"]) == 7 and paid["findings_not_shown"] == 0
+
+
+def test_a_caller_that_was_handed_fewer_findings_than_were_counted_says_how_many_are_left_out(pack):
+    paid = paid_view.build(_free(), pack, findings_all=_many(3), findings_total=40)
+    assert len(paid["findings_all"]) == 3 and paid["findings_not_shown"] == 37
+    text = paid_view.render_text(paid, free_text="x\nKnown limits\n")
+    assert "37 more finding(s) are counted in the grade and are not listed here." in text
+
+
+def test_order_is_worst_first_then_section_file_line_id(pack):
+    finds = [_finding(id="B", severity="high", file="b.json", line=9), _finding(id="A", severity="high", file="b.json", line=2),
+             _finding(id="C", severity="critical", file="z.json", line=1), _finding(id="D", severity="low", file="a.json", line=1)]
+    got = [(f["id"], f["line"]) for f in paid_view.build(_free(), pack, findings_all=finds)["findings_all"]]
+    assert got == [("C", 1), ("A", 2), ("B", 9), ("D", 1)]
+
+
+def test_a_finding_with_no_file_does_not_stop_the_text_view(pack):
+    finds = [_finding(file=None), _finding(id="R-2", file=None, line=None), {"id": "R-3", "severity": "low"}]
+    paid = paid_view.build(_free(), pack, findings_all=finds)
+    text = paid_view.render_text(paid, free_text="x\nKnown limits\n")
+    assert text.count("(no file named)") == 3
+    assert [f["file"] for f in paid["findings_all"]] == [None, None, None]
+
+
+@pytest.mark.parametrize("name,shown", [
+    ("a\tb.md", "a\\tb.md"), ("a\nb.md", "a\\nb.md"), ("a\x1bb.md", "a\\x1bb.md"), ("a\x7fb.md", "a\\x7fb.md"),
+    ("a\u202eb.md", "a\\u202eb.md"), ("a\udcffb.md", "a\\udcffb.md")])
+def test_a_file_name_with_a_control_or_hiding_character_reaches_the_page_in_display_form(pack, name, shown):
+    paid = paid_view.build(_free(), pack, findings_all=[_finding(file=name)])
+    assert paid["findings_all"][0]["file"] == shown
+    text = paid_view.render_text(paid, free_text="x\nKnown limits\n")
+    assert shown in text
+    assert not [c for c in text if (ord(c) < 32 and c != "\n") or ord(c) == 0x7F or c == "\u202e" or 0xD800 <= ord(c) <= 0xDFFF]
+
+
+def test_a_name_already_in_display_form_is_not_written_twice(pack):
+    from sunglasses.grade import display_name
+    once = display_name("dir\\sub\tfile.md")                      # has a doubled backslash and a written \t
+    paid = paid_view.build(_free(), pack, findings_all=[_finding(file=once)])
+    assert paid["findings_all"][0]["file"] == once                 # unchanged, not doubled again
+    plain = paid_view.build(_free(), pack, findings_all=[_finding(file="dir/sub.md")])
+    assert plain["findings_all"][0]["file"] == "dir/sub.md"

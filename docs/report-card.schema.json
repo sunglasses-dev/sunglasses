@@ -29,6 +29,7 @@
     "pack",
     "check_fixes",
     "findings_all",
+    "findings_not_shown",
     "guidance",
     "note_fixes"
   ],
@@ -290,6 +291,10 @@
         "$ref": "#/$defs/full_finding"
       }
     },
+    "findings_not_shown": {
+      "type": "integer",
+      "minimum": 0
+    },
     "guidance": {
       "type": "array",
       "maxItems": 10,
@@ -520,7 +525,14 @@
           ]
         },
         "file": {
-          "$ref": "#/$defs/path"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/path"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "line": {
           "type": [

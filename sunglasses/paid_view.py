@@ -8,8 +8,10 @@ one document: every key of the free document exactly as it was, plus
   pack          {pack_version, signed_by}: which pack the texts came from
   check_fixes   one row per FAILED check: the check, its files and line numbers,
                 the pack row for that check
-  findings_all  each distinct finding with its section, file, line when known,
-                the pack row for its section and the framework references
+  findings_all  each distinct finding the grade counted, worst first, with its
+                section, file, line when known, the pack row for its section and
+                the framework references; at most MAX_FINDINGS, cut after the sort
+  findings_not_shown  how many counted findings are not in that list
   guidance      one row per machine state that has a pack row
 
 A key the pack has no row for is carried with `fix: null`; nothing is invented.
@@ -67,6 +69,7 @@ def _finding(raw, pack):
         profile = _profile(out["category"])
         key, row = _row(pack, f"{section}.{profile}") if profile else _row(pack, f"{section}._default")
     out["line"] = out["line"] if isinstance(out["line"], int) and not isinstance(out["line"], bool) else None
+    out["file"] = _shown_file(out["file"])
     out["fix_key"] = key
     out["fix"] = copy.deepcopy(row)
     out["refs"] = _refs_from_taxonomy(raw.get("taxonomy"))
@@ -75,13 +78,29 @@ def _finding(raw, pack):
 
 def _sort_key(finding):
     rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
-    return (rank.get(finding["severity"], 9), str(finding["section"]), str(finding["file"]), str(finding["id"]))
+    return (rank.get(finding["severity"], 9), str(finding["section"]), str(finding["file"] or ""),
+            finding["line"] or 0, str(finding["id"]))
 
 
-def build(free_doc: dict, pack, *, findings_all=None) -> dict:
-    """The paid document. `free_doc` and `findings_all` are not changed."""
+def _shown_file(name):
+    """A file name in the grade's display-safe form. A name already in that form is left alone
+    (the form is not idempotent: a second pass would double its backslashes); any other name is
+    written through the grade's own function, so the set of characters it escapes is one set."""
+    if not isinstance(name, str):
+        return None
+    from .grade import display_name
+    shown = display_name(name)
+    return name if shown == name.replace("\\", "\\\\") else shown
+
+
+def build(free_doc: dict, pack, *, findings_all=None, findings_total=None) -> dict:
+    """The paid document. `free_doc` and `findings_all` are not changed.
+
+    `findings_all` is every distinct finding the grade counted; `findings_total` is the
+    count the grade reports when the caller was handed fewer than that."""
     doc = copy.deepcopy(free_doc)
-    for reserved in ("paid_format", "pack", "check_fixes", "note_fixes", "findings_all", "guidance", "attestation"):
+    for reserved in ("paid_format", "pack", "check_fixes", "note_fixes", "findings_all", "findings_not_shown",
+                     "guidance", "attestation"):
         if reserved in doc:
             raise ValueError(f"the free document already has a {reserved!r} member")
 
@@ -102,8 +121,11 @@ def build(free_doc: dict, pack, *, findings_all=None) -> dict:
             note_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["notes"]),
                                "fix_key": key, "fix": copy.deepcopy(fix)})
 
-    findings = [_finding(f, pack) for f in (findings_all or [])[:MAX_FINDINGS]]
-    findings.sort(key=_sort_key)
+    listed = [_finding(f, pack) for f in (findings_all or []) if isinstance(f, dict)]
+    listed.sort(key=_sort_key)
+    findings = listed[:MAX_FINDINGS]                    # cut after the sort: the worst stay
+    total = max(len(listed), findings_total if isinstance(findings_total, int) else 0)
+    findings_not_shown = total - len(findings)
 
     guidance = []
     machine = free_doc.get("machine")
@@ -118,7 +140,7 @@ def build(free_doc: dict, pack, *, findings_all=None) -> dict:
     doc.update({"paid_format": PAID_FORMAT,
                 "pack": {"pack_version": pack.version, "signed_by": pack.signed_by},
                 "check_fixes": check_fixes, "note_fixes": note_fixes, "findings_all": findings,
-                "guidance": guidance})
+                "findings_not_shown": findings_not_shown, "guidance": guidance})
     return doc
 
 
@@ -164,10 +186,12 @@ def _fix_sections(doc: dict) -> list:
     if doc["findings_all"]:
         lines.append("Findings")
         for item in doc["findings_all"]:
-            at = item["file"] + (f" line {item['line']}" if item["line"] else "")
+            at = (item["file"] if item["file"] else "(no file named)") + (f" line {item['line']}" if item["line"] else "")
             lines.append(f"  [{item['severity']}] {item['name']}: {at}")
             if item["fix"]:
                 lines += _fix_lines(item["fix"])
+        if doc["findings_not_shown"]:
+            lines.append(f"  {doc['findings_not_shown']} more finding(s) are counted in the grade and are not listed here.")
         lines.append("")
     if doc["guidance"]:
         lines.append("This machine")

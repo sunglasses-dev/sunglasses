@@ -4807,7 +4807,14 @@ def _paid_report(path, doc):
     state = _licence.paid_state(formula_version=_grade.FORMULA_VERSION)
     if not state.unlocked:
         return None, ["No paid report written: " + state.line]
-    paid = _paid.build(doc, state.pack, findings_all=doc.get("top_findings") or [])
+    # The grade hands over every distinct finding it counted as `doc.all_findings`; a grade that does not
+    # carries only the top few, and the report says how many more were counted.
+    every = getattr(doc, "all_findings", None)
+    # the instruction-file section counts failed checks, which have their own list; the others count findings
+    counted = sum(s["findings"] for s in doc.get("sections", [])
+                  if s.get("key") != "instructions_skills" and isinstance(s.get("findings"), int))
+    paid = _paid.build(doc, state.pack, findings_all=every if every is not None else (doc.get("top_findings") or []),
+                       findings_total=counted)
     lines = []
     from . import attest as _attest              # stdlib only; the signature code loads inside sign_report
     from .firewall import sunglasses_home
