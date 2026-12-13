@@ -4984,7 +4984,7 @@ def cmd_grade(args):
         # The one thing asked for that was not delivered has its own exit code, so a script can tell it
         # from a low grade (1) and from an incomplete scan (3).
         print(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): "
-              f"{_display(not_written, limit=300)}", file=sys.stderr)
+              f"{_grade.display_name(not_written[:300])}", file=sys.stderr)
         return REPORT_NOT_WRITTEN
     if floor is not None and _grade.LETTER_ORDER.index(doc["letter"]) > _grade.LETTER_ORDER.index(floor):
         return 1
