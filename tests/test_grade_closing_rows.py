@@ -260,3 +260,41 @@ def test_b2_the_launcher_starts_children_isolated():
     from sunglasses import _launch
     argv = _launch.child_argv("sunglasses")
     assert "-I" in argv and argv.index("-I") < argv.index("-c")
+
+
+# ---- B3: the user's own MCP config is read to a bound, without waiting, regular files only; a link is followed
+
+def _doctor_entries(path):
+    from sunglasses.proxy import doctor
+    return doctor.read_sources(sources=[("user", path)], artifact="x", artifact_sha="0" * 64, hash_of=lambda _p: "0" * 64)
+
+
+def test_b3_a_pipe_in_place_of_the_config_is_named_not_read_and_does_not_wait(tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no named pipes here")
+    fifo = tmp_path / "claude.json"
+    os.mkfifo(str(fifo))
+    entries, unreadable = _doctor_entries(fifo)               # would wait for a writer forever if it opened the pipe to read
+    assert entries == [] and unreadable == [str(fifo)]
+
+
+def test_b3_a_config_over_the_bound_is_named_not_read(tmp_path, monkeypatch):
+    from sunglasses.proxy import doctor
+    monkeypatch.setattr(doctor, "MAX_CONFIG_BYTES", 64)
+    big = tmp_path / "claude.json"
+    big.write_text('{"mcpServers": {}}' + " " * 100)
+    entries, unreadable = _doctor_entries(big)
+    assert unreadable == [str(big)]
+
+
+def test_b3_a_linked_config_is_followed(tmp_path):
+    real = tmp_path / "real.json"
+    real.write_text('{"mcpServers": {"a": {"command": "echo"}}}')
+    link = tmp_path / "claude.json"
+    os.symlink(str(real), str(link))
+    entries, unreadable = _doctor_entries(link)
+    assert unreadable == [] and len(entries) == 1
+
+
+def test_b3_a_missing_config_is_still_just_absent(tmp_path):
+    assert _doctor_entries(tmp_path / "nothing.json") == ([], [])
