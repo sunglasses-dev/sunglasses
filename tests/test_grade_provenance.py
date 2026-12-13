@@ -465,6 +465,42 @@ def test_the_rule_set_digest_moves_when_a_check_is_switched_off(monkeypatch):
     assert gp.rule_set_digest() != before
 
 
+def test_the_rule_set_digest_moves_when_a_path_rule_is_dropped_and_the_file_is_no_longer_read(monkeypatch):
+    place = ".kiro/steering/a.md"
+    assert grade.section_of(place) == "instructions_skills"
+    before = gp.rule_set_digest()
+    monkeypatch.setattr(grade, "_COMPILED_RULES", tuple((name, tuple(p for p in pats if "kiro" not in p.pattern))
+                                                       for name, pats in grade._COMPILED_RULES))
+    assert grade.section_of(place) is None                  # control: this build no longer reads the file at all
+    assert gp.rule_set_digest() != before
+
+
+def test_the_rule_set_digest_moves_when_a_path_rule_changes_in_pattern_or_flags(monkeypatch):
+    import re
+    before = gp.rule_set_digest()
+    name, pats = grade._COMPILED_RULES[0]
+    wider = tuple((n, ((re.compile(pats[0].pattern + "x?", pats[0].flags),) + pats[1:]) if n == name else p)
+                  for n, p in grade._COMPILED_RULES)
+    monkeypatch.setattr(grade, "_COMPILED_RULES", wider)
+    assert gp.rule_set_digest() != before
+    flagged = tuple((n, ((re.compile(pats[0].pattern, pats[0].flags ^ re.M),) + pats[1:]) if n == name else p)
+                    for n, p in grade._COMPILED_RULES)
+    monkeypatch.setattr(grade, "_COMPILED_RULES", flagged)
+    assert gp.rule_set_digest() != before
+
+
+def test_the_rule_set_digest_moves_when_a_place_in_the_locations_table_changes(monkeypatch):
+    import dataclasses
+    from sunglasses import grade_agent_locations as places
+    before = gp.rule_set_digest()
+    monkeypatch.setattr(places, "LOCATIONS", places.LOCATIONS[1:])
+    assert gp.rule_set_digest() != before
+    rows = list(places.LOCATIONS)
+    rows[0] = dataclasses.replace(rows[0], path=rows[0].path + "x")
+    monkeypatch.setattr(places, "LOCATIONS", tuple(rows))
+    assert gp.rule_set_digest() != before
+
+
 def test_the_flags_say_what_the_run_was_told():
     got = gp.flags(formula_version=2, exclude=["b*", "a*", "a*"], fail_below="C", no_machine=True, from_scan=False)
     assert got["formula_version"] == 2 and got["exclude"] == ["a*", "b*"] and got["exclude_count"] == 2
