@@ -7,7 +7,7 @@ shows `verify` refuses it, with the check that catches it named. A control row s
 untouched report passes. The sweep row changes every member in turn, so a member the grade
 adds later is bound the day it appears.
 
-The members that say how the grade was made (the commit and its dirty flag, the rule-set digest and
+The members that say how the grade was made (the commit and its empty changes flag, the rule-set digest and
 flags, the hand-given date mark) each have a row below: changed or removed, `verify` refuses the report.
 """
 import copy
@@ -26,10 +26,14 @@ FILES = [("pkg%d/mcp.json" % i, "mcp_servers", "%064x" % (i + 1)) for i in range
 NOT_GRADED = [("big/AGENTS.md", "too_large"), ("link/CLAUDE.md", "link_outside")]
 
 
+# The commit contract that names the HEAD file leaves this member empty; the one before it carried a flag.
+_DIRTY = None if "git_pointer" in _prov.WORDS else True
+
+
 def _provenance(tmp_path):
-    """The four members of a grade made from a git folder at a commit with changes, a left-out pattern and a typed date."""
+    """The four members of a grade made from a git folder at a named commit, with a left-out pattern and a typed date."""
     prov = _prov.collect(tmp_path, formula_version=2, exclude=["vendor*"], fail_below="C", date_by_hand=True)
-    prov["graded_folder"] = {"state": "git", "commit": "a" * 40, "commit_dirty": True, "words": _prov.WORDS["git"]}
+    prov["graded_folder"] = {"state": "git", "commit": "a" * 40, "commit_dirty": _DIRTY, "words": _prov.WORDS["git"]}
     return prov
 
 
@@ -207,7 +211,7 @@ def test_sweep_every_member_of_the_signed_report_changed_in_turn_is_refused(sign
 
 def test_the_report_carries_the_four_members(signed):
     paid, _ = signed
-    assert paid["graded_folder"]["commit"] == "a" * 40 and paid["graded_folder"]["commit_dirty"] is True
+    assert paid["graded_folder"]["commit"] == "a" * 40 and paid["graded_folder"]["commit_dirty"] is _DIRTY
     assert len(paid["rule_set_digest"]) == 64 and paid["date_given_by_hand"] is True
     assert paid["rule_set_flags"]["exclude"] == ["vendor*"] and paid["rule_set_flags"]["fail_below"] == "C"
 
@@ -215,7 +219,7 @@ def test_the_report_carries_the_four_members(signed):
 def test_the_commit_or_the_dirty_flag_or_the_folder_state_changed(signed):
     paid, fp = signed
     _refused_by_digest(_tampered(paid, lambda d: d["graded_folder"].__setitem__("commit", "b" * 40)), fp)
-    _refused_by_digest(_tampered(paid, lambda d: d["graded_folder"].__setitem__("commit_dirty", False)), fp)
+    _refused_by_digest(_tampered(paid, lambda d: d["graded_folder"].__setitem__("commit_dirty", not _DIRTY)), fp)
     _refused_by_digest(_tampered(paid, lambda d: d["graded_folder"].update(state="not_a_git_folder", commit=None, commit_dirty=None)), fp)
 
 
