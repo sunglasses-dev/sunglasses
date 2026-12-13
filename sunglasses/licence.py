@@ -3,7 +3,10 @@
 The free grade never calls this. Paid output asks one question, "may the paid
 parts run today?", and gets back a result with a status and one plain line.
 
-  * The licence is a small signed file the buyer drops into `<home>/paid/`.
+  * The licence is a small signed file. `sunglasses licence install` puts it (and the
+    pack) in a new folder under `<home>/paid/` and then switches to that folder with one
+    rename of the small `CURRENT` file; files placed straight into `<home>/paid/` by hand
+    are read when there is no `CURRENT`.
   * It is checked on this machine against public keys that ship in the
     package. No network, no clock server, no machine binding, no updater.
   * Anything that is not a valid, in-date licence (absent, malformed, edited,
@@ -19,19 +22,24 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import errno
 import json
 import os
 import pathlib
 import re
+import secrets
 import stat
 import sys
+import time
 
 from .receipts import wire
+from .receipts._shown import printable
 
 # Refuse a link when opening the file. Windows has no such flag, so there the check on the file before it is opened is the guard.
 _NOFOLLOW = os.O_NOFOLLOW if sys.platform != "win32" else 0
 # A named pipe swapped in after the check must not block the open.
 _NONBLOCK = os.O_NONBLOCK if sys.platform != "win32" else 0
+_O_DIRECTORY = os.O_DIRECTORY if sys.platform != "win32" else 0
 
 LICENCE_FORMAT = 1
 LICENCE_FILE = "licence.json"
@@ -39,6 +47,7 @@ PACK_SUFFIX = ".sgpack"
 PAID_DIR = "paid"
 POINTER_FILE = "CURRENT"
 _GEN_NAME = re.compile(r"gen-[0-9a-f]{16}")                   # used with fullmatch: no line break at the end
+_POINTER_TEMP = re.compile(r"\.pointer\.[0-9]+\.[0-9a-f]{8}\.tmp")       # what an install that was stopped leaves behind
 MAX_LICENCE_BYTES = 8 * 1024
 MAX_PACK_BYTES = 2 * 1024 * 1024
 DOMAIN = b"sunglasses-licence/1\x00"
@@ -180,20 +189,21 @@ def _read_some(fd: int, count: int) -> bytes:
     return os.read(fd, count)
 
 
-def _read_regular(path: pathlib.Path, limit: int) -> bytes | None:
+def _read_regular(path, limit: int, *, dir_fd=None) -> bytes | None:
     """Bytes of a plain file, or None when absent. A symlink, a folder or a
-    file over `limit` is refused (ValueError) rather than followed. The file is
+    file over `limit` is refused (ValueError) rather than followed. With `dir_fd`
+    the name is looked up inside that open directory and nowhere else. The file is
     read to its end; one that ends early or changes size while it is read is
     refused (_Unstable) rather than returned in part."""
     try:
-        info = os.lstat(path)
+        info = os.lstat(path, dir_fd=dir_fd)
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(info.st_mode):
         raise ValueError("not a regular file")
     if info.st_size > limit:
         raise ValueError("too large")
-    fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _NONBLOCK)
+    fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _NONBLOCK, dir_fd=dir_fd)
     try:
         opened = os.fstat(fd)                  # the file we hold, not the name we looked at
         if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
@@ -216,7 +226,7 @@ def _read_regular(path: pathlib.Path, limit: int) -> bytes | None:
         raise _Unstable("the file ended early or changed while it was read")
     # The name once more, after the bytes: it must still designate the file that was read.
     try:
-        named = os.lstat(path)
+        named = os.lstat(path, dir_fd=dir_fd)
     except OSError:
         raise _Unstable("the name no longer designates the file that was read", renamed=True) from None
     if (not stat.S_ISREG(named.st_mode) or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
@@ -279,6 +289,19 @@ def check_licence(home=None, *, today=None, trusted_keys=None, path=None) -> Lic
         return _result(MALFORMED)
     if data is None:
         return _result(ABSENT)
+    return check_licence_bytes(data, today=today, trusted_keys=trusted_keys)
+
+
+def check_licence_bytes(data: bytes, *, today=None, trusted_keys=None) -> LicenceResult:
+    """What these exact bytes are worth today. The installer checks the bytes it
+    is about to copy, so what was checked is what lands."""
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+    except ImportError:
+        return _result(UNAVAILABLE)
+    if len(data) > MAX_LICENCE_BYTES:
+        return _result(MALFORMED)
     try:
         record = _strict_loads(data)
         shape = _shape_ok(record)
@@ -304,6 +327,55 @@ def check_licence(home=None, *, today=None, trusted_keys=None, path=None) -> Lic
     if now < _date(record["issued"]):
         return _result(NOT_YET, **fields)
     return _result(OK, **fields)
+
+
+_DOCTOR_TAIL = " The free report still works."
+_DOCTOR_LINES = {
+    ABSENT: "Licence: none installed. The free report does not need one.",
+    MALFORMED: "Licence: the file could not be read." + _DOCTOR_TAIL,
+    TAMPERED: "Licence: the file does not match its signature." + _DOCTOR_TAIL,
+    UNKNOWN_KEY: ("Licence: names a key this version does not trust. "
+                  "Update sunglasses, or get a new file." + _DOCTOR_TAIL),
+    UNAVAILABLE: ('Licence: cannot be checked without the receipts extra '
+                  '(pip install "sunglasses[receipts]").' + _DOCTOR_TAIL),
+}
+DOCTOR_UNCHECKED = "Licence: could not be checked." + _DOCTOR_TAIL
+
+
+ORG_SHOWN = 60
+
+
+def _short_org(text: str, show=printable) -> str:
+    """The buyer's organisation name, cut to a length that keeps the rest of the line whole, and
+    made plain. The name is the one part of a licence line that comes from outside, so it is the one
+    part cut. It is cut before it is made plain, so no escape is cut in two."""
+    return show(text) if len(text) <= ORG_SHOWN else show(text[:ORG_SHOWN - 3]) + "..."
+
+
+def doctor_line(home=None, *, today=None, trusted_keys=None) -> str:
+    """The one line `sunglasses doctor` prints about the paid licence. Read-only and offline.
+
+    A machine with no licence file is told so even when the receipts extra is absent: the
+    file is looked for first, so a free user is never asked to install anything."""
+    try:
+        target = live_folder(home) / LICENCE_FILE
+    except (ValueError, OSError):
+        return _DOCTOR_LINES[MALFORMED]
+    try:
+        os.lstat(target)
+    except (FileNotFoundError, NotADirectoryError):
+        return _DOCTOR_LINES[ABSENT]                     # nothing is there
+    except OSError:
+        return _DOCTOR_LINES[MALFORMED]                  # the path cannot be looked at, which is not the same as nothing there
+    result = check_licence(home, today=today, trusted_keys=trusted_keys)
+    if result.status == OK:
+        org = _short_org(result.org, lambda t: "".join(ch if ch.isprintable() else "?" for ch in t))
+        return f"Licence: ok until {result.expires} (UTC) for {org}."
+    if result.status == EXPIRED:
+        return f"Licence: expired on {result.expires} (UTC)." + _DOCTOR_TAIL
+    if result.status == NOT_YET:
+        return f"Licence: not valid until {result.issued} (UTC)." + _DOCTOR_TAIL
+    return _DOCTOR_LINES.get(result.status, DOCTOR_UNCHECKED)
 
 
 def _pack_line(status: str, detail: str = "") -> str:
@@ -469,3 +541,641 @@ def paid_state(home=None, *, today=None, trusted_keys=None, verify_pack=None,
                 continue
         return state
     return state
+
+
+# ------------------------------------------------------------------ the buyer's commands
+
+@dataclasses.dataclass(frozen=True)
+class CommandResult:
+    ok: bool
+    code: int
+    lines: tuple
+
+
+PACK_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}" + re.escape(PACK_SUFFIX))        # used with fullmatch: no line break at the end
+DEFAULT_PACK_NAME = "report-card-pack" + PACK_SUFFIX
+_WHY = {
+    MALFORMED: "it could not be read as a licence",
+    TAMPERED: "it does not match its signature",
+    UNKNOWN_KEY: "it names a key this version does not trust",
+    EXPIRED: "it has expired",
+    NOT_YET: "it is not valid yet",
+    UNAVAILABLE: "checking it needs the receipts extra (pip install \"sunglasses[receipts]\")",
+}
+
+
+WINDOWS_INSTALL_LINE = "Not installed: on Windows this version cannot lock the licence folder to your account yet."
+
+
+def _windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _refused(code: int, line: str) -> CommandResult:
+    return CommandResult(False, code, (line,))
+
+
+def _plain_source(path, limit: int):
+    """Bytes of a file the buyer named: a plain file only. Returns (bytes, None)
+    or (None, CommandResult) when it cannot be read as one."""
+    try:
+        data = _read_regular(pathlib.Path(path), limit)
+    except (ValueError, OSError):
+        data = None
+    if data is None:
+        return None, _refused(2, "Cannot read that file. Give the path of a plain file, not a link or a folder.")
+    return data, None
+
+
+def status(home=None, *, today=None, trusted_keys=None, verify_pack=None, formula_version=None) -> CommandResult:
+    """One plain line per state. Code 0 only when the paid report would run."""
+    state = paid_state(home, today=today, trusted_keys=trusted_keys, verify_pack=verify_pack,
+                       formula_version=formula_version)
+    lic = state.licence
+    if not lic.ok:
+        return CommandResult(False, 1, (lic.line,))
+    lines = [f"Licence ok: {_short_org(lic.org)}, valid until {lic.expires} (UTC)."]
+    lines.append("Pack ok." if state.pack_status == PACK_OK else state.pack_line)
+    return CommandResult(state.unlocked, 0 if state.unlocked else 1, tuple(lines))
+
+
+def _new_pack_name(source) -> str:
+    name = pathlib.Path(source).name
+    return name if PACK_NAME.fullmatch(name) else DEFAULT_PACK_NAME
+
+
+# ------------------------------------------------------------------ writing, one directory at a time
+#
+# The licence and the pack are published as one pair. Both are written into a new folder
+# (`gen-<16 hex>`) that nothing refers to yet; one rename of the small `CURRENT` file then
+# makes that folder the one the paid report reads. Until that rename the earlier pair is
+# untouched and fully readable, and after it the new pair is: there is no moment with
+# a licence from one install and a pack from another. The earlier folder is removed after.
+#
+# Every step goes through an open folder (a descriptor), so a folder swapped for a link
+# mid-install cannot send a write somewhere else. One lock on the paid folder covers:
+# read what is installed, compare the end dates, publish.
+
+NO_PACK_LINE = ("No pack is installed yet, so the paid report stays locked. "
+                "Download the pack from your order and run this command again with --pack FILE.")
+LOCK_WAIT_SECONDS = 5.0
+
+
+def _busy_line(wait: float) -> str:
+    return ("Not installed: another install, or a program that has the paid folder open, was still using it "
+            f"after {wait:g} seconds. Close it or wait for it to finish, then run this command again. "
+            "Your earlier files are unchanged.")
+
+
+def _waiting_line(wait: float) -> str:
+    return (f"Another install, or a program that has the paid folder open, is using it; "
+            f"waiting up to {wait:g} seconds for it to finish.")
+
+
+LOCK_BUSY_LINE = _busy_line(LOCK_WAIT_SECONDS)
+SYNC_LINE = ("The new files could not be confirmed as written to disk (the folder did not accept a sync). "
+             "If the computer loses power soon, run this command again.")
+DOTDOT_LINE = ("Not installed: SUNGLASSES_HOME has a '..' in it. Set it to a plain folder path with no '..' "
+               "and no links in it, or leave it unset.")
+CHANGED_LINE = ("Not installed: the paid folder changed while the files were being written. "
+                "Your earlier licence and pack are unchanged.")
+SEARCH_ONLY_LINE = ("Not installed: a folder on the way to the paid folder cannot be listed. Copy the licence "
+                    "and pack files into the paid folder yourself, or set SUNGLASSES_HOME to a folder you own.")
+LINK_LINE = ("Not installed: the paid folder is a link. Set SUNGLASSES_HOME to the folder it points to, "
+             "or copy the licence and pack files into the paid folder yourself.")
+ANCESTOR_LINK_LINE = ("Not installed: a folder on the way to the paid folder is a link (on macOS /tmp and /var are links). "
+                      "Set SUNGLASSES_HOME to the real path, or copy the licence and pack files into the paid folder yourself.")
+
+
+class _Refuse(Exception):
+    def __init__(self, line):
+        super().__init__(line)
+        self.line = line
+
+
+class _Walk:
+    """The folders opened on the way to the paid folder, and the ones this install made."""
+
+    def __init__(self):
+        self.fds = []
+        self.made = []                         # (parent descriptor, name), outermost first
+        self.steps = []                        # (parent descriptor, name, descriptor) for every folder opened by name
+
+    def close(self) -> None:
+        for fd in reversed(self.fds):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.fds = []
+
+    def undo(self) -> int:
+        """Remove the folders this install made, innermost first. Returns how many stay."""
+        left = 0
+        for parent_fd, name in reversed(self.made):
+            try:
+                os.rmdir(name, dir_fd=parent_fd)
+            except OSError:
+                left += 1
+        self.made = []
+        return left
+
+
+def _open_dir_at(parent_fd: int, name: str, walk: _Walk, last: bool) -> int:
+    """Open a folder inside another, making it owner-only (0700) when it is new. A link is refused."""
+    flags = os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW
+    try:
+        fd = os.open(name, flags, dir_fd=parent_fd)
+        walk.fds.append(fd)
+        walk.steps.append((parent_fd, name, fd))
+        return fd
+    except FileNotFoundError:
+        pass
+    except OSError:
+        try:
+            linked = stat.S_ISLNK(os.lstat(name, dir_fd=parent_fd).st_mode)
+        except OSError:
+            linked = False
+        if linked:
+            raise _Refuse(LINK_LINE if last else ANCESTOR_LINK_LINE) from None
+        if not last and sys.exc_info()[1].errno in (errno.EACCES, errno.EPERM):
+            raise _Refuse(SEARCH_ONLY_LINE) from None
+        raise
+    try:
+        os.mkdir(name, 0o700, dir_fd=parent_fd)
+        walk.made.append((parent_fd, name))
+    except FileExistsError:
+        pass
+    fd = os.open(name, flags, dir_fd=parent_fd)
+    walk.fds.append(fd)
+    walk.steps.append((parent_fd, name, fd))
+    if (parent_fd, name) in walk.made:
+        os.fchmod(fd, 0o700)                   # the process umask never narrows or widens it
+    return fd
+
+
+def _path_parts(folder: pathlib.Path):
+    """Where the walk starts and the folder names below it. Only the user's home folder is
+    resolved (it may itself sit behind a link); a path outside it is walked from the root."""
+    absolute = os.path.abspath(folder)
+    home = os.path.abspath(os.path.expanduser("~"))
+    prefix = home.rstrip(os.sep) + os.sep
+    if absolute.startswith(prefix):
+        return os.path.realpath(home), pathlib.PurePosixPath(absolute[len(prefix):]).parts
+    return os.sep, pathlib.PurePosixPath(absolute).parts[1:]
+
+
+def _open_paid_dir(folder: pathlib.Path, walk: _Walk) -> int:
+    """An open descriptor for the paid folder. Every folder below the user's home is opened
+    without following a link, and one that does not exist yet is made owner-only. A link
+    anywhere on the way is refused before anything is created."""
+    start, parts = _path_parts(folder)
+    fd = os.open(start, os.O_RDONLY | _O_DIRECTORY)
+    walk.fds.append(fd)
+    for index, part in enumerate(parts):
+        fd = _open_dir_at(fd, part, walk, index == len(parts) - 1)
+    return fd
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    done = 0
+    while done < len(view):
+        count = os.write(fd, view[done:])
+        if count <= 0:
+            raise OSError(errno.EIO, "the write stopped early")
+        done += count
+    if done != len(data):
+        raise OSError(errno.EIO, "the write stopped early")
+
+
+def _forget(dir_fd: int, name: str) -> None:
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+    except OSError:
+        pass
+
+
+def _stage(dir_fd: int, data: bytes, tag: str, name=None) -> str:
+    """A new owner-only file inside the open folder holding exactly `data`: a temp name
+    unless `name` is given. Its name is returned; on any failure the file is gone."""
+    name = name or f".{tag}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600, dir_fd=dir_fd)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            _write_all(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except BaseException:
+        _forget(dir_fd, name)
+        raise
+    return name
+
+
+def _unreadable(what: str) -> _Refuse:
+    return _Refuse(f"Not installed: your current {what} cannot be read in full. Your earlier files are unchanged.")
+
+
+def _current_file(dir_fd: int, name: str, limit: int, what: str):
+    """Bytes of what is installed now: None when there is nothing, b"" when it is there but
+    too large to be a valid file. A link, a non-file, a read error, a file that ends early or
+    changes while it is read all refuse: the earlier file must be read completely before it is replaced."""
+    try:
+        info = os.lstat(name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise _unreadable(what) from None
+    if stat.S_ISLNK(info.st_mode):
+        raise _Refuse(f"Not installed: the {what} path in the paid folder is a link.")
+    if not stat.S_ISREG(info.st_mode):
+        raise _Refuse(f"Not installed: the {what} path in the paid folder is not a plain file.")
+    try:
+        return _read_regular(name, limit, dir_fd=dir_fd)
+    except _Unstable as moved:
+        if moved.renamed:
+            raise _Refuse(f"Not installed: the {what} file changed while it was being read, run again. "
+                          f"Your earlier licence and pack are unchanged.") from None
+        raise _unreadable(what) from None
+    except ValueError:
+        return b""
+    except OSError:
+        raise _unreadable(what) from None
+
+
+def _live_dir(root_fd: int):
+    """(descriptor, generation name) of the folder the paid report reads now. The descriptor is
+    the paid folder itself when no pointer exists (files put there by hand) and None when the
+    pointer names a folder that is gone."""
+    try:
+        raw = _read_regular(POINTER_FILE, 64, dir_fd=root_fd)
+    except (ValueError, OSError):
+        raise _Refuse("Not installed: the pointer file in the paid folder cannot be read. "
+                      "Delete the file named " + POINTER_FILE + " there, then install again. "
+                      "Your earlier files are unchanged.") from None
+    if raw is None:
+        return root_fd, None
+    text = raw.decode("ascii", "replace")
+    name = text[:-1] if text.endswith("\n") else text
+    if not _GEN_NAME.fullmatch(name):
+        raise _Refuse("Not installed: the pointer file in the paid folder names nothing usable. "
+                      "Delete the file named " + POINTER_FILE + " there, then install again. "
+                      "Your earlier files are unchanged.")
+    try:
+        return os.open(name, os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW, dir_fd=root_fd), name
+    except FileNotFoundError:
+        return None, name
+    except OSError:
+        raise _unreadable("licence and pack folder") from None
+
+
+def _make_gen(root_fd: int) -> tuple:
+    """A new owner-only folder for the next pair: (name, descriptor)."""
+    name = "gen-" + secrets.token_hex(8)
+    os.mkdir(name, 0o700, dir_fd=root_fd)
+    try:
+        fd = os.open(name, os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW, dir_fd=root_fd)
+    except BaseException:
+        _remove_gen(root_fd, name)
+        raise
+    try:
+        os.fchmod(fd, 0o700)
+    except BaseException:
+        os.close(fd)
+        _remove_gen(root_fd, name)
+        raise
+    return name, fd
+
+
+def _remove_gen(root_fd: int, name: str, written=()) -> bool:
+    """Remove one generation folder: the licence and pack files this program writes into it (and
+    any other name `written` lists, for the install that is making it), then the folder. Anything
+    else in it stays, and so does the folder. False when the folder stays."""
+    try:
+        fd = os.open(name, os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW, dir_fd=root_fd)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        try:                                            # a folder this process cannot open: an empty one can still go
+            os.rmdir(name, dir_fd=root_fd)
+            return True
+        except OSError:
+            return False
+    try:
+        try:
+            stays = False
+            for entry in os.listdir(fd):
+                if entry != LICENCE_FILE and not entry.endswith(PACK_SUFFIX) and entry not in written:
+                    stays = True
+                    continue
+                try:
+                    os.unlink(entry, dir_fd=fd)
+                except OSError:
+                    stays = True
+        finally:
+            os.close(fd)
+        if stays:
+            return False
+        os.rmdir(name, dir_fd=root_fd)
+    except OSError:
+        return False
+    return True
+
+
+def _sweep(root_fd: int, keep: str, previous):
+    """After the new pair is live: remove older generation folders. The folder this install
+    replaced stays (a reader may still be in it); it goes with the next install. A licence or pack
+    left loose in the paid folder (put there by hand, before any install) goes: the pointer now
+    decides what is read, and a reader that finds a loose file gone reads the pointer again. Returns (how many items
+    stay, True), or (0, False) when the paid folder could not be listed."""
+    stuck = 0
+    try:
+        names = sorted(os.listdir(root_fd))
+    except OSError:
+        return 0, False
+    for name in names:
+        if name == keep or name == previous:
+            continue
+        if _GEN_NAME.fullmatch(name):
+            stuck += 0 if _remove_gen(root_fd, name) else 1
+        elif name == LICENCE_FILE or name.endswith(PACK_SUFFIX):
+            try:
+                os.unlink(name, dir_fd=root_fd)
+            except OSError:
+                stuck += 1
+        elif _POINTER_TEMP.fullmatch(name):
+            try:
+                os.unlink(name, dir_fd=root_fd)
+            except OSError:
+                stuck += 1
+    return stuck, True
+
+
+def _carried_packs(live_fd, pack_bytes) -> list:
+    """The packs of the current pair that move into the new one when no new pack is given."""
+    if pack_bytes is not None or live_fd is None:
+        return []
+    try:
+        names = sorted(n for n in os.listdir(live_fd) if n.endswith(PACK_SUFFIX))
+    except OSError:
+        raise _unreadable("pack") from None
+    carried = []
+    for name in names:
+        try:
+            if not stat.S_ISREG(os.lstat(name, dir_fd=live_fd).st_mode):
+                continue
+        except OSError:
+            raise _unreadable("pack") from None
+        data = _current_file(live_fd, name, MAX_PACK_BYTES, "pack")
+        if data:
+            carried.append((name, data))
+    return carried
+
+
+def _path_held(walk: _Walk) -> bool:
+    """True while every folder on the way to the paid folder still is the folder this install
+    opened. Each name is looked at inside the folder that holds it, without following a link:
+    a name swapped for a link, even one that leads to the same folder, is a change."""
+    for parent_fd, name, fd in walk.steps:
+        try:
+            now = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            held = os.fstat(fd)
+        except OSError:
+            return False
+        if stat.S_ISLNK(now.st_mode) or (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
+            return False
+    return True
+
+
+def _name_holds(root_fd: int, name: str, fd: int) -> bool:
+    """True while `name` inside the paid folder is the generation folder this install holds open."""
+    try:
+        now = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        held = os.fstat(fd)
+    except OSError:
+        return False
+    return stat.S_ISDIR(now.st_mode) and (now.st_dev, now.st_ino) == (held.st_dev, held.st_ino)
+
+
+class _Progress:
+    """What one install has to say besides its result: notes, each once."""
+
+    def __init__(self):
+        self.notes = []
+
+    def note(self, line: str) -> None:
+        if line not in self.notes:
+            self.notes.append(line)
+
+
+def _sync(fd: int, progress: _Progress) -> None:
+    try:
+        os.fsync(fd)
+    except OSError:
+        progress.note(SYNC_LINE)
+
+
+def _staged_problem(gen_path, expect_pack, kept, *, today, trusted_keys, verify_pack, formula_version):
+    """None when the reader's own loader takes the staged folder as it will be read: a good licence,
+    and exactly one pack that checks, for the formula this version runs, with a fitting issue date.
+    Otherwise the reason, in fixed words."""
+    licence = check_licence(None, today=today, trusted_keys=trusted_keys, path=gen_path / LICENCE_FILE)
+    if not licence.ok:
+        return ("Not installed: the new licence did not read back as a good one. "
+                "Your earlier licence and pack are unchanged.")
+    state = load_pack(licence, folder=gen_path, verify_pack=verify_pack, formula_version=formula_version)
+    if state.pack_status == PACK_OK or (state.pack_status == PACK_ABSENT and not expect_pack):
+        return None
+    which = "the pack kept from your earlier install" if kept else "the pack you gave"
+    why = state.pack_detail or "the pack was not found in the new folder"
+    return (f"Not installed: {which} is refused ({why}). Run this command again with --pack FILE and the "
+            f"current pack from your order. Your earlier licence and pack are unchanged.")
+
+
+def _publish(root_fd, walk, folder, data, new, pack_bytes, pack_name, progress, *, today, trusted_keys,
+             verify_pack, formula_version) -> CommandResult:
+    """The part of an install that needs the folder lock. Nothing is switched until the staged
+    folder has been read back through the reader's own loader and every folder on the way is the one
+    that was opened."""
+    live_fd, live_name = _live_dir(root_fd)
+    try:
+        existing = _current_file(live_fd, LICENCE_FILE, MAX_LICENCE_BYTES, "licence") if live_fd is not None else None
+        if existing:
+            current = check_licence_bytes(existing, today=today, trusted_keys=trusted_keys)
+            if current.ok and _date(current.expires) > _date(new.expires):
+                raise _Refuse(f"Not installed: the licence already here runs longer (until {current.expires} (UTC)).")
+        if pack_name is not None and live_fd is not None:
+            _current_file(live_fd, pack_name, MAX_PACK_BYTES, "pack")      # a link or a folder in its place refuses
+        carried = _carried_packs(live_fd, pack_bytes)
+    finally:
+        if live_fd is not None and live_fd != root_fd:
+            os.close(live_fd)
+    os.fchmod(root_fd, 0o700)                                  # only after every check above passed
+
+    gen_name = gen_fd = pointer_temp = None
+    written = []
+    try:
+        try:
+            gen_name, gen_fd = _make_gen(root_fd)
+            _stage(gen_fd, data, "licence", name=LICENCE_FILE)
+            if pack_bytes is not None:
+                written.append(pack_name)
+                _stage(gen_fd, pack_bytes, "pack", name=pack_name)
+            for name, kept in carried:
+                written.append(name)
+                _stage(gen_fd, kept, "pack", name=name)
+            _sync(gen_fd, progress)
+            if not _path_held(walk) or not _name_holds(root_fd, gen_name, gen_fd):
+                raise _Refuse(CHANGED_LINE)                    # the loader below reads by name: first be sure the name is ours
+            problem = _staged_problem(folder / gen_name, pack_bytes is not None or bool(carried), pack_bytes is None,
+                                      today=today, trusted_keys=trusted_keys, verify_pack=verify_pack,
+                                      formula_version=formula_version)
+            if problem:
+                raise _Refuse(problem)
+            pointer_temp = _stage(root_fd, (gen_name + "\n").encode("ascii"), "pointer")
+            if not _path_held(walk) or not _name_holds(root_fd, gen_name, gen_fd):
+                raise _Refuse(CHANGED_LINE)
+            try:
+                os.replace(pointer_temp, POINTER_FILE, src_dir_fd=root_fd, dst_dir_fd=root_fd)     # the one step that switches the pair
+            except OSError:
+                raise _Refuse("Not installed: the files could not be put in place. "
+                              "Your earlier licence and pack are unchanged.") from None
+        except _Refuse as refusal:
+            line = refusal.line
+        except OSError:
+            line = "Not installed: the files could not be written. Your earlier licence and pack are unchanged."
+        else:
+            line = None
+    finally:
+        if gen_fd is not None:
+            try:
+                os.close(gen_fd)                              # held open until the pointer has moved
+            except OSError:
+                pass
+    if line is not None:
+        if pointer_temp is not None:
+            _forget(root_fd, pointer_temp)
+        extra = ()
+        if gen_name is not None and not _remove_gen(root_fd, gen_name, written):
+            extra = (f"A folder made for this install ({gen_name}) was left in place in the paid folder; "
+                     f"the paid report does not use it, so delete it when you can.",)
+        return CommandResult(False, 1, (line,) + extra)
+
+    # From here the new pair is live. Nothing below may say the earlier files are unchanged.
+    lines = [f"Licence installed: {_short_org(new.org)}, valid until {new.expires} (UTC)."]
+    if pack_bytes is not None:
+        lines.append("Pack installed.")
+    elif not carried:
+        lines.append(NO_PACK_LINE)
+    else:
+        lines.append("Pack kept.")
+    try:
+        _sync(root_fd, progress)
+        stuck, listed = _sweep(root_fd, gen_name, live_name)
+    except Exception:
+        stuck, listed = 0, None
+    lines.extend(progress.notes)
+    if listed is None:
+        lines.append(f"Tidying up the older files stopped early; the paid report does not use them. "
+                     f"Folder: {printable(str(folder))}")
+    elif not listed:
+        lines.append(f"Older files in the paid folder could not be listed, so none were tidied up; the paid report "
+                     f"does not use them. Folder: {printable(str(folder))}")
+    elif stuck:
+        lines.append(f"{stuck} older folder(s) or file(s) in the paid folder were left in place; the paid report "
+                     f"does not use them, so delete them when you can. Folder: {printable(str(folder))}")
+    return CommandResult(True, 0, tuple(lines))
+
+
+def _undone(walk: _Walk, result: CommandResult) -> CommandResult:
+    """A refused install leaves no new folder behind; one that cannot be removed is said so."""
+    left = walk.undo()
+    if left:
+        return CommandResult(result.ok, result.code, result.lines + (
+            f"{left} folder(s) made for this install were left in place.",))
+    return result
+
+
+def _take_lock(fd: int, wait: float, notify=None) -> None:
+    """The exclusive lock on the paid folder, asked for without blocking and tried again for up to
+    `wait` seconds. The first time it is busy, `notify` is given a line that says how long this
+    will wait; after the wait, a refusal line instead of a command that never returns."""
+    import fcntl
+    end = time.monotonic() + wait
+    told = False
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if not told and notify is not None:
+                told = True
+                notify(_waiting_line(wait))
+            if time.monotonic() >= end:
+                raise _Refuse(_busy_line(wait)) from None
+            time.sleep(0.05)
+
+
+def install(file, pack=None, *, home=None, today=None, trusted_keys=None, verify_pack=None,
+            formula_version=None, lock_wait=LOCK_WAIT_SECONDS, notify=None) -> CommandResult:
+    """Check FILE (and PACK) completely, then copy. A file that fails any check
+    is never copied, and a good licence is never replaced by a worse one."""
+    if _windows():
+        return _refused(2, WINDOWS_INSTALL_LINE)
+    data, problem = _plain_source(file, 1024 * 1024)
+    if problem:
+        return problem
+    new = check_licence_bytes(data, today=today, trusted_keys=trusted_keys)
+    if not new.ok:
+        return _refused(1, f"Not installed: {_WHY.get(new.status, 'it is not a valid licence')}.")
+
+    if formula_version is None:
+        formula_version = running_formula()
+    pack_bytes = None
+    if pack is not None:
+        pack_bytes, problem = _plain_source(pack, MAX_PACK_BYTES + 1)
+        if problem:
+            return problem
+        if len(pack_bytes) > MAX_PACK_BYTES:
+            return _refused(1, "Not installed: the pack file is too large.")
+        checker = _pack_checker(verify_pack, formula_version)
+        if checker is None:
+            return _refused(1, "Not installed: the pack checker is not available in this version.")
+        try:
+            checked = (checker(pack_bytes) if formula_version is None
+                       else checker(pack_bytes, formula_version=formula_version))
+        except Exception as exc:
+            return _refused(1, f"Not installed: {_refusal_words(exc)}.")
+        issued = _date(checked.get("issued") if isinstance(checked, dict) else getattr(checked, "issued", None))
+        if issued is None:
+            return _refused(1, "Not installed: the pack has no issue date.")
+        if issued > _date(new.expires):
+            return _refused(1, "Not installed: the pack was issued after this licence ends.")
+
+    folder = drop_dir(home)
+    if ".." in pathlib.PurePath(str(folder)).parts:           # before any path is made absolute: a '..' would hide a link from the walk
+        return _refused(1, DOTDOT_LINE)
+    pack_name = _new_pack_name(pack) if pack_bytes is not None else None
+    walk = _Walk()
+    progress = _Progress()
+    try:
+        try:
+            dir_fd = _open_paid_dir(folder, walk)
+        except _Refuse as refusal:
+            return _undone(walk, _refused(1, refusal.line))
+        except OSError:
+            return _undone(walk, _refused(1, "Not installed: the paid folder could not be opened safely. "
+                                             "Your earlier licence and pack are unchanged."))
+        try:
+            _take_lock(dir_fd, lock_wait, notify)
+            result = _publish(dir_fd, walk, folder, data, new, pack_bytes, pack_name, progress, today=today,
+                              trusted_keys=trusted_keys, verify_pack=verify_pack, formula_version=formula_version)
+        except _Refuse as refusal:
+            result = _refused(1, refusal.line)
+        except OSError:
+            result = _refused(1, "Not installed: the files could not be written. Your earlier licence and pack are unchanged.")
+        return result if result.ok else _undone(walk, result)
+    finally:
+        walk.close()
