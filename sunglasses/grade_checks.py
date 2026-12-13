@@ -946,8 +946,11 @@ def _run_checks_child(text, path, seconds):
     """Run every check on a long file in a child process and stop it at `seconds`: None when it did not finish."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
-        done = subprocess.run([sys.executable, "-S", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
-                              capture_output=True, timeout=seconds, check=False)
+        # Isolated (-I): the child puts no working folder and no script folder on its import path and reads no PYTHON* variable, so a
+        # module planted in the graded folder is never loaded; the trusted package root is inserted by the code itself, and the child
+        # starts in that same root, never in the graded folder.
+        done = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
+                              capture_output=True, timeout=seconds, check=False, cwd=here)
     except subprocess.TimeoutExpired:
         return None
     except OSError:
