@@ -91,11 +91,13 @@ Keep the fingerprint somewhere other than this machine, and copy the key file to
 
 ## What a licence does not do
 
-- If someone can write into your own paid folder between our last check and the moment the new files are switched on, they can still swap a file.
-- If the power is cut while an install is running, run the install again.
-- `SUNGLASSES_HOME` must be a plain folder: a path with a link in it, or a `..`, is refused. Use a plain folder.
+These are the limits of the install, stated plainly.
 
-A licence is not a lock against the owner of the machine; whoever owns the computer can change anything on it.
+- **A file can still be swapped by someone who can write into your paid folder.** The install checks the files, copies them and switches them on in one step, and it looks again after it has read them. Someone who can already write into the folder you installed into, at the moment between our last check and the switch, can still put another file there.
+- **If the power is cut while an install is running, run the install again.** Your earlier licence and pack stay in place until the new pair is switched on; running the same install again finishes the job.
+- **Use a plain folder for `SUNGLASSES_HOME`.** A path with a link in it, or a `..`, is refused. The one exception is your own home folder: it may itself sit behind a link, and it is looked up first. Every folder below your home folder must be a real folder, not a link.
+- **A licence cannot lock out the owner of the machine.** Whoever owns the computer can change anything on it, the licence, the pack and the clock included.
+- **A path with control characters in it prints through the program's general formatter.** The paid commands add no special handling for such a name.
 
 ## Refunds
 
