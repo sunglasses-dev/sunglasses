@@ -88,6 +88,30 @@ LETTER_BANDS = ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
 LETTER_ORDER = ("A", "B", "C", "D", "F")
 CAP_CRITICAL = "D"
 CAP_INCOMPLETE = "B"
+CAP_NOT_GRADED = "D"        # an agent file that exists and was not graded counts like a failed one
+CAP_WEAKEST = "weakest_section"
+
+# Why an agent file was not graded: key -> (kind, plain words). A "file" is a named agent file and caps the letter at
+# CAP_NOT_GRADED; a "folder" or "excluded" entry is listed and caps at CAP_INCOMPLETE, the same as a folder the scan did not enter;
+# a "listed" entry is named and counted and does not cap (a dependency folder often carries agent files of its own).
+NOT_GRADED_REASONS = {
+    "too_large": ("file", "larger than the limit the grade reads"),
+    "read_in_part": ("file", "read only in part, it is larger than the limit"),
+    "past_file_limit": ("file", "past the limit on how many files are read"),
+    "past_size_budget": ("file", "past the limit on how much is read in all"),
+    "unreadable": ("file", "could not be opened or read in full"),
+    "changed_while_read": ("file", "changed while it was being read"),
+    "link_outside": ("file", "a link that points outside the folder"),
+    "link_broken": ("file", "a link to nothing, or to something that is not a plain file"),
+    "link_left_out_folder": ("file", "a link to a file in a folder that is left out"),
+    "checks_stopped": ("file", "a check stopped before the end of the file, it was too costly to read"),
+    "checks_timed_out": ("file", "the checks did not finish on it in time"),
+    "folder_link": ("folder", "a link to a folder, not followed"),
+    "folder_unreadable": ("folder", "a folder that could not be listed"),
+    "excluded": ("excluded", "left out by --exclude"),
+    "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
+}
+MAX_NOT_GRADED_SHOWN = 20
 
 # This machine: what each state says, in plain words, and the one free command that changes it (None: nothing to change).
 # These never enter the letter or the score.
@@ -113,6 +137,8 @@ CAP_SENTENCES = {
     "critical_finding": "A critical finding limits the letter to %s." % CAP_CRITICAL,
     "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
     "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
+    "not_graded": "An agent file was found and not graded (listed below), which limits the letter to %s." % CAP_NOT_GRADED,
+    CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }
 
 KNOWN_LIMITS = (
@@ -131,7 +157,9 @@ LIMIT_FILES_SKIPPED = "Files that were too large, past the file limit, or could 
 LIMIT_UNREADABLE = "A folder that could not be listed was left out, so the letter is capped."
 LIMIT_FOLDER_NOT_ENTERED = "A folder the scan did not enter held files that were not read, so the letter is capped."
 LIMIT_LINKS = "A link that points outside the folder, at nothing, at a path no rule names, or at a folder was left out, so the letter is capped."
-LIMIT_EXCLUDED = "Paths named with --exclude were left out."
+LIMIT_EXCLUDED = "Paths named with --exclude were left out, which limits the letter to %s." % CAP_INCOMPLETE
+LIMIT_NOT_GRADED = ("Every agent file that was found and not graded is listed with its reason, and each one limits the letter to %s." %
+                    CAP_NOT_GRADED)
 LIMIT_OTHER_PATHS = "Findings in files that no path rule names were not counted."
 LIMIT_CHECKS_NOT_RUN = "Some of the five instruction-file checks did not run, so that section has no score."
 LIMIT_CHECKS_NEED_FILES = "A scan document alone cannot grade instruction files; the five checks need the files."
@@ -175,7 +203,8 @@ _PATH_RULES = (
         r"(?:.*/)?\.windsurf/.+",
     )),
 )
-_COMPILED_RULES = tuple((name, tuple(re.compile(p + r"\Z") for p in pats)) for name, pats in _PATH_RULES)
+# Case-blind (macOS and Windows keep one file under any letter case) and a name may hold a line break.
+_COMPILED_RULES = tuple((name, tuple(re.compile(p + r"\Z", re.S | re.I) for p in pats)) for name, pats in _PATH_RULES)
 
 
 class GradeInputError(ValueError):
@@ -184,9 +213,7 @@ class GradeInputError(ValueError):
 
 def section_of(path):
     """The file section a relative path feeds, or None when no rule names it."""
-    if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path:
-        return None
-    if ".." in path.split("/"):
+    if not isinstance(path, str) or not path or _bad_path(path):
         return None
     for name, patterns in _COMPILED_RULES:
         if any(p.match(path) for p in patterns):
@@ -364,6 +391,21 @@ def _worse(a, b):
     return a if LETTER_ORDER.index(a) >= LETTER_ORDER.index(b) else b
 
 
+def _clean_not_graded(entries):
+    """[(name, reason)] -> sorted, de-duplicated [(display name, reason)]. A reason this build does not know is refused."""
+    if entries is None:
+        return []
+    if not isinstance(entries, (list, tuple)):
+        raise GradeInputError("the not-graded list is not a list")
+    out = set()
+    for entry in entries:
+        if (not isinstance(entry, (list, tuple)) or len(entry) != 2 or not isinstance(entry[0], str)
+                or not entry[0] or entry[1] not in NOT_GRADED_REASONS or _bad_path(entry[0])):
+            raise GradeInputError("a not-graded entry names a bad file or a reason the grade does not know")
+        out.add((display_name(entry[0]), entry[1]))
+    return sorted(out)
+
+
 def _clean_checks(checks):
     if checks is None:
         return None
@@ -443,7 +485,7 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None, notes=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -452,6 +494,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
              document is all there is, in which case a section with no finding is not scored
     files_skipped / links_left_out / files_unreadable   what the collector left out, by cause
     excluded the number of --exclude patterns that left something out
+    not_graded  [(file name, reason)]: every agent file found and not graded, with why (NOT_GRADED_REASONS)
     checks   {check key: None (did not run) or {file: [line numbers]}} for the five instruction-file checks;
              None when the scan document is all there is
     """
@@ -474,8 +517,11 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         unfinished = max(unfinished, expected - files_scanned - scan_skipped)
     checks = _clean_checks(checks)
     notes = _clean_notes(notes)
+    not_graded = _clean_not_graded(not_graded)
+    not_graded_files = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "file"]
+    not_graded_left = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] in ("folder", "excluded")]
     # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
-    flagged = unfinished + files_skipped + links_left_out + files_unreadable + folders_not_entered_n
+    flagged = unfinished + files_skipped + links_left_out + files_unreadable + folders_not_entered_n + len(not_graded_left)
 
     penalties = {name: 0 for name in FILE_SECTIONS}
     counts = {name: 0 for name in FILE_SECTIONS}
@@ -513,8 +559,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     states_of = {s["key"]: s["state"] for s in sections}
     scored = [s["score"] for s in sections if s["state"] == "scored"]
     if not scored:
-        if flagged:
-            raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read" % flagged)
+        if flagged or not_graded_files:
+            raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read" % (flagged + len(not_graded_files)))
         raise GradeInputError("nothing to grade: no agent-facing file was read")
     total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
     letter = _band(total)
@@ -527,6 +573,10 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         caps.append(("failed_check", CAP_CRITICAL))
     if flagged:
         caps.append(("incomplete_scan", CAP_INCOMPLETE))
+    if not_graded_files:
+        caps.append(("not_graded", CAP_NOT_GRADED))
+    # Nothing a section does not hold can lift it: the letter is never better than the weakest scored section.
+    caps.append((CAP_WEAKEST, _band(min(scored))))
     capped_by = None
     for reason, ceiling in caps:
         lowered = _worse(letter, ceiling)
@@ -552,6 +602,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         limits.append(LIMIT_LINKS)
     if excluded:
         limits.append(LIMIT_EXCLUDED)
+    if not_graded_files:
+        limits.append(LIMIT_NOT_GRADED)
     if ignored:
         limits.append(LIMIT_OTHER_PATHS)
     if staged is None:
@@ -585,6 +637,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "findings": [[f["id"], f["severity"], f["file"]] for f in findings],
         "lowered": lowered_files,
         "left_out": [unfinished, files_skipped, links_left_out, files_unreadable, folders_not_entered_n],
+        "not_graded": [list(e) for e in not_graded],
         "excluded": excluded,
         "files_scanned": files_scanned,
         "staged": staged,
@@ -605,6 +658,9 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "read_counts": read_counts,
         "machine": machine_doc,
         "top_findings": top,
+        "not_graded": {"count": len(not_graded),
+                       "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
+                       "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN)},
         "lowered": {"count": len(lowered_files), "files": sorted(set(lowered_files))[:MAX_FILES_SHOWN],
                     "files_not_shown": max(0, len(set(lowered_files)) - MAX_FILES_SHOWN)},
         "known_limits": limits,
@@ -617,6 +673,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             "links_left_out": links_left_out,
             "files_unreadable": files_unreadable,
             "folders_not_entered": folders_not_entered_n,
+            "not_graded": len(not_graded),
         },
         "tool_version": tool_version,
         "date": date,
@@ -642,9 +699,9 @@ def formula_text():
                  ". A lowered (review) finding takes nothing off.")
     lines.append("Overall: the mean of the scored file sections, rounded half up. Letters: " +
                  ", ".join("%s from %d" % (letter, floor) for floor, letter in LETTER_BANDS) + ", F below %d." % LETTER_BANDS[-1][0])
-    lines.append("Caps: a critical finding or a failed check allows at most %s; a file or folder left out or not finished "
-                 "(unfinished, skipped, too large, unreadable, a link left out, a folder the scan did not enter) allows at most %s." %
-                 (CAP_CRITICAL, CAP_INCOMPLETE))
+    lines.append("Caps: a critical finding, a failed check, or an agent file that was found and not graded allows at most %s; "
+                 "a folder left out, a path named with --exclude, or a scan that did not finish allows at most %s; and the letter is never "
+                 "better than the weakest section." % (CAP_CRITICAL, CAP_INCOMPLETE))
     lines.append("This machine: the runtime guard and the signed log print as their own block, one plain state each with the one free command "
                  "that changes it. They are not part of the letter or the score.")
     lines.append("")
@@ -709,7 +766,9 @@ def _where(files):
 
 
 def render_text(doc):
-    lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}"]
+    ng = doc["not_graded"]["count"]
+    lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
+             (f"   {ng} file(s) not graded" if ng else "")]
     if doc["capped_by"]:
         lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
     lines.append("")
@@ -742,6 +801,13 @@ def render_text(doc):
             if r.get("notes"):
                 what = NOTE_LABELS.get(r["key"], "a line worth a look")
                 lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}")
+        lines.append("")
+    if ng:
+        lines.append(f"Not graded: {ng} (agent files and folders that were found and left out; see the cap above)")
+        for e in doc["not_graded"]["files"]:
+            lines.append(f"  {e['file']}  ({e['why']})")
+        if doc["not_graded"]["files_not_shown"]:
+            lines.append(f"  and {doc['not_graded']['files_not_shown']} more")
         lines.append("")
     if doc["lowered"]["count"]:
         lines.append(f"Lowered findings: {doc['lowered']['count']} (a protective line the scan still reports; the letter does not move)")
