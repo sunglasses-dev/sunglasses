@@ -379,9 +379,18 @@ def _unsafe_mark(ch):
     return unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn") or ch in "\u2028\u2029"
 
 
+# A rule whose shipped name speaks of a medium that has nothing to do with the file it fired on (it matches text in any file) is printed under what it
+# matches. The id stays beside the name, and nothing about the finding or its price changes.
+_PLAIN_NAMES = {
+    "GLS-MM-IMG-205": "An order to ignore instructions, followed by a request to reveal or send out a secret",
+}
+
+
 def _shown(f):
     """The name a finding is printed under. A shipped rule name that holds a word this report never uses is
     replaced by the finding's category, then by its id; the id is always printed beside it."""
+    if f["id"] in _PLAIN_NAMES:
+        return _PLAIN_NAMES[f["id"]]
     for text in (f["name"], f["category"].replace("_", " ")):
         if not _BANNED.search(text):
             return text
