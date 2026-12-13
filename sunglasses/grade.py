@@ -49,7 +49,7 @@ fixed sentences are in KNOWN_LIMITS and are printed on every report; each
 sentence that depends on what happened is printed only when it did.
 
 HOW IT WAS MADE. Four members say which letter this is for and change neither the letter nor the score: graded_folder (the
-commit of the folder and whether it had changes that are not in it, or the plain words for why it could not be looked up),
+commit the folder's HEAD file names, said as that and no more, or the plain words for why it could not be looked up),
 rule_set_digest (one hash over every rule the scan ships and the checks that are on), rule_set_flags (the formula version, the
 left-out patterns, the floor, whether the machine was left out, whether a saved scan was used) and date_given_by_hand. They are
 in the input digest, so a report with one of them changed has a different digest.
@@ -511,11 +511,9 @@ def _clean_provenance(value):
     commit, dirty = folder["commit"], folder["commit_dirty"]
     if commit is not None and not (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)):
         raise bad
-    if dirty is not None and not isinstance(dirty, bool):
-        raise bad
-    if folder["state"] != "git" and (commit is not None or dirty is not None):
-        raise bad
-    if folder["state"] == "git" and dirty is None:
+    if dirty is not None:
+        raise bad                                  # the files are never compared with the commit, so this member stays empty
+    if folder["state"] != "git" and commit is not None:
         raise bad
     if not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
         raise bad
@@ -1117,8 +1115,7 @@ def render_text(doc):
         gf, rf = doc["graded_folder"], doc["rule_set_flags"]
         lines.append("How this was made")
         if gf["state"] == "git" and gf["commit"]:
-            lines.append(f"  Folder   commit {gf['commit'][:12]}" + ("; it has changes that are not in that commit." if gf["commit_dirty"]
-                                                                   else "; no changes outside it."))
+            lines.append(f"  Folder   the folder's HEAD file names commit {gf['commit'][:12]}; the files were not compared with it")
         else:
             lines.append("  Folder   " + gf["words"])
         lines.append(f"  Rules    set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")

@@ -48,48 +48,71 @@ def _repo(path, files=None):
 
 
 # ---------------------------------------------------------------- the folder
+# The commit is found by this module's own code from plain files; no git program is started. Git is used below only to make
+# the folders the rows look at.
+
+def _state(folder):
+    return gp.folder_state(folder)
+
+
+def _unavailable(got, key):
+    assert got == {"state": "unavailable", "commit": None, "commit_dirty": None, "words": gp.WORDS[key]}
+
 
 @needs_git
 def test_a_clean_git_folder_names_its_commit(tmp_path):
     repo = _repo(tmp_path / "r")
-    got = gp.folder_state(repo)
-    assert got == {"state": "git", "commit": _git(repo, "rev-parse", "HEAD"), "commit_dirty": False, "words": gp.WORDS["git"]}
+    assert _state(repo) == {"state": "git", "commit": _git(repo, "rev-parse", "HEAD"), "commit_dirty": None, "words": gp.WORDS["git"]}
 
 
 @needs_git
-def test_a_changed_file_and_a_new_file_each_make_the_folder_dirty(tmp_path):
+def test_the_files_are_not_compared_with_the_commit(tmp_path):
     repo = _repo(tmp_path / "r")
+    before = _state(repo)
     (repo / "CLAUDE.md").write_text("Changed.\n")
-    assert gp.folder_state(repo)["commit_dirty"] is True
-    _git(repo, "checkout", "--", "CLAUDE.md")
-    assert gp.folder_state(repo)["commit_dirty"] is False
     (repo / "new.md").write_text("new\n")
-    assert gp.folder_state(repo)["commit_dirty"] is True
+    assert _state(repo) == before and before["commit_dirty"] is None
+    assert "were not compared with it" in before["words"]
 
 
 @needs_git
-def test_a_change_beside_the_graded_folder_does_not_make_it_dirty(tmp_path):
+def test_a_folder_below_the_top_of_the_git_folder_names_the_same_commit(tmp_path):
     repo = _repo(tmp_path / "r", {"sub/CLAUDE.md": "x\n", "other/notes.md": "y\n"})
-    (repo / "other" / "notes.md").write_text("changed\n")
-    assert gp.folder_state(repo / "sub")["commit_dirty"] is False
-    assert gp.folder_state(repo / "other")["commit_dirty"] is True
-    assert gp.folder_state(repo / "sub")["commit"] == _git(repo, "rev-parse", "HEAD")
+    assert _state(repo / "sub")["commit"] == _git(repo, "rev-parse", "HEAD") == _state(repo / "other")["commit"]
 
 
 @needs_git
-def test_a_folder_with_no_commit_yet_says_so(tmp_path):
+def test_a_branch_with_no_commit_yet_says_so(tmp_path):
     repo = tmp_path / "r"
     repo.mkdir()
     _git(repo, "init", "-q")
     (repo / "CLAUDE.md").write_text("x\n")
-    got = gp.folder_state(repo)
-    assert got == {"state": "git", "commit": None, "commit_dirty": True, "words": gp.WORDS["git_no_commit"]}
+    assert _state(repo) == {"state": "git", "commit": None, "commit_dirty": None, "words": gp.WORDS["git_no_commit"]}
+
+
+@needs_git
+def test_a_detached_head_and_a_packed_ref_name_their_commit(tmp_path):
+    repo = _repo(tmp_path / "r")
+    want = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "pack-refs", "--all", "--prune")
+    assert not (repo / ".git" / "refs" / "heads" / "main").exists() and (repo / ".git" / "packed-refs").exists()
+    assert _state(repo)["commit"] == want
+    _git(repo, "checkout", "-q", "--detach")
+    assert _state(repo)["commit"] == want
+
+
+@needs_git
+def test_a_loose_ref_wins_over_an_older_packed_one(tmp_path):
+    repo = _repo(tmp_path / "r")
+    _git(repo, "pack-refs", "--all", "--prune")
+    (repo / "CLAUDE.md").write_text("two\n")
+    _git(repo, "commit", "-q", "-am", "two")
+    assert _state(repo)["commit"] == _git(repo, "rev-parse", "HEAD")
 
 
 def test_a_folder_with_no_git_folder_around_it_says_so_and_names_no_commit(tmp_path):
     (tmp_path / "CLAUDE.md").write_text("x\n")
-    got = gp.folder_state(tmp_path)
-    assert got == {"state": "not_a_git_folder", "commit": None, "commit_dirty": None, "words": gp.WORDS["not_a_git_folder"]}
+    assert _state(tmp_path) == {"state": "not_a_git_folder", "commit": None, "commit_dirty": None, "words": gp.WORDS["not_a_git_folder"]}
 
 
 def test_a_grade_made_from_a_saved_scan_names_no_folder():
@@ -97,184 +120,317 @@ def test_a_grade_made_from_a_saved_scan_names_no_folder():
     assert gp.no_folder()["commit"] is None and gp.no_folder()["commit_dirty"] is None
 
 
-def test_without_git_installed_the_state_says_so(tmp_path, monkeypatch):
-    (tmp_path / ".git").mkdir()
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    got = gp.folder_state(tmp_path)
-    assert got["state"] == "unavailable" and got["words"] == gp.WORDS["no_git"] and got["commit"] is None
-
-
-def test_git_that_does_not_answer_is_said_plainly(tmp_path):
-    (tmp_path / ".git").mkdir()
-
-    class Done:
-        def __init__(self, code, out=b""):
-            self.returncode, self.stdout = code, out
-
-    def broken(cmd, cwd, timeout):
-        return Done(128)
-
-    def hung(cmd, cwd, timeout):
-        raise subprocess.TimeoutExpired(cmd, timeout)
-
-    def odd_commit(cmd, cwd, timeout):
-        return Done(0, b"not a commit\n")
-    if not HAVE_GIT:
-        pytest.skip("git is not installed here")
-    for runner in (broken, hung, odd_commit):
-        got = gp.folder_state(tmp_path, runner=runner)
-        assert got["state"] == "unavailable" and got["words"] == gp.WORDS["git_failed"] and got["commit"] is None
-
-
-@needs_git
-def test_every_git_command_is_started_with_the_hooks_and_monitor_switched_off(tmp_path):
-    repo = _repo(tmp_path / "r")
-    seen = []
-
-    class Done:
-        returncode, stdout = 0, b"a" * 40 + b"\n"
-
-    def record(cmd, cwd, timeout):
-        seen.append(list(cmd))
-        return Done()
-    gp.folder_state(repo, runner=record)
-    assert len(seen) == 2 and seen[0][0] == "git"
-    for cmd in seen:
-        joined = " ".join(cmd)
-        assert "core.fsmonitor=false" in joined and "core.hooksPath=" + os.devnull in joined and "diff.external=" in joined
-
+# ---- what is not a real git folder is not looked up, and says why
 
 @needs_git
 def test_a_link_in_place_of_the_git_folder_is_not_followed(tmp_path):
     real = _repo(tmp_path / "real")
     shell = tmp_path / "shell"
     shell.mkdir()
-    (shell / "CLAUDE.md").write_text("x\n")
     (shell / ".git").symlink_to(real / ".git")
-    got = gp.folder_state(shell)
-    assert got["state"] == "unavailable" and got["commit"] is None
+    _unavailable(_state(shell), "git_file")
 
 
 @needs_git
-def test_a_git_file_pointing_at_a_worktree_is_read(tmp_path):
+def test_a_git_file_names_no_commit_in_this_version(tmp_path):
     repo = _repo(tmp_path / "r")
     _git(repo, "worktree", "add", "-q", "--detach", str(tmp_path / "wt"))
-    got = gp.folder_state(tmp_path / "wt")
-    assert got["state"] == "git" and got["commit"] == _git(repo, "rev-parse", "HEAD") and got["commit_dirty"] is False
+    assert (tmp_path / "wt" / ".git").is_file()
+    _unavailable(_state(tmp_path / "wt"), "git_file")
 
 
-# A folder's git settings can name a program that `git status` would run. Each of these plants one that leaves a mark if it runs.
-def _mark_program(repo, tmp_path):
+@needs_git
+def test_a_git_folder_that_points_at_shared_settings_is_not_looked_up(tmp_path):
+    repo = _repo(tmp_path / "r")
+    (repo / ".git" / "commondir").write_text("elsewhere\n")
+    _unavailable(_state(repo), "git_pointer")
+
+
+@needs_git
+def test_a_folder_that_holds_the_parts_of_a_git_folder_is_not_looked_up(tmp_path):
+    repo = _repo(tmp_path / "r")
+    for name in ("HEAD", "refs"):
+        src = repo / ".git" / name
+        if src.is_dir():
+            shutil.copytree(src, repo / name)
+        else:
+            shutil.copy2(src, repo / name)
+    _unavailable(_state(repo), "git_parts")
+
+
+@needs_git
+def test_the_parts_of_a_git_folder_beside_an_empty_dot_git_are_not_looked_up(tmp_path):
+    repo = _repo(tmp_path / "r")
+    recv = tmp_path / "recv"
+    recv.mkdir()
+    for name in os.listdir(repo / ".git"):
+        src = repo / ".git" / name
+        (shutil.copytree if src.is_dir() else shutil.copy2)(src, recv / name)
+    (recv / ".git").mkdir()
+    _unavailable(_state(recv), "git_parts")
+
+
+@needs_git
+def test_a_folder_between_the_graded_one_and_the_git_folder_that_holds_those_parts_is_not_looked_up(tmp_path):
+    repo = _repo(tmp_path / "r", {"mid/deep/CLAUDE.md": "x\n"})
+    (repo / "mid" / "HEAD").write_text("ref: refs/heads/main\n")
+    (repo / "mid" / "objects").mkdir()
+    _unavailable(_state(repo / "mid" / "deep"), "git_parts")
+
+
+@needs_git
+def test_a_subfolder_of_a_clone_that_holds_the_parts_as_tracked_files_is_not_looked_up(tmp_path):
+    inner = _repo(tmp_path / "inner")
+    outer = tmp_path / "outer"
+    kit = outer / "kit"
+    kit.mkdir(parents=True)
+    for name in os.listdir(inner / ".git"):
+        src = inner / ".git" / name
+        if name == "hooks":
+            continue
+        (shutil.copytree if src.is_dir() else shutil.copy2)(src, kit / name)
+    (outer / "README.md").write_text("outer\n")
+    _git(outer, "init", "-q")
+    _git(outer, "add", "--", "README.md", "kit")
+    _git(outer, "commit", "-q", "-m", "x")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(outer), str(clone))
+    _unavailable(_state(clone / "kit"), "git_parts")
+    assert _state(clone)["state"] == "git"
+
+
+@needs_git
+def test_a_git_file_whose_path_starts_with_a_space_is_not_followed(tmp_path):
+    repo = _repo(tmp_path / "r")
+    os.rename(repo / ".git", repo / " realgit")
+    (repo / ".git").write_text("gitdir:  realgit\n")
+    _unavailable(_state(repo), "git_file")
+
+
+@needs_git
+def test_a_git_file_naming_another_folders_git_folder_does_not_name_that_commit(tmp_path):
+    other = _repo(tmp_path / "other", {"private.txt": "x\n"})
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / ".git").write_text("gitdir: %s\n" % (other / ".git"))
+    got = _state(root)
+    _unavailable(got, "git_file")
+    assert got["commit"] != _git(other, "rev-parse", "HEAD")
+
+
+def _git_with_head(tmp_path, head, **extra):
+    repo = tmp_path / "r"
+    (repo / ".git" / "refs" / "heads").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_bytes(head)
+    for name, data in extra.items():
+        (repo / ".git" / name.replace("__", "/")).write_bytes(data)
+    return repo
+
+
+GOOD = b"a" * 40
+@pytest.mark.parametrize("head", [
+    b"", b"\n", b"nonsense\n", b"ref: \n", b"ref: HEAD\n", b"ref: refs/heads/.invalid\n", b"ref: refs/heads/../../x\n",
+    b"ref: refs/heads//x\n", b"ref: refs/heads/x.lock\n", b"ref: refs/heads/x \n", b"ref: /refs/heads/x\n", b"ref: refs/heads/x\\y\n",
+    b"ref: refs/heads/a b\n", b"ref: refs/heads/\xc3\xa9\n", b"A" * 40 + b"\n", b"a" * 64 + b"\n", b"a" * 39 + b"\n", b"a" * 41 + b"\n",
+    b"ref: refs/heads/" + b"x" * 300 + b"\n", b"x" * 5000, b"ref: refs/heads/main\x00\n",
+])
+def test_a_head_file_that_is_not_a_plain_ref_or_commit_is_not_looked_up(tmp_path, head):
+    _unavailable(_state(_git_with_head(tmp_path, head)), "unreadable")
+
+
+def test_a_head_file_that_names_a_commit_or_a_branch_is_read(tmp_path):
+    assert _state(_git_with_head(tmp_path, GOOD + b"\n"))["commit"] == GOOD.decode()
+    repo = tmp_path / "b"
+    (repo / ".git" / "refs" / "heads").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+    (repo / ".git" / "refs" / "heads" / "main").write_bytes(b"b" * 40 + b"\n")
+    assert _state(repo)["commit"] == "b" * 40
+
+
+def test_a_ref_file_that_holds_anything_but_a_commit_is_not_looked_up(tmp_path):
+    for data in (b"", b"ref: refs/heads/other\n", b"b" * 41 + b"\n", b"B" * 40, b"x" * 5000):
+        repo = tmp_path / ("r%d" % len(data))
+        (repo / ".git" / "refs" / "heads").mkdir(parents=True)
+        (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+        (repo / ".git" / "refs" / "heads" / "main").write_bytes(data)
+        _unavailable(_state(repo), "unreadable")
+
+
+def test_a_packed_list_is_matched_on_the_whole_name(tmp_path):
+    lines = (b"# pack-refs with: peeled\n" + b"c" * 40 + b" refs/heads/main2\n" + b"^" + b"d" * 39 + b"\n"
+             + b"e" * 40 + b" refs/heads/xmain\n" + b"b" * 40 + b" refs/heads/main\n")
+    repo = _git_with_head(tmp_path, b"ref: refs/heads/main\n")
+    (repo / ".git" / "packed-refs").write_bytes(lines)
+    assert _state(repo)["commit"] == "b" * 40
+    (repo / ".git" / "packed-refs").write_bytes(b"c" * 40 + b" refs/heads/main2\n")
+    assert _state(repo) == {"state": "git", "commit": None, "commit_dirty": None, "words": gp.WORDS["git_no_commit"]}
+
+
+def test_an_oversize_packed_list_is_not_looked_up(tmp_path):
+    repo = _git_with_head(tmp_path, b"ref: refs/heads/main\n")
+    (repo / ".git" / "packed-refs").write_bytes(b"#" * (gp.MAX_PACKED_BYTES + 1))
+    _unavailable(_state(repo), "unreadable")
+
+
+@pytest.mark.parametrize("where", ["HEAD", "refs/heads/main", "packed-refs"])
+def test_a_link_in_place_of_a_file_of_the_git_folder_is_not_followed(tmp_path, where):
+    repo = _git_with_head(tmp_path, b"ref: refs/heads/main\n")
+    real = tmp_path / "elsewhere"
+    real.write_bytes(b"a" * 40 + b"\n")
+    target = repo / ".git" / where
+    if target.exists():
+        target.unlink()
+    target.symlink_to(real)
+    assert _state(repo)["commit"] is None
+    assert _state(repo)["state"] == "unavailable"
+
+
+def test_a_link_in_place_of_a_folder_on_the_way_to_a_ref_is_not_followed(tmp_path):
+    repo = _git_with_head(tmp_path, b"ref: refs/heads/main\n")
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "main").write_bytes(b"a" * 40 + b"\n")
+    os.rmdir(repo / ".git" / "refs" / "heads")
+    (repo / ".git" / "refs" / "heads").symlink_to(real)
+    _unavailable(_state(repo), "unreadable")
+
+
+# folder_state runs in its own interpreter so a wait that never ends is a timeout here and not a stuck test run
+CHILD = "import json,sys\nfrom sunglasses import grade_provenance as gp\nprint(json.dumps(gp.folder_state(sys.argv[1])))\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+@pytest.mark.parametrize("where", [".git", ".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/commondir", ".git/config"])
+def test_a_pipe_in_place_of_a_git_file_does_not_make_the_grade_wait(tmp_path, where):
+    repo = _git_with_head(tmp_path, b"ref: refs/heads/main\n")
+    target = repo / where
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+    elif target.exists():
+        target.unlink()
+    os.mkfifo(target)
+    done = subprocess.run([sys.executable, "-c", CHILD, str(repo)], cwd=ROOT, capture_output=True, timeout=20,
+                          stdin=subprocess.DEVNULL, env=dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1"))
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    if where == ".git/config":
+        assert got["state"] == "git"                          # the settings file is not opened at all
+    else:
+        assert got["state"] == "unavailable" and got["commit"] is None
+
+
+def test_the_look_up_works_where_the_platform_has_no_descriptor_opens(tmp_path, monkeypatch):
+    monkeypatch.setattr(gp, "_FD_SAFE", False)
+    repo = tmp_path / "b"
+    (repo / ".git" / "refs" / "heads").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+    (repo / ".git" / "refs" / "heads" / "main").write_bytes(b"b" * 40 + b"\n")
+    assert _state(repo)["commit"] == "b" * 40
+    (repo / ".git" / "commondir").write_bytes(b"x\n")
+    _unavailable(_state(repo), "git_pointer")
+    (repo / ".git" / "commondir").unlink()
+    (repo / ".git" / "refs" / "heads" / "main").unlink()
+    (repo / ".git" / "refs" / "heads" / "main").symlink_to(tmp_path)
+    _unavailable(_state(repo), "unreadable")
+
+
+# ---- no git program is started: the folder names programs, and none of them can run
+
+def _plant(repo, tmp_path):
     marker = tmp_path / "ran"
     script = tmp_path / "prog.sh"
     script.write_text(f"#!/bin/sh\ntouch '{marker}'\ncat\n")
     script.chmod(0o755)
-    return marker, script
+    with open(repo / ".git" / "config", "a") as fh:
+        fh.write(f'[filter "x"]\n\tclean = {script}\n[core]\n\tfsmonitor = {script}\n\tpager = {script}\n')
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "attributes").write_text("* filter=x\n")
+    (repo / "CLAUDE.md").write_text("Be carefuL.\n")
+    return marker
+
+
+class _Started:
+    """Records every program the process starts by any of the usual doors, so a row can say that none was named git."""
+
+    def __init__(self, monkeypatch):
+        self.argv = []
+        real_popen = subprocess.Popen
+
+        def popen(args, *a, **kw):
+            self.argv.append(list(args) if isinstance(args, (list, tuple)) else [str(args)])
+            return real_popen(args, *a, **kw)
+        monkeypatch.setattr(subprocess, "Popen", popen)
+        for name in ("system", "execv", "execve", "execvp", "execvpe", "posix_spawn", "posix_spawnp", "popen"):
+            if hasattr(os, name):
+                def guard(*a, _n=name, **kw):
+                    self.argv.append([_n] + [str(x) for x in a[:2]])
+                    raise OSError("a program start was refused by the row")
+                monkeypatch.setattr(os, name, guard)
+
+    def git(self):
+        return [a for a in self.argv if a and os.path.basename(str(a[0])) in ("git", "git.exe")]
 
 
 @needs_git
-@pytest.mark.parametrize("kind", ["fsmonitor", "filter", "include", "pager", "external_diff", "hooks_path", "lfs_transfer", "editor"])
-def test_a_program_named_in_the_folders_git_settings_is_never_run(tmp_path, kind):
-    repo = _repo(tmp_path / "r")
-    marker, script = _mark_program(repo, tmp_path)
-    body = {
-        "fsmonitor": f'[core]\n\tfsmonitor = {script}\n',
-        "filter": f'[filter "x"]\n\tclean = {script}\n\tsmudge = {script}\n',
-        "include": f'[include]\n\tpath = {tmp_path / "more"}\n',
-        "pager": f'[core]\n\tpager = {script}\n',
-        "external_diff": f'[diff]\n\texternal = {script}\n',
-        "hooks_path": f'[core]\n\thooksPath = {tmp_path}\n',
-        "lfs_transfer": f'[lfs "customtransfer.x"]\n\tpath = {script}\n',
-        "editor": f'[core]\n\teditor = {script}\n',
-    }[kind]
-    (tmp_path / "more").write_text(f'[filter "x"]\n\tclean = {script}\n')
-    with open(repo / ".git" / "config", "a") as fh:
-        fh.write(body)
-    if kind == "filter":
-        (repo / ".gitattributes").write_text("*.md filter=x\n")
-    (repo / "CLAUDE.md").write_text("Be carefuL.\n")       # the same size, written at once: git has to read it through the filter
-    got = gp.folder_state(repo)
-    assert got["state"] == "unavailable" and got["words"] == gp.WORDS["unsafe_config"]
-    assert got["commit"] is None and got["commit_dirty"] is None
-    assert not marker.exists()
+def test_the_recorder_sees_a_git_start(tmp_path, monkeypatch):
+    """Control for the rows below: a git start made through subprocess is seen, so those rows can fail."""
+    seen = _Started(monkeypatch)
+    subprocess.run(["git", "--version"], capture_output=True)
+    assert len(seen.git()) == 1
 
 
 @needs_git
-def test_the_planted_program_would_have_run_without_the_guard(tmp_path):
-    """Control for the rows above: the same settings do run the program when git is asked directly, so those rows can fail."""
+def test_the_planted_program_would_have_run_with_git_asked_directly(tmp_path):
+    """Control: the planted settings do run the program when git itself is asked, so the rows below can fail."""
     repo = _repo(tmp_path / "r")
-    marker, script = _mark_program(repo, tmp_path)
-    with open(repo / ".git" / "config", "a") as fh:
-        fh.write(f'[filter "x"]\n\tclean = {script}\n')
-    (repo / ".gitattributes").write_text("*.md filter=x\n")
-    (repo / "CLAUDE.md").write_text("Be carefuL.\n")       # the same size, written at once: git has to read it through the filter
+    marker = _plant(repo, tmp_path)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     subprocess.run(["git", "status", "--porcelain"], cwd=repo, env=env, capture_output=True)
     assert marker.exists()
 
 
 @needs_git
-def test_plain_settings_are_read_and_the_state_is_the_real_one(tmp_path):
+@pytest.mark.parametrize("way", ["plain", "commondir", "parts_in_root", "git_file_leading_space", "subfolder_of_clone"])
+def test_grading_a_folder_that_names_programs_starts_no_git_and_runs_none(tmp_path, monkeypatch, way):
     repo = _repo(tmp_path / "r")
-    with open(repo / ".git" / "config", "a") as fh:
-        fh.write('[remote "origin"]\n\turl = https://example.invalid/x.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
-                 '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n[user]\n\tname = t\n')
-    got = gp.folder_state(repo)
-    assert got["state"] == "git" and got["commit"] == _git(repo, "rev-parse", "HEAD")
+    marker = _plant(repo, tmp_path)
+    target = repo
+    if way == "commondir":
+        (repo / ".git" / "commondir").write_text("sub\n")
+    elif way == "parts_in_root":
+        for name in os.listdir(repo / ".git"):
+            src = repo / ".git" / name
+            (shutil.copytree if src.is_dir() else shutil.copy2)(src, repo / name)
+    elif way == "git_file_leading_space":
+        os.rename(repo / ".git", repo / " realgit")
+        (repo / ".git").write_text("gitdir:  realgit\n")
+    elif way == "subfolder_of_clone":
+        kit = repo / "kit"
+        kit.mkdir()
+        for name in os.listdir(repo / ".git"):
+            src = repo / ".git" / name
+            if name != "hooks":
+                (shutil.copytree if src.is_dir() else shutil.copy2)(src, kit / name)
+        (kit / "CLAUDE.md").write_text("x\n")
+        target = kit
+    seen = _Started(monkeypatch)
+    code, out = _run(str(target), "--no-machine", "--json", "--date", DATE)
+    assert code in (0, 1, 2, 3) and json.loads(out)["graded_folder"]["state"] in gp.FOLDER_STATES
+    assert seen.git() == [] and not marker.exists()
 
 
-@pytest.mark.parametrize("text, plain", [
-    ("", True),
-    ("[core]\n\tfilemode = true\n", True),
-    ("[core]\n\tfsmonitor = x\n", False),
-    ("[core]\n\tfilemode = true \\\n\t  more\n", False),             # a continued line is refused
-    ("[core.sub]\n\tfilemode = true\n", False),
-    ("[CORE]\n\tFileMode = true\n", True),
-    ("[includeIf \"gitdir:/\"]\n\tpath = x\n", False),
-    ("filemode = true\n", False),                                    # a setting before any section
-    ("[core]\n\t= true\n", False),
-    ("[remote \"o\"]\n\tvcs = x\n", False),
-    ("[remote \"o\"]\n\turl = u\n", True),
-    ("[alias]\n\tst = !x\n", False),
-    ("[gc]\n\tauto = 1\n", False),
-    ("# a comment\n; another\n[core]\n\tbare = false\n", True),
-])
-def test_which_git_settings_are_plain(text, plain):
-    assert gp._config_is_plain(text) is plain
+def test_the_provenance_module_has_no_way_to_start_a_program():
+    for name in ("subprocess", "shutil", "child_env", "_run", "_git_env", "_config_is_plain", "_PLAIN_SECTIONS", "GIT_SECONDS"):
+        assert not hasattr(gp, name), name
+    source = Path(gp.__file__).read_text()
+    for word in ("subprocess", "os.system", "os.exec", "os.spawn", "os.popen", "posix_spawn", "shutil.which"):
+        assert word not in source.replace("No git program is started here", ""), word
 
 
-@needs_git
-def test_an_oversize_or_unreadable_settings_file_is_not_run(tmp_path):
-    repo = _repo(tmp_path / "r")
-    (repo / ".git" / "config").write_text("[core]\n\tfilemode = true\n" + "# pad\n" * 60000)
-    assert gp.folder_state(repo)["words"] == gp.WORDS["unsafe_config"]
-
-
-@needs_git
-def test_a_link_in_place_of_the_settings_file_is_not_run(tmp_path):
-    repo = _repo(tmp_path / "r")
-    real = tmp_path / "elsewhere"
-    real.write_text("[core]\n\tfilemode = true\n")
-    (repo / ".git" / "config").unlink()
-    (repo / ".git" / "config").symlink_to(real)
-    assert gp.folder_state(repo)["words"] == gp.WORDS["unsafe_config"]
-
-
-@needs_git
-def test_the_system_and_user_git_settings_are_left_out(tmp_path, monkeypatch):
-    repo = _repo(tmp_path / "r")
-    marker, script = _mark_program(repo, tmp_path)
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / ".gitconfig").write_text(f'[core]\n\tfsmonitor = {script}\n[filter "x"]\n\tclean = {script}\n')
-    (repo / ".gitattributes").write_text("*.md filter=x\n")
-    (repo / "CLAUDE.md").write_text("Be carefuL.\n")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / ".gitconfig"))
-    got = gp.folder_state(repo)
-    assert got["state"] == "git" and got["commit_dirty"] is True
-    assert not marker.exists()
+def test_the_grade_command_takes_no_runner_for_the_state():
+    import inspect
+    assert "runner" not in inspect.signature(gp.folder_state).parameters
+    assert "runner" not in inspect.signature(gp.collect).parameters
 
 
 # ---------------------------------------------------------------- the rule set and the flags
@@ -336,7 +492,7 @@ PASS = {key: {} for key in grade.CHECK_KEYS}
 
 
 def _prov(**over):
-    base = {"graded_folder": {"state": "git", "commit": "a" * 40, "commit_dirty": False, "words": gp.WORDS["git"]},
+    base = {"graded_folder": {"state": "git", "commit": "a" * 40, "commit_dirty": None, "words": gp.WORDS["git"]},
             "rule_set_digest": "b" * 64,
             "rule_set_flags": gp.flags(formula_version=grade.FORMULA_VERSION),
             "date_given_by_hand": False}
@@ -373,7 +529,10 @@ def _changes():
     def flag(**kw):
         return lambda p: p["rule_set_flags"].update(kw)
     return {
-        "commit": folder(commit="c" * 40), "dirty": folder(commit_dirty=True),
+        "commit": folder(commit="c" * 40), "no commit yet": lambda p: p.update(graded_folder={
+            "state": "git", "commit": None, "commit_dirty": None, "words": gp.WORDS["git_no_commit"]}),
+        "not looked up": lambda p: p.update(graded_folder={"state": "unavailable", "commit": None, "commit_dirty": None,
+                                                           "words": gp.WORDS["git_file"]}),
         "state": lambda p: p.update(graded_folder={"state": "not_a_git_folder", "commit": None, "commit_dirty": None,
                                                     "words": gp.WORDS["not_a_git_folder"]}),
         "rule_set_digest": lambda p: p.update(rule_set_digest="d" * 64),
@@ -402,9 +561,12 @@ def _bad():
         "extra member": lambda p: p.update(extra=1), "no folder": lambda p: p.pop("graded_folder"),
         "state word": folder(state="maybe"), "commit short": folder(commit="abc"), "commit upper": folder(commit="A" * 40),
         "commit not a string": folder(commit=7), "dirty not a bool": folder(commit_dirty="no"),
+        "dirty true": folder(commit_dirty=True), "dirty false": folder(commit_dirty=False),
+        "commit on a not-looked-up state": lambda p: p.update(graded_folder={"state": "unavailable", "commit": "a" * 40,
+                                                                             "commit_dirty": None, "words": gp.WORDS["git_file"]}),
         "dirty on a non-git state": lambda p: p.update(graded_folder={"state": "no_folder", "commit": None, "commit_dirty": True,
                                                                      "words": gp.WORDS["no_folder"]}),
-        "git without dirty": folder(commit_dirty=None), "words invented": folder(words="Looks fine."),
+        "words invented": folder(words="Looks fine."),
         "digest short": lambda p: p.update(rule_set_digest="b" * 63), "digest not hex": lambda p: p.update(rule_set_digest="z" * 64),
         "by hand not a bool": lambda p: p.update(date_given_by_hand=1),
         "formula version": flag(formula_version=1), "floor word": flag(fail_below="G"), "no_machine": flag(no_machine="yes"),
@@ -432,16 +594,23 @@ def test_the_provenance_input_must_be_a_dict():
 
 def test_the_text_report_says_how_it_was_made():
     text = grade.render_text(_g(_prov()))
-    assert "How this was made" in text and "commit " + "a" * 12 in text and "no changes outside it" in text
+    assert "How this was made" in text
+    assert "Folder   the folder's HEAD file names commit " + "a" * 12 + "; the files were not compared with it" in text
+    assert "changes" not in text.split("How this was made")[1].split("Rules")[0]
     assert "Flags    none" in text and "given by hand" not in text
-    dirty = _prov()
-    dirty["graded_folder"]["commit_dirty"] = True
-    dirty["date_given_by_hand"] = True
-    dirty["rule_set_flags"] = gp.flags(formula_version=2, exclude=["a*"], fail_below="C", no_machine=True, from_scan=True)
-    text = grade.render_text(_g(dirty))
-    assert "changes that are not in that commit" in text and "given by hand, not read from the clock" in text
+    other = _prov()
+    other["date_given_by_hand"] = True
+    other["rule_set_flags"] = gp.flags(formula_version=2, exclude=["a*"], fail_below="C", no_machine=True, from_scan=True)
+    text = grade.render_text(_g(other))
+    assert "given by hand, not read from the clock" in text
     assert "1 pattern(s) left out, floor C, machine left out, from a saved scan" in text
     assert "How this was made" not in grade.render_text(_g())
+
+
+def test_the_text_report_says_why_a_folder_was_not_looked_up():
+    for key in ("git_file", "git_pointer", "git_parts", "unreadable"):
+        nolook = _prov(graded_folder={"state": "unavailable", "commit": None, "commit_dirty": None, "words": gp.WORDS[key]})
+        assert "Folder   " + gp.WORDS[key] in grade.render_text(_g(nolook))
 
 
 def test_the_text_report_says_plainly_when_no_commit_is_named():
@@ -515,13 +684,12 @@ def test_a_grade_from_a_saved_scan_says_no_folder_was_read(tmp_path):
 
 
 @needs_git
-def test_the_command_names_the_commit_of_a_git_folder(tmp_path):
+def test_the_command_names_the_commit_of_a_git_folder_and_says_the_files_were_not_compared(tmp_path):
     repo = _repo(tmp_path / "r")
     doc = json.loads(_run(str(repo), "--no-machine", "--json")[1])
-    assert doc["graded_folder"]["commit"] == _git(repo, "rev-parse", "HEAD") and doc["graded_folder"]["commit_dirty"] is False
-    (repo / "CLAUDE.md").write_text("Changed.\n")
-    again = json.loads(_run(str(repo), "--no-machine", "--json")[1])
-    assert again["graded_folder"]["commit_dirty"] is True and again["input_digest"] != doc["input_digest"]
+    assert doc["graded_folder"]["commit"] == _git(repo, "rev-parse", "HEAD") and doc["graded_folder"]["commit_dirty"] is None
+    text = _run(str(repo), "--no-machine")[1]
+    assert "the folder's HEAD file names commit " + doc["graded_folder"]["commit"][:12] + "; the files were not compared with it" in text
 
 
 def test_the_free_output_holds_no_absolute_path_for_the_new_members(folder):
