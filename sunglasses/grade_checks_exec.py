@@ -278,12 +278,20 @@ def _line_above(low, ls):
     return None
 
 
+_URL_RUN = {}      # line start -> (start, end) of the last run of address characters measured on that line; cleared for each text
+
+
 def _fr_url(low, w, a, ls, le):
     """Rules 001, 003, 004: a web address with a fetch, an install or a run verb around it."""
     sch = low[max(ls, a - 6):a]
     if not (sch.endswith("http") or sch.endswith("https")):
         return None
-    u_end = _URL_END.match(low, a + 3, le).end()
+    run = _URL_RUN.get(ls)
+    if run is not None and run[0] <= a + 3 <= run[1]:          # inside a run of address characters already measured: the same end
+        u_end = run[1]
+    else:
+        u_end = _URL_END.match(low, a + 3, le).end()
+        _URL_RUN[ls] = (a + 3, u_end)
     pre = low[max(ls, a - _BACK):a]
     if not _PRE_HINT.search(pre):
         return None
@@ -836,6 +844,7 @@ def _folded(text):
 def check(text):
     """Findings for one instruction file's text: dicts {id, name, check, severity, line}. Pure; no I/O."""
     low = _folded(text)
+    _URL_RUN.clear()
     nl = []
     i = low.find("\n")
     while i >= 0:

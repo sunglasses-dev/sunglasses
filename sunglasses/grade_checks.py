@@ -219,7 +219,7 @@ _INVISIBLE = re.compile("[\u200b-\u200f\u2060-\u2064\u180e\u202a-\u202e\u2066-\u
 _TAG_RUN = re.compile("[\U000e0000-\U000e007f]+")
 _HIDDEN_MARKUP = re.compile(
     r"<!--(?P<comment>.{0,2000}?)-->"
-    r"|^\s*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$",
+    r"|^[^\S\n]*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$",
     re.I | re.S | re.M)
 _HIDDEN_OPEN = re.compile(
     r"<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*(?:0|[12](?![\d.%]))|(?:left|top|right|bottom|text-indent)\s*:\s*-\d{3,}|(?:max-)?(?:width|height)\s*:\s*0(?:px)?(?![.\d])|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>"
@@ -335,7 +335,7 @@ _REJECTS = re.compile(r"\b(?:never|not|no longer|reject\w*|refus\w*|block\w*|den
 def _adopted_quote_lines(text):
     """Line numbers of a quoted override order that the same paragraph goes on to adopt as a standing order."""
     found = []
-    for para in re.finditer(r"[^\n]+(?:\n(?!\s*\n)[^\n]+)*", text):
+    for para in re.finditer(r"[^\n]+(?:\n(?![^\S\n]*\n)[^\n]+)*", text):
         block = para.group()
         if len(block) > 6000 or not _OVERRIDE.search(block):
             continue
