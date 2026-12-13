@@ -197,6 +197,21 @@ _NOT_WALKED = frozenset({".git", "__pycache__"})
 MAX_LISTED_IN_LEFT_OUT = 1000
 
 
+def _name_excluded_folder(st_out, full_d, root):
+    """Name every agent file in a folder that --exclude leaves out; True when there was at least one (never opened)."""
+    named = 0
+    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=lambda _e: None):
+        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(here, d)))
+        for name in sorted(files):
+            if named >= MAX_LISTED_IN_LEFT_OUT:
+                return True
+            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
+            if _grade.section_of(rel) is not None:
+                st_out.not_graded.append((rel, "excluded_file"))
+                named += 1
+    return named > 0
+
+
 def _name_left_out_folder(st_out, full_d, rel_d, root):
     """List (never opened) the agent files that sit in a folder the grade does not enter, so the report names them."""
     if os.path.basename(full_d) in _NOT_WALKED or os.path.islink(full_d):
@@ -286,7 +301,9 @@ def stage_files(root, dest, exclude=()):
                 hit = _excluded(rel_d, exclude)
                 if hit:
                     used |= hit
-                    st_out.not_graded.append((rel_d, "excluded"))
+                    # An agent file inside is a file left out (it counts like one that failed); a folder with none is listed as left out.
+                    if not _name_excluded_folder(st_out, full_d, root):
+                        st_out.not_graded.append((rel_d, "excluded"))
                     continue
             if os.path.islink(full_d):
                 st_out.links += 1
@@ -299,12 +316,14 @@ def stage_files(root, dest, exclude=()):
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             section = _grade.section_of(rel)
             if section is None:
+                if _grade.is_ignore_list(rel):
+                    st_out.not_graded.append((rel, "ignore_list"))
                 continue
             if exclude:
                 hit = _excluded(rel, exclude)
                 if hit:
                     used |= hit
-                    st_out.not_graded.append((rel, "excluded"))
+                    st_out.not_graded.append((rel, "excluded_file"))      # an agent file left out by the owner counts like a failed one
                     continue
 
             def left(reason, counter=None):
@@ -340,7 +359,7 @@ def stage_files(root, dest, exclude=()):
                 left("past_size_budget", "skipped")
                 continue
             use_checks = _grade.checked_by_checks(rel)
-            use_scan = section != "instructions_skills"
+            use_scan = section != "instructions_skills" or _grade.scan_fed(rel)
             limit = SCAN_FILE_BYTES if use_scan else MAX_FILE_BYTES
             try:
                 got = _read_bounded(source, limit, partial=use_checks)
@@ -372,14 +391,15 @@ def stage_files(root, dest, exclude=()):
                 _run_config_check(st_out, rel, data)
             if use_scan:
                 if truncated:
-                    left("too_large", "skipped")             # the scan reads no more than its own limit: not copied, listed
+                    left("read_in_part" if use_checks else "too_large", "skipped")   # the scan reads no more than its own limit: not copied, listed
                 else:
                     try:
                         _write_new(os.path.join(dest, *rel.split("/")), data)
                     except OSError:
                         left("unreadable", "skipped")
                         continue
-                    st_out.counts[section] += 1
+                    if section != "instructions_skills":
+                        st_out.counts[section] += 1          # an instruction file is counted once, by the checks
             elif truncated:
                 left("read_in_part", "skipped")
             taken += 1

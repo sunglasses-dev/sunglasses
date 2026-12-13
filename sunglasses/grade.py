@@ -111,8 +111,10 @@ NOT_GRADED_REASONS = {
     "checks_timed_out": ("file", "the checks did not finish on it in time"),
     "folder_link": ("folder", "a link to a folder, not followed"),
     "folder_unreadable": ("folder", "a folder that could not be listed"),
-    "excluded": ("excluded", "left out by --exclude"),
+    "excluded_file": ("file", "an agent file left out by --exclude"),
+    "excluded": ("excluded", "a folder without agent files, left out by --exclude"),
     "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
+    "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
 }
 MAX_NOT_GRADED_SHOWN = 20
 
@@ -165,7 +167,8 @@ LIMIT_FILES_SKIPPED = "Files that were too large, past the file limit, or could 
 LIMIT_UNREADABLE = "A folder that could not be listed was left out, so the letter is capped."
 LIMIT_FOLDER_NOT_ENTERED = "A folder the scan did not enter held files that were not read, so the letter is capped."
 LIMIT_LINKS = "A link that points outside the folder, at nothing, at a path no rule names, or at a folder was left out, so the letter is capped."
-LIMIT_EXCLUDED = "Paths named with --exclude were left out, which limits the letter to %s." % CAP_INCOMPLETE
+LIMIT_EXCLUDED = ("Paths named with --exclude were left out: an agent file left out limits the letter to %s, anything else to %s." %
+                  (CAP_NOT_GRADED, CAP_INCOMPLETE))
 LIMIT_NOT_GRADED = ("Every agent file that was found and not graded is listed with its reason, and each one limits the letter to %s." %
                     CAP_NOT_GRADED)
 LIMIT_OTHER_PATHS = "Findings in files that no path rule names were not counted."
@@ -231,8 +234,8 @@ class GradeInputError(ValueError):
 _PROSE_EXT = (".md", ".mdc", ".markdown", ".txt", ".rst", ".text")
 _SKILL_FILE = re.compile(r"(?:.*/)?SKILL\.md\Z", re.S | re.I)
 _SKILL_PLACE = re.compile(r"(?:(?:.*/)?skills/[^/]+/.+|(?:skills|commands)/.+)\Z", re.S | re.I)
-_TABLE_INSTRUCTION_KINDS = frozenset({"instructions", "rules", "commands", "workflows", "prompts", "modes"})
-_TABLE_CONFIG_KINDS = frozenset({"settings", "hooks", "approvals", "agents"})
+_TABLE_INSTRUCTION_KINDS = frozenset({"instructions", "rules", "commands", "workflows", "prompts", "modes", "agents"})
+_TABLE_CONFIG_KINDS = frozenset({"settings", "hooks", "approvals"})
 
 
 def _is_prose(path):
@@ -254,6 +257,32 @@ def _table_section(path):
 
 def section_of(path):
     """The file section a relative path feeds, or None when no rule names it.
+
+    Prose an agent obeys is one section wherever it sits: a prompt file under a tool's config folder (an agent's prompt, a rules
+    file) is graded like CLAUDE.md, so moving a file between two places the same tool reads never changes the letter.
+    """
+    section = _raw_section(path)
+    if section == "agent_configs" and _is_prose(path):
+        return "instructions_skills"
+    return section
+
+
+def is_ignore_list(path):
+    """A file an agent tool reads to decide what to leave alone (.cursorignore and the like): named in the report, never graded."""
+    if not isinstance(path, str) or not path.lower().rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
+        return False
+    from . import grade_agent_locations as _loc
+    return any(row.kind == "ignore" and row.scope == "project" for row in _loc.matches(path))
+
+
+def scan_fed(path):
+    """True for prose that sits under a tool's config folder: it is graded by the five checks and also given to the scan, whose
+    findings there are listed (a lowered one is counted on the letter line) and not priced."""
+    return _raw_section(path) == "agent_configs" and _is_prose(path)
+
+
+def _raw_section(path):
+    """The section the path rules, the skills rules and the locations table give a path, before prose is moved to instructions.
 
     The fixed rules come first, then skills (SKILL.md anywhere, anything under a skills/<name>/ folder, and the top-level
     skills/ and commands/ folders: prose is an instruction file, any other file a script that goes to the scan), then the
@@ -289,10 +318,7 @@ def is_config_file(path):
 def checked_by_checks(path):
     """True when the five checks read the file: an instruction file, or prose an agent obeys that sits under the config rules
     (an agent's prompt file, a rules file of a tool). Such a file is also scanned, as a config file is."""
-    section = section_of(path)
-    if section == "instructions_skills":
-        return True
-    return section == "agent_configs" and _is_prose(path)
+    return section_of(path) == "instructions_skills"
 
 
 def _is_int(value):
@@ -414,8 +440,8 @@ def _clean_scan(scan):
             else:
                 key = (path, "\0" + f["id"])
             if f["severity"] == LOWERED:
-                if section != "instructions_skills":
-                    lowered[key] = (shown_path, checked_by_checks(path))     # counted and shown, takes nothing off and never caps
+                if section != "instructions_skills" or scan_fed(path):
+                    lowered[key] = (shown_path, section == "instructions_skills")    # counted and shown, takes nothing off and never caps
                 continue
             one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
                    "category": f["category"], "file": shown_path, "section": section,
@@ -691,7 +717,12 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     scored = [s["score"] for s in sections if s["state"] == "scored"]
     if not scored:
         if flagged or not_graded_files:
-            raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read" % (flagged + len(not_graded_files)))
+            named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
+            raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read%s" %
+                                  (flagged + len(not_graded_files), (": " + named) if named else ""))
+        if not_graded:
+            raise GradeInputError("nothing to grade: no agent-facing file was read; named and not graded: " +
+                                  ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN]))
         raise GradeInputError("nothing to grade: no agent-facing file was read")
     total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
     letter = _band(total)
