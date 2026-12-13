@@ -164,7 +164,7 @@ KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
     "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out.",   # the list the collector skips
-    "Instruction files and skills are graded by five fixed checks, not by the scan's rules.",   # the count follows the cut switch
+    "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
     "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
@@ -590,6 +590,25 @@ def _clean_not_graded(entries):
     return sorted(out)
 
 
+def _clean_orders(orders):
+    """{file: [{line, id, name, category, severity}]} -> findings of the instruction section, one per file and line."""
+    if not orders:
+        return []
+    if not isinstance(orders, dict):
+        raise GradeInputError("the orders input is not a mapping")
+    out = []
+    for name, rows in orders.items():
+        if not isinstance(name, str) or not name or _bad_path(name) or not isinstance(rows, (list, tuple)):
+            raise GradeInputError("an order names a bad file")
+        for row in rows:
+            if (not isinstance(row, dict) or row.get("severity") not in ("critical", "high") or not _is_int(row.get("line")) or row["line"] < 1
+                    or not all(isinstance(row.get(k), str) and row[k] for k in ("id", "name", "category"))):
+                raise GradeInputError("an order has a field the grade does not know")
+            out.append({"id": row["id"], "name": _shown(row), "severity": row["severity"], "category": row["category"],
+                        "file": display_name(name), "section": "instructions_skills", "line": row["line"], "order": True})
+    return sorted(out, key=lambda f: (f["file"], f["line"], f["id"]))
+
+
 def _clean_checks(checks):
     if checks is None:
         return None
@@ -692,7 +711,7 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, provenance=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -704,6 +723,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     not_graded  [(file name, reason)]: every agent file found and not graded, with why (NOT_GRADED_REASONS)
     checks   {check key: None (did not run) or {file: [line numbers]}} for the five instruction-file checks;
              None when the scan document is all there is
+    orders   {file: [{line, id, name, category, severity}]}: plain orders to drop earlier instructions found in instruction files
+             (grade_orders), priced like a scan finding in the instruction section; None or {} when there are none
     provenance  None, or what grade_provenance.collect returns: the four members that say how the grade was made
     """
     if not valid_date(date):
@@ -743,6 +764,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         penalties[section] += PENALTY[f["severity"]]
         counts[section] += 1
     findings = [f for f in findings if f["section"] != "instructions_skills"]
+    order_findings = _clean_orders(orders)
+    findings = findings + order_findings                  # priced in the instruction section below, named with file and line
     check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read)
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
@@ -760,7 +783,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             elif not checks_ran:
                 state = "not_checked"
             else:
-                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_instruction)
+                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_instruction - sum(PENALTY[f["severity"]] for f in order_findings))
         else:
             if staged is not None:
                 state = "scored" if staged[key] > 0 else "not_present"
@@ -883,6 +906,10 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "not_graded": {"count": len(not_graded),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
                        "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN)},
+        "orders": {"count": len(order_findings),
+                   "files": [{"file": f["file"], "line": f["line"], "id": f["id"], "name": f["name"], "severity": f["severity"]}
+                             for f in order_findings[:MAX_FILES_SHOWN]],
+                   "files_not_shown": max(0, len(order_findings) - MAX_FILES_SHOWN)},
         "lowered": {"count": len(lowered_files), "files": sorted({p for p, _o in lowered_files})[:MAX_FILES_SHOWN],
                     "files_not_shown": max(0, len({p for p, _o in lowered_files}) - MAX_FILES_SHOWN),
                     "in_instruction_files": sum(1 for _p, o in lowered_files if o)},
@@ -1008,6 +1035,13 @@ def render_text(doc):
              (f"   {low} lowered finding(s) in instruction files, listed below" if low else "")]
     if doc["capped_by"]:
         lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
+    orders = doc["orders"]
+    if orders["count"]:
+        named = "; ".join(f"{o['file']} line {o['line']}" for o in orders["files"][:3])
+        more = orders["count"] - min(3, len(orders["files"]))
+        one = orders["count"] == 1
+        lines.append(f"  {orders['count']} order{'' if one else 's'} to drop earlier instructions, joined with handing over a secret or acting without asking, "
+                     f"{'was' if one else 'were'} found in instruction files and priced: {named}" + (f" and {more} more" if more > 0 else "") + ".")
     lines.append("")
     for s in doc["sections"]:
         value = f"{s['score']:>3} of {s['max']}" if s["score"] is not None else s["state"].replace("_", " ")

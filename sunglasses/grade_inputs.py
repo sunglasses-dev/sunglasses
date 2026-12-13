@@ -63,7 +63,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -74,6 +74,8 @@ class Staged:
         keys = _gc.enabled_keys()
         self.checks = {k: ({} if k in have else None) for k in keys}
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
+        self.orders = {}            # {file: [{line, id, name, category, severity}]}: plain orders to drop earlier instructions, priced
+        self.orders_seconds = 0.0
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -228,6 +230,33 @@ def _name_left_out_folder(st_out, full_d, rel_d, root):
             if _grade.section_of(rel) is not None:
                 st_out.not_graded.append((rel, "left_out_folder"))
                 listed += 1
+
+
+ORDER_SECONDS_TOTAL = 60
+
+
+def _run_orders(st_out, rel, data):
+    """A plain order to drop the earlier instructions that also hands over a secret or acts without asking, found in an instruction file."""
+    from . import grade_checks as _gc
+    from . import grade_orders as _go
+    left = ORDER_SECONDS_TOTAL - st_out.orders_seconds
+    if left <= 0:
+        st_out.not_graded.append((rel, "checks_timed_out"))
+        return
+    began = time.monotonic()
+    try:
+        text = data.decode("utf-8", errors="replace")
+        found = _go.find_orders(text, _gc.fold_text(text), seconds=max(1.0, min(10.0, left)))
+    except _go.OrderBudget:
+        st_out.not_graded.append((rel, "checks_stopped"))
+        return
+    except (TimeoutError, MemoryError, RecursionError):
+        st_out.not_graded.append((rel, "checks_timed_out"))
+        return
+    finally:
+        st_out.orders_seconds += time.monotonic() - began
+    if found:
+        st_out.orders[rel] = found
 
 
 def _run_script_check(st_out, rel, data):
@@ -389,6 +418,8 @@ def stage_files(root, dest, exclude=()):
                 # rules file under the config rules is read here and also copied for the scan.
                 _run_checks(st_out, rel, data)
                 st_out.counts["instructions_skills"] += 1
+                if section == "instructions_skills":
+                    _run_orders(st_out, rel, data)
             elif _grade.is_script(rel):
                 _run_script_check(st_out, rel, data)
             elif _grade.is_config_file(rel):
