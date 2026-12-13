@@ -308,7 +308,7 @@ def test_the_scan_read_line_names_the_files_it_finished_on():
 
 def test_a_priced_order_in_a_section_with_no_score_is_found_not_priced():
     order = {"CLAUDE.md": [{"line": 1, "id": "O-1", "name": "an order", "category": "x", "severity": "high"}]}
-    doc = _grade(_scan(), staged=INSTR_ONLY, checks={k: None for k in grade.CHECK_KEYS}, orders=order)
+    doc = _grade(_scan(), staged={"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 1}, orders=order)      # no instruction file: no score
     text = grade.render_text(doc)
     assert "found, not priced" in text and "was found in instruction files and priced" not in text
 
