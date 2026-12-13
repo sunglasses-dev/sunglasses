@@ -806,7 +806,11 @@ def _read_config_bytes(path):
     and checked after it is open, so what is read is what was checked; a pipe, a device or a folder is an OSError (it is named as
     one that could not be opened), and so is a file past the bound. A file that is absent is FileNotFoundError, as before.
     """
-    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+    try:
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+    except AttributeError:                       # a platform without these flags opens the plain way, and the regular-file check still holds
+        flags = os.O_RDONLY
+    fd = os.open(str(path), flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file")
