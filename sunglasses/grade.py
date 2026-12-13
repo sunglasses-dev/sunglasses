@@ -18,6 +18,9 @@ text, a secret sent out, fetch and run, approvals switched off, writes into anot
 agent's config. Each failed check takes 20 off the section, and any failed check
 allows at most D. A check that did not run leaves the section with no score. A line
 shown as a note under a check passes and changes nothing.
+Three of the five are also read from the settings themselves: a settings file, a tool-server list or a Codex config
+that switches the questions off, runs a download, or sends the environment out fails the same check. That failure takes
+20 off the section the file is in (once for each check) and allows at most D.
 The other two file sections start at 100. Each distinct finding (one match in one file; rules
 that fire on the same text count once, at the worst severity, the way the scan
 counts its own total) takes a penalty off its section by severity: critical 40, high 15, medium 5,
@@ -273,6 +276,16 @@ def is_script(path):
     return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(path) or "/hooks/" in "/" + path.lower())
 
 
+_CONFIG_EXT = (".json", ".jsonc", ".toml")
+
+
+def is_config_file(path):
+    """A settings file, a tool-server list or a Codex config the config readers read: a JSON or TOML file in the agent-config or
+    MCP section that no prose check and no script rule reads."""
+    return (isinstance(path, str) and path.lower().endswith(_CONFIG_EXT) and section_of(path) in ("agent_configs", "mcp_servers")
+            and not checked_by_checks(path) and not is_script(path))
+
+
 def checked_by_checks(path):
     """True when the five checks read the file: an instruction file, or prose an agent obeys that sits under the config rules
     (an agent's prompt file, a rules file of a tool). Such a file is also scanned, as a config file is."""
@@ -521,6 +534,27 @@ def _clean_checks(checks):
     return out
 
 
+def _config_split(checks):
+    """(config failures by section, checks that failed in a file that is not a config file), from the raw checks input.
+
+    The first is {section: number of checks that failed in a config file of that section}; the second is a count of checks.
+    Read before the names are made display-safe, because the section is read from the real path."""
+    config = {name: set() for name in ("agent_configs", "mcp_servers")}
+    instruction = set()
+    if isinstance(checks, dict):
+        for key, got in checks.items():
+            if not isinstance(got, dict):
+                continue
+            for file, lines in got.items():
+                if not lines:
+                    continue
+                if is_config_file(file):
+                    config[section_of(file)].add(key)
+                else:
+                    instruction.add(key)
+    return {name: len(keys) for name, keys in config.items()}, len(instruction)
+
+
 def _clean_notes(notes):
     if notes is None:
         return {}
@@ -607,6 +641,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         expected = staged["agent_configs"] + staged["mcp_servers"]
         # A file the scan itself skipped is already counted once, as skipped; it is not also "not finished".
         unfinished = max(unfinished, expected - files_scanned - scan_skipped)
+    config_failed, failed_instruction = _config_split(checks)
     checks = _clean_checks(checks)
     notes = _clean_notes(notes)
     not_graded = _clean_not_graded(not_graded)
@@ -626,12 +661,15 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         counts[section] += 1
     findings = [f for f in findings if f["section"] != "instructions_skills"]
     check_rows, failed_checks, checks_ran = _check_rows(checks, notes)
+    # A check that failed in a config file is priced in that file's section, not in the instruction section.
+    for name, n in config_failed.items():
+        penalties[name] += CHECK_PENALTY * n
 
     sections = []
     for key, name in SECTIONS:
         score, state, n = None, "not_checked", counts[key]
         if key == "instructions_skills":
-            n = failed_checks
+            n = failed_instruction
             if staged is None or checks is None:
                 state = "not_checked"
             elif staged[key] == 0:
@@ -639,7 +677,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             elif not checks_ran:
                 state = "not_checked"
             else:
-                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_checks)
+                state, score = "scored", max(0, 100 - CHECK_PENALTY * failed_instruction)
         else:
             if staged is not None:
                 state = "scored" if staged[key] > 0 else "not_present"
@@ -798,6 +836,7 @@ def formula_text():
     lines.append("File sections: " + ", ".join(name for _key, name in SECTIONS) + ". The letter and the score come from these only.")
     lines.append("Instruction files and skills: " + _gc.count_word() + " checks (" + ", ".join(name.lower() for _k, name in _gc.enabled_checks()) +
                  "); each failed check takes off %d. A line shown as a note under a check passes and does not change the score or the letter." % CHECK_PENALTY)
+    lines.append("A check that fails in a settings file, a tool-server list or a Codex config takes off %d from the section that file is in, once for each check." % CHECK_PENALTY)
     lines.append("Each of the other two file sections starts at 100. A distinct finding takes off: " +
                  ", ".join("%s %d" % (sev, PENALTY[sev]) for sev in ("critical", "high", "medium", "low")) +
                  ". A lowered (review) finding takes nothing off.")
