@@ -3118,14 +3118,37 @@ def cmd_verify(args):
         except signed_json.NotCanonical:
             pass
     code = verdict.exit_code(strict=args.strict)
+    pin_code = code
     if code == attest.EXIT_LIMIT:
         print(f"  {DIM}No --key-fp was given, so who holds this key is not shown. Pin the "
               f"fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
     elif code == attest.EXIT_FAIL and verdict.holds and not verdict.trusted:
         print(f"  {RED}Exit 1:{RESET} no pinned key was given; --strict needs one. Pin the "
               f"fingerprint you were handed another way: --key-fp <64 hex>.")
+    if getattr(args, "folder", None) is not None:
+        code = _verify_folder(args.folder, raw, verdict, pin_code)
     print()
     return code
+
+
+def _verify_folder(folder, raw, verdict, code):
+    """`verify --folder`: only a report whose checks all held is compared with the folder. The exit code gets worse, never better:
+    a difference is 1, a folder that could not be compared is 2, and what the signature check gave stays when the folder matches."""
+    from . import attest, receiver_check, signed_json
+    from .receipts._shown import printable
+    if not verdict.holds:
+        print(f"  {YELLOW}The folder was not compared:{RESET} the report did not pass its own checks.")
+        return code
+    try:
+        doc = signed_json.parse(raw, max_bytes=attest.MAX_REPORT_BYTES)
+        result = receiver_check.compare(doc, folder)
+    except Exception:
+        print(f"  {RED}The folder was not compared:{RESET} something unexpected stopped the check. Nothing was changed.")
+        return attest.EXIT_USAGE
+    colour = GREEN if result.code == receiver_check.MATCH else (RED if result.code == receiver_check.DIFFER else YELLOW)
+    for line in result.lines:
+        print(f"  {colour}{printable(line)}{RESET}")
+    return code if result.code == receiver_check.MATCH else result.code
 
 
 def cmd_licence(args):
@@ -4387,6 +4410,10 @@ def main():
     verify_parser.add_argument(
         "--strict", action="store_true",
         help="Count the missing --key-fp as a failure: exit 0 or 1 only (2 is a usage error).")
+    verify_parser.add_argument(
+        "--folder", metavar="DIR", default=None,
+        help="After the signature holds, compare the files the report says were graded with this folder and name "
+             "every file that changed, is gone, or is a new agent file. Needs no licence; it is a compare, not a new grade.")
     verify_parser.set_defaults(func=cmd_verify)
 
     licence_parser = subparsers.add_parser(
