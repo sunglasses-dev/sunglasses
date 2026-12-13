@@ -157,6 +157,7 @@ KNOWN_LIMITS = (
     "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
     "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",
     "The agent config and MCP sections price what the scan's rules find in a file; a setting that is dangerous only by what it means, such as a permission set to allow everything, is not judged unless a rule names it.",
+    "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
 LIMIT_MACHINE_NOT_CHECKED = "This machine's guard and signed log were not checked on this run; they never change the letter."
