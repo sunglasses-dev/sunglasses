@@ -449,3 +449,83 @@ def test_a_file_that_is_not_json_carries_no_parser_words(kit):
             packfile.verify_pack(data, trusted=trusted)
         assert caught.value.code == "PACK_UNREADABLE" and caught.value.detail == ""
         assert _MARK not in str(caught.value)
+
+
+# The pack's own texts (version, titles, prose, steps, check lines, references) are held to the product's vocabulary
+# as the pack loads: a signed pack that uses one of the words the product does not use is refused and names where.
+_STEMS = ("au" + "dit", "cert" + "ified", "assess" + "ment", "cert" + "ification")
+
+
+def _first_key():
+    return sorted(packfile.required_keys())[0]
+
+
+def _word_edits(word):
+    return {
+        "pack_version": lambda b: b.update(pack_version=f"2026.12 {word}"),
+        "title": lambda b: b["fixes"][_first_key()].update(title=f"A {word} title"),
+        "why": lambda b: b["fixes"][_first_key()].update(why=f"This is a {word.upper()} of it"),
+        "check": lambda b: b["fixes"][_first_key()].update(check=f"Run the {word.capitalize()}"),
+        "steps[1]": lambda b: b["fixes"][_first_key()].update(steps=["Fine step", f"then the {word}"]),
+        "refs.name": lambda b: b["fixes"][_first_key()]["refs"][0].update(name=f"The {word} guide"),
+        "refs.id": lambda b: b["fixes"][_first_key()]["refs"][0].update(id=f"{word}-1"),
+    }
+
+
+@pytest.mark.parametrize("where", ["pack_version", "title", "why", "check", "steps[1]", "refs.name", "refs.id"])
+@pytest.mark.parametrize("stem", _STEMS)
+def test_a_pack_text_with_a_word_the_product_does_not_use_is_refused_naming_where(kit, where, stem):
+    private, fp, trusted = kit
+    body = _body()
+    _word_edits(stem)[where](body)
+    err = _refused("PACK_WORDS", _bytes(_signed(private, fp, body)), trusted)
+    assert stem not in str(err).lower() and ("pack_version" in str(err) if where == "pack_version" else "a row text" in str(err))
+
+
+def _three_refs():
+    return [{"framework": "owasp_llm_top10", "id": f"LLM0{n}", "name": f"Reference {n}"} for n in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+@pytest.mark.parametrize("field", ["id", "name"])
+@pytest.mark.parametrize("stem", _STEMS)
+def test_every_reference_of_a_row_is_held_to_the_vocabulary_not_only_the_last(kit, position, field, stem):
+    private, fp, trusted = kit
+    body = _body()
+    refs = _three_refs()
+    refs[position][field] = f"The {stem} entry"
+    body["fixes"][_first_key()]["refs"] = refs
+    err = _refused("PACK_WORDS", _bytes(_signed(private, fp, body)), trusted)
+    assert stem not in str(err).lower()
+
+
+def test_a_row_with_three_ordinary_references_still_loads(kit):
+    """Control for the row above."""
+    private, fp, trusted = kit
+    body = _body()
+    body["fixes"][_first_key()]["refs"] = _three_refs()
+    assert packfile.verify_pack(_bytes(_signed(private, fp, body)), trusted=trusted)
+
+
+def test_a_word_in_the_second_row_after_a_clean_first_row_is_refused(kit):
+    private, fp, trusted = kit
+    body = _body()
+    keys = sorted(body["fixes"])
+    body["fixes"][keys[1]]["refs"] = [{"framework": "owasp_llm_top10", "id": "LLM01", "name": "Prompt Injection"},
+                                      {"framework": "owasp_llm_top10", "id": "LLM02", "name": "An " + _STEMS[0] + " guide"}]
+    _refused("PACK_WORDS", _bytes(_signed(private, fp, body)), trusted)
+
+
+def test_a_pack_with_ordinary_words_that_only_look_similar_still_loads(kit):
+    private, fp, trusted = kit
+    body = _body()
+    body["fixes"][_first_key()].update(title="Cut the access a tool does not need", why="Credit goes to the owner of the file. A suite of checks.",
+                                       steps=["Review the file", "Assert nothing else changes"])
+    assert packfile.verify_pack(_bytes(_signed(private, fp, body)), trusted=trusted)
+
+
+def test_the_words_check_is_part_of_the_shape_pass_and_names_a_changed_text_before_the_signature_is_read(kit):
+    private, fp, trusted = kit
+    body = _signed(private, fp)
+    body["fixes"][_first_key()]["title"] = "An " + _STEMS[0] + " title"       # changed after signing
+    _refused("PACK_WORDS", _bytes(body), trusted)

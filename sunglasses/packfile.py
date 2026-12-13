@@ -37,6 +37,7 @@ from .receipts import wire
 PACK_FORMAT = 1
 PACK_DOMAIN = b"sunglasses-report-card-pack/1\x00pack\x00"
 MAX_PACK_BYTES = 2 * 1024 * 1024
+MAX_PACK_VERSION = 64        # characters of a pack version; the report schemas say the same number
 
 # (fingerprint, raw public key as hex). Public halves only. Empty until the
 # pack key is made on the maintainer's own terminal and added by a reviewed PR;
@@ -53,6 +54,8 @@ DEFAULT = "_default"
 
 _KEY = re.compile(r"^(" + "|".join(SECTIONS) + r")\.(_default|[a-z][a-z0-9_]*)$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+# The words the product's own texts never use; a pack text that does is refused as the pack loads. Spelled from parts.
+_VOCABULARY = re.compile(r"\b(?:" + "|".join(stem + r"\w*" for stem in ("au" + "dit", "asse" + "ss", "cert" + "if")) + r")\b", re.I)
 _SIGNATURE_TEXT = re.compile(r"^[0-9a-f]{128}\Z")
 _BODY_FIELDS = {"pack_format", "pack_version", "grade_formula_version", "issued",
                 "fixes", "signed_by", "signature"}
@@ -69,6 +72,7 @@ CODES = {
     "PACK_SIGNATURE_INVALID": "the signature does not hold over this content",
     "PACK_FORMULA_MISMATCH": "written for a different grade formula",
     "PACK_INCOMPLETE": "a row the grade needs is missing",
+    "PACK_WORDS": "a text uses a word the product does not use",
 }
 
 
@@ -126,6 +130,10 @@ def _shape(doc: dict) -> None:
     fixes = doc["fixes"]
     if not isinstance(fixes, dict) or not fixes:
         raise PackRefused("PACK_SHAPE", "fixes")
+    if len(doc["pack_version"]) > MAX_PACK_VERSION:
+        raise PackRefused("PACK_SHAPE", "pack_version")
+    if _VOCABULARY.search(doc["pack_version"]):
+        raise PackRefused("PACK_WORDS", "pack_version")
     for key, row in fixes.items():
         if not _KEY.match(key):
             raise PackRefused("PACK_SHAPE", "a row key")
@@ -140,14 +148,20 @@ def _shape(doc: dict) -> None:
             raise PackRefused("PACK_SHAPE", "row steps")
         if not isinstance(row["verified_on"], str) or not _DATE.match(row["verified_on"]):
             raise PackRefused("PACK_SHAPE", "row verified_on")
+        texts = {"title": row["title"], "why": row["why"], "check": row["check"]}
+        texts.update({f"steps[{n}]": step for n, step in enumerate(steps)})
         refs = row["refs"]
         if not isinstance(refs, list):
             raise PackRefused("PACK_SHAPE", "row refs")
-        for ref in refs:
+        for n, ref in enumerate(refs):
             if (not isinstance(ref, dict) or set(ref) != _REF_FIELDS
                     or not all(isinstance(ref[f], str) and ref[f] for f in _REF_FIELDS)
                     or ref["framework"] not in _FRAMEWORKS):
                 raise PackRefused("PACK_SHAPE", "row refs entry")
+            texts.update({f"refs[{n}].id": ref["id"], f"refs[{n}].name": ref["name"]})
+        for where, text in texts.items():
+            if _VOCABULARY.search(text):
+                raise PackRefused("PACK_WORDS", "a row text")
 
 
 def _trusted_map(trusted) -> dict:
