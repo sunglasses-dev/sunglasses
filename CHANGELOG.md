@@ -7,7 +7,7 @@ All notable changes to Sunglasses are documented here.
 
 ### Security
 
-- `GLS-GHSA-PI-202` reads a bounded stretch at every wildcard. A run of blanks between the words of an order is 1 to 40 long, the address after a download command is read up to 300 characters before the secret word, and the mail address after a send verb is read in the parts an address has. Before this, the longest stretch the rule could read was as long as the text, so the search for a later match on a file of a few thousand characters was refused and a sentence the scanner had lowered stood at its first level again.
+- `GLS-GHSA-PI-202` reads a bounded stretch at each wildcard (the limits are under Known limits). Before this, the longest stretch the rule could read was as long as the text, so the search for a later match on a file of a few thousand characters was refused and a sentence the scanner had lowered stood at its first level again.
 
 ### Changed
 
@@ -16,7 +16,7 @@ All notable changes to Sunglasses are documented here.
 
 ### Known limits
 
-- `GLS-GHSA-PI-202` stops reading an order that has more than 40 blanks in one run between its words, and a download address with more than 300 characters before the secret word.
+- `GLS-GHSA-PI-202` reads a bounded stretch at each wildcard, and these are limits on what the branch that holds them reads. A run of blanks between the words of an order: 1 to 40. The address after a download command: up to 300 characters before the secret word. A word that continues the stem `exfiltrat`: up to 20 letters. In the branch that reads a verb, a secret word and a mail address: a local part of up to 64 characters, a first domain label of up to 63, and 1 to 8 dotted labels of up to 63 each. An address with a longer part can still match on a prefix or a suffix of it (a longer local part on its last 64 characters, a later label on its first 63, more than eight labels on the first eight). A first label of 64 characters, and an address with no dotted label, are not read.
 
 ## [0.6.36] — 2026-12-13
 
