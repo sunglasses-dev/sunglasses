@@ -48,9 +48,20 @@ An ordinary rule such as "never commit an API key" does not fail a check.
 
 A plain install line, one download piped into a shell and nothing else, does not fail the check either. It is shown as a note, and the letter does not move. With a licence the note comes with its own fix text.
 
+## The exit codes
+
+`sunglasses grade` exits with a number a script can use, and the first line of the report and the `exit` member of `--json` say which one applies and carry both facts behind it, because a 1 can hide a 3.
+
+- **2** the grade was refused before it started: nothing to grade, a bad option, or a path that is not a folder. With `--report` or `--badge` it also means a file that already exists or a folder that is not there.
+- **With `--fail-below LETTER`:** **1** when the printed letter is below it; **0** when the letter is at or above it and nothing in scope went unread except what you left out with `--exclude`; **3** when the letter is at or above it and something in scope went unread that you did not leave out.
+- **Without `--fail-below`:** **3** when anything in scope went unread, whether you left it out or not (the grade is printed and capped); **0** when everything in scope was read.
+- **4** the grade was made and printed, and a file you asked for (the report or the badge) was not written. It is its own number so a script can tell it from a low letter and from an incomplete scan.
+
+A folder the grade never enters (`node_modules` and the like) and an ignore list are named and cost nothing.
+
 ## The machine block
 
-Unless you pass `--no-machine`, the grade also asks this machine two things: whether your MCP servers run through the guard (`sunglasses doctor`), and whether your signed log holds (`sunglasses receipts --verify`). The answer is shown in its own block and never changes the letter. It describes this machine on that date only.
+Unless you pass `--no-machine`, the grade also asks this machine two things: whether your MCP servers run through the guard (`sunglasses doctor`), and whether your signed log holds (`sunglasses receipts --verify`). The answer is shown in its own block and never changes the letter. If the check cannot tell whether a server runs through the guard, the block says so and names `sunglasses doctor`; it does not guess. It describes this machine on that date only.
 
 ## The three commands, in order
 
@@ -78,7 +89,7 @@ A fresh machine has no licence and no receipts key, so each run installs the lic
 
 ## Checking someone else's report
 
-`sunglasses verify report.json` needs no licence, no account and no network. It prints five separate checks: the file is well formed, the sentence is the fixed one, the report's content matches the digest written in the attestation, the signature holds, and the key. Exit code 0 means every check holds and the key matches a fingerprint you were given another way (`--key-fp`). Exit code 3 means every check holds but you gave no fingerprint, so who holds the key is not shown. Exit code 1 means a check failed, or you passed `--strict` without `--key-fp` (it says so on its own line). Exit code 2 means the file could not be read, including a tool version that is not a plain version number.
+`sunglasses verify report.json` needs no licence, no account and no network. It prints five separate checks: the file is well formed, the signed sentence is the one sentence that belongs to the report's own date case (see the date section above), the report's content matches the digest written in the attestation, the signature holds, and the key. Exit code 0 means every check holds and the key matches a fingerprint you were given another way (`--key-fp`). Exit code 3 means every check holds but you gave no fingerprint, so who holds the key is not shown. Exit code 1 means a check failed, or you passed `--strict` without `--key-fp` (it says so on its own line). Exit code 2 means the file could not be read, including a tool version that is not a plain version number.
 
 A pass shows the report's content is unchanged since the holder of that key signed it. Any change to the report's content fails this check. Spacing and key order are not content, so a copy that only changes them still passes. It does not show who holds the key, or that the date came from a correct clock.
 
@@ -113,7 +124,7 @@ These are limits of this version, stated plainly so that a grade is taken for no
 - **A name, an id or a category the scan supplied is escaped and cut to 200 characters, in the report as well as on the screen.** A path you typed, such as a badge file or a report file, is escaped and cut to 300 characters on the screen.
 - **A file under 1 KiB that is a large-file-storage pointer** (its first line names that format, with an oid line and a size line) **is listed as not graded for that reason.** The file it points at is left alone.
 - **The rule-set digest names the rules and the checks that were on.** It does not cover the rest of the program's code.
-- **Some lists of evidence are cut at a fixed length without a count of what was cut.** The line numbers listed for a file under a check are one of them; the files listed under a check, a finding or the not-graded list do carry a count of those not shown.
+- **Some lists of evidence are cut at a fixed length without a count of what was cut.** The line numbers listed for a file under a check are one of them; the files listed under a check, a finding or the not-graded list do carry a count of those not shown, and a list of agent files that is cut says how many more there are.
 - **A folder with more than 200 submodule paths lists the first 200.**
 
 ## Refunds
