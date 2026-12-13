@@ -162,7 +162,6 @@ def _stranger_gen(home, name="gen-0123456789abcdef"):
 def test_a_folder_shaped_like_ours_with_no_list_of_ours_is_never_touched_and_is_said(tmp_path, home, vendor):
     _with_pack(tmp_path, home, vendor)
     stranger = _stranger_gen(home)
-    seen = _snapshot(home)
     first = licence.live_folder(home)
     assert _install(home, _renewal(tmp_path, vendor, 1), vendor).ok
     result = _install(home, _renewal(tmp_path, vendor, 2), vendor)                  # the second one sweeps
@@ -170,8 +169,8 @@ def test_a_folder_shaped_like_ours_with_no_list_of_ours_is_never_touched_and_is_
     assert {p.name: p.read_text() for p in stranger.iterdir()} == {
         "licence.json": "someone else's", "backup.sgpack": "someone else's pack", "notes.txt": "notes"}
     assert any("left in place" in line and "did not write" in line for line in result.lines), result.lines
-    assert not first.exists() or first.name == licence.live_folder(home).name or True
-    assert seen.keys() <= set(_snapshot(home)) | {k for k in seen if k.startswith(first.name)}
+    assert not first.exists()                                                       # the folder we made, with our list, was swept
+    assert stranger.exists() and licence.live_folder(home).name != stranger.name
 
 
 def test_an_empty_folder_shaped_like_ours_is_removed_and_a_full_one_without_our_list_is_not(tmp_path, home, vendor):
