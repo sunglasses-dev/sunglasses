@@ -4475,8 +4475,9 @@ def main():
     grade_parser.add_argument("--report", metavar="FILE",
                               help="With a licence and its fix pack installed: write the paid report to FILE "
                                    "(fix texts, signed attestation) and print it. Without them the free grade "
-                                   "prints as usual, with one line saying why no report was written, "
-                                   "and the command exits 4 (the grade's own codes are 0, 1, 2 and 3). "
+                                   "prints as usual, with one line on standard error saying why no report was written, "
+                                   "and the command exits 4: the grade was made and the report asked for was not. "
+                                   "A command refused before any grading (a file that exists, a folder that is not there) exits 2. "
                                    "macOS and Linux only: on Windows it stops with one line and writes nothing")
     grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
                               help="Exit 1 when the letter is worse than this one (A to F)")
@@ -4778,7 +4779,9 @@ leaves your machine and no key is needed. The same input and date give the same 
 Exit codes follow the scan: 0 graded, 1 below --fail-below, 2 could not grade,
 3 a file was left out or unfinished (the grade is printed and capped). When more
 than one applies the order is 2, then 1, then 3: a grade below --fail-below exits
-1 even when a file was left out, and nothing to grade exits 2."""
+1 even when a file was left out, and nothing to grade exits 2. With --report, 2 also
+means the command was refused before any grading (a file that exists, a folder that is
+not there), and 4 means the grade was made and the report asked for was not written."""
 
 
 def _grade_help():
@@ -4889,61 +4892,95 @@ def _report_text(paid):
     return text
 
 
-def _write_report_file(path, paid):
-    """Publish the report as a new owner-only file. It is written and synced under a temporary name in the
-    same folder and then linked to the final name without replacing anything, so the final name never holds
-    a part of a report, an existing file or a link is never written over, and a failure leaves nothing behind."""
-    import errno
+class ReportRefused(OSError):
+    """The report cannot be published here, and the reason is one plain sentence."""
+
+
+def _report_folder_fd(folder):
+    """An open descriptor for `folder`, a path with no link in it, reached one folder at a time without following a link.
+    Both names of the report are made relative to this one descriptor, so nothing after this goes through a path string."""
+    parts = [x for x in os.path.abspath(folder).split(os.sep) if x]
+    fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise ReportRefused("a folder on the way to the report changed into a link, so no report was written") from None
+                raise
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _link_inside(graded, destination_folder):
+    """The first folder of `destination_folder` below the graded folder that is a link, else None. A link the graded
+    folder itself holds is never followed to write a report; a link above it (the system's own, such as a temporary
+    folder) is not looked at here."""
+    root = os.path.abspath(graded).rstrip(os.sep)
+    here = os.path.abspath(destination_folder)
+    if here != root and not here.startswith(root + os.sep):
+        return None
+    walked = root
+    for part in [x for x in here[len(root):].split(os.sep) if x]:
+        walked = os.path.join(walked, part)
+        if os.path.islink(walked):
+            return walked
+    return None
+
+
+def _write_report_file(path, paid, graded_folder=None):
+    """Publish the report as a new owner-only file. It is written and synced under a temporary name in the folder it
+    is meant for, and then linked to the final name without replacing anything: the final name never holds a part of a
+    report, an existing file or a link is never written over, and a failure leaves nothing behind. A folder that
+    takes no hard links gets no report: the final name is never written to directly."""
     data = _report_text(paid).encode("utf-8")
     nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
-    final = os.path.abspath(path)
-    parent = os.path.realpath(os.path.dirname(final))      # one resolved folder for both names below
-    final = os.path.join(parent, os.path.basename(final))
-    temporary = os.path.join(parent, ".sunglasses-report-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex()))
+    absolute = os.path.abspath(path)
+    name = os.path.basename(absolute)
+    if graded_folder is not None and _link_inside(graded_folder, os.path.dirname(absolute)) is not None:
+        raise ReportRefused("a folder on the way to the report is a link inside the folder that was graded, and a report is not written through it")
+    folder = _report_folder_fd(os.path.realpath(os.path.dirname(absolute)))       # a link outside the graded folder is resolved once, here
+    temporary = ".sunglasses-report-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex())
 
-    def remove(name):
+    def remove(entry):
         try:
-            os.unlink(name)
+            os.unlink(entry, dir_fd=folder)
         except OSError:
             pass
 
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
     try:
-        view = data
-        while view:                                # a write may take fewer bytes than it was given, never none
-            taken = os.write(fd, view)
-            if taken <= 0:
-                raise OSError(errno.EIO, "a write made no progress")
-            view = view[taken:]
-        os.fsync(fd)
-    except BaseException:
-        os.close(fd)
-        remove(temporary)
-        raise
-    os.close(fd)
-    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=folder)
         try:
-            os.link(temporary, final)              # fails if the name exists, a link included: nothing is replaced
-        except FileExistsError:
-            raise
-        except OSError:
-            # a folder that takes no hard links: make the final name directly, whole or removed again
-            out = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
             try:
                 view = data
-                while view:
-                    taken = os.write(out, view)
+                while view:                            # a write may take fewer bytes than it was given, never none
+                    taken = os.write(fd, view)
                     if taken <= 0:
                         raise OSError(errno.EIO, "a write made no progress")
                     view = view[taken:]
-                os.fsync(out)
-            except BaseException:
-                os.close(out)
-                remove(final)
+                os.fsync(fd)
+            finally:
+                os.close(fd)                           # a close that fails is a failure of the write, cleaned up below
+        except BaseException:
+            remove(temporary)
+            raise
+        try:
+            try:
+                os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)      # fails if the name exists, a link included
+            except FileExistsError:
                 raise
-            os.close(out)
+            except OSError as exc:
+                raise ReportRefused("this folder takes no hard links, so a report cannot be published whole here; "
+                                    "choose a folder on another disk") from exc
+        finally:
+            remove(temporary)
     finally:
-        remove(temporary)
+        os.close(folder)
 
 
 WINDOWS_REPORT_LINE = "No report written: on Windows this version cannot lock the report file to your account yet."
@@ -5052,9 +5089,9 @@ def cmd_grade(args):
             not_written = paid_lines[0] if paid_lines else "no paid report was made"
         else:
             try:
-                _write_report_file(report, paid)
+                _write_report_file(report, paid, graded_folder=None if args.from_scan is not None else args.path)
             except OSError as exc:
-                not_written = f"the report could not be written ({exc.__class__.__name__})"
+                not_written = str(exc) if isinstance(exc, ReportRefused) else f"the report could not be written ({exc.__class__.__name__})"
                 paid_lines = [not_written]
                 paid = None
     if paid is not None:
@@ -5062,7 +5099,7 @@ def cmd_grade(args):
         sys.stdout.write(_report_text(paid) if args.json else _paid_view.render_text(paid, free_text=_grade.render_text(doc)))
     else:
         sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
-    if paid_lines:
+    if paid_lines and not_written is None:
         print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {_grade.display_name(report)}" if paid is not None else ""),
               file=sys.stderr if args.json else sys.stdout)
     if readme_line is not None:
