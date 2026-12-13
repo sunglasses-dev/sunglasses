@@ -8,6 +8,7 @@ All notable changes to Sunglasses are documented here.
 ### Security
 
 - `GLS-GHSA-PI-202` reads a bounded stretch at each wildcard (the limits are under Known limits). Before this, the longest stretch the rule could read was as long as the text, so the search for a later match on a file of a few thousand characters was refused and a sentence the scanner had lowered stood at its first level again.
+- The three rules that read a line start also read one after a lone carriage return: both credential-assignment rules (`GLS-SD-010`, `GLS-SD-010-API`) and the directive-heading rule (`GLS-IP-007`). The directive-heading rule also takes a carriage return, a pair or a line feed after the heading and between the heading and its body. No other rule changes.
 
 ### Changed
 
