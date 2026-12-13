@@ -3109,6 +3109,14 @@ def cmd_verify(args):
     print()
     for line in attest.render(verdict).splitlines():
         print(f"  {line}")
+    if verdict.holds:
+        # Only after every check held: what the signed report says was graded, from bounded fields.
+        from . import report_summary, signed_json
+        try:
+            for line in report_summary.lines(signed_json.parse(raw, max_bytes=attest.MAX_REPORT_BYTES)):
+                print(f"  {line}")
+        except signed_json.NotCanonical:
+            pass
     code = verdict.exit_code(strict=args.strict)
     if code == attest.EXIT_LIMIT:
         print(f"  {DIM}No --key-fp was given, so who holds this key is not shown. Pin the "
