@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import json
 import re
 
 from . import point_order, signed_json
@@ -44,13 +45,13 @@ BANNED_WORDS = ("au" + "dit", "cert" + "ified", "assess" + "ment")
 
 _FIELDS = {"attestation_format", "statement", "date", "tool_version", "formula_version",
            "report_digest", "licence_ref", "signer_fp", "public_key", "signature"}
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_HEX128 = re.compile(r"^[0-9a-f]{128}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
+_HEX128 = re.compile(r"^[0-9a-f]{128}\Z")
 # A plain version: digits and dots, then the usual a / b / rc, .post and .dev
 # markers with a number. No other letter fits, so no word can ride in this field.
 _VERSION = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){0,3}((a|b|rc)[0-9]{1,9})?"
                       r"(\.post[0-9]{1,9})?(\.dev[0-9]{1,9})?")
-_REF = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_REF = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_LIMIT = 0, 1, 2, 3
 
@@ -122,7 +123,7 @@ def _plain_version(text) -> bool:
 
 
 def _valid_date(text) -> bool:
-    if not isinstance(text, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", text):
+    if not isinstance(text, str) or not re.match(r"^\d{4}-\d{2}-\d{2}\Z", text):
         return False
     try:
         datetime.date.fromisoformat(text)
@@ -172,7 +173,28 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
         "public_key": public.hex(),
     }
     block["signature"] = signer.sign(_signing_bytes(block)).hex()
-    return {**body, MEMBER: block}
+    signed = {**body, MEMBER: block}
+    _check_readable(signed)
+    return signed
+
+
+def _written_text(doc: dict) -> bytes:
+    """The usual way the report is written to a file: sorted keys, two-space indent."""
+    return (json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _check_readable(signed: dict) -> None:
+    """Refuse a report that `verify` cannot take, using the reader's own limits.
+
+    The signer measures the finished document (the attestation member counts as a member)
+    in its canonical line and in the written form, so a file is never called signed when
+    its first check would be an unreadable-file answer.
+    """
+    try:
+        for raw in (signed_json.encode(signed), _written_text(signed)):
+            signed_json.parse(raw, max_bytes=MAX_REPORT_BYTES)
+    except (signed_json.NotCanonical, signed_json.NotEncodable) as exc:
+        raise NotSignable("the finished report is not one verify takes: " + str(exc)[:80]) from exc
 
 
 def _block_problem(block) -> bool:

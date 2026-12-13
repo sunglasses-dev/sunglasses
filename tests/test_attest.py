@@ -539,3 +539,64 @@ def test_red_control_without_the_guard_the_degenerate_report_would_hold(monkeypa
     # on a build whose library accepts this key the guard is the only thing that stops it;
     # on a build that refuses it the signature row fails anyway, and either way the key row is not unusable
     assert "KEY_UNUSABLE" not in {c.code for c in v.checks}
+
+
+# ---- one spelling of a signature, and a signer that only signs what verify reads ------------------
+
+def _fail_codes(verdict):
+    return {c.code for c in verdict.checks if not c.ok and c.code != "NOT_CHECKED"}
+
+
+@pytest.mark.parametrize("spell", [
+    lambda s: s.upper(),
+    lambda s: next(s[:i] + s[i].upper() + s[i + 1:] for i, c in enumerate(s) if c.isalpha()),
+    lambda s: s + "\n",
+    lambda s: " " + s,
+    lambda s: s[:2] + " " + s[2:],
+])
+def test_the_signature_has_one_spelling_and_any_other_fails(tmp_path, spell):
+    doc = _signed(tmp_path)
+    fp = doc["attestation"]["signer_fp"]
+    assert attest.verify_report(json.dumps(doc).encode(), key_fp=fp).exit_code() == attest.EXIT_OK
+    other = copy.deepcopy(doc)
+    other["attestation"]["signature"] = spell(doc["attestation"]["signature"])
+    assert other["attestation"]["signature"] != doc["attestation"]["signature"]
+    verdict = attest.verify_report(json.dumps(other).encode(), key_fp=fp)
+    assert verdict.exit_code() != attest.EXIT_OK and not verdict.holds
+
+
+@pytest.mark.parametrize("member", ["report_digest", "signer_fp", "public_key", "licence_ref", "date"])
+def test_no_other_member_of_the_attestation_takes_a_trailing_line_break(tmp_path, member):
+    doc = _signed(tmp_path, licence_ref="lic-1")
+    other = copy.deepcopy(doc)
+    other["attestation"][member] += "\n"
+    verdict = attest.verify_report(json.dumps(other).encode(), key_fp=doc["attestation"]["signer_fp"])
+    assert verdict.exit_code() != attest.EXIT_OK
+
+
+def test_the_signer_refuses_a_report_the_reader_cannot_take_with_the_attestation_added(tmp_path):
+    keys.init(tmp_path)
+    body = {f"k{n}": n for n in range(attest.signed_json.MAX_KEYS)}      # the most members the reader takes
+    with pytest.raises(attest.NotSignable) as caught:
+        attest.sign_report(body, tmp_path, **KW)
+    assert "verify takes" in str(caught.value)
+    smaller = {f"k{n}": n for n in range(attest.signed_json.MAX_KEYS - 1)}
+    signed = attest.sign_report(smaller, tmp_path, **KW)
+    assert attest.verify_report(json.dumps(signed).encode()).checks[0].ok
+
+
+def test_the_signer_refuses_a_report_whose_written_file_is_over_the_reader_limit(tmp_path):
+    keys.init(tmp_path)
+    # Many short strings: small as one canonical line, large once written with one line per value.
+    body = {f"list{n}": ["x"] * 4096 for n in range(200)}
+    assert len(signed_json.encode(body)) < attest.MAX_REPORT_BYTES < len(attest._written_text(body))
+    with pytest.raises(attest.NotSignable):
+        attest.sign_report(body, tmp_path, **KW)
+
+
+def test_what_the_signer_returns_is_always_read_by_verify(tmp_path):
+    keys.init(tmp_path)
+    for body in (BODY, {}, {"a": "é€😀"}, {"nested": {"deep": [1, 2, {"x": None}]}}):
+        signed = attest.sign_report(copy.deepcopy(body), tmp_path, **KW)
+        for raw in (signed_json.encode(signed), attest._written_text(signed)):
+            assert attest.verify_report(raw).checks[0].ok
