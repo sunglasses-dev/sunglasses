@@ -16,6 +16,7 @@
     "read_counts",
     "machine",
     "top_findings",
+    "lowered",
     "known_limits",
     "checks",
     "scanned",
@@ -146,6 +147,27 @@
       "maxItems": 3,
       "items": {
         "$ref": "#/$defs/top_finding"
+      }
+    },
+    "lowered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "files"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
       }
     },
     "known_limits": {
