@@ -1714,3 +1714,14 @@ def test_the_instruction_section_counts_failed_checks_not_findings(tmp_path):
     text = _run(str(folder), "--no-machine", "--date", DATE).stdout
     line = [ln for ln in text.splitlines() if ln.startswith("  Instruction files and skills")][0]
     assert "failed check(s)" in line and "finding(s)" not in line, line
+
+
+def test_an_agent_file_inside_a_folder_the_grade_never_enters_does_not_give_exit_3(tmp_path):
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "node_modules/pkg/CLAUDE.md": CLEAN_MD})
+    for extra in ((), ("--fail-below", "B")):
+        cp = _run(str(folder), "--no-machine", "--date", DATE, *extra)
+        assert cp.returncode == 0, (extra, cp.returncode, cp.stdout[:300])
+    cp = _run(str(folder), "--no-machine", "--date", DATE, "--json")
+    assert json.loads(cp.stdout)["not_graded"]["files"][0]["reason"] == "left_out_folder"          # still named
+    (folder / "AGENTS.md").write_bytes(b"x" * (grade_inputs.MAX_FILE_BYTES + 5))
+    assert _run(str(folder), "--no-machine", "--date", DATE, "--fail-below", "F").returncode == 3  # a too-big file still ends 3
