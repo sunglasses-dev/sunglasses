@@ -124,6 +124,7 @@ def test_every_member_the_report_has_is_named_in_the_schema(report):
 def test_a_report_with_a_note_fix_validates_and_a_stray_member_in_it_does_not(report):
     fix = report["check_fixes"][0]["fix"]
     item = {"key": "fetch_and_run", "name": "Fetch and run", "files": [{"file": "CLAUDE.md", "lines": [7]}],
+            "files_not_shown": 0, "lines_not_shown": 0,
             "fix_key": "instructions_skills.note_fetch_and_run", "fix": fix}
     report["note_fixes"] = [item]
     assert _errors(report) == []

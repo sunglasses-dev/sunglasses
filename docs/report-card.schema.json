@@ -1104,7 +1104,11 @@
         "state",
         "files",
         "notes",
-        "note_lines"
+        "note_lines",
+        "files_not_shown",
+        "lines_not_shown",
+        "notes_not_shown",
+        "note_lines_not_shown"
       ],
       "properties": {
         "key": {
@@ -1179,6 +1183,18 @@
               "minimum": 0
             }
           }
+        },
+        "lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notes_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "note_lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -1190,7 +1206,9 @@
         "name",
         "files",
         "fix_key",
-        "fix"
+        "fix",
+        "files_not_shown",
+        "lines_not_shown"
       ],
       "properties": {
         "key": {
@@ -1225,6 +1243,14 @@
         },
         "fix": {
           "$ref": "#/$defs/fix_or_null"
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -1484,7 +1510,9 @@
         "name",
         "files",
         "fix_key",
-        "fix"
+        "fix",
+        "files_not_shown",
+        "lines_not_shown"
       ],
       "properties": {
         "key": {
@@ -1513,6 +1541,14 @@
         },
         "fix": {
           "$ref": "#/$defs/fix"
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

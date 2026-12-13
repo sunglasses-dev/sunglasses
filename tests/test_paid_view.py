@@ -45,7 +45,8 @@ def _free():
         failed = key in ("fetch_and_run", "approvals_off")
         checks.append({"key": key, "name": name, "state": "fail" if failed else "pass",
                        "files": [{"file": "CLAUDE.md", "lines": [3, 9]}] if failed else [],
-                       "notes": [], "note_lines": 0})
+                       "files_not_shown": 0, "lines_not_shown": 0, "notes": [], "notes_not_shown": 0, "note_lines": 0,
+                       "note_lines_not_shown": 0})
     return {"grade_format": 2, "letter": "D", "score": 72, "capped_by": "failed_check",
             "date": "2026-12-15", "tool_version": "0.6.37", "formula_version": 2,
             "input_digest": "a" * 64, "known_limits": ["Only the files named by the path rules are read."],
