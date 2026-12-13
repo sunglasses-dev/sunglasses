@@ -462,16 +462,34 @@ _MAX_GITMODULES = 65536
 _SUBMODULE_PATH = re.compile(r"^\s*path\s*=\s*(.+?)\s*$")
 
 
+def _folder_state(root, parts):
+    """"held" (a real folder with something besides `.git`), "empty" (absent, or a real folder with nothing in it) or "skip" (a part
+    of the way is a link or a file, or something cannot be looked at: not looked at, never listed)."""
+    here = root
+    try:
+        for part in parts:
+            here = os.path.join(here, part)
+            try:
+                mode = os.lstat(here).st_mode
+            except FileNotFoundError:
+                return "empty"
+            if not stat.S_ISDIR(mode):
+                return "skip"
+        return "held" if any(n != ".git" for n in os.listdir(here)) else "empty"
+    except OSError:
+        return "skip"
+
+
 def _name_missing_submodules(st_out, root):
     """Each submodule .gitmodules names whose folder holds no files here is listed (no cap): its agent files were never in this folder."""
     path = os.path.join(root, ".gitmodules")
     try:
-        if not stat.S_ISREG(os.lstat(path).st_mode) or os.lstat(path).st_size > _MAX_GITMODULES:
-            return
-        with open(path, "rb") as fh:
-            text = fh.read(_MAX_GITMODULES).decode("utf-8", "replace")
+        got = _read_bounded(path, _MAX_GITMODULES)          # opened once, no link followed, never blocks, a plain file only
     except OSError:
         return
+    if got is None:
+        return
+    text = got[0].decode("utf-8", "replace")
     seen = set()
     for line in text.splitlines():
         m = _SUBMODULE_PATH.match(line)
@@ -482,12 +500,7 @@ def _name_missing_submodules(st_out, root):
         if not rel or raw.startswith(("/", "\\")) or rel in seen or ".." in rel.split("/") or "\x00" in rel or len(seen) >= 200:
             continue
         seen.add(rel)
-        here = os.path.join(root, *rel.split("/"))
-        try:
-            held = os.path.isdir(here) and not os.path.islink(here) and any(n != ".git" for n in os.listdir(here))
-        except OSError:
-            held = False
-        if not held:
+        if _folder_state(root, rel.split("/")) == "empty":
             st_out.not_graded.append((rel, "submodule_empty"))
 
 
