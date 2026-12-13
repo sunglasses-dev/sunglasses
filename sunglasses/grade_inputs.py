@@ -572,12 +572,24 @@ def _name_missing_submodules(st_out, root):
             st_out.not_graded.append((rel, "submodule_empty"))
 
 
+# The few PYTHON* variables a child may keep: they change how text is decoded or written, never what is imported or run at start-up.
+_KEEP_PYTHON_ENV = frozenset({"PYTHONIOENCODING", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "PYTHONHASHSEED"})
+
+
+def _grade_child_env():
+    """The environment of a grade child: no PYTHON* variable that decides what the child (or a worker it starts) imports or runs first,
+    and no user site, so a start-up file of the user's never runs inside a command that reads an untrusted folder."""
+    env = {k: v for k, v in child_env.scan_child_env().items() if not k.startswith("PYTHON") or k in _KEEP_PYTHON_ENV}
+    env["PYTHONNOUSERSITE"] = "1"
+    return env
+
+
 def _run(cmd, timeout):
     """Run one child of the grade. It starts in a fresh empty folder of ours, never in the folder the person ran the command from
     and never in the graded folder, so a file there is not found by the child's own start-up or by what it reads of "here"."""
     with tempfile.TemporaryDirectory(prefix="sunglasses-child-") as neutral:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=neutral,
-                              env=child_env.scan_child_env())
+                              env=_grade_child_env())
 
 
 def _child(*args):
