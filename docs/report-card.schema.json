@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Sunglasses Report Card, paid report file",
-  "description": "The file written by `sunglasses grade PATH --report FILE` with a licence and its fix pack. Every object is closed: a member not named here is not allowed. Strings are file names, fixed words from the grade or texts from the signed pack; no member carries text from a scanned file.",
+  "description": "The file written by `sunglasses grade PATH --report FILE` with a licence and its fix pack. Every object is closed: a member not named here is not allowed. Strings are file names (as the grade writes them, control characters spelled out), the names the scan gives to what it found, fixed words from the grade, or texts from the signed pack; no member carries the text a rule matched in your files. A report that is not signed has an `unsigned` member saying why; a signed one has `attestation`. The free JSON the grade prints is described by report-card-free.schema.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -82,7 +82,49 @@
       "maxItems": 3,
       "items": {
         "$ref": "#/$defs/section_row"
-      }
+      },
+      "minItems": 3,
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "const": "agent_configs"
+              }
+            }
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "const": "instructions_skills"
+              }
+            }
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "const": "mcp_servers"
+              }
+            }
+          }
+        }
+      ]
     },
     "coverage": {
       "type": "object",
@@ -99,7 +141,9 @@
           "items": {
             "type": "string",
             "maxLength": 80,
-            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
           }
         },
         "not_present": {
@@ -108,7 +152,9 @@
           "items": {
             "type": "string",
             "maxLength": 80,
-            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
           }
         },
         "not_checked": {
@@ -117,7 +163,9 @@
           "items": {
             "type": "string",
             "maxLength": 80,
-            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
           }
         }
       }
@@ -190,7 +238,9 @@
       "items": {
         "type": "string",
         "maxLength": 400,
-        "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        "not": {
+          "pattern": "[\\u0000-\\u001f\\u007f]"
+        }
       }
     },
     "checks": {
@@ -281,7 +331,9 @@
         "pack_version": {
           "type": "string",
           "maxLength": 40,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "signed_by": {
           "type": "string",
@@ -438,7 +490,9 @@
               "why": {
                 "type": "string",
                 "maxLength": 300,
-                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
               }
             }
           }
@@ -551,6 +605,31 @@
     },
     "date_given_by_hand": {
       "type": "boolean"
+    },
+    "unsigned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "line"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "no_receipts_key",
+            "value_not_signable",
+            "receipts_extra_missing",
+            "key_unusable"
+          ]
+        },
+        "line": {
+          "type": "string",
+          "maxLength": 300,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -561,8 +640,10 @@
     "path": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 300,
-      "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+      "maxLength": 16384,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
     },
     "lines": {
       "type": "array",
@@ -606,13 +687,17 @@
         },
         "id": {
           "type": "string",
-          "maxLength": 80,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "maxLength": 16384,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "name": {
           "type": "string",
-          "maxLength": 300,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "maxLength": 16384,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         }
       }
     },
@@ -630,31 +715,31 @@
       "properties": {
         "title": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 16384
         },
         "why": {
           "type": "string",
-          "maxLength": 2000
+          "maxLength": 16384
         },
         "steps": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 30,
+          "maxItems": 4096,
           "items": {
             "type": "string",
-            "maxLength": 2000
+            "maxLength": 16384
           }
         },
         "check": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 16384
         },
         "verified_on": {
           "$ref": "#/$defs/date"
         },
         "refs": {
           "type": "array",
-          "maxItems": 40,
+          "maxItems": 4096,
           "items": {
             "$ref": "#/$defs/ref"
           }
@@ -686,12 +771,16 @@
         "id": {
           "type": "string",
           "maxLength": 120,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "name": {
           "type": "string",
           "maxLength": 300,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "severity": {
           "enum": [
@@ -704,7 +793,9 @@
         "category": {
           "type": "string",
           "maxLength": 120,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "section": {
           "enum": [
@@ -737,12 +828,16 @@
         "id": {
           "type": "string",
           "maxLength": 120,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "name": {
           "type": "string",
           "maxLength": 300,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "severity": {
           "enum": [
@@ -755,7 +850,9 @@
         "category": {
           "type": "string",
           "maxLength": 120,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "section": {
           "enum": [
@@ -824,7 +921,9 @@
         "name": {
           "type": "string",
           "maxLength": 80,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "state": {
           "enum": [
@@ -876,7 +975,9 @@
         "name": {
           "type": "string",
           "maxLength": 80,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "files": {
           "type": "array",
@@ -930,7 +1031,9 @@
             "line": {
               "type": "string",
               "maxLength": 400,
-              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
             },
             "command": {
               "type": [
@@ -970,7 +1073,9 @@
             "line": {
               "type": "string",
               "maxLength": 400,
-              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
             },
             "command": {
               "type": [
@@ -1050,7 +1155,9 @@
         "name": {
           "type": "string",
           "maxLength": 80,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "state": {
           "enum": [
@@ -1155,7 +1262,9 @@
         "name": {
           "type": "string",
           "maxLength": 80,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
         },
         "files": {
           "type": "array",
