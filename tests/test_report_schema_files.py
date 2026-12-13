@@ -210,3 +210,28 @@ def test_the_signer_and_verify_hold_a_4096_file_list_at_its_size_and_the_signer_
     assert attest.verify_report(raw, key_fp=signed["attestation"]["signer_fp"]).exit_code() == 0
     with pytest.raises(attest.NotSignable):
         attest.sign_report({"letter": "A", "files_read": _listed(4097)}, tmp_path / "home", **kw)
+
+
+# ---- the schema names every word and state the grade's provenance can write, and the not-graded digest
+
+@pytest.mark.parametrize("schema", [PAID, FREE], ids=["paid", "free"])
+def test_the_schema_names_every_folder_state_and_sentence_the_grade_can_write(schema):
+    from sunglasses import grade_provenance as gp
+    folder = schema["properties"]["graded_folder"]["properties"]
+    assert set(gp.FOLDER_STATES) <= set(folder["state"]["enum"])
+    assert set(gp.WORDS.values()) <= set(folder["words"]["enum"]), sorted(set(gp.WORDS.values()) - set(folder["words"]["enum"]))
+
+
+def test_a_sentence_the_provenance_gains_that_the_schema_lacks_makes_the_row_fail(monkeypatch):
+    from sunglasses import grade_provenance as gp
+    monkeypatch.setitem(gp.WORDS, "a_new_state", "A sentence nobody wrote into the schema.")
+    assert not set(gp.WORDS.values()) <= set(PAID["properties"]["graded_folder"]["properties"]["words"]["enum"])
+
+
+def test_the_not_graded_digest_is_accepted_when_it_is_64_hex_and_refused_otherwise(monkeypatch, tmp_path, project):
+    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=True)
+    doc["not_graded"]["digest"] = "a" * 64
+    assert _errors(V_PAID, doc) == []
+    for bad in ("a" * 63, "A" * 64, "g" * 64, 7, None):
+        doc["not_graded"]["digest"] = bad
+        assert _errors(V_PAID, doc), bad

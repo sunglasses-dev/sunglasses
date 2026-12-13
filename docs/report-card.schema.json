@@ -486,7 +486,9 @@
                   "excluded",
                   "left_out_folder",
                   "excluded_file",
-                  "ignore_list"
+                  "ignore_list",
+                  "pointer_text",
+                  "submodule_empty"
                 ]
               },
               "why": {
@@ -498,6 +500,10 @@
               }
             }
           }
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },
@@ -545,7 +551,14 @@
             "Not looked up: git did not answer.",
             "Not looked up: git is not installed on this machine.",
             "Not looked up: the git folder could not be opened.",
-            "Not looked up: the git settings in this folder name a program, and a folder's own programs are never run."
+            "Not looked up: the git settings in this folder name a program, and a folder's own programs are never run.",
+            "The folder's HEAD file names this commit; the files were not compared with it.",
+            "The folder's HEAD file names a branch that has no commit yet; the files were not compared with anything.",
+            "This folder holds no git folder of its own: no commit is named.",
+            "Not looked up: .git here is a file or a link, not a folder (a worktree or a submodule checkout does not name its commit in this version).",
+            "Not looked up: the git folder points at shared settings in another folder.",
+            "Not looked up: a folder here holds files laid out like the inside of a git folder.",
+            "Not looked up: the git folder could not be opened as plain files."
           ]
         }
       }
