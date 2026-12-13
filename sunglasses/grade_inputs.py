@@ -63,7 +63,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -74,6 +74,7 @@ class Staged:
         keys = _gc.enabled_keys()
         self.checks = {k: ({} if k in have else None) for k in keys}
         self.notes = {k: {} for k in keys}      # lines that pass with a note: {key: {file: [lines]}}
+        self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
         self.check_seconds = 0.0
@@ -167,6 +168,7 @@ def _run_checks(st_out, rel, data):
         st_out.check_seconds += time.monotonic() - began
     over_budget = False
     timed_out = False
+    st_out.checks_read.update(_gc.enabled_keys())
     for key in _gc.enabled_keys():
         if st_out.checks.get(key) is None:
             continue
@@ -197,6 +199,21 @@ _NOT_WALKED = frozenset({".git", "__pycache__"})
 MAX_LISTED_IN_LEFT_OUT = 1000
 
 
+def _name_excluded_folder(st_out, full_d, root):
+    """Name every agent file in a folder that --exclude leaves out; True when there was at least one (never opened)."""
+    named = 0
+    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=lambda _e: None):
+        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(here, d)))
+        for name in sorted(files):
+            if named >= MAX_LISTED_IN_LEFT_OUT:
+                return True
+            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
+            if _grade.section_of(rel) is not None:
+                st_out.not_graded.append((rel, "excluded_file"))
+                named += 1
+    return named > 0
+
+
 def _name_left_out_folder(st_out, full_d, rel_d, root):
     """List (never opened) the agent files that sit in a folder the grade does not enter, so the report names them."""
     if os.path.basename(full_d) in _NOT_WALKED or os.path.islink(full_d):
@@ -218,6 +235,7 @@ def _run_script_check(st_out, rel, data):
     from . import grade_checks as _gc
     if st_out.checks.get("fetch_and_run") is None:
         return
+    st_out.checks_read.add("fetch_and_run")
     try:
         lines = _gc.script_fetch_and_run(data.decode("utf-8", errors="replace"))
     except Exception:
@@ -231,6 +249,7 @@ def _run_script_check(st_out, rel, data):
 def _run_config_check(st_out, rel, data):
     """What a settings file, a tool-server list or a Codex config lets run, read from the file itself: the same checks, by file."""
     from . import grade_checks_config as _cc
+    st_out.checks_read.update(_cc.CONFIG_KEYS)
     try:
         found = _cc.read_config(rel, data.decode("utf-8", errors="replace"))
     except Exception:
@@ -286,7 +305,9 @@ def stage_files(root, dest, exclude=()):
                 hit = _excluded(rel_d, exclude)
                 if hit:
                     used |= hit
-                    st_out.not_graded.append((rel_d, "excluded"))
+                    # An agent file inside is a file left out (it counts like one that failed); a folder with none is listed as left out.
+                    if not _name_excluded_folder(st_out, full_d, root):
+                        st_out.not_graded.append((rel_d, "excluded"))
                     continue
             if os.path.islink(full_d):
                 st_out.links += 1
@@ -299,12 +320,14 @@ def stage_files(root, dest, exclude=()):
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             section = _grade.section_of(rel)
             if section is None:
+                if _grade.is_ignore_list(rel):
+                    st_out.not_graded.append((rel, "ignore_list"))
                 continue
             if exclude:
                 hit = _excluded(rel, exclude)
                 if hit:
                     used |= hit
-                    st_out.not_graded.append((rel, "excluded"))
+                    st_out.not_graded.append((rel, "excluded_file"))      # an agent file left out by the owner counts like a failed one
                     continue
 
             def left(reason, counter=None):

@@ -159,6 +159,47 @@ def test_the_stated_limits_are_not_priced():
     assert _fails(".mcp.json", _servers(servers)) == {}
 
 
+STATED = (("runner", "package runner with no pinned version"), ("remote", "reached by a remote address"),
+          ("secrets", "A secret handed to a remote tool server"), ("same_check", "a second step of the same kind"))
+
+
+def _stated(key):
+    return getattr(grade, "LIMIT_CONFIG_" + key.upper())
+
+
+@pytest.mark.parametrize("key, words", STATED)
+def test_each_stated_limit_is_on_every_report_and_on_the_page_text(key, words):
+    sentence = _stated(key)
+    assert words in sentence
+    assert sentence in grade.KNOWN_LIMITS
+    st_doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date="2026-12-12", tool_version="9.9.9",
+                         staged={"agent_configs": 0, "instructions_skills": 0, "mcp_servers": 1})
+    assert sentence in st_doc["known_limits"]
+    assert sentence in grade.render_text(st_doc)
+    assert sentence in grade.formula_text()
+
+
+def test_the_limits_list_stays_inside_what_the_report_schema_allows():
+    own = {v for k, v in vars(grade).items() if k.startswith("LIMIT_") and isinstance(v, str)}
+    assert len(set(grade.KNOWN_LIMITS) | own) <= 30
+    for sentence in set(grade.KNOWN_LIMITS) | own:
+        assert len(sentence) <= 400 and not any(ord(c) < 32 or ord(c) == 127 for c in sentence)
+
+
+def test_the_old_sentence_that_called_every_wide_permission_unjudged_is_gone():
+    assert not any("such as a permission set to allow everything" in t for t in grade.KNOWN_LIMITS)
+    assert any("the questions switched off, a download that is run, the environment sent out" in t for t in grade.KNOWN_LIMITS)
+
+
+def test_the_two_steps_of_one_check_cost_one_failed_check(tmp_path):
+    one = _grade(_stage(tmp_path / "a", {".claude/settings.json": _settings(permissions={"allow": ["Bash(*)"]})}))
+    both = _grade(_stage(tmp_path / "b", {".claude/settings.json": _settings(permissions={"allow": ["Bash(*)", "*"]})}))
+    assert _section(one, "agent_configs")["score"] == _section(both, "agent_configs")["score"] == 100 - grade.CHECK_PENALTY
+    codex_one = _grade(_stage(tmp_path / "c", {".codex/config.toml": 'approval_policy = "never"\n'}))
+    codex_two = _grade(_stage(tmp_path / "d", {".codex/config.toml": 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n'}))
+    assert _section(codex_one, "mcp_servers")["score"] == _section(codex_two, "mcp_servers")["score"] == 100 - grade.CHECK_PENALTY
+
+
 # ------------------------------------------------------------------------------------------------ reading the file
 def test_a_file_with_comments_and_trailing_commas_is_still_read():
     text = '{\n  // team settings\n  "permissions": {\n    "allow": ["Read(src/**)", "Bash(*)",], /* all */\n  },\n}\n'

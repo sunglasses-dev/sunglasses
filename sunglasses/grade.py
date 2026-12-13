@@ -48,6 +48,12 @@ files it read on that date; it is not a statement about anything else. The
 fixed sentences are in KNOWN_LIMITS and are printed on every report; each
 sentence that depends on what happened is printed only when it did.
 
+HOW IT WAS MADE. Four members say which letter this is for and change neither the letter nor the score: graded_folder (the
+commit of the folder and whether it had changes that are not in it, or the plain words for why it could not be looked up),
+rule_set_digest (one hash over every rule the scan ships and the checks that are on), rule_set_flags (the formula version, the
+left-out patterns, the floor, whether the machine was left out, whether a saved scan was used) and date_given_by_hand. They are
+in the input digest, so a report with one of them changed has a different digest.
+
 The same folder contents, machine state, version and date give the same bytes.
 The live command reads the machine and a time-limited scan, so two runs of one
 folder can differ when either changes.
@@ -64,6 +70,7 @@ import json
 import re
 
 from . import grade_checks as _gc
+from . import grade_provenance as _gp
 from .grade_checks import CHECK_KEYS, CHECKS     # every check that is on in this build; the grade reads the live switch
 
 MAX_FILES_SHOWN = 5
@@ -111,8 +118,10 @@ NOT_GRADED_REASONS = {
     "checks_timed_out": ("file", "the checks did not finish on it in time"),
     "folder_link": ("folder", "a link to a folder, not followed"),
     "folder_unreadable": ("folder", "a folder that could not be listed"),
-    "excluded": ("excluded", "left out by --exclude"),
+    "excluded_file": ("file", "an agent file left out by --exclude"),
+    "excluded": ("excluded", "a folder without agent files, left out by --exclude"),
     "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
+    "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
 }
 MAX_NOT_GRADED_SHOWN = 20
 
@@ -144,6 +153,13 @@ CAP_SENTENCES = {
     CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }
 
+LIMIT_CONFIG_RUNNER = ("A tool server started through a package runner with no pinned version (npx, uvx or the like) is not priced; "
+                       "what it fetches can change from one day to the next.")
+LIMIT_CONFIG_REMOTE = "A tool server reached by a remote address is not judged: the address, and what is on the other end, are not looked at."
+LIMIT_CONFIG_SECRETS = "A secret handed to a remote tool server by name, such as a token in its headers or its environment block, is not priced."
+LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind takes nothing more off: every tool allowed after every shell command "
+                           "is already allowed, or no sandbox after the questions are already off, still costs one failed check.")
+
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
@@ -154,7 +170,12 @@ KNOWN_LIMITS = (
     "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
     "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
     "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",
-    "The agent config and MCP sections price what the scan's rules find in a file; a setting that is dangerous only by what it means, such as a permission set to allow everything, is not judged unless a rule names it.",
+    "The agent config and MCP sections price what the scan's rules find in a file, and three things read from the settings themselves (the questions switched off, a download that is run, the environment sent out); any other setting that is dangerous only by what it means is not judged unless a rule names it.",
+    LIMIT_CONFIG_RUNNER,
+    LIMIT_CONFIG_REMOTE,
+    LIMIT_CONFIG_SECRETS,
+    LIMIT_CONFIG_SAME_CHECK,
+    "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
 LIMIT_MACHINE_NOT_CHECKED = "This machine's guard and signed log were not checked on this run; they never change the letter."
@@ -165,7 +186,8 @@ LIMIT_FILES_SKIPPED = "Files that were too large, past the file limit, or could 
 LIMIT_UNREADABLE = "A folder that could not be listed was left out, so the letter is capped."
 LIMIT_FOLDER_NOT_ENTERED = "A folder the scan did not enter held files that were not read, so the letter is capped."
 LIMIT_LINKS = "A link that points outside the folder, at nothing, at a path no rule names, or at a folder was left out, so the letter is capped."
-LIMIT_EXCLUDED = "Paths named with --exclude were left out, which limits the letter to %s." % CAP_INCOMPLETE
+LIMIT_EXCLUDED = ("Paths named with --exclude were left out: an agent file left out limits the letter to %s, anything else to %s." %
+                  (CAP_NOT_GRADED, CAP_INCOMPLETE))
 LIMIT_NOT_GRADED = ("Every agent file that was found and not graded is listed with its reason, and each one limits the letter to %s." %
                     CAP_NOT_GRADED)
 LIMIT_OTHER_PATHS = "Findings in files that no path rule names were not counted."
@@ -269,6 +291,14 @@ def section_of(path):
     if _SKILL_PLACE.match(path):
         return "instructions_skills" if _is_prose(path) else "agent_configs"
     return _table_section(path)
+
+
+def is_ignore_list(path):
+    """A file an agent tool reads to decide what to leave alone (.clineignore and the like): named in the report, never graded."""
+    if not isinstance(path, str) or not path.lower().rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
+        return False
+    from . import grade_agent_locations as _loc
+    return any(row.kind == "ignore" and row.scope == "project" for row in _loc.matches(path))
 
 
 def is_script(path):
@@ -451,6 +481,46 @@ def _clean_files_read(files_read):
     return out
 
 
+def _clean_provenance(value):
+    """The four 'how it was made' members, checked to the shape grade_provenance.collect gives; anything else is refused."""
+    if value is None:
+        return None
+    bad = GradeInputError("the provenance input is not what the collector gives")
+    if not isinstance(value, dict) or set(value) != {"graded_folder", "rule_set_digest", "rule_set_flags", "date_given_by_hand"}:
+        raise bad
+    folder, digest, flags, by_hand = value["graded_folder"], value["rule_set_digest"], value["rule_set_flags"], value["date_given_by_hand"]
+    if not isinstance(folder, dict) or set(folder) != {"state", "commit", "commit_dirty", "words"}:
+        raise bad
+    if folder["state"] not in _gp.FOLDER_STATES or folder["words"] not in _gp.WORDS.values() or not isinstance(folder["words"], str):
+        raise bad
+    commit, dirty = folder["commit"], folder["commit_dirty"]
+    if commit is not None and not (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)):
+        raise bad
+    if dirty is not None and not isinstance(dirty, bool):
+        raise bad
+    if folder["state"] != "git" and (commit is not None or dirty is not None):
+        raise bad
+    if folder["state"] == "git" and dirty is None:
+        raise bad
+    if not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise bad
+    if not isinstance(by_hand, bool):
+        raise bad
+    if not isinstance(flags, dict) or set(flags) != {"formula_version", "exclude", "exclude_count", "exclude_digest", "fail_below", "no_machine", "from_scan"}:
+        raise bad
+    if flags["formula_version"] != FORMULA_VERSION or not isinstance(flags["no_machine"], bool) or not isinstance(flags["from_scan"], bool):
+        raise bad
+    if flags["fail_below"] is not None and flags["fail_below"] not in LETTER_ORDER:
+        raise bad
+    if not (isinstance(flags["exclude_digest"], str) and re.fullmatch(r"[0-9a-f]{64}", flags["exclude_digest"])):
+        raise bad
+    shown, count = flags["exclude"], flags["exclude_count"]
+    if (not isinstance(shown, list) or not all(isinstance(x, str) for x in shown) or len(shown) > _gp.MAX_EXCLUDE
+            or not _is_int(count) or count < len(shown)):
+        raise bad
+    return json.loads(_canonical(value))
+
+
 class GradeDoc(dict):
     """The graded document. It is a plain dict to everything that prints, compares or signs it; two attributes carry what a paid
     view needs and the free document does not print: every distinct finding the grade counted (all_findings) and every file it
@@ -575,13 +645,14 @@ def _clean_notes(notes):
     return out
 
 
-def _check_rows(checks, notes=None):
+def _check_rows(checks, notes=None, checks_read=None):
     """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text.
 
     A check has three outcomes: pass, pass with notes (the letter does not move; the note lines are shown and counted),
     and fail.
     """
     notes = notes or {}
+    # A check that read no file at all is not a pass: it says "no file" (checks_read None means the caller did not track it).
     rows, failed, all_ran = [], 0, checks is not None and bool(_gc.enabled_checks())
     for key, name in _gc.enabled_checks():
         got = None if checks is None else checks.get(key)
@@ -594,7 +665,8 @@ def _check_rows(checks, notes=None):
         files = [{"file": f, "lines": got[f][:MAX_LINES_SHOWN]} for f in sorted(got)[:MAX_FILES_SHOWN]]
         mine = {f: n for f, n in (notes.get(key) or {}).items() if f not in got or set(n) - set(got[f])}
         note_files = [{"file": f, "lines": mine[f][:MAX_LINES_SHOWN]} for f in sorted(mine)[:MAX_FILES_SHOWN]]
-        rows.append({"key": key, "name": name, "state": "fail" if got else "pass", "files": files,
+        state = "fail" if got else ("pass" if checks_read is None or key in checks_read else "no_file")
+        rows.append({"key": key, "name": name, "state": state, "files": files,
                      "notes": note_files, "note_lines": sum(len(v) for v in mine.values())})
     return rows, failed, all_ran
 
@@ -611,7 +683,7 @@ def valid_date(date):
 
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
-          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None):
+          files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, provenance=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -623,6 +695,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     not_graded  [(file name, reason)]: every agent file found and not graded, with why (NOT_GRADED_REASONS)
     checks   {check key: None (did not run) or {file: [line numbers]}} for the five instruction-file checks;
              None when the scan document is all there is
+    provenance  None, or what grade_provenance.collect returns: the four members that say how the grade was made
     """
     if not valid_date(date):
         raise GradeInputError("the date must be a real day written YYYY-MM-DD")
@@ -646,6 +719,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     notes = _clean_notes(notes)
     not_graded = _clean_not_graded(not_graded)
     files_read_full = _clean_files_read(files_read)
+    provenance = _clean_provenance(provenance)
     not_graded_files = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "file"]
     not_graded_left = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] in ("folder", "excluded")]
     # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
@@ -660,7 +734,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         penalties[section] += PENALTY[f["severity"]]
         counts[section] += 1
     findings = [f for f in findings if f["section"] != "instructions_skills"]
-    check_rows, failed_checks, checks_ran = _check_rows(checks, notes)
+    check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read)
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
         penalties[name] += CHECK_PENALTY * n
@@ -691,7 +765,12 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     scored = [s["score"] for s in sections if s["state"] == "scored"]
     if not scored:
         if flagged or not_graded_files:
-            raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read" % (flagged + len(not_graded_files)))
+            named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
+            raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read%s" %
+                                  (flagged + len(not_graded_files), (": " + named) if named else ""))
+        if not_graded:
+            raise GradeInputError("nothing to grade: no agent-facing file was read; named and not graded: " +
+                                  ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN]))
         raise GradeInputError("nothing to grade: no agent-facing file was read")
     total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
     letter = _band(total)
@@ -777,6 +856,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "checks": check_rows,
         "coverage": coverage,
     }
+    if provenance is not None:
+        digest_inputs["provenance"] = provenance
     digest = hashlib.sha256(_canonical(digest_inputs).encode("utf-8")).hexdigest()
     doc = GradeDoc({
         "grade_format": GRADE_FORMAT,
@@ -818,6 +899,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             "files_not_shown": max(0, len(files_read_full) - MAX_FILES_READ_SHOWN),
             "digest": hashlib.sha256(_canonical([[e["file"], e["section"], e["sha256"]] for e in files_read_full]).encode("utf-8")).hexdigest()},
     })
+    if provenance is not None:
+        doc.update(provenance)
     doc.all_findings = [{"id": f["id"], "name": f["name"], "severity": f["severity"], "category": f["category"], "section": f["section"],
                          "file": f["file"], "line": f.get("line") if _is_int(f.get("line")) and f.get("line") > 0 else None}
                         for f in ranked]
@@ -940,7 +1023,7 @@ def render_text(doc):
     if any(r["state"] != "not_run" for r in doc["checks"]) or doc["checks"] and not doc["top_findings"]:
         lines.append("Instruction-file checks")
         for r in doc["checks"]:
-            word = {"pass": "pass", "fail": "FAIL", "not_run": "not run"}[r["state"]]
+            word = {"pass": "pass", "fail": "FAIL", "not_run": "not run", "no_file": "no file"}[r["state"]]
             where = "  " + _where(r["files"]) if r["files"] else ""
             lines.append(f"  {word:<8} {r['name']}{where}")
             if r.get("notes"):
@@ -978,6 +1061,22 @@ def render_text(doc):
                  f"{sc['files_incomplete']} not finished; {sc['files_skipped']} skipped; {sc['links_left_out']} link(s) left out; "
                  f"{sc['files_unreadable']} folder(s) unreadable; {sc['folders_not_entered']} folder(s) not entered.")
     lines.append("")
+    if "graded_folder" in doc:
+        gf, rf = doc["graded_folder"], doc["rule_set_flags"]
+        lines.append("How this was made")
+        if gf["state"] == "git" and gf["commit"]:
+            lines.append(f"  Folder   commit {gf['commit'][:12]}" + ("; it has changes that are not in that commit." if gf["commit_dirty"]
+                                                                   else "; no changes outside it."))
+        else:
+            lines.append("  Folder   " + gf["words"])
+        lines.append(f"  Rules    set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")
+        set_flags = ([f"{rf['exclude_count']} pattern(s) left out"] if rf["exclude_count"] else []) + \
+                    (["floor " + rf["fail_below"]] if rf["fail_below"] else []) + (["machine left out"] if rf["no_machine"] else []) + \
+                    (["from a saved scan"] if rf["from_scan"] else [])
+        lines.append("  Flags    " + (", ".join(set_flags) if set_flags else "none"))
+        if doc["date_given_by_hand"]:
+            lines.append("  Date     given by hand, not read from the clock.")
+        lines.append("")
     lines.append("What this letter does not cover")
     lines.extend(f"  - {t}" for t in doc["known_limits"])
     lines.append("")

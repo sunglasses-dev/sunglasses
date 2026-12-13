@@ -4794,6 +4794,7 @@ def cmd_grade(args):
     from . import __version__
     from . import grade as _grade
     from . import grade_inputs as _inputs
+    from . import grade_provenance as _prov
 
     def refuse(message):
         if getattr(args, "json", False):
@@ -4832,7 +4833,10 @@ def cmd_grade(args):
                 return refuse("the scan document is nested too deeply")
             except ValueError:
                 return refuse("the scan document is not JSON")
-            doc = _grade.grade(scan, None, date=date, tool_version=__version__)
+            doc = _grade.grade(scan, None, date=date, tool_version=__version__,
+                               provenance=_prov.collect(None, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
+                                                        fail_below=floor, no_machine=args.no_machine, from_scan=True,
+                                                        date_by_hand=args.date is not None))
         else:
             root = args.path
             if not os.path.isdir(root) or os.path.islink(root):
@@ -4847,8 +4851,11 @@ def cmd_grade(args):
             machine = None if args.no_machine else _inputs.collect_machine()
             doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
                                staged=staged.counts, files_skipped=staged.skipped, links_left_out=staged.links,
-                               files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes,
-                               not_graded=staged.not_graded, files_read=staged.read_files)
+                               files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read,
+                               not_graded=staged.not_graded, files_read=staged.read_files,
+                               provenance=_prov.collect(root, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
+                                                        fail_below=floor, no_machine=args.no_machine, from_scan=False,
+                                                        date_by_hand=args.date is not None))
     except _grade.GradeInputError as exc:
         return refuse(str(exc))
 
