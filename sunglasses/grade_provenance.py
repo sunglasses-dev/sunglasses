@@ -45,7 +45,7 @@ _REF_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+@=,-]*")
 
 WORDS = {
     "git": "The folder's HEAD file names this commit; the files were not compared with it.",
-    "git_no_commit": "No commit could be read from this folder's git files; the files were not compared with anything.",
+    "git_no_commit": "The folder's git files were looked at; no commit could be read from them, and the files were not compared with anything.",
     "not_a_git_folder": "This folder holds no git folder of its own: no commit is named.",
     "no_folder": "Graded from a saved scan document: no folder was read, so no commit is named.",
     "git_file": "Not looked up: .git here is a file or a link, not a folder (a worktree or a submodule checkout does not name its commit in this version).",
