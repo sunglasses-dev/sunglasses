@@ -770,6 +770,21 @@ def test_a_file_nested_as_deep_as_the_size_limit_allows_reaches_the_parser_and_i
     assert reached == [len(text.encode())]
 
 
+def test_a_parser_that_gives_up_on_depth_is_a_malformed_file_not_a_crash(tmp_path, vendor, monkeypatch):
+    record = _signed(vendor)
+    hits = []
+
+    def too_deep(*args, **kwargs):
+        hits.append(True)
+        raise RecursionError("injected")
+    monkeypatch.setattr(licence.json, "loads", too_deep)
+    result = licence.check_licence_bytes(json.dumps(record).encode(), today=TODAY, trusted_keys=[_raw(vendor)])
+    assert hits == [True] and result.status == licence.MALFORMED
+    monkeypatch.undo()
+    # red control: the same bytes are a good licence when the parser does not give up
+    assert licence.check_licence_bytes(json.dumps(record).encode(), today=TODAY, trusted_keys=[_raw(vendor)]).ok
+
+
 # ---------------------------------------------------------------- the pointer to the folder a pair lives in
 
 def _pointer(tmp_path, text):
@@ -860,3 +875,45 @@ def test_rotation_old_and_new_keys_both_verify_and_each_retires_on_its_own_terms
     forged["key_id"] = wire.key_fingerprint(_raw(old))
     _drop(tmp_path, forged)
     assert licence.check_licence(tmp_path, today=TODAY, trusted_keys=both).status == licence.TAMPERED
+
+
+# ---------------------------------------------------------------- a licence made by the route's own code, checked here
+
+ROUTE_MINTED = pathlib.Path(__file__).parent / "fixtures" / "route_minted_licences.json"
+
+
+def _route_minted():
+    return json.loads(ROUTE_MINTED.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_a_licence_the_route_signed_with_a_test_key_is_checked_ok_here(index):
+    data = _route_minted()
+    case = data["cases"][index]
+    result = licence.check_licence_bytes(case["text"].encode("utf-8"), today="2026-12-20", trusted_keys=[bytes.fromhex(data["public_hex"])])
+    assert result.status == licence.OK, case["label"]
+    assert result.org == case["org_sent"][:120]
+    assert (result.issued, result.expires) == (data["issued"], data["expires"])
+
+
+def test_the_route_made_licences_cover_a_non_english_org_both_quotes_and_the_longest_org():
+    cases = _route_minted()["cases"]
+    orgs = [json.loads(c["text"])["org"] for c in cases]
+    assert any(not o.isascii() for o in orgs)
+    assert any('"' in o and "'" in o for o in orgs)
+    assert any(len(o) == 120 for o in orgs)
+    assert max(len(o) for o in orgs) == 120                        # the route cuts at 120 characters, the scanner accepts exactly that
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_a_changed_character_in_a_route_made_licence_is_tampered(index):
+    data = _route_minted()
+    record = json.loads(data["cases"][index]["text"])
+    record["org"] = record["org"][:-1] + ("Y" if record["org"][-1] != "Y" else "W")
+    result = licence.check_licence_bytes(json.dumps(record).encode("utf-8"), today="2026-12-20", trusted_keys=[bytes.fromhex(data["public_hex"])])
+    assert result.status == licence.TAMPERED
+
+
+def test_the_route_made_licences_are_not_trusted_without_their_key(vendor):
+    case = _route_minted()["cases"][0]
+    assert licence.check_licence_bytes(case["text"].encode("utf-8"), today="2026-12-20", trusted_keys=[_raw(vendor)]).status == licence.UNKNOWN_KEY
