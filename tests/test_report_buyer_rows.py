@@ -51,11 +51,8 @@ def _doc(path):
 def test_asked_for_a_report_with_no_licence_the_free_output_is_byte_for_byte_the_free_grade(monkeypatch, tmp_path, project, mode):
     base = _run(monkeypatch, tmp_path, helper._locked(), "grade", str(project), *ARGS, *mode)
     asked = _run(monkeypatch, tmp_path, helper._locked(), "grade", str(project), *ARGS, *mode, "--report", str(tmp_path / "r.json"))
-    assert base[1] and asked[1].startswith(base[1])                        # all of it, not a first part
-    if mode:
-        assert asked[1] == base[1] and "No paid report written" in asked[2]
-    else:
-        assert asked[1][len(base[1]):].strip().startswith("No paid report written")
+    assert base[1] and asked[1] == base[1]                                 # every byte of the free grade, nothing added to it
+    assert "No paid report written" in asked[2] and len(asked[2].strip().splitlines()) == 1     # one line, on standard error
     assert asked[0] == 4 and base[0] in (0, 1, 3) and not (tmp_path / "r.json").exists()
 
 
@@ -81,7 +78,7 @@ def test_the_command_asks_for_the_state_with_the_running_formula_and_each_refusa
         target = tmp_path / (name.replace(" ", "_") + ".json")
         code, out, err = _run(monkeypatch, tmp_path, state, "grade", str(project), *ARGS, "--report", str(target), record=seen)
         assert code == 4 and not target.exists(), name
-        assert "No paid report written" in out and "Fix instructions_skills" not in out, name
+        assert "No paid report written" in err and len(err.strip().splitlines()) == 1 and "Fix instructions_skills" not in out, name
     assert seen and all(k.get("formula_version") == grade.FORMULA_VERSION for _, k in seen)
 
 

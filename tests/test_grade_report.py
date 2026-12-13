@@ -87,12 +87,12 @@ def test_with_a_licence_the_report_is_written_signed_and_verifies(monkeypatch, t
 
 def test_without_a_licence_the_free_grade_prints_one_line_says_why_and_nothing_is_written(monkeypatch, tmp_path, project):
     report = tmp_path / "report.json"
-    code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15",
-                        "--report", str(report))
-    assert "No paid report written: No licence is installed" in out
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15",
+                          "--report", str(report))
+    assert "No paid report written: No licence is installed" in err and len(err.strip().splitlines()) == 1   # one line, on one stream
     assert "Fix instructions_skills" not in out and not report.exists()
     free = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15")
-    assert out.startswith(free[1].rstrip("\n")[:200])           # the free view itself is unchanged
+    assert out == free[1] and code == 4                           # the free view itself, byte for byte
 
 
 def test_without_a_key_the_report_is_written_unsigned_with_the_plain_line(monkeypatch, tmp_path, project):
@@ -282,7 +282,7 @@ def test_a_write_that_fails_exits_4_not_2(monkeypatch, tmp_path, project):
     keys.init(tmp_path / "home")
     report = tmp_path / "report.json"
 
-    def broken(path, paid):
+    def broken(path, paid, **kw):
         raise PermissionError("no")
     monkeypatch.setattr(cli, "_write_report_file", broken)
     code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--report", str(report))
