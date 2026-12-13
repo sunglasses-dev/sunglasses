@@ -4908,7 +4908,7 @@ def cmd_grade(args):
             doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
                                staged=staged.counts, files_skipped=staged.skipped, links_left_out=staged.links,
                                files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes,
-                               not_graded=staged.not_graded)
+                               not_graded=staged.not_graded, files_read=staged.read_files)
     except _grade.GradeInputError as exc:
         return refuse(str(exc))
 
