@@ -4815,9 +4815,10 @@ def cmd_grade(args):
             try:
                 with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
                     staged = _inputs.stage_files(root, stage, exclude=args.exclude or ())
-                    ng_pairs = list(staged.not_graded)
                     scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {
                         "files_scanned": 0, "file_results": []}
+                    _inputs.add_scanner_skips(staged, scan)
+                    ng_pairs = list(staged.not_graded)
             except OSError as exc:
                 return refuse(f"the working folder for the scan could not be made or read ({exc.__class__.__name__})")
             machine = None if args.no_machine else _inputs.collect_machine()

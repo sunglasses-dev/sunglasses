@@ -128,6 +128,8 @@ NOT_GRADED_REASONS = {
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
     "pointer_text": ("file", "holds a pointer to content kept elsewhere, not the content itself"),
     "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
+    "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
+    "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
 }
 MAX_NOT_GRADED_SHOWN = 20
 
