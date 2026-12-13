@@ -1,0 +1,47 @@
+name: buyer-road
+
+# The Report Card page says it runs on macOS and Linux. This job is the proof: on a real macOS machine and a
+# real Linux machine it does what a buyer does after checkout (scripts/buyer_road.py) and fails if any step
+# prints or exits differently than the page says. It uses no secret: the licence, the pack and the signing key
+# are made inside the job with test keys and thrown away, and the real key lists are never touched (the script
+# works on a copy of the tree). The only network use is pip fetching the wheel's dependencies.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: buyer-road-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  road:
+    name: buyer road (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the key maker's one dependency
+        run: python3 -m pip install --quiet "cryptography>=41"
+
+      - name: Walk the buyer road
+        run: python3 -I scripts/buyer_road.py --tree . --work "$RUNNER_TEMP/buyer-road"
