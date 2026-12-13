@@ -374,6 +374,26 @@ def display_name(path):
     return "".join(out)
 
 
+MAX_SCAN_TEXT = 200          # the most characters of an id, a name or a category the scan supplied that a report prints; the schemas say the same number
+MAX_SHOWN_PATH = 300         # the most characters of a path or file name the command prints back (a badge, a report, a refusal)
+
+
+def capped(text, cap):
+    """`text` unchanged when it fits in `cap` characters, else its first cap-1 characters and an ellipsis."""
+    return text if len(text) <= cap else text[:cap - 1] + "\u2026"
+
+
+def scan_text(text):
+    """A string the scan supplied (rule id, name, category, a framework reference), as every report prints it: through the one
+    display routine, then cut to MAX_SCAN_TEXT characters."""
+    return capped(display_name(text), MAX_SCAN_TEXT)
+
+
+def shown_path(text):
+    """A path the buyer typed, as the command prints it back: the one display routine, then cut to MAX_SHOWN_PATH characters."""
+    return capped(display_name(text), MAX_SHOWN_PATH)
+
+
 def _unsafe_mark(ch):
     import unicodedata
     return unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn") or ch in "\u2028\u2029"
@@ -433,7 +453,7 @@ def _clean_scan(scan):
             if section is None:
                 ignored += 1
                 continue
-            shown_path = display_name(path)
+            shown_file = display_name(path)
             # One match is one finding, the way the scan counts its own total: rules that fire on the
             # same text in the same file count once, at the worst severity. A masked secret carries
             # its rule id in the mask; that id is taken out so two rules on one secret count once.
@@ -445,10 +465,10 @@ def _clean_scan(scan):
                 key = (path, "\0" + f["id"])
             if f["severity"] == LOWERED:
                 if section != "instructions_skills":
-                    lowered[key] = (shown_path, checked_by_checks(path))     # counted and shown, takes nothing off and never caps
+                    lowered[key] = (shown_file, checked_by_checks(path))     # counted and shown, takes nothing off and never caps
                 continue
-            one = {"id": f["id"], "name": _shown(f), "severity": f["severity"],
-                   "category": f["category"], "file": shown_path, "section": section,
+            one = {"id": scan_text(f["id"]), "name": scan_text(_shown(f)), "severity": f["severity"],
+                   "category": scan_text(f["category"]), "file": shown_file, "section": section,
                    "line": f.get("line") if _is_int(f.get("line")) and f["line"] > 0 else None}
             held = seen.get(key)
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
