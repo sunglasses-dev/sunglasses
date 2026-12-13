@@ -9,9 +9,11 @@ signature by a key. The key is the buyer's own receipts key
 
 THE SENTENCE. STATEMENT is the whole claim and `verify` refuses any other.
 
-WHAT A PASS SAYS. The report is, byte for byte in its content, what the holder
-of the key with the printed fingerprint signed, and the date written inside is
-the one the signer put there. It does NOT say who holds the key (unless you
+WHAT A PASS SAYS. The report's content is what the holder of the key with the
+printed fingerprint signed, and the date written inside is the one the signer
+put there. Content is every value, every name and the shape of the document;
+spacing and the order of keys are not content, so a copy that only changes them
+still passes. It does NOT say who holds the key (unless you
 pinned the fingerprint you were given another way, `--key-fp`), that the date
 came from a correct clock, or what sits in files outside the scan's path list; the
 report's own known-limits lines say that part. There is no single "valid"
@@ -44,7 +46,10 @@ _FIELDS = {"attestation_format", "statement", "date", "tool_version", "formula_v
            "report_digest", "licence_ref", "signer_fp", "public_key", "signature"}
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _HEX128 = re.compile(r"^[0-9a-f]{128}$")
-_VERSION = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
+# A plain version: digits and dots, then the usual a / b / rc, .post and .dev
+# markers with a number. No other letter fits, so no word can ride in this field.
+_VERSION = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){0,3}((a|b|rc)[0-9]{1,9})?"
+                      r"(\.post[0-9]{1,9})?(\.dev[0-9]{1,9})?")
 _REF = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_LIMIT = 0, 1, 2, 3
@@ -54,17 +59,17 @@ CODES = {
     "ATTESTATION_MISSING": "the report carries no attestation",
     "ATTESTATION_SHAPE": "the attestation has a missing, extra or malformed field",
     "STATEMENT_CHANGED": "the sentence is not the one this tool signs",
-    "DIGEST_MISMATCH": "the report no longer matches the digest that was signed",
+    "DIGEST_MISMATCH": "the report's content does not match the digest written in the attestation",
     "SIGNATURE_INVALID": "the signature does not hold under the key in the file",
     "KEY_INCONSISTENT": "the fingerprint in the file is not the fingerprint of its key",
     "KEY_TRUSTED": "the key matches the fingerprint you supplied",
-    "KEY_UNTRUSTED": "valid under the key in the file; who holds that key is not shown",
+    "KEY_UNTRUSTED": "the signature is by the key in the file; you gave no fingerprint, so who holds that key is not shown",
     "EXPECTED_KEY_MISMATCH": "the key does not match the fingerprint you supplied",
     "STATEMENT_OK": "the sentence is the fixed one",
-    "DIGEST_OK": "the report matches the signed digest",
-    "SIGNATURE_OK": "the signature holds",
+    "DIGEST_OK": "the report's content matches the digest written in the attestation",
+    "SIGNATURE_OK": "the signature holds under the key in the file",
     "FORMAT_OK": "the attestation is well formed",
-    "NOT_RUN": "not run because an earlier check failed",
+    "NOT_RUN": "not run because the signature check failed",
 }
 
 
@@ -110,6 +115,10 @@ class Verdict:
         return EXIT_FAIL if strict else EXIT_LIMIT
 
 
+def _plain_version(text) -> bool:
+    return isinstance(text, str) and bool(_VERSION.fullmatch(text))
+
+
 def _valid_date(text) -> bool:
     if not isinstance(text, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", text):
         return False
@@ -134,7 +143,7 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
         raise NotSignable("the report must be an object with no attestation member")
     if not _valid_date(date):
         raise NotSignable("the date must be YYYY-MM-DD")
-    if not isinstance(tool_version, str) or not _VERSION.match(tool_version):
+    if not _plain_version(tool_version):
         raise NotSignable("the tool version is not a plain version string")
     if type(formula_version) is not int:
         raise NotSignable("the formula version must be an integer")
@@ -174,7 +183,7 @@ def _block_problem(block) -> bool:
         and type(block["attestation_format"]) is int
         and isinstance(block["statement"], str)
         and _valid_date(block["date"])
-        and isinstance(block["tool_version"], str) and _VERSION.match(block["tool_version"])
+        and _plain_version(block["tool_version"])
         and type(block["formula_version"]) is int
         and isinstance(block["report_digest"], str) and _HEX64.match(block["report_digest"])
         and (ref is None or (isinstance(ref, str) and _REF.match(ref)))
@@ -196,6 +205,10 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
     if MEMBER not in doc:
         return Verdict((Check("document", False, "ATTESTATION_MISSING"),), readable=True)
     block = doc[MEMBER]
+    if isinstance(block, dict) and "tool_version" in block \
+            and not _plain_version(block["tool_version"]):
+        # No word may ride in this field into our output: refuse the file as unreadable.
+        return Verdict((Check("document", False, "REPORT_UNREADABLE"),), readable=False)
     if _block_problem(block):
         return Verdict((Check("document", False, "ATTESTATION_SHAPE"),), readable=True)
 
@@ -213,20 +226,32 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
     try:
         ed25519.Ed25519PublicKey.from_public_bytes(public).verify(
             bytes.fromhex(block["signature"]), _signing_bytes(block))
+        signature_ok = True
         checks.append(Check("signature", True, "SIGNATURE_OK"))
     except (InvalidSignature, ValueError):
+        signature_ok = False
         checks.append(Check("signature", False, "SIGNATURE_INVALID"))
 
+    # A key row that says ok is only true after the signature held; the rows that
+    # say "not this key" are true on their own and print either way.
+    consistent = wire.key_fingerprint(public) == block["signer_fp"]
+    pinned = None if key_fp is None else str(key_fp).strip().lower()
     trusted = False
-    if wire.key_fingerprint(public) != block["signer_fp"]:
+    if not consistent:
         checks.append(Check("key", False, "KEY_INCONSISTENT"))
-    elif key_fp is None:
+    elif pinned is not None and pinned != block["signer_fp"]:
+        checks.append(Check("key", False, "EXPECTED_KEY_MISMATCH"))
+    elif not signature_ok:
+        checks.append(Check("key", False, "NOT_RUN"))
+    elif pinned is None:
         checks.append(Check("key", True, "KEY_UNTRUSTED"))
-    elif str(key_fp).strip().lower() == block["signer_fp"]:
+    else:
         checks.append(Check("key", True, "KEY_TRUSTED"))
         trusted = True
-    else:
-        checks.append(Check("key", False, "EXPECTED_KEY_MISMATCH"))
+    if not (signature_ok and consistent):
+        # The file's own claims about who signed, when and with what are printed
+        # only after a signature held under a key whose fingerprint is its own.
+        return Verdict(tuple(checks), readable=True)
     return Verdict(tuple(checks), readable=True, date=block["date"],
                    tool_version=block["tool_version"], signer_fp=block["signer_fp"],
                    trusted=trusted)
@@ -236,10 +261,13 @@ def render(verdict: Verdict) -> str:
     """Plain lines. Names and codes only: no finding text is ever reprinted."""
     lines = []
     for check in verdict.checks:
-        lines.append(f"{check.name:<10} {'ok  ' if check.ok else 'FAIL'} {check.code}  {check.text}")
+        mark = "--  " if check.code == "NOT_RUN" else ("ok  " if check.ok else "FAIL")
+        lines.append(f"{check.name:<10} {mark} {check.code}  {check.text}")
     if verdict.readable and verdict.signer_fp:
         lines.append(f"signer     {verdict.signer_fp[:16]}  date {verdict.date}  tool {verdict.tool_version}")
     if verdict.holds:
-        lines.append("This shows the report is unchanged since the holder of that key signed it. "
-                     "It does not show who holds the key or that the date came from a true clock.")
+        lines.append("This shows the report's content is unchanged since the holder of that key "
+                     "signed it. Any change to the report's content fails this check; spacing and "
+                     "key order are not content. It does not show who holds the key or that the "
+                     "date came from a true clock.")
     return "\n".join(lines)

@@ -3152,6 +3152,9 @@ def cmd_verify(args):
     if code == attest.EXIT_LIMIT:
         print(f"  {DIM}No --key-fp was given, so who holds this key is not shown. Pin the "
               f"fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
+    elif code == attest.EXIT_FAIL and verdict.holds and not verdict.trusted:
+        print(f"  {RED}Exit 1:{RESET} no pinned key was given; --strict needs one. Pin the "
+              f"fingerprint you were handed another way: --key-fp <64 hex>.")
     print()
     return code
 
@@ -4398,7 +4401,8 @@ def main():
     verify_parser.add_argument(
         "--key-fp", metavar="FP", default=None,
         help="The full signer fingerprint (64 hex) you were given another way. Without "
-             "it a valid report exits 3: the signature holds, who holds the key is unknown.")
+             "it a report that passes every check exits 3: the signature holds, who holds "
+             "the key is unknown.")
     verify_parser.add_argument(
         "--strict", action="store_true",
         help="Count the missing --key-fp as a failure: exit 0 or 1 only (2 is a usage error).")
