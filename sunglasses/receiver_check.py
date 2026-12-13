@@ -135,7 +135,9 @@ def compare(doc, root, reader=read_folder):
     here_skipped = {_folder_name(n): r for n, r in not_graded}
 
     if folder_digest == digest and len(full) == count:
-        return Result(MATCH, [f"The folder matches the report: {count} file(s), the same names and the same content."])
+        return Result(MATCH, [f"The folder matches the report: {count} file(s), the same names and the same content.",
+                              f"A file over {_inputs.MAX_FILE_BYTES // (1024 * 1024)} MiB is compared by the part the grade read, "
+                              f"its first {_inputs.MAX_FILE_BYTES // (1024 * 1024)} MiB; a change after that part is not seen."])
 
     changed = sorted(n for n in entries if n in here and here[n] != entries[n])
     gone = sorted(n for n in entries if n not in here)
