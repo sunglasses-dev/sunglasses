@@ -320,7 +320,7 @@ def test_a_reader_that_breaks_on_a_file_is_not_a_pass(tmp_path, monkeypatch):
         raise RuntimeError("x")
     monkeypatch.setattr(cc, "read_config", boom)
     st = _stage(tmp_path, TREE)
-    for key in cc.CONFIG_KEYS:                                          # nothing found earlier is dropped; the gap is named per file and check
+    for key in cc.CONFIG_KEYS:                                          # nothing found earlier is dropped; the file a check stopped on is named, per check
         assert st.checks[key] == {} and st.not_finished[key], key
     assert {r for _n, r in st.not_graded} >= {"check_not_finished"}
     assert st.not_finished["hidden_text"] == set()                      # the checks the reader does not feed are untouched

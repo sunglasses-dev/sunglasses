@@ -290,6 +290,9 @@ def _run_script_check(st_out, rel, data):
     if lines:
         have = st_out.checks["fetch_and_run"].get(rel, [])
         st_out.checks["fetch_and_run"][rel] = sorted(set(have) | set(lines))
+    if _gc.script_read_in_part(data.decode("utf-8", errors="replace")):
+        st_out.not_graded.append((rel, "read_in_part"))   # a line or a count of lines past what the reader reads: said, not silent
+        st_out.skipped += 1
 
 
 def _run_config_check(st_out, rel, data):
@@ -308,6 +311,9 @@ def _run_config_check(st_out, rel, data):
         if st_out.checks.get(key) is None:
             continue                                      # a check this build does not have, or one that did not run
         st_out.checks[key][rel] = sorted(set(st_out.checks[key].get(rel, [])) | set(lines))
+    if _cc.read_in_part(data.decode("utf-8", errors="replace")):
+        st_out.not_graded.append((rel, "read_in_part"))   # a string or a nesting past what the reader follows: said, not silent
+        st_out.skipped += 1
 
 
 def stage_files(root, dest, exclude=()):

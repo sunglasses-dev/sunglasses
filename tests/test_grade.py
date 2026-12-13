@@ -411,7 +411,7 @@ def test_the_docstring_numbers_are_the_constants():
     assert "formula version %d" % grade.FORMULA_VERSION in doc
     assert "at most D" in doc and "at most B" not in doc and "at most C" not in doc
     assert "never changes them" in doc and "not part of the letter or the score" in doc
-    assert grade.CAP_CRITICAL == "D" and grade.CAP_INCOMPLETE == "D"                       # one price for whatever was not read
+    assert grade.CAP_CRITICAL == "D" and grade.CAP_INCOMPLETE == "D"                       # one price for whatever was left out
 
 
 def test_the_known_limits_are_on_every_report():
@@ -1345,7 +1345,7 @@ def test_not_graded_entries_are_checked_and_shown(tmp_path):
                                              "why": grade.NOT_GRADED_REASONS["too_large"][1]}
     assert doc["capped_by"] == "not_graded" and doc["letter"] == "D"
     only_folder = _grade(CLEAN, not_graded=[("sub", "folder_link"), ("x", "excluded")])
-    assert only_folder["capped_by"] == "incomplete_scan" and only_folder["letter"] == "D"      # one price: a folder left out costs what a file does
+    assert only_folder["capped_by"] == "not_graded" and only_folder["letter"] == "D"           # one price: a folder left out costs what a file does
     only_excluded = _grade(CLEAN, not_graded=[("x", "excluded")])
     assert only_excluded["capped_by"] is None and only_excluded["letter"] == "A"                # a folder with no agent file left out by a flag is listed, no cap
     text = grade.render_text(doc)
@@ -1620,7 +1620,7 @@ def test_a_check_that_does_not_finish_on_one_file_keeps_what_it_found_on_the_oth
     doc = _grade(CLEAN, checks=checks, not_graded=[("CLAUDE.md", "check_not_finished")], not_finished={key: ["CLAUDE.md"]})
     row = next(r for r in doc["checks"] if r["key"] == key)
     assert row["state"] == "fail" and row["files"] == [{"file": "AGENTS.md", "lines": [3]}]          # the finding stays
-    assert row["not_finished"] == {"count": 1, "files": ["CLAUDE.md"], "files_not_shown": 0}         # and the gap is named
+    assert row["not_finished"] == {"count": 1, "files": ["CLAUDE.md"], "files_not_shown": 0}         # and the file it stopped on is named
     instr = next(s for s in doc["sections"] if s["key"] == "instructions_skills")
     assert instr["state"] == "scored" and instr["score"] == 100 - grade.CHECK_PENALTY                  # the section keeps its place in the mean
     assert doc["letter"] == "D"
@@ -1644,7 +1644,7 @@ def test_an_order_found_where_the_instruction_section_has_no_score_is_not_priced
     assert unscored["orders"]["count"] == 1 and unscored["orders"]["priced"] is False
     assert unscored["letter"] == "A"
     text = grade.render_text(unscored)
-    assert "not priced: the instruction section has no score" in text and "found in instruction files, priced" not in text
+    assert "found, not priced, because the instruction section has no score" in text and "found in instruction files and priced" not in text
 
 
 @pytest.mark.parametrize("path", [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", "sub/mcp.json", "MCP.JSON"])
