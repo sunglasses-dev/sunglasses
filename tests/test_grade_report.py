@@ -312,3 +312,32 @@ def test_a_write_that_fails_part_way_leaves_no_file_and_the_next_run_can_write(t
     assert not report.exists()
     cli._write_report_file(str(report), {"a": 1})
     assert json.loads(report.read_text()) == {"a": 1}
+
+
+# ---- Windows: the paid report stops with one plain line and writes nothing ---------------------------
+
+def test_on_windows_a_report_request_stops_with_one_plain_line_before_any_scan_and_writes_nothing(monkeypatch, tmp_path, project):
+    monkeypatch.setattr(cli, "_on_windows", lambda: True)
+    scanned = []
+    from sunglasses import grade_inputs
+    monkeypatch.setattr(grade_inputs, "stage_files", lambda *a, **k: scanned.append(1))
+    monkeypatch.setattr(grade_inputs, "run_scan", lambda *a, **k: scanned.append(1))
+    report = tmp_path / "report.json"
+    for argv in (["--no-machine", "--report", str(report)], ["--no-machine", "--json", "--report", str(report)]):
+        code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), *argv)
+        assert code == 2 and not report.exists() and not scanned
+        text = (out + err).strip()
+        assert cli.WINDOWS_REPORT_LINE in text and len(text.splitlines()) == 1 and "Traceback" not in text
+    assert not (tmp_path / "home" / "keys").exists()
+
+
+def test_the_windows_report_line_is_one_plain_sentence_without_the_banned_words():
+    line = cli.WINDOWS_REPORT_LINE
+    assert line.endswith(".") and "\n" not in line and len(line) <= 120 and line.count(". ") == 0
+    assert not any(word in line.lower() for word in ("au" + "dit", "cert" + "ified", "assess" + "ment"))
+
+
+def test_without_report_the_free_grade_is_not_touched_by_the_windows_refusal(monkeypatch, tmp_path, project):
+    monkeypatch.setattr(cli, "_on_windows", lambda: True)
+    code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15")
+    assert code in (None, 0, 1, 3) and out.startswith("Sunglasses grade")

@@ -4465,7 +4465,8 @@ def main():
                               help="With a licence and its fix pack installed: write the paid report to FILE "
                                    "(fix texts, signed attestation) and print it. Without them the free grade "
                                    "prints as usual, with one line saying why no report was written, "
-                                   "and the command exits 4 (the grade's own codes are 0, 1, 2 and 3)")
+                                   "and the command exits 4 (the grade's own codes are 0, 1, 2 and 3). "
+                                   "macOS and Linux only: on Windows it stops with one line and writes nothing")
     grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
                               help="Exit 1 when the letter is worse than this one (A to F)")
     grade_parser.set_defaults(func=cmd_grade)
@@ -4872,6 +4873,13 @@ def _write_report_file(path, paid):
         os.close(fd)
 
 
+WINDOWS_REPORT_LINE = "No report written: on Windows this version cannot lock the report file to your account yet."
+
+
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
 REPORT_NOT_WRITTEN = 4        # `grade --report FILE` ran, and no report was written; no other grade exit uses it
 
 
@@ -4903,6 +4911,8 @@ def cmd_grade(args):
             return refuse("the folder for --badge does not exist")
     report = getattr(args, "report", None)
     if report is not None:
+        if _on_windows():
+            return refuse(WINDOWS_REPORT_LINE)
         if os.path.lexists(report):
             return refuse("--report names a file that already exists; it is never written over")
         if not os.path.isdir(os.path.dirname(os.path.abspath(report))):
