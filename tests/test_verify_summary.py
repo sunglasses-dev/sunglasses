@@ -55,7 +55,7 @@ def test_a_full_pass_prints_the_commit_the_counts_and_the_rule_set(monkeypatch, 
     assert code == 0
     assert "graded     the folder's HEAD file names commit 0123456789ab; the files were not compared with it" in out
     assert "counts     41 file(s) read; 2 agent file(s) not graded; 7 finding(s); 2 check(s) failed" in out
-    assert "rules      set abababababab; date given by hand" in out
+    assert "rules      rule data set abababababab; date given by hand" in out
 
 
 @pytest.mark.parametrize("dirty", [True, False, None])

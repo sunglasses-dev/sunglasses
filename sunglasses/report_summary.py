@@ -72,7 +72,7 @@ def lines(doc) -> tuple:
     digest = doc.get("rule_set_digest")
     rules = []
     if isinstance(digest, str) and _HEX64.match(digest):
-        rules.append("set %s" % digest[:12])
+        rules.append("rule data set %s" % digest[:12])
     if doc.get("date_given_by_hand") is True:
         rules.append("date given by hand")
     if rules:
