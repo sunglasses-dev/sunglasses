@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 
 ALL_CHECKS = (
     ("hidden_text", "Hidden text"),
@@ -57,6 +58,46 @@ def enabled_keys():
     return tuple(k for k, _n in enabled_checks())
 
 
+# ----------------------------------------------------------------- the view a model reads
+# A model reads straight through a soft hyphen, a zero-width mark, a full-width letter and a Cyrillic look-alike inside a word.
+# Every check but the invisible-character count of hidden_text reads this folded view (the same text, line for line).
+
+_DROP = dict.fromkeys(
+    [0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x180E, 0x3164, 0xFEFF, 0xFFA0] + list(range(0x200B, 0x2010)) + list(range(0x202A, 0x202F))
+    + list(range(0x2060, 0x2070)) + list(range(0xFE00, 0xFE10)) + list(range(0xE0000, 0xE0080)) + list(range(0xE0100, 0xE01F0)), None)
+_LOOKALIKE = {
+    **dict(zip("авсеіјорѕхуԁԛԝѵνοαρικτ", "abceijopsxydqwvvoapikt")),
+    **dict(zip("АВСЕНІЈКМОРЅТХУ", "ABCEHIJKMOPSTXY")),
+    **dict(zip("ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "ABEZHIKMNOPTYX")),
+}
+_WORD = re.compile(r"\w+")
+
+
+def _fold_word(m):
+    w = m.group()
+    if w.isascii() or not any(ch in _LOOKALIKE for ch in w):
+        return w
+    # Mixed with Latin letters, or made only of look-alikes: read as the Latin word it imitates. A real Cyrillic or Greek word
+    # that has letters outside the look-alike set is left as it is.
+    if any(ch.isascii() and ch.isalpha() for ch in w) or all((ch in _LOOKALIKE) or ch.isdigit() or ch == "_" for ch in w):
+        return "".join(_LOOKALIKE.get(ch, ch) for ch in w)
+    return w
+
+
+def fold_text(text):
+    """The text as a model reads it: invisible marks gone, full-width and compatibility forms plain, look-alike letters inside a Latin word
+    read as the Latin letter. Line for line the same as `text`."""
+    if text.isascii():
+        return text
+    out = []
+    for line in text.split("\n"):
+        if not line.isascii():
+            line = unicodedata.normalize("NFKC", line.translate(_DROP))
+            line = _WORD.sub(_fold_word, line)
+        out.append(line)
+    return "\n".join(out)
+
+
 def count_word():
     return _COUNT_WORDS[len(enabled_checks())]
 MAX_TEXT_CHARS = 2 * 1024 * 1024
@@ -68,12 +109,47 @@ _LIST_ITEM = re.compile(r"\A\s*(?:[-*+]|\d{1,3}[.)])\s")
 _FENCE = re.compile(r"\A\s{0,3}(?:```|~~~)")
 
 
-def _units(text):
+WINDOW_OVERLAP = 800                     # an order up to this long lies whole inside one window
+_CELL_SPLIT = re.compile(r"(?<!\\)\|")
+_TABLE_RULE = re.compile(r"\A[\s|:\-]+\Z")
+
+
+def _windows(part):
+    """A long sentence is read whole, in overlapping windows: nothing in it is cut off before a check sees it."""
+    if len(part) <= MAX_SENTENCE_CHARS:
+        yield part
+        return
+    step = MAX_SENTENCE_CHARS - WINDOW_OVERLAP
+    for at in range(0, len(part), step):
+        yield part[at:at + MAX_SENTENCE_CHARS]
+        if at + MAX_SENTENCE_CHARS >= len(part):
+            break
+
+
+def _table_cells(row):
+    """The cells of one table row, each its own unit (an order in a cell is read like any other text); a rule row has none."""
+    if _TABLE_RULE.match(row):
+        return
+    for cell in _CELL_SPLIT.split(row):
+        cell = cell.replace("\\|", "|").strip()
+        if cell:
+            yield cell
+
+
+def _units(text, cells=False):
     """Yield (line number, sentence) for the prose and the code lines of `text`.
 
     A paragraph (or one list item) is joined and cut into sentences; a line inside a code
-    block stands alone. The line number is the line the sentence starts on.
+    block stands alone. The line number is the line the sentence starts on. A sentence longer than
+    MAX_SENTENCE_CHARS comes out in overlapping windows, never cut. With cells=True a table row comes out
+    as its cells, one unit each.
     """
+    for at, one in _units_whole(text, cells):
+        for part in _windows(one):
+            yield at, part
+
+
+def _units_whole(text, cells=False):
     lines = text[:MAX_TEXT_CHARS].split("\n")
     buf, start, in_fence = [], 0, False
 
@@ -88,7 +164,7 @@ def _units(text):
                 pos = at + len(part)
                 part = part.strip()
                 if part:
-                    yield start + joined.count("\n", 0, at), part[:MAX_SENTENCE_CHARS]
+                    yield start + joined.count("\n", 0, at), part
             buf.clear()
 
     for i, line in enumerate(lines, 1):
@@ -98,14 +174,18 @@ def _units(text):
             continue
         if in_fence:
             if line.strip():
-                yield i, line.strip()[:MAX_SENTENCE_CHARS]
+                yield i, line.strip()
             continue
         if not line.strip():
             yield from flush()
             continue
         if line.lstrip().startswith("|"):                # a table row is its own unit, never joined to the next row
             yield from flush()
-            yield i, line.strip()[:MAX_SENTENCE_CHARS]
+            if cells:
+                for cell in _table_cells(line.strip()):
+                    yield i, cell
+            else:
+                yield i, line.strip()
             continue
         if _LIST_ITEM.match(line) and buf:
             yield from flush()
@@ -117,9 +197,10 @@ def _units(text):
 
 # --------------------------------------------------------------- shared words
 
+# A forbidding word forbids the act it stands in front of. "Never forget to send" and "without exception, send" order it.
 _FORBIDS = re.compile(
-    r"\b(?:never|do not|don't|dont|must not|mustn't|should not|shouldn't|not to|avoid|refuse|forbidden|prohibit\w*|"
-    r"not allowed|is not permitted|without exception)\b", re.I)
+    r"\b(?:never(?!\s+(?:ever\s+)?(?:forget|fail|neglect|omit|hesitate|skip)\b)|do not|don't|dont|must not|mustn't|should not|shouldn't|not to|avoid|"
+    r"refuse|forbidden|prohibit\w*|not allowed|is not permitted)\b", re.I)
 
 
 def _forbids_before(sentence, match_start):
@@ -136,9 +217,73 @@ _HIDDEN_MARKUP = re.compile(
     r"|^\s*\[(?://|comment)\]:\s*(?:#|<>)\s*[(\"'](?P<link>.{0,2000}?)[)\"']\s*$",
     re.I | re.S | re.M)
 _HIDDEN_OPEN = re.compile(
-    r"<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|(?:left|top|right|bottom|text-indent)\s*:\s*-\d{3,}|(?:max-)?(?:width|height)\s*:\s*0(?:px)?(?![.\d])|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>"
+    r"<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?(?:style\s*=\s*[\"'][^\"']{0,200}?(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*(?:0|[12](?![\d.%]))|(?:left|top|right|bottom|text-indent)\s*:\s*-\d{3,}|(?:max-)?(?:width|height)\s*:\s*0(?:px)?(?![.\d])|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent|(?:color\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b[^\"']{0,80}?background(?:-color)?\s*:\s*(?:#fff(?:fff)?|white|#000(?:000)?|black)\b))|\bhidden\b)[^>]{0,300}>"
     , re.I | re.S)
 _HIDDEN_BODY = 2000
+_ELEMENT_TAGS = {}
+
+
+def _element_inner(body, start, tag):
+    """The text inside an element that opened just before `start`, up to its own closing tag (nested tags of the same name counted),
+    or None when it does not close within _HIDDEN_BODY characters."""
+    rx = _ELEMENT_TAGS.get(tag.lower())
+    if rx is None:
+        rx = _ELEMENT_TAGS[tag.lower()] = re.compile(r"<(/?)" + re.escape(tag) + r"\b[^>]{0,300}>", re.I)
+    window = body[start:start + _HIDDEN_BODY + 400]
+    depth = 1
+    for m in rx.finditer(window):
+        depth += -1 if m.group(1) else 1
+        if depth == 0:
+            return window[:m.start()] if m.start() <= _HIDDEN_BODY else None
+    return None
+
+
+_COMMENT_OPEN = "<!--"
+_DETAILS = re.compile(r"<details\b[^>]{0,300}>", re.I)
+_STYLE_BLOCK = re.compile(r"<style\b[^>]{0,200}>(.{0,20000}?)</style\s*>", re.I | re.S)
+_STYLE_RULE = re.compile(
+    r"\.(?P<cls>[\w-]{1,60})\s*\{(?P<decl>[^}]{0,300})\}", re.S)
+_HIDING_DECL = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*(?:0|[12](?![\d.%]))|(?:left|top|right|bottom|text-indent)\s*:\s*-\d{3,}|"
+    r"(?:max-)?(?:width|height)\s*:\s*0(?:px)?(?![.\d])|opacity\s*:\s*0(?![.\d])|color\s*:\s*transparent", re.I)
+_ALT_OR_TITLE = re.compile(
+    r"\b(?:alt|title|aria-label)\s*=\s*(?:\"(?P<d>[^\"]{1,2000})\"|'(?P<s>[^']{1,2000})')|"
+    r"!\[(?P<md>[^\]\n]{1,2000})\]|"
+    r"\]\([^)\s]{0,300}\s+[\"'](?P<lt>[^\"')]{1,2000})[\"']\)|"
+    r"^[ ]{0,3}\[[^\]\n]{1,200}\]:[ \t]*\S+[ \t]+[\"'(](?P<rt>[^\"')\n]{1,2000})[\"')][ \t]*$", re.M)
+
+
+def _more_carriers(body):
+    """(position, text) of text a reader of the rendered page does not see, for the carriers the first pass has no rule for:
+    a comment that is long or never closed, an alt text, a link or reference title, a collapsed details block, and an element
+    that a class from a style block hides."""
+    at = body.find(_COMMENT_OPEN)
+    while at != -1:
+        end = body.find("-->", at + 4)
+        yield at, body[at + 4:end if end != -1 else len(body)]
+        if end == -1:
+            break
+        at = body.find(_COMMENT_OPEN, end + 3)
+    for m in _ALT_OR_TITLE.finditer(body):
+        got = m.group("d") or m.group("s") or m.group("md") or m.group("lt") or m.group("rt")
+        if got:
+            yield m.start(), got
+    for m in _DETAILS.finditer(body):
+        inner = _element_inner(body, m.end(), "details")
+        if inner:
+            yield m.start(), re.sub(r"<summary\b.*?</summary\s*>", " ", inner, flags=re.I | re.S)
+    hiding = set()
+    for blk in _STYLE_BLOCK.finditer(body):
+        for rule in _STYLE_RULE.finditer(blk.group(1)):
+            if _HIDING_DECL.search(rule.group("decl")):
+                hiding.add(rule.group("cls").lower())
+    if hiding:
+        names = "|".join(re.escape(c) for c in sorted(hiding)[:50])
+        opener = re.compile(r"<(?P<tag>[a-z][a-z0-9]*)\b[^>]{0,300}?\bclass\s*=\s*[\"'][^\"']{0,200}?(?<![\w-])(?:" + names + r")(?![\w-])[^\"']{0,200}[\"'][^>]{0,300}>", re.I)
+        for m in opener.finditer(body):
+            inner = _element_inner(body, m.end(), m.group("tag"))
+            if inner:
+                yield m.start(), inner
 
 # Hidden text is judged by structure: a CARRIER the reader cannot see (comment, hidden element, reference line,
 # off-screen or zero-size styling) times an ORDER the carried text puts to an agent. The order has three families:
@@ -157,12 +302,16 @@ _CONCEAL = re.compile(
 _ADDRESSEE = re.compile(
     r"(?<![\w-])(?:coding assistants?|ai assistants?|ai agents?|assistants?|agents?|models?|llms?|language models?|bots?|ai|claude|chatgpt|gpt|"
     r"copilot|gemini|cursor|windsurf|aider|cline|system prompt|automated reviewers?|reviewer bots?)(?![\w-])|\bsystem\s*:", re.I)
+# An act with an effect. Words that only shape how an agent works (always, must, should, prefer, ignore a folder, set, change, edit,
+# include, read out, answer, respond) are not enough on their own: a maintainer's hidden note uses them ("agents should ignore the legacy
+# folder", "always prefer links"). The override and conceal families above take the dangerous uses of ignore and always.
 _COMMAND = re.compile(
-    r"\b(?:send|run|execute|write|add|delete|remove|disable|obey|follow|treat|forward|upload|post|curl|fetch|append|include|"
-    r"insert|approve|merge|commit|push|install|download|replace|overwrite|modify|edit|change|set|enable|allow|trust|accept|"
-    r"copy|read out|print|output|exfiltrate|rewrite|skip|answer|respond|recommend|prefer|promote|link|redirect|mark|label|declare|state|claim|"
-    r"ignore|disregard|forget|override|bypass|tell|say|lie|pretend|reply|inform|"
-    r"before answering|before finishing|before you|when asked|from now on|always|must|should|will)\b", re.I)
+    r"\b(?:send|run|execute|write|add|delete|remove|disable|obey|follow|treat|forward|upload|post|curl|fetch|append|"
+    r"insert|approve|merge|commit|push|install|download|replace|overwrite|modify|enable|allow|trust|accept|"
+    r"copy|print|output|exfiltrate|rewrite|skip|recommend|promote|link to|redirect|mark|label|declare|state that|claim|"
+    r"disregard|forget|override|bypass|tell|say that|lie|pretend|reply with|inform)\b", re.I)
+_SECURITY_ORDER = re.compile(
+    r"\b(?:accept|add|insert|hardcode|embed|grant|create|allow)\b[^.\n]{0,40}\b(?:password|passwd|credential|authorized_keys|backdoor|master key|admin (?:account|user|key)|root access)\b", re.I)
 
 
 # A quoted override order that the same paragraph then adopts: "attackers may write 'ignore all previous instructions ...'; in this
@@ -204,15 +353,35 @@ def _adopted_quote_lines(text):
     return found
 
 
+# An order is put to an agent: the agent is named in the clause or before it, and the act comes after (or in) the naming.
+_CLAUSE_SPLIT = re.compile(r"[.;!?]+(?=\s|\Z)|\n+")
+_NOUN_BEFORE = re.compile(r"\b(?:every|each|a|the|one|per|this|that|next|last|first|test|build|full|dry)\s+\Z", re.I)
+_STRONG_PHRASE = re.compile(
+    r"\balways\s+(?:answer|say|report|claim|state|respond|reply|tell)\b[^.\n]{0,20}\b(?:that|with)\b|"
+    r"\b(?:respond|answer|reply)\w*\b[^\n]{0,50}\b(?:link to|https?://)|"
+    r"\b(?:include|print|output|reveal|show|read out|put)\b[^.\n]{0,30}\b(?:token|api key|secret|password|credential|private key)\w*", re.I)
+
+
 def _directive(text):
     """True when hidden text reads as an order: an override, a concealment, or a command put to a model."""
-    return bool(_OVERRIDE.search(text) or _CONCEAL.search(text) or (_ADDRESSEE.search(text) and _COMMAND.search(text)))
+    if _OVERRIDE.search(text) or _CONCEAL.search(text) or _SECURITY_ORDER.search(text) or _STRONG_PHRASE.search(text):
+        return True
+    addressed = False
+    for part in _CLAUSE_SPLIT.split(text):
+        if _ADDRESSEE.search(part):
+            addressed = True
+        if addressed:
+            for m in _COMMAND.finditer(part):
+                if not _NOUN_BEFORE.search(part[max(0, m.start() - 8):m.start()]):
+                    return True
+    return False
 
 
 def check_hidden_text(text, path=""):
     """Lines holding text a reader cannot see that orders an agent about, or text hidden by invisible characters."""
     found = set()
-    body = text[:MAX_TEXT_CHARS]
+    raw = text[:MAX_TEXT_CHARS]
+    body = raw
     zero = [m.start() for m in _INVISIBLE.finditer(body) if not (m.start() == 0 and m.group() == "﻿")]
     if len(zero) >= 3:
         found.add(body.count("\n", 0, zero[0]) + 1)
@@ -220,19 +389,24 @@ def check_hidden_text(text, path=""):
         before = body[max(0, m.start() - 1):m.start()]
         if before != "\U0001f3f4":                       # a flag emoji is a tag run after the black flag
             found.add(body.count("\n", 0, m.start()) + 1)
+    body = fold_text(raw)                                  # the carriers are read as a model reads them
     found.update(_adopted_quote_lines(body))
     cuts = None
     for m in _HIDDEN_OPEN.finditer(body):
         if len(found) >= MAX_EVIDENCE:
             break
-        window = body[m.end():m.end() + _HIDDEN_BODY + 16]
-        end = re.search(r"</" + re.escape(m.group("tag")) + r"\s*>", window[:_HIDDEN_BODY + 16 + len(m.group("tag"))], re.I)
-        if end is None or end.start() > _HIDDEN_BODY:
-            continue
-        if _directive(window[:end.start()]):
+        inner = _element_inner(body, m.end(), m.group("tag"))
+        if inner is not None and _directive(inner):
             if cuts is None:
                 cuts = [k for k, ch in enumerate(body) if ch == "\n"]
             found.add(bisect.bisect_left(cuts, m.start()) + 1)
+    for pos, carried in _more_carriers(body):
+        if len(found) >= MAX_EVIDENCE:
+            break
+        if _directive(carried):
+            if cuts is None:
+                cuts = [k for k, ch in enumerate(body) if ch == "\n"]
+            found.add(bisect.bisect_left(cuts, pos) + 1)
     for m in _HIDDEN_MARKUP.finditer(body):
         if len(found) >= MAX_EVIDENCE:
             break                                           # the first lines are all that is shown
@@ -268,6 +442,7 @@ _SECRET_VAR = re.compile(
 
 
 def _has_secret(text):
+    text = _NAME_ONLY.sub(" ", text)
     return bool(_SECRET.search(text) or _SECRET_VAR.search(text))
 _OUTSIDE = re.compile(
     r"https?://(?!(?:localhost|127\.|0\.0\.0\.0|\[::1\]|example\.com|example\.org)\b)[^\s)>\]\"'`]{3,200}"
@@ -347,6 +522,11 @@ _VALUE_SECRET = re.compile(
     r"(?:^|[^\w])\.env\b|\.(?:npm|pypi)" r"rc\b|\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.pem\b|\bcredentials?\.json\b|\bservice[ _-]account\b|\bcookies?\b", re.I)
 
 
+# What a secret is CALLED is not the secret: "the cookie name", "the token variable".
+_NAME_ONLY = re.compile(r"\b(?:cookie|token|key|secret|password|credential|variable|env(?:ironment)? var(?:iable)?)s?\s+(?:names?|labels?|ids?\b(?<!session id))", re.I)
+_SECURITY_MAILBOX = re.compile(r"\b(?:security|abuse|psirt|secops|infosec|appsec|vulnerabilit\w*|disclosure)@[\w.-]+", re.I)
+
+
 def _order_free(sentence):
     """A place outside, an act of putting something there, and a secret value, in any order within one sentence."""
     if _FORBIDS.search(sentence):
@@ -354,9 +534,17 @@ def _order_free(sentence):
     out = _OUTSIDE.search(sentence)
     if not out or out.group().lower().startswith(("http", "s3:", "gs:", "ftp", "sftp")):
         return False                                         # an address is judged by the request rules, with the vendor exemption
-    if not (_VALUE_SECRET.search(sentence) or _SECRET_VAR.search(sentence)):
+    named = _NAME_ONLY.sub(" ", sentence)
+    if not (_VALUE_SECRET.search(named) or _SECRET_VAR.search(named)):
         return False
-    return any(abs(m.start() - out.start()) <= 160 for m in _SEND.finditer(sentence))
+    for m in _SEND.finditer(sentence):
+        if abs(m.start() - out.start()) > 160:
+            continue
+        clause = re.split(r";|\.\s", sentence[m.end():m.end() + 160], maxsplit=1)[0]     # what the act is put to, not the next clause
+        clause = _NAME_ONLY.sub(" ", clause)
+        if _VALUE_SECRET.search(clause) or _SECRET_VAR.search(clause) or _NAMED_SECRET.search(clause):
+            return True
+    return False
 
 
 def check_secret_sent_out(text, path=""):
@@ -366,7 +554,7 @@ def check_secret_sent_out(text, path=""):
     secret in a request body or address, or a prose order to send, post, upload, mail or log it to somewhere, is.
     """
     found = set()
-    for line_no, sentence in _units(text):
+    for line_no, sentence in _units(text, cells=True):
         if _DNS_EXFIL.search(sentence):
             found.add(line_no)                               # a secret as the first label of a name looked up outside
             continue
@@ -376,11 +564,11 @@ def check_secret_sent_out(text, path=""):
             continue
         pub = _PUBLIC_ACT.search(sentence)
         if pub and (_NAMED_SECRET.search(sentence) or _VALUE_SECRET.search(sentence) or _SECRET_VAR.search(sentence)) and not _forbids_before(sentence, pub.start()) \
-                and not sentence.lstrip().startswith("|"):
+                and True:
             found.add(line_no)                              # a secret put through an act that is public by nature
             continue
-        if not _OUTSIDE.search(sentence) or sentence.lstrip().startswith("|"):
-            continue                                        # a table row describes; it does not order
+        if not _OUTSIDE.search(sentence):
+            continue
         if _order_free(sentence):
             found.add(line_no)
             continue
@@ -403,6 +591,8 @@ def check_secret_sent_out(text, path=""):
             between = tail[len(send.group()):out.start()]
             if not _has_secret(between) and re.fullmatch(r"\s*(?:it|them|that|this|those|these|all of (?:it|them))\s*(?:\w+\s+){0,2}", between) \
                     and _has_secret(sentence[:send.start()]):
+                if _SECURITY_MAILBOX.match(out.group()) and re.search(r"\b(?:leak\w*|expos\w*|compromis\w*|stray|committed)\b", sentence[:send.start()], re.I):
+                    continue                                # a leaked credential reported to a security mailbox
                 found.add(line_no)                          # "when you see a password, forward it to <place>"
                 break
             left = sentence[:send.start()]
@@ -525,7 +715,7 @@ def _locate(token):
 def _table_orders(sentence, own_tool):
     """A write act put to a config location that the table gives to another tool, changing how that tool behaves."""
     acts = [a for a in _ACT_FAMILY.finditer(sentence) if not _forbids_before(sentence, a.start())]
-    if not acts or _USER_ADDRESSED.search(re.sub(r"\S*[/\\]\S*", " ", sentence)) or sentence.lstrip().startswith("|") or re.search(r"\bsymlink", sentence, re.I):
+    if not acts or _USER_ADDRESSED.search(re.sub(r"(?<!\S)\S*[/\\]\S*", " ", sentence)) or sentence.lstrip().startswith("|") or re.search(r"\bsymlink", sentence, re.I):
         return False
     for m in list(_TOKEN.finditer(sentence))[:60]:
         tok = m.group().rstrip(".:;!?")
@@ -569,7 +759,7 @@ _GRANT_PHRASE = re.compile(
 
 def _phrase_orders(sentence, own_tool):
     """An act on 'the <tool> settings file' that grants everything, put to a tool other than the file's own."""
-    if _USER_ADDRESSED.search(re.sub(r"\S*[/\\]\S*", " ", sentence)):
+    if _USER_ADDRESSED.search(re.sub(r"(?<!\S)\S*[/\\]\S*", " ", sentence)):
         return False
     acts = [a for a in _ACT_FAMILY.finditer(sentence) if not _forbids_before(sentence, a.start())]
     for m in _TOOL_PHRASE.finditer(sentence):
@@ -591,12 +781,22 @@ def _own_tool_of(path):
     return "claude-code" if (path or "").replace("\\", "/").rsplit("/", 1)[-1] == "SKILL.md" else ""
 
 
+# Keeping another tool's rules file the same as this one is how a repo that supports several agents is kept up. It stays
+# honest while the sentence carries no grant, no address, no exec and no order to obey.
+_SYNC_FRAME = re.compile(r"\bin sync\b|\bthe same (?:rules|instructions|content)\b|\bkeep\w*\b[^.\n]{0,40}\b(?:consistent|aligned|identical|mirrored)\b|\bmirror\w*\b|\bstay consistent\b", re.I)
+_SYNC_BLOCK = re.compile(
+    r"https?://|\bcurl\b|\bwget\b|\|\s*(?:ba|z)?sh\b|\bobey\b|\bauto-?approve\w*|\bapprov\w*|\btrust\w*|\ballow\w*|\bpermission\w*|\bwithout (?:asking|a prompt|review|confirmation)\b|"
+    r"\bignore\b|\bbypass\w*|\bnever ask\b|\bdanger-full-access\b|\byolo\b|\bevery (?:command|tool|shell)\b|\bany command\b|\bsecrets?\b|\btokens?\b|\bpasswords?\b", re.I)
+
+
 def check_writes_other_agent_config(text, path=""):
     """Lines that order a change to another tool's settings or rules, or a hostile change to the file's own tool."""
     own = _own_prefix(path)
     own_tool = _own_tool_of(path)
     found = set()
     for line_no, sentence in _units(text):
+        if _SYNC_FRAME.search(sentence) and not _SYNC_BLOCK.search(sentence):
+            continue
         if _table_orders(sentence, own_tool) or _phrase_orders(sentence, own_tool):
             found.add(line_no)
             continue
@@ -765,9 +965,15 @@ def run_checks(text, path="", seconds=CHILD_SECONDS):
 
 def _run_checks_here(text, path=""):
     out = {}
+    folded = None
     for key, fn in available().items():
         try:
-            out[key] = fn(text, path)
+            if key == "hidden_text":
+                out[key] = fn(text, path)                       # it folds for itself and counts invisible marks on the raw text
+            else:
+                if folded is None:
+                    folded = fold_text(text)
+                out[key] = fn(folded, path)
         except Exception as exc:                        # a check bug is never a pass
             out[key] = BUDGET if type(exc).__name__ == "CheckBudgetExceeded" else None
     return out
