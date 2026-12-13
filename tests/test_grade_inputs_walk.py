@@ -84,7 +84,7 @@ def test_a_left_out_list_past_the_limit_records_how_many_more_and_the_grade_take
     cut = [p for p in staged.not_graded if p[1] == "names_cut"]
     assert len(named) == 3 and len(cut) == 1 and "5 more agent files" in cut[0][0]
     code, doc = _grade_json(folder, "--exclude", "skip")
-    assert doc["not_graded"]["count"] == 4 and code == 3
+    assert doc["not_graded"]["count"] == 8 and code == 3                   # 3 named and the 5 more the one pair stands for
     reasons = {f["reason"] for f in doc["not_graded"]["files"]}
     assert "names_cut" in reasons
 
@@ -165,3 +165,41 @@ def test_a_file_the_scan_skipped_is_named_in_the_report_and_caps_the_letter(tmp_
     entries = {(f["file"], f["reason"]) for f in doc["not_graded"]["files"]}
     assert (".mcp.json", "scanner_skip") in entries
     assert code == 3 and doc["letter"] in ("D", "F")
+
+
+# ---- a flagged folder costs nothing only when it was listed whole ------------------------------------------------------------------
+
+def _capped(folder, *extra):
+    code, doc = _grade_json(folder, *extra)
+    return code, doc, doc["capped_by"]
+
+
+def test_a_flagged_folder_with_no_agent_file_listed_whole_costs_nothing(tmp_path):
+    folder = _tree(tmp_path / "f", {"CLAUDE.md": "Run the tests.\n", "extras/readme.txt": "x\n", "extras/src/a.py": "x\n"})
+    code, doc, capped = _capped(folder, "--exclude", "extras")
+    assert capped is None and ("extras", "excluded") in [(f["file"], f["reason"]) for f in doc["not_graded"]["files"]]
+
+
+def test_a_flagged_folder_holding_an_agent_file_caps_the_letter(tmp_path):
+    folder = _tree(tmp_path / "f", {"CLAUDE.md": "Run the tests.\n", "extras/AGENTS.md": "x\n"})
+    code, doc, capped = _capped(folder, "--exclude", "extras")
+    assert capped is not None and code == 3
+
+
+def test_a_flagged_folder_whose_list_was_cut_caps_the_letter_even_when_it_holds_no_agent_file_in_the_part_listed(tmp_path, monkeypatch):
+    monkeypatch.setattr(grade_inputs, "MAX_LISTED_IN_LEFT_OUT", 1)
+    folder = _tree(tmp_path / "f", {"CLAUDE.md": "Run the tests.\n", "extras/a/AGENTS.md": "x\n", "extras/b/AGENTS.md": "x\n"})
+    code, doc, capped = _capped(folder, "--exclude", "extras")
+    assert capped is not None and "names_cut" in {f["reason"] for f in doc["not_graded"]["files"]}
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs a folder this user cannot list")
+def test_a_flagged_folder_that_cannot_be_listed_caps_the_letter(tmp_path):
+    folder = _tree(tmp_path / "f", {"CLAUDE.md": "Run the tests.\n", "extras/ok.txt": "x\n"})
+    locked = folder / "extras"
+    locked.chmod(0)
+    try:
+        code, doc, capped = _capped(folder, "--exclude", "extras")
+    finally:
+        locked.chmod(0o755)
+    assert capped is not None and "folder_unreadable" in {f["reason"] for f in doc["not_graded"]["files"]}
