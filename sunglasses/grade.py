@@ -836,7 +836,8 @@ def _check_rows(checks, notes=None, checks_read=None, not_finished=None):
         got = None if checks is None else checks.get(key)
         undone = (not_finished or {}).get(key, [])
         if checks is None:
-            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "files_not_shown": 0, "notes": [], "note_lines": 0,
+            rows.append({"key": key, "name": name, "state": "not_run", "files": [], "files_not_shown": 0, "lines_not_shown": 0, "notes": [],
+                         "notes_not_shown": 0, "note_lines": 0, "note_lines_not_shown": 0,
                          "not_finished": {"count": 0, "files": [], "files_not_shown": 0}})
             all_ran = False
             continue
@@ -856,7 +857,10 @@ def _check_rows(checks, notes=None, checks_read=None, not_finished=None):
         else:
             state = "pass" if checks_read is None or key in checks_read else "no_file"
         rows.append({"key": key, "name": name, "state": state, "files": files, "files_not_shown": max(0, len(got) - MAX_FILES_SHOWN),
-                     "notes": note_files, "note_lines": sum(len(v) for v in mine.values()),
+                     "lines_not_shown": sum(len(v) for v in got.values()) - sum(len(f["lines"]) for f in files),
+                     "notes": note_files, "notes_not_shown": max(0, len(mine) - MAX_FILES_SHOWN),
+                     "note_lines": sum(len(v) for v in mine.values()),
+                     "note_lines_not_shown": sum(len(v) for v in mine.values()) - sum(len(f["lines"]) for f in note_files),
                      "not_finished": {"count": len(undone) + (1 if whole and not undone else 0), "files": undone[:MAX_FILES_SHOWN],
                                       "files_not_shown": max(0, len(undone) - MAX_FILES_SHOWN)}})
     return rows, failed, all_ran

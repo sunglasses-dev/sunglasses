@@ -294,6 +294,7 @@ def test_receipts_init_promises_only_what_it_can_keep(monkeypatch, tmp_path):
 def test_the_page_spells_out_a_control_character_in_a_file_name_even_when_the_document_holds_it_raw():
     pack = helper._pack()
     row = {"key": "fetch_and_run", "name": "Fetch and run", "state": "fail", "notes": [], "note_lines": [],
+           "files_not_shown": 0, "lines_not_shown": 0, "notes_not_shown": 0, "note_lines_not_shown": 0,
            "files": [{"file": "a\x1b[2Jb‮c.md", "lines": [3]}]}
     text = paid_view.render_text(paid_view.build(_free(checks=[row]), pack))
     assert "\x1b" not in text and "‮" not in text and "a\\x1b[2Jb" in text and "Fetch and run:" in text

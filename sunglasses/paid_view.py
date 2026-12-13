@@ -7,7 +7,7 @@ one document: every key of the free document exactly as it was, plus
   paid_format   1
   pack          {pack_version, signed_by}: which pack the texts came from
   check_fixes   one row per FAILED check: the check, its files and line numbers,
-                the pack row for that check
+                how many files and lines are not listed, the pack row for that check
   findings_all  each distinct finding the grade counted, worst first, with its
                 section, file, line when known, the pack row for its section and
                 the framework references; at most MAX_FINDINGS, cut after the sort
@@ -116,6 +116,7 @@ def build(free_doc: dict, pack, *, findings_all=None, findings_total=None) -> di
         key = f"instructions_skills.{row['key']}"
         fix = pack.fixes.get(key)
         check_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["files"]),
+                            "files_not_shown": row["files_not_shown"], "lines_not_shown": row["lines_not_shown"],
                             "fix_key": key if fix is not None else None, "fix": copy.deepcopy(fix)})
 
     note_fixes = []
@@ -124,6 +125,7 @@ def build(free_doc: dict, pack, *, findings_all=None, findings_total=None) -> di
         fix = pack.fixes.get(key)
         if row.get("notes") and fix is not None:      # a note with no row in the pack stays a free-view line
             note_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["notes"]),
+                               "files_not_shown": row["notes_not_shown"], "lines_not_shown": row["note_lines_not_shown"],
                                "fix_key": key, "fix": copy.deepcopy(fix)})
 
     listed = [_finding(f, pack) for f in (findings_all or []) if isinstance(f, dict)]
@@ -167,6 +169,13 @@ def _where(files):
     return "; ".join(f"{_term_safe(f['file'])} line {', '.join(str(n) for n in f['lines'])}" for f in files)
 
 
+def _not_shown(item):
+    """The words for what a fix row cuts off, or nothing when it cuts nothing. A cut list always says its count."""
+    files, lines = item["files_not_shown"], item["lines_not_shown"]
+    parts = ([f"{files} more file(s)"] if files else []) + ([f"{lines} more line(s)"] if lines else [])
+    return ("    Not listed here: " + " and ".join(parts) + ".") if parts else None
+
+
 def _fix_lines(fix, indent="    "):
     lines = [f"{indent}{fix['title']}", f"{indent}{fix['why']}"]
     lines += [f"{indent}{n}. {step}" for n, step in enumerate(fix["steps"], 1)]
@@ -197,6 +206,8 @@ def _fix_sections(doc: dict) -> list:
         for item in doc["check_fixes"]:
             where = _where(item["files"])
             lines.append(f"  {item['name']}: {where}" if where else f"  {item['name']}")
+            if _not_shown(item):
+                lines.append(_not_shown(item))
             lines += _fix_lines(item["fix"]) if item["fix"] else ["    No fix text in this pack for this check."]
         lines.append("")
     if doc["note_fixes"]:
@@ -204,6 +215,8 @@ def _fix_sections(doc: dict) -> list:
         for item in doc["note_fixes"]:
             where = _where(item["files"])
             lines.append(f"  {item['name']}: {where}")
+            if _not_shown(item):
+                lines.append(_not_shown(item))
             lines += _fix_lines(item["fix"])
         lines.append("")
     if doc["findings_all"]:
