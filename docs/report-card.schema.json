@@ -72,6 +72,8 @@
         "failed_check",
         "incomplete_scan",
         "check_not_finished",
+        "not_graded",
+        "weakest_section",
         null
       ]
     },
