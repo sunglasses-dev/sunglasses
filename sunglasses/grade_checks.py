@@ -29,6 +29,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import sys
 import unicodedata
 
@@ -946,7 +947,7 @@ CHILD_SECONDS = 10.0                 # the most one file may take there
 
 _CHILD_CODE = (
     "import sys, json\n"
-    "sys.path.insert(0, sys.argv[1])\n"
+    "sys.path.append(sys.argv[1])\n"
     "from sunglasses import grade_checks as g\n"
     "text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')\n"
     "def emit(key, value):\n"
@@ -959,11 +960,16 @@ def _run_checks_child(text, path, seconds):
     """Run every check on a long file in a child process and stop it at `seconds`: None when it did not finish."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
+        from . import _launch
+        refused = _launch.refusal()
+        if refused is not None:
+            raise _launch.LaunchRefused(refused)
         # Isolated (-I): the child puts no working folder and no script folder on its import path and reads no PYTHON* variable, so a
-        # module planted in the graded folder is never loaded; the trusted package root is inserted by the code itself, and the child
-        # starts in that same root, never in the graded folder.
-        done = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
-                              capture_output=True, timeout=seconds, check=False, cwd=here)
+        # module planted in the graded folder is never loaded; the trusted package root is appended by the code itself, after the
+        # standard library, and the child starts in a fresh empty folder, never in the graded folder and never in the package root.
+        with tempfile.TemporaryDirectory(prefix="sunglasses-child-") as neutral:
+            done = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _CHILD_CODE, here, path or ""], input=text.encode("utf-8", "surrogatepass"),
+                                  capture_output=True, timeout=seconds, check=False, cwd=neutral)
         raw, stopped = done.stdout, False
     except subprocess.TimeoutExpired as exc:
         raw, stopped = exc.stdout or b"", True

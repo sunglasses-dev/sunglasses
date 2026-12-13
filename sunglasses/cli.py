@@ -4651,6 +4651,11 @@ def main():
     refused = refuse_if_unsupported(args.command)
     if refused is not None:
         sys.exit(refused)
+    if args.command != "grade":                      # the grade refuses in its own words (and in JSON when asked) below
+        from ._launch import refuse_if_overridden
+        refused = refuse_if_overridden(args.command)
+        if refused is not None:
+            sys.exit(refused)
 
     # Propagate a non-zero return as the process exit code. Existing commands
     # return None (or call sys.exit themselves), so this is additive — but it
@@ -5202,6 +5207,10 @@ def cmd_grade(args):
             print(f"sunglasses grade: {message}", file=sys.stderr)
         return 2
 
+    from . import _launch
+    sentence = _launch.refusal()
+    if sentence is not None:
+        return refuse(sentence)
     date = args.date if args.date is not None else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     if not _grade.valid_date(date):
         return refuse("--date must be a real day written YYYY-MM-DD")

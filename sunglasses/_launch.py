@@ -30,10 +30,41 @@ parent itself imported, not a folder chosen by what is being scanned; it can be 
 folder only when the checkout that holds the package is the thing being scanned.
 """
 
+import os
 import shlex
 import sys
 
 HOOK_FLAGS_MIN_VERSION = (3, 11)
+
+# On macOS the interpreter takes the name it reports for itself (`sys.executable`, the program every child is started as) from this
+# variable when it is set, so a child started "as this Python" would be the program the variable names. We refuse to start a child then.
+EXECUTABLE_VARIABLE = "PYTHONEXECUTABLE"
+EXIT_REFUSED = 2                                    # the CLI's usage-error code: the invocation cannot be run as it stands
+LAUNCHER_COMMANDS = ("grade", "scan")               # the commands that start a child through the launcher from their own start
+
+
+class LaunchRefused(OSError):
+    """A child was not started because the environment names the program it would be. An OSError: every caller that already
+    treats "no child could start" as a failure to grade treats this the same way, and none passes it quietly."""
+
+
+def refusal(platform=None, env=None):
+    """One sentence when this environment would make a child of ours a program we did not choose, else None."""
+    if (platform or sys.platform) != "darwin" or EXECUTABLE_VARIABLE not in (os.environ if env is None else env):
+        return None
+    return (f"the {EXECUTABLE_VARIABLE} variable is set, and on macOS it decides which program starts as this Python, so the checks "
+            f"could not be run as ours; unset {EXECUTABLE_VARIABLE} and run the command again.")
+
+
+def refuse_if_overridden(command, stderr=None, platform=None, env=None):
+    """None when `command` may start children here, else EXIT_REFUSED after printing the one sentence."""
+    if command not in LAUNCHER_COMMANDS:
+        return None
+    sentence = refusal(platform, env)
+    if sentence is None:
+        return None
+    (stderr if stderr is not None else sys.stderr).write(f"sunglasses {command}: {sentence}\n")
+    return EXIT_REFUSED
 
 
 def has_safe_path_flag(version_info=None):
@@ -43,7 +74,6 @@ def has_safe_path_flag(version_info=None):
 
 def package_root():
     """The folder that holds the `sunglasses` package this process imported."""
-    import os
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -76,6 +106,9 @@ def bootstrap(module, root=None):
 
 def child_argv(module, flags=("-B", "-I")):
     """argv for a child we start with the running interpreter: `module` as `__main__`, with the guard."""
+    sentence = refusal()
+    if sentence is not None:
+        raise LaunchRefused(sentence)
     argv = [sys.executable, *flags]
     if has_safe_path_flag():
         argv.append("-P")
