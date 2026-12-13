@@ -1355,7 +1355,7 @@ def test_not_graded_entries_are_checked_and_shown(tmp_path):
     only_excluded = _grade(CLEAN, not_graded=[("x", "excluded")])
     assert only_excluded["capped_by"] is None and only_excluded["letter"] == "A"                # a folder with no agent file left out by a flag is listed, no cap
     text = grade.render_text(doc)
-    assert "3 file(s) not graded" in text.splitlines()[0] and "big\\nname/CLAUDE.md" in text
+    assert "1 file(s) not graded" in text.splitlines()[0] and "2 folder(s) left out" in text.splitlines()[0] and "big\\nname/CLAUDE.md" in text
     assert grade.LIMIT_NOT_GRADED in doc["known_limits"]
 
 
