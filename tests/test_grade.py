@@ -562,7 +562,7 @@ def test_guard_and_evidence_mapping():
     assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "unchecked"      # a source that was never opened may hold any server
     assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_VERIFIED"}) == "unchecked"
     assert gs({"inventory": [{"state": "DIRECT"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "none"             # a server reached directly is said whatever else is unread
-    assert gs({"inventory": [{"state": "UNVERIFIED"}], "aggregate": "ROUTE_UNVERIFIED"}) == "unverified"
+    assert gs({"inventory": [{"state": "UNVERIFIED"}], "aggregate": "ROUTE_UNVERIFIED"}) == "route_unknown"
     for bad in (None, [], {}, {"inventory": "x", "aggregate": "y"}, {"inventory": []}):
         assert gs(bad) == "unchecked"
     es = grade_inputs.evidence_state
@@ -846,7 +846,7 @@ def test_the_numbers_are_pinned_by_literals_not_by_the_tables_they_pin():
     assert grade.PENALTY == {"critical": 40, "high": 15, "medium": 5, "low": 1}
     assert grade.FORMULA_VERSION == 2 and grade.CHECK_PENALTY == 20
     assert grade.FILE_SECTIONS == ("agent_configs", "instructions_skills", "mcp_servers")
-    assert grade.GUARD_STATES == {"verified", "unverified", "none", "not_present", "unchecked"}
+    assert grade.GUARD_STATES == {"verified", "unverified", "route_unknown", "none", "not_present", "unchecked"}
     assert grade.EVIDENCE_STATES == {"verified", "limit", "no_log", "broken", "unchecked"}
     assert grade.LETTER_BANDS == ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
     assert (grade.CAP_CRITICAL, grade.CAP_INCOMPLETE) == ("D", "D")
