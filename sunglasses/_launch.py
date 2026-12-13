@@ -11,10 +11,14 @@ that entry is the implicit one, and nothing else.
   * Python 3.11 and newer: the `-P` flag does exactly that.
   * Python 3.9 and 3.10 have no `-P`: a short start-up line does the same thing (`sys.path[0]`
     is '' under `-c`; it is dropped only when it is ''), then runs the module with `runpy`.
-`-I` is NOT used: it also drops the user site and every PYTHON* variable, so a copy of
-sunglasses installed with `pip install --user` would stop importing, and a hook that cannot
-import blocks every tool call. Entries a person put on the path on purpose (PYTHONPATH, an
-editable install, a source checkout reached through a .pth file) are left alone.
+`-I` is NOT used for the lines WRITTEN into a config file (the hook and the proxy wrapper): it also drops the user
+site and every PYTHON* variable, so a copy of sunglasses installed with `pip install --user` would stop importing, and a
+hook that cannot import blocks every tool call. Entries a person put on the path on purpose (PYTHONPATH, an editable
+install, a source checkout reached through a .pth file) are left alone there.
+
+A child we start ourselves (the scan, `doctor`, `receipts --verify`, the checks) IS started isolated, with `-I`: no PYTHON*
+variable and no user site decides what it imports, so a start-up file of the user's cannot run inside a command that reads
+an untrusted folder. It finds `sunglasses` through the package root below.
 
 THE PACKAGE ROOT, for a child we start ourselves. A child must still find `sunglasses` when
 its parent got the package from the current folder (an uninstalled checkout, our own test
@@ -60,7 +64,7 @@ def bootstrap(module, root=None):
     return "; ".join(parts)
 
 
-def child_argv(module, flags=("-B",)):
+def child_argv(module, flags=("-B", "-I")):
     """argv for a child we start with the running interpreter: `module` as `__main__`, with the guard."""
     argv = [sys.executable, *flags]
     if has_safe_path_flag():
