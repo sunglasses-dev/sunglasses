@@ -13,8 +13,9 @@ WHAT A PASS SAYS. The report's content is what the holder of the key with the
 printed fingerprint signed, and the date written inside is the one the signer
 put there. Content is every value, every name and the shape of the document;
 spacing and the order of keys are not content, so a copy that only changes them
-still passes. It does NOT say who holds the key (unless you
-pinned the fingerprint you were given another way, `--key-fp`), that the date
+still passes. It does NOT say who holds the key: a pinned
+fingerprint (`--key-fp`) shows that the key in the file matches the fingerprint you
+supplied, and nothing about who holds that key. It does not say that the date
 came from a correct clock, or what sits in files outside the scan's path list; the
 report's own known-limits lines say that part. There is no single "valid"
 word: the checks print one by one, and a run with no pinned fingerprint ends
@@ -70,7 +71,7 @@ CODES = {
     "DIGEST_OK": "the report's content matches the digest written in the attestation",
     "SIGNATURE_OK": "the signature holds under the key in the file",
     "FORMAT_OK": "the attestation is well formed",
-    "NOT_CHECKED": "not checked: an earlier check failed, so no result is shown for this row",
+    "NOT_COUNTED": "not counted: an earlier check failed, so no result is shown for this row",
     "KEY_UNUSABLE": "the key in the file is not one a signer can hold, so nothing is checked against it",
 }
 
@@ -238,6 +239,27 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
 
     body = {k: v for k, v in doc.items() if k != MEMBER}
     public = bytes.fromhex(block["public_key"])
+    degenerate = not point_order.usable(public)
+    signature_ok = False
+    if not degenerate:
+        # The signature comes first. While it does not hold, no other row says anything:
+        # the comparisons are not made, and every other row reads "not counted".
+        try:
+            ed25519.Ed25519PublicKey.from_public_bytes(public).verify(
+                bytes.fromhex(block["signature"]), _signing_bytes(block))
+            signature_ok = True
+        except (InvalidSignature, ValueError):
+            signature_ok = False
+    if degenerate or not signature_ok:
+        # A point of small order verifies a fixed signature for every message under some
+        # builds of the library: nothing is checked against it.
+        rows = [Check(n, False, "NOT_COUNTED") for n in ("document", "statement", "digest")]
+        if degenerate:
+            rows += [Check("signature", False, "NOT_COUNTED"), Check("key", False, "KEY_UNUSABLE")]
+        else:
+            rows += [Check("signature", False, "SIGNATURE_INVALID"), Check("key", False, "NOT_COUNTED")]
+        return Verdict(tuple(rows), readable=True)
+
     checks = [Check("document", True, "FORMAT_OK")]
     if block["statement"] == STATEMENT:
         checks.append(Check("statement", True, "STATEMENT_OK"))
@@ -247,46 +269,22 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
         checks.append(Check("digest", True, "DIGEST_OK"))
     else:
         checks.append(Check("digest", False, "DIGEST_MISMATCH"))
-    degenerate = not point_order.usable(public)
-    if degenerate:
-        # A point of small order verifies a fixed signature for every message under some
-        # builds of the library: nothing is checked against it.
-        signature_ok = False
-        checks.append(Check("signature", False, "NOT_CHECKED"))
-    else:
-        try:
-            ed25519.Ed25519PublicKey.from_public_bytes(public).verify(
-                bytes.fromhex(block["signature"]), _signing_bytes(block))
-            signature_ok = True
-            checks.append(Check("signature", True, "SIGNATURE_OK"))
-        except (InvalidSignature, ValueError):
-            signature_ok = False
-            checks.append(Check("signature", False, "SIGNATURE_INVALID"))
+    checks.append(Check("signature", True, "SIGNATURE_OK"))
 
-    # While the signature does not hold, no row says ok: the rows that could
-    # say ok say "not checked" instead. A row that reports a failure is true on
-    # its own (a fingerprint that is not its key's, a key that is not the one you
-    # asked for) and prints either way.
     consistent = wire.key_fingerprint(public) == block["signer_fp"]
     pinned = None if key_fp is None else str(key_fp).strip().lower()
     trusted = False
     found_fp = ""
-    if degenerate:
-        checks.append(Check("key", False, "KEY_UNUSABLE"))
-    elif not consistent:
+    if not consistent:
         checks.append(Check("key", False, "KEY_INCONSISTENT"))
     elif pinned is not None and pinned != block["signer_fp"]:
         checks.append(Check("key", False, "EXPECTED_KEY_MISMATCH"))
-        found_fp = block["signer_fp"] if signature_ok else ""
-    elif not signature_ok:
-        checks.append(Check("key", False, "NOT_CHECKED"))
+        found_fp = block["signer_fp"]
     elif pinned is None:
         checks.append(Check("key", True, "KEY_UNTRUSTED"))
     else:
         checks.append(Check("key", True, "KEY_TRUSTED"))
         trusted = True
-    if not signature_ok:
-        checks = [c if not c.ok else Check(c.name, False, "NOT_CHECKED") for c in checks]
     if not all(c.ok for c in checks):
         # The file's own claims about who signed, when and with what print only
         # after every check held. A wrong pin may show the key that was found.
@@ -300,7 +298,7 @@ def render(verdict: Verdict) -> str:
     """Plain lines. Names and codes only: no finding text is ever reprinted."""
     lines = []
     for check in verdict.checks:
-        mark = "--  " if check.code == "NOT_CHECKED" else ("ok  " if check.ok else "FAIL")
+        mark = "--  " if check.code == "NOT_COUNTED" else ("ok  " if check.ok else "FAIL")
         lines.append(f"{check.name:<10} {mark} {check.code}  {check.text}")
     if verdict.found_fp:
         lines.append(f"key found  {verdict.found_fp[:16]}  (the fingerprint in the file, not the one you gave)")

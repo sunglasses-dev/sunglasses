@@ -42,7 +42,7 @@ def _failed(verdict):
 
 
 # While the signature does not hold, no row says ok.
-UNCHECKED = {"document": "NOT_CHECKED", "statement": "NOT_CHECKED", "digest": "NOT_CHECKED"}
+UNCHECKED = {"document": "NOT_COUNTED", "statement": "NOT_COUNTED", "digest": "NOT_COUNTED"}
 
 
 def _resign(block, private):
@@ -82,6 +82,10 @@ def test_round_trip_and_exit_codes(tmp_path):
 def test_each_change_fails_its_own_check(tmp_path, edit, check, code):
     doc = _signed(tmp_path)
     edit(doc)
+    if check == "statement":
+        # a changed sentence shows as its own row only when the signature holds, so it is signed again
+        private = ed25519.Ed25519PrivateKey.from_private_bytes(keys.private_path(tmp_path).read_bytes())
+        doc["attestation"] = _resign(doc["attestation"], private)
     v = _verify(doc)
     assert _failed(v)[check] == code
     assert v.exit_code() == attest.EXIT_FAIL
@@ -95,7 +99,12 @@ def test_key_swap_and_fingerprint_lies(tmp_path):
     swapped = copy.deepcopy(doc)
     swapped["attestation"]["public_key"] = other_pub.hex()
     assert _failed(_verify(swapped)) == {**UNCHECKED, "signature": "SIGNATURE_INVALID",
-                                         "key": "KEY_INCONSISTENT"}
+                                         "key": "NOT_COUNTED"}
+    # the attacker's key signs while the fingerprint stays the real one: the signature holds, the key row fails
+    lied = copy.deepcopy(doc)
+    lied["attestation"]["public_key"] = other_pub.hex()
+    lied["attestation"] = _resign(lied["attestation"], other)
+    assert _failed(_verify(lied)) == {"key": "KEY_INCONSISTENT"}
     # a full re-sign by the attacker's own key holds, and is KEY_UNTRUSTED until pinned
     forged = copy.deepcopy(doc)
     forged["attestation"].update(public_key=other_pub.hex(),
@@ -121,7 +130,7 @@ def test_domain_separation(tmp_path):
         moved["attestation"]["signature"] = private.sign(
             domain + signed_json.encode(rest)).hex()
         assert _failed(_verify(moved)) == {**UNCHECKED, "signature": "SIGNATURE_INVALID",
-                                           "key": "NOT_CHECKED"}
+                                           "key": "NOT_COUNTED"}
 
 
 @pytest.mark.parametrize("edit", [
@@ -323,7 +332,7 @@ def test_a_failed_signature_never_prints_a_key_row_that_says_ok(tmp_path):
     doc = _signed(tmp_path)
     doc["attestation"]["signature"] = _flip(doc["attestation"]["signature"])
     v = _verify(doc)
-    assert _failed(v) == {**UNCHECKED, "signature": "SIGNATURE_INVALID", "key": "NOT_CHECKED"}
+    assert _failed(v) == {**UNCHECKED, "signature": "SIGNATURE_INVALID", "key": "NOT_COUNTED"}
     text = attest.render(v)
     assert "KEY_UNTRUSTED" not in text and "KEY_TRUSTED" not in text
     assert "signer " not in text
@@ -338,8 +347,9 @@ def test_a_failed_signature_never_prints_a_key_row_that_says_ok(tmp_path):
 
 def test_inconsistent_key_prints_no_signer_line(tmp_path):
     doc = _signed(tmp_path)
-    other = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
-    doc["attestation"]["public_key"] = other.hex()
+    private = ed25519.Ed25519PrivateKey.generate()
+    doc["attestation"]["public_key"] = private.public_key().public_bytes_raw().hex()
+    doc["attestation"] = _resign(doc["attestation"], private)       # the signature holds; the fingerprint is not this key's
     v = _verify(doc)
     assert "KEY_INCONSISTENT" in {c.code for c in v.checks}
     assert "signer " not in attest.render(v) and v.signer_fp == ""
@@ -459,29 +469,45 @@ def test_a_failed_signature_leaves_no_ok_anywhere_in_the_output(tmp_path):
         assert all(not c.ok for c in v.checks), kw
         assert not re.search(r"\bok\b", text, re.IGNORECASE), (kw, text)
         assert _signer_words(text) == []
-        # every row but the signature's own says what it is: not checked, or a true failure
+        # every row but the signature's own reads the same: not counted, whatever the pin
         for c in v.checks:
             if c.name != "signature":
-                assert c.code in ("NOT_CHECKED", "EXPECTED_KEY_MISMATCH"), (kw, c)
+                assert c.code == "NOT_COUNTED", (kw, c)
     # red control: the same document with a signature that holds does print ok rows
     assert re.search(r"\bok\b", attest.render(_verify(good)))
 
 
-def test_the_key_row_names_what_was_computed_when_the_signature_fails(tmp_path):
+def test_the_key_row_names_what_was_computed_when_the_signature_holds(tmp_path):
+    good = _signed(tmp_path)
+    # a wrong pin is reported as exactly that, and the text says so
+    row = next(c for c in _verify(good, key_fp="1" * 64).checks if c.name == "key")
+    assert row.code == "EXPECTED_KEY_MISMATCH" and "does not match the fingerprint you supplied" in row.text
+    # nothing is called "not run" or "not checked": those words are gone
+    assert "NOT_RUN" not in attest.CODES and "NOT_CHECKED" not in attest.CODES
+    bad = copy.deepcopy(good)
+    bad["attestation"]["signature"] = _flip(bad["attestation"]["signature"])
+    for kw in ({}, {"key_fp": "1" * 64}, {"key_fp": good["attestation"]["signer_fp"]}):
+        text = attest.render(_verify(bad, **kw)).lower()
+        assert "not run" not in text and "not checked" not in text and "not counted" in text
+
+
+def test_after_a_bad_signature_no_comparison_is_made(tmp_path, monkeypatch):
     good = _signed(tmp_path)
     bad = copy.deepcopy(good)
     bad["attestation"]["signature"] = _flip(bad["attestation"]["signature"])
-    other = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
-    odd = copy.deepcopy(bad)
-    odd["attestation"]["public_key"] = other.hex()
-    # a fingerprint that is not its key's is reported as exactly that, signature or not
-    assert {c.name: c.code for c in _verify(odd).checks}["key"] == "KEY_INCONSISTENT"
-    # a wrong pin is reported as exactly that, and the text says so
-    row = next(c for c in _verify(bad, key_fp="1" * 64).checks if c.name == "key")
-    assert row.code == "EXPECTED_KEY_MISMATCH" and "does not match the fingerprint you supplied" in row.text
-    # nothing else is called "not run": the word is gone
-    assert "not run" not in attest.render(_verify(bad)).lower()
-    assert "NOT_RUN" not in attest.CODES
+    bad["attestation"]["statement"] = "another sentence"          # a failing row of its own
+    bad["attestation"]["public_key"] = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+    calls = []
+    real = attest.signed_json.digest
+    monkeypatch.setattr(attest.signed_json, "digest", lambda *a, **k: calls.append(1) or real(*a, **k))
+    v = _verify(bad, key_fp="1" * 64)
+    assert calls == []                                               # the digest was never computed
+    assert {c.name: c.code for c in v.checks} == {
+        "document": "NOT_COUNTED", "statement": "NOT_COUNTED", "digest": "NOT_COUNTED",
+        "signature": "SIGNATURE_INVALID", "key": "NOT_COUNTED"}
+    # red control: with a signature that holds the digest is computed
+    _verify(good)
+    assert calls == [1]
 
 
 # ---- a key a signer cannot hold ------------------------------------------------------------
@@ -512,8 +538,8 @@ def test_a_report_under_a_small_order_key_passes_nothing(public_hex):
         assert not v.holds and not v.trusted
         assert v.exit_code() == attest.EXIT_FAIL and v.exit_code(strict=True) == attest.EXIT_FAIL
         assert {c.name: c.code for c in v.checks} == {
-            "document": "NOT_CHECKED", "statement": "NOT_CHECKED", "digest": "NOT_CHECKED",
-            "signature": "NOT_CHECKED", "key": "KEY_UNUSABLE"}
+            "document": "NOT_COUNTED", "statement": "NOT_COUNTED", "digest": "NOT_COUNTED",
+            "signature": "NOT_COUNTED", "key": "KEY_UNUSABLE"}
         assert not re.search(r"\bok\b", text, re.IGNORECASE)
         assert "SIGNATURE_OK" not in text and "This shows" not in text and "holder" not in text
         assert _signer_words(text) == [] and "key found" not in text
@@ -523,8 +549,12 @@ def test_the_same_report_changed_afterwards_fares_the_same(tmp_path):
     base = _degenerate_report(DEGENERATE[0])
     changed = _degenerate_report(DEGENERATE[0], {**BODY, "letter": "A", "score": 100})
     assert changed["attestation"]["signature"] == base["attestation"]["signature"]
-    for doc in (base, changed):
-        assert _failed(_verify(doc))["key"] == "KEY_UNUSABLE"
+    odd = _degenerate_report(DEGENERATE[0])
+    odd["attestation"]["statement"] = "another sentence"      # a failing row of its own, hidden under the unusable key
+    want = {"document": "NOT_COUNTED", "statement": "NOT_COUNTED", "digest": "NOT_COUNTED",
+            "signature": "NOT_COUNTED", "key": "KEY_UNUSABLE"}
+    for doc in (base, changed, odd):
+        assert {c.name: c.code for c in _verify(doc).checks} == want
 
 
 def test_an_ordinary_key_is_untouched_by_the_guard(tmp_path):
@@ -544,7 +574,7 @@ def test_red_control_without_the_guard_the_degenerate_report_would_hold(monkeypa
 # ---- one spelling of a signature, and a signer that only signs what verify reads ------------------
 
 def _fail_codes(verdict):
-    return {c.code for c in verdict.checks if not c.ok and c.code != "NOT_CHECKED"}
+    return {c.code for c in verdict.checks if not c.ok and c.code != "NOT_COUNTED"}
 
 
 @pytest.mark.parametrize("spell", [
