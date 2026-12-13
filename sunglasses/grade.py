@@ -586,6 +586,20 @@ def _worse(a, b):
     return a if LETTER_ORDER.index(a) >= LETTER_ORDER.index(b) else b
 
 
+_CUT_NAME = re.compile(r"\((?:at least )?([0-9]+) more agent files, not named\)\Z")
+
+
+def _names_not_listed(not_graded):
+    """How many agent files a cut list stands for beyond the one pair that says so (a pair of the reason names_cut carries the number)."""
+    more = 0
+    for name, reason in not_graded:
+        if reason == "names_cut":
+            found = _CUT_NAME.search(name)
+            if found:
+                more += max(0, int(found.group(1)) - 1)
+    return more
+
+
 def _clean_not_graded(entries):
     """[(name, reason)] -> sorted, de-duplicated [(display name, reason)]. A reason this build does not know is refused."""
     if entries is None:
@@ -968,7 +982,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "read_counts": read_counts,
         "machine": machine_doc,
         "top_findings": top,
-        "not_graded": {"count": len({n for n, _r in not_graded}),
+        "not_graded": {"count": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
                        "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN),
                        "digest": hashlib.sha256(_canonical([[n, r] for n, r in not_graded]).encode("utf-8")).hexdigest()},
