@@ -5,10 +5,11 @@ letter, they say which letter this is for. The signed paid report carries them s
 HEAD file names, which rule set and which flags produced it, and whether the date was typed by hand.
 
   graded_folder      {"state", "commit", "commit_dirty", "words"}
-                       state "git": the folder is inside a git folder and its HEAD file names a commit; commit is the 40 hex
+                       state "git": the folder holds a git folder and its HEAD file names a commit; commit is the 40 hex
                        (None when HEAD names a branch that has no commit yet). The files were not compared with that
                        commit, so commit_dirty is always None and the words say so.
-                       state "not_a_git_folder": there is no git folder around it (said so, nothing is guessed)
+                       state "not_a_git_folder": the folder holds no `.git` of its own (said so, nothing is guessed; a git folder higher up
+                       on the machine is never looked at, so it is never named as this folder's)
                        state "unavailable": there is one and it was not looked up; the words say which reason
                        state "no_folder": the grade was made from a saved scan document, no folder was read
   rule_set_digest    sha256 of every rule the scan ships, taken in order, and of the names of the checks that are on
@@ -39,14 +40,13 @@ MAX_EXCLUDE_CHARS = 200
 MAX_HEAD_BYTES = 4096
 MAX_REF_BYTES = 4096
 MAX_PACKED_BYTES = 16 * 1024 * 1024
-MAX_WALK_UP = 64
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _REF_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+@=,-]*")
 
 WORDS = {
     "git": "The folder's HEAD file names this commit; the files were not compared with it.",
     "git_no_commit": "The folder's HEAD file names a branch that has no commit yet; the files were not compared with anything.",
-    "not_a_git_folder": "Not a git folder: no commit is named.",
+    "not_a_git_folder": "This folder holds no git folder of its own: no commit is named.",
     "no_folder": "Graded from a saved scan document: no folder was read, so no commit is named.",
     "git_file": "Not looked up: .git here is a file or a link, not a folder (a worktree or a submodule checkout does not name its commit in this version).",
     "git_pointer": "Not looked up: the git folder points at shared settings in another folder.",
@@ -141,13 +141,9 @@ def _present(parent, name):
     return True
 
 
-def _holds_git_parts(folder_path):
-    """True when this folder itself holds HEAD together with objects or refs: the inside of a git folder laid out as files."""
-    try:
-        names = set(os.listdir(folder_path))
-    except OSError:
-        return False
-    return "HEAD" in names and ("objects" in names or "refs" in names)
+def _holds_git_parts(top):
+    """True when the held folder itself holds HEAD together with objects or refs: the inside of a git folder laid out as files."""
+    return _present(top, "HEAD") and (_present(top, "objects") or _present(top, "refs"))
 
 
 def _ref_name(text):
@@ -223,48 +219,28 @@ def _commit_of(git_fd):
     return None
 
 
-def _find_dot_git(root):
-    """Walk up from the graded folder. Returns the folder that holds `.git`, or None when no folder up to the top does.
-
-    Every folder on the way (the graded folder included) that itself holds the parts of a git folder ends the look-up."""
-    here = os.path.realpath(root)
-    for _ in range(MAX_WALK_UP):
-        if _holds_git_parts(here):
-            raise _NotLooked("git_parts")
-        dot = os.path.join(here, ".git")
-        try:
-            os.lstat(dot)
-            return here
-        except FileNotFoundError:
-            pass
-        except NotADirectoryError:
-            pass
-        except OSError:
-            raise _NotLooked("unreadable")
-        parent = os.path.dirname(here)
-        if parent == here:
-            return None
-        here = parent
-    raise _NotLooked("unreadable")
-
-
 def folder_state(root):
-    """The `graded_folder` member for a folder. Never raises; starts no program of any kind."""
+    """The `graded_folder` member for a folder. Never raises; starts no program of any kind.
+
+    Only the graded folder's own `.git` is looked at: nothing above the folder is listed or opened, so a repository somewhere
+    higher up on the machine is never named as this folder's."""
     def out(state, words_key, commit=None):
         return {"state": state, "commit": commit, "commit_dirty": None, "words": WORDS[words_key]}
 
     try:
-        holder = _find_dot_git(root)
-        if holder is None:
-            return out("not_a_git_folder", "not_a_git_folder")
-        dot = os.path.join(holder, ".git")
-        if not stat.S_ISDIR(os.lstat(dot).st_mode):
-            raise _NotLooked("git_file")
         try:
-            top = os.open(holder, os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW | _CLOEXEC) if _FD_SAFE else holder
+            top = os.open(os.fspath(root), os.O_RDONLY | _O_DIRECTORY | _NOFOLLOW | _CLOEXEC) if _FD_SAFE else os.fspath(root)
         except OSError:
             raise _NotLooked("unreadable")
         try:
+            if _holds_git_parts(top):
+                raise _NotLooked("git_parts")
+            try:
+                dot = _lstat_in(top, ".git")
+            except (FileNotFoundError, NotADirectoryError):
+                return out("not_a_git_folder", "not_a_git_folder")
+            if not stat.S_ISDIR(dot.st_mode):
+                raise _NotLooked("git_file")
             try:
                 git = _open_folder(top, ".git")
             except OSError:
