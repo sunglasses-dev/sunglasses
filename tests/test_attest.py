@@ -6,6 +6,7 @@ one check pass for the wrong reason shows up here.
 """
 import copy
 import json
+import re
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ed25519
@@ -38,6 +39,10 @@ def _verify(doc, **kw):
 
 def _failed(verdict):
     return {c.name: c.code for c in verdict.checks if not c.ok}
+
+
+# While the signature does not hold, no row says ok.
+UNCHECKED = {"document": "NOT_CHECKED", "statement": "NOT_CHECKED", "digest": "NOT_CHECKED"}
 
 
 def _resign(block, private):
@@ -89,7 +94,7 @@ def test_key_swap_and_fingerprint_lies(tmp_path):
     # an attacker's key in the file: signature no longer holds under it
     swapped = copy.deepcopy(doc)
     swapped["attestation"]["public_key"] = other_pub.hex()
-    assert _failed(_verify(swapped)) == {"signature": "SIGNATURE_INVALID",
+    assert _failed(_verify(swapped)) == {**UNCHECKED, "signature": "SIGNATURE_INVALID",
                                          "key": "KEY_INCONSISTENT"}
     # a full re-sign by the attacker's own key holds, and is KEY_UNTRUSTED until pinned
     forged = copy.deepcopy(doc)
@@ -115,7 +120,8 @@ def test_domain_separation(tmp_path):
         moved = copy.deepcopy(doc)
         moved["attestation"]["signature"] = private.sign(
             domain + signed_json.encode(rest)).hex()
-        assert _failed(_verify(moved)) == {"signature": "SIGNATURE_INVALID", "key": "NOT_RUN"}
+        assert _failed(_verify(moved)) == {**UNCHECKED, "signature": "SIGNATURE_INVALID",
+                                           "key": "NOT_CHECKED"}
 
 
 @pytest.mark.parametrize("edit", [
@@ -309,7 +315,7 @@ def test_each_failure_code_renders_only_rows_that_are_true(tmp_path):
             assert "signer " not in text, label
         # the digest rows say what they compared and never claim a signature
         for c in v.checks:
-            if c.name == "digest":
+            if c.code.startswith("DIGEST_"):
                 assert "signed" not in c.text and "signature" not in c.text, label
 
 
@@ -317,7 +323,7 @@ def test_a_failed_signature_never_prints_a_key_row_that_says_ok(tmp_path):
     doc = _signed(tmp_path)
     doc["attestation"]["signature"] = _flip(doc["attestation"]["signature"])
     v = _verify(doc)
-    assert _failed(v) == {"signature": "SIGNATURE_INVALID", "key": "NOT_RUN"}
+    assert _failed(v) == {**UNCHECKED, "signature": "SIGNATURE_INVALID", "key": "NOT_CHECKED"}
     text = attest.render(v)
     assert "KEY_UNTRUSTED" not in text and "KEY_TRUSTED" not in text
     assert "signer " not in text
@@ -339,11 +345,16 @@ def test_inconsistent_key_prints_no_signer_line(tmp_path):
     assert "signer " not in attest.render(v) and v.signer_fp == ""
 
 
-def test_signer_line_prints_when_the_signature_held_under_the_wrong_pin(tmp_path):
+def test_a_wrong_pin_shows_the_key_that_was_found_and_nothing_else_about_the_signer(tmp_path):
     doc = _signed(tmp_path)
     v = _verify(doc, key_fp="1" * 64)
     assert _failed(v) == {"key": "EXPECTED_KEY_MISMATCH"}
-    assert doc["attestation"]["signer_fp"][:16] in attest.render(v)
+    text = attest.render(v)
+    assert "key found  " + doc["attestation"]["signer_fp"][:16] in text
+    assert _signer_words(text) == [] and "date 2026" not in text and "tool 0." not in text
+    assert (v.date, v.tool_version, v.signer_fp) == ("", "", "")
+    # red control: a pin that matches prints the signer line
+    assert "signer " in attest.render(_verify(doc, key_fp=doc["attestation"]["signer_fp"]))
 
 
 def test_the_pass_says_content_not_bytes(tmp_path):
@@ -386,3 +397,88 @@ def test_a_non_string_tool_version_is_unreadable_too(tmp_path):
     doc["attestation"]["tool_version"] = ["0.6.37"]
     v = _verify(doc)
     assert not v.readable and v.exit_code() == attest.EXIT_USAGE
+
+
+# ---- round 2: signer details only after a full pass; no "ok" beside a failed signature -----
+
+def _signer_words(text):
+    """["signer"] when the signer line (signer, date, tool) is printed, else []."""
+    return ["signer"] if any(l.startswith("signer ") for l in text.splitlines()) else []
+
+
+def test_a_digest_mismatch_prints_no_signer_details(tmp_path):
+    doc = _signed(tmp_path)
+    doc["letter"] = "A"
+    v = _verify(doc)
+    assert _failed(v) == {"digest": "DIGEST_MISMATCH"}      # the signature itself holds
+    assert next(c for c in v.checks if c.name == "signature").ok
+    assert _signer_words(attest.render(v)) == []
+    assert (v.date, v.tool_version, v.signer_fp) == ("", "", "")
+
+
+def test_a_changed_sentence_that_was_re_signed_prints_no_signer_details(tmp_path):
+    doc = _signed(tmp_path)
+    private = ed25519.Ed25519PrivateKey.from_private_bytes(
+        keys.private_path(tmp_path).read_bytes())
+    doc["attestation"]["statement"] = "a different sentence"
+    doc["attestation"] = _resign(doc["attestation"], private)
+    v = _verify(doc)
+    assert _failed(v) == {"statement": "STATEMENT_CHANGED"}
+    assert _signer_words(attest.render(v)) == []
+
+
+def test_a_fingerprint_that_is_not_its_keys_hides_the_signer_when_the_signature_holds(tmp_path):
+    doc = _signed(tmp_path)
+    private = ed25519.Ed25519PrivateKey.from_private_bytes(
+        keys.private_path(tmp_path).read_bytes())
+    doc["attestation"]["signer_fp"] = "2" * 64               # not the fingerprint of its key
+    doc["attestation"] = _resign(doc["attestation"], private)
+    v = _verify(doc)
+    assert next(c for c in v.checks if c.name == "signature").ok     # the signature holds
+    assert _failed(v) == {"key": "KEY_INCONSISTENT"}
+    assert _signer_words(attest.render(v)) == [] and "key found" not in attest.render(v)
+
+
+def test_the_signer_line_prints_only_on_a_full_pass(tmp_path):
+    doc = _signed(tmp_path)
+    fp = doc["attestation"]["signer_fp"]
+    for kw in ({}, {"key_fp": fp}):
+        text = attest.render(_verify(doc, **kw))
+        assert _signer_words(text) == ["signer"] and "date 2026-12-15  tool 0.6.36" in text
+
+
+def test_a_failed_signature_leaves_no_ok_anywhere_in_the_output(tmp_path):
+    good = _signed(tmp_path)
+    fp = good["attestation"]["signer_fp"]
+    for kw in ({}, {"key_fp": fp}, {"key_fp": "1" * 64}):
+        doc = copy.deepcopy(good)
+        doc["attestation"]["signature"] = _flip(doc["attestation"]["signature"])
+        v = _verify(doc, **kw)
+        text = attest.render(v)
+        assert "SIGNATURE_INVALID" in text
+        assert all(not c.ok for c in v.checks), kw
+        assert not re.search(r"\bok\b", text, re.IGNORECASE), (kw, text)
+        assert _signer_words(text) == []
+        # every row but the signature's own says what it is: not checked, or a true failure
+        for c in v.checks:
+            if c.name != "signature":
+                assert c.code in ("NOT_CHECKED", "EXPECTED_KEY_MISMATCH"), (kw, c)
+    # red control: the same document with a signature that holds does print ok rows
+    assert re.search(r"\bok\b", attest.render(_verify(good)))
+
+
+def test_the_key_row_names_what_was_computed_when_the_signature_fails(tmp_path):
+    good = _signed(tmp_path)
+    bad = copy.deepcopy(good)
+    bad["attestation"]["signature"] = _flip(bad["attestation"]["signature"])
+    other = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    odd = copy.deepcopy(bad)
+    odd["attestation"]["public_key"] = other.hex()
+    # a fingerprint that is not its key's is reported as exactly that, signature or not
+    assert {c.name: c.code for c in _verify(odd).checks}["key"] == "KEY_INCONSISTENT"
+    # a wrong pin is reported as exactly that, and the text says so
+    row = next(c for c in _verify(bad, key_fp="1" * 64).checks if c.name == "key")
+    assert row.code == "EXPECTED_KEY_MISMATCH" and "does not match the fingerprint you supplied" in row.text
+    # nothing else is called "not run": the word is gone
+    assert "not run" not in attest.render(_verify(bad)).lower()
+    assert "NOT_RUN" not in attest.CODES
