@@ -201,3 +201,16 @@ def test_a_checks_member_of_another_shape_adds_no_count_and_no_text(rows):
     text = " ".join(report_summary.lines(body))
     assert "check(s) failed" not in text or rows == [{"state": HOSTILE}] and "0 check(s) failed" in text
     assert "IGNORE" not in text
+
+
+def test_a_check_that_did_not_finish_is_counted_in_its_own_words_and_a_report_without_one_says_nothing_of_it(monkeypatch, tmp_path):
+    body = copy.deepcopy(BODY)
+    body["checks"].append({"key": "writes_other_agent_config", "state": "not_finished"})
+    body["checks"].append({"key": "hidden_text_two", "state": "not_finished"})
+    path, fp = _write(tmp_path, body)
+    code, out = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert code == 0 and "2 check(s) failed; 2 check(s) did not finish" in out
+    (tmp_path / "plain").mkdir()
+    path, fp = _write(tmp_path / "plain", BODY)
+    _, plain = _verify(monkeypatch, str(path), "--key-fp", fp)
+    assert "did not finish" not in plain                                              # control: no such row, no such words

@@ -222,10 +222,28 @@ def _fix_sections(doc: dict) -> list:
             lines.append(f"  {item['section'].replace('_', ' ')}: {item['state']}")
             lines += _fix_lines(item["fix"])
         lines.append("")
+    lines += _unfinished_checks(doc)
     if len(lines) == 2:
         lines += _nothing_selected(doc)
     else:
         lines += _left_without_text(doc)
+    return lines
+
+
+def _unfinished_checks(doc):
+    """A check that did not finish has no fix text, and is not a pass: the page says which, so the letter's cap is not a mystery."""
+    rows = [r for r in doc.get("checks", []) if isinstance(r, dict) and r.get("state") == "not_finished"]
+    if not rows:
+        return []
+    lines = ["Checks that did not finish"]
+    for row in rows:
+        undone = row.get("not_finished") or {}
+        files = undone.get("files") or []
+        where = ", ".join(_term_safe(f) for f in files[:5]) if files else "on the whole run"
+        more = undone.get("files_not_shown")
+        lines.append(f"  {row['name']}: {where}" + (f" and {more} more file(s)" if isinstance(more, int) and more > 0 else ""))
+    lines.append("  A check that did not finish is not a pass, and it has no fix text here: the letter is capped until it does.")
+    lines.append("")
     return lines
 
 

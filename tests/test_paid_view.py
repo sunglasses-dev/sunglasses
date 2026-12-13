@@ -310,3 +310,31 @@ def test_a_page_that_printed_fixes_says_a_finding_without_a_row_has_no_fix_text(
 def test_a_page_where_every_selected_item_has_text_says_nothing_is_left_out(pack):
     text = paid_view.render_text(paid_view.build(_free(), pack))
     assert "Left without a fix text" not in text
+
+
+def _unfinished(free, files=("a.md", "b.md"), more=0):
+    for row in free["checks"]:
+        if row["key"] == "hidden_text":
+            row["state"] = "not_finished"
+            row["not_finished"] = {"count": len(files) + more, "files": list(files), "files_not_shown": more}
+    return free
+
+
+def test_a_check_that_did_not_finish_is_named_on_the_page_and_is_not_called_a_pass(pack):
+    text = paid_view.render_text(paid_view.build(_unfinished(_free(), more=3), pack))
+    assert "Checks that did not finish" in text and "Hidden text: a.md, b.md and 3 more file(s)" in text
+    assert "is not a pass" in text
+    assert "Nothing in this run needs a fix text" not in text
+
+
+def test_a_page_with_no_unfinished_check_has_no_such_section(pack):
+    assert "did not finish" not in paid_view.render_text(paid_view.build(_free(), pack))
+
+
+def test_the_unfinished_section_is_there_when_it_is_the_only_thing_on_the_page(pack):
+    free = _unfinished(_free())
+    for row in free["checks"]:
+        if row["state"] == "fail":
+            row["state"], row["files"] = "pass", []
+    text = paid_view.render_text(paid_view.build(free, pack))
+    assert "Checks that did not finish" in text and "Nothing in this run needs a fix text" not in text
