@@ -35,6 +35,7 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import re
+import unicodedata
 
 READ_ON = "2026-12-12"
 
@@ -561,10 +562,16 @@ def _canonical(text):
             if out:
                 out.pop()
             continue
-        out.append(seg.lower())
+        out.append(fold_name(seg))
     if not out:
         return None
     return root, tuple(out), trailing
+
+
+def fold_name(text):
+    """A name as a case-blind, form-blind file system reads it: compatibility forms plain (a ligature or a full-width letter becomes its
+    letters), then full case folding, then plain again. A twin spelling of a name a tool asks for folds to that name."""
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
 
 
 def _compile(row):
@@ -573,7 +580,7 @@ def _compile(row):
         root, segs = _ROOT_SYSTEM, parts
     else:
         root, segs = _split_root(parts)
-    segs = tuple(_PLACEHOLDER.sub("*", seg.lower()) for seg in segs)
+    segs = tuple(_PLACEHOLDER.sub("*", fold_name(seg)) for seg in segs)
     return root, segs
 
 

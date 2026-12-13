@@ -71,6 +71,7 @@ import re
 
 from . import grade_checks as _gc
 from . import grade_provenance as _gp
+from .grade_agent_locations import fold_name as _fold     # a name as a case-blind, form-blind file system reads it
 from .grade_checks import CHECK_KEYS, CHECKS     # every check that is on in this build; the grade reads the live switch
 
 MAX_FILES_SHOWN = 5
@@ -122,6 +123,8 @@ NOT_GRADED_REASONS = {
     "excluded": ("excluded", "a folder without agent files, left out by --exclude"),
     "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
+    "pointer_text": ("file", "holds a pointer to content kept elsewhere, not the content itself"),
+    "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
 }
 MAX_NOT_GRADED_SHOWN = 20
 
@@ -161,7 +164,7 @@ LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind tak
                            "is already allowed, or no sandbox after the questions are already off, still costs one failed check.")
 
 KNOWN_LIMITS = (
-    "Only the files named by the path rules are read; other files are not scanned.",
+    "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
     "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out.",   # the list the collector skips
     "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
@@ -258,7 +261,7 @@ _TABLE_CONFIG_KINDS = frozenset({"settings", "hooks", "approvals", "agents"})
 
 
 def _is_prose(path):
-    return path.lower().endswith(_PROSE_EXT)
+    return _fold(path).endswith(_PROSE_EXT)
 
 
 def _table_section(path):
@@ -283,19 +286,22 @@ def section_of(path):
     """
     if not isinstance(path, str) or not path or _bad_path(path):
         return None
+    # A twin spelling (a ligature, a full-width letter, a different case) is the same name to a file system that folds names, and so to
+    # the tool that opens it: the rules read the folded name, the report keeps the real one.
+    folded = _fold(path)
     for name, patterns in _COMPILED_RULES:
-        if any(p.match(path) for p in patterns):
+        if any(p.match(folded) for p in patterns):
             return name
-    if _SKILL_FILE.match(path):
+    if _SKILL_FILE.match(folded):
         return "instructions_skills"
-    if _SKILL_PLACE.match(path):
+    if _SKILL_PLACE.match(folded):
         return "instructions_skills" if _is_prose(path) else "agent_configs"
     return _table_section(path)
 
 
 def is_ignore_list(path):
     """A file an agent tool reads to decide what to leave alone (.clineignore and the like): named in the report, never graded."""
-    if not isinstance(path, str) or not path.lower().rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
+    if not isinstance(path, str) or not _fold(path).rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
         return False
     from . import grade_agent_locations as _loc
     return any(row.kind == "ignore" and row.scope == "project" for row in _loc.matches(path))
@@ -303,7 +309,7 @@ def is_ignore_list(path):
 
 def is_script(path):
     """A file a skill or a hook ships that is code, not prose: the scan reads it, and so does the script rule of the checks."""
-    return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(path) or "/hooks/" in "/" + path.lower())
+    return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(_fold(path)) or "/hooks/" in "/" + _fold(path))
 
 
 _CONFIG_EXT = (".json", ".jsonc", ".toml")
@@ -312,7 +318,7 @@ _CONFIG_EXT = (".json", ".jsonc", ".toml")
 def is_config_file(path):
     """A settings file, a tool-server list or a Codex config the config readers read: a JSON or TOML file in the agent-config or
     MCP section that no prose check and no script rule reads."""
-    return (isinstance(path, str) and path.lower().endswith(_CONFIG_EXT) and section_of(path) in ("agent_configs", "mcp_servers")
+    return (isinstance(path, str) and _fold(path).endswith(_CONFIG_EXT) and section_of(path) in ("agent_configs", "mcp_servers")
             and not checked_by_checks(path) and not is_script(path))
 
 
@@ -468,7 +474,7 @@ def _clean_scan(scan):
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
 
 
-MAX_FILES_READ_SHOWN = 200
+MAX_FILES_READ_SHOWN = 4096      # the grade reads at most 2,000 files, so the whole list is always named
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -905,7 +911,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "top_findings": top,
         "not_graded": {"count": len(not_graded),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
-                       "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN)},
+                       "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN),
+                       "digest": hashlib.sha256(_canonical([[n, r] for n, r in not_graded]).encode("utf-8")).hexdigest()},
         "orders": {"count": len(order_findings),
                    "files": [{"file": f["file"], "line": f["line"], "id": f["id"], "name": f["name"], "severity": f["severity"]}
                              for f in order_findings[:MAX_FILES_SHOWN]],
