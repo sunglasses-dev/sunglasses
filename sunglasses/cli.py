@@ -3955,6 +3955,25 @@ def cmd_demo_live(args):
         print(f"  Open in browser: file://{report_abs}\n")
 
 
+def cmd_sixty_seconds(args):
+    """Run the sixty-seconds demo that ships inside the package: three fixture files and one path that does not exist, five
+    scans, each exit status checked. It scans with the interpreter that is running this command."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo", "sixty-seconds.sh")
+    bash = shutil.which("bash")
+    if not os.path.isfile(script):
+        print(f"SUNGLASSES: the demo script is not in this install ({script}). Reinstall: python -m pip install --force-reinstall sunglasses", file=sys.stderr)
+        return 2
+    if bash is None:
+        print("SUNGLASSES: the sixty-seconds demo needs bash, which was not found on this machine.", file=sys.stderr)
+        return 2
+    env = dict(os.environ)
+    env["SUNGLASSES_DEMO_PYTHON"] = sys.executable
+    # The script runs in a temp directory, so name where this package lives: the same code that is running now.
+    package_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env["PYTHONPATH"] = package_parent + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return subprocess.run([bash, script], env=env).returncode
+
+
 def cmd_demo(args):
     """Run demo with example attacks. Use --live for the protected-agent theater UX."""
     if getattr(args, "live", False) or getattr(args, "report", None):
@@ -4336,6 +4355,10 @@ def main():
              "or the decision may have been enforced and only the terminal write "
              "failed. Exits non-zero if any line cannot be read.")
     receipts_parser.set_defaults(func=cmd_receipts)
+
+    # sixty-seconds
+    sixty_parser = subparsers.add_parser("sixty-seconds", help="Run the sixty-second demo: five scans, each exit status checked")
+    sixty_parser.set_defaults(func=cmd_sixty_seconds)
 
     # demo
     demo_parser = subparsers.add_parser("demo", help="Run demo with example attacks")

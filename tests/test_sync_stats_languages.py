@@ -98,26 +98,23 @@ def test_real_readme_stats_table_is_current_and_each_row_is_hit_once():
         assert lines.count(want) == 1, f"README table row not current: {want[:60]}"
 
 
-OPENING = ("A local scanner checks text with {} patterns that carry a matcher ({} are listed) "
-           "across {} listed categories and reports findings.")
 UNDER_TABLE = "The ruleset lists {}; the other {} carry neither. Carrying a matcher is not proof."
 ATTACK_DB = ("**{} patterns across {} attack categories.** These are the listed rules: "
              "{} of them carry a regex or keyword matcher and {} carry none.")
 
 
 def test_sync_readme_keeps_the_split_sentences_in_step_with_the_counts(tmp_path, monkeypatch):
-    """The opening line, the sentence under the table and attack-db/README.md state the same split
-    as the table; a moved count must move them too, not leave 1,512 / 71 behind."""
+    """The sentence under the table and attack-db/README.md state the same split
+    as the table (the README opening line no longer carries a count); a moved count must move them too, not leave 1,512 / 71 behind."""
     sync = _load(ROOT / "scripts" / "sync-stats.py", "sync_stats_under_test_split")
     stats = {**sync.get_real_stats(), "patterns": 1513, "listed_patterns": 1590, "categories": 118}
     (tmp_path / "attack-db").mkdir()
     (tmp_path / "README.md").write_text(
-        "\n".join([OPENING.format("1,512", "1,583", "117"), UNDER_TABLE.format("1,583", "71")]) + "\n")
+        UNDER_TABLE.format("1,583", "71") + "\n")
     (tmp_path / "attack-db" / "README.md").write_text(ATTACK_DB.format("1,583", "117", "1,512", "71") + "\n")
     monkeypatch.setattr(sync, "REPO_ROOT", tmp_path)
     assert sync.sync_readme(stats) is True
-    assert (tmp_path / "README.md").read_text().splitlines() == [
-        OPENING.format("1,513", "1,590", "118"), UNDER_TABLE.format("1,590", "77")]
+    assert (tmp_path / "README.md").read_text().splitlines() == [UNDER_TABLE.format("1,590", "77")]
     assert (tmp_path / "attack-db" / "README.md").read_text() == ATTACK_DB.format("1,590", "118", "1,513", "77") + "\n"
     assert sync.sync_readme(stats) is False  # a second run has nothing left to move
 
@@ -128,7 +125,7 @@ def test_sync_readme_leaves_the_real_split_sentences_alone_and_hits_each_once(tm
     (tmp_path / "attack-db").mkdir()
     real = (ROOT / "README.md").read_text()
     real_db = (ROOT / "attack-db" / "README.md").read_text()
-    assert real.count("patterns that carry a matcher (") >= 2 and real.count("carry neither.") == 1
+    assert real.count("patterns that carry a matcher (") >= 1 and real.count("carry neither.") == 1
     (tmp_path / "README.md").write_text(real)
     (tmp_path / "attack-db" / "README.md").write_text(real_db)
     monkeypatch.setattr(sync, "REPO_ROOT", tmp_path)

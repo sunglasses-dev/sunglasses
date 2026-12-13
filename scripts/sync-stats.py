@@ -116,10 +116,7 @@ def sync_readme(stats):
         (r'\| Attack categories \| [\d,]+(?: listed)? \|', f'| Attack categories | {stats["categories"]:,} listed |'),
         # What Works Today header
         (r'What Works Today \(v[\d.]+\)', f'What Works Today (v{stats["version"]})'),
-        # The opening line and the sentence under the table state the same split.
-        (r'with [\d,]+ patterns that carry a matcher \([\d,]+ are listed\) across [\d,]+ listed categories',
-         f'with {stats["patterns"]:,} patterns that carry a matcher ({stats["listed_patterns"]:,} are listed) '
-         f'across {stats["categories"]:,} listed categories'),
+        # The sentence under the table states the split. The opening line no longer carries a count.
         (r'The ruleset lists [\d,]+; the other [\d,]+ carry neither\.',
          f'The ruleset lists {stats["listed_patterns"]:,}; the other '
          f'{stats["listed_patterns"] - stats["patterns"]:,} carry neither.'),

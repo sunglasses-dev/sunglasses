@@ -9,7 +9,7 @@
 [![installs (incl. mirrors)](https://img.shields.io/pypi/dm/sunglasses?label=installs%20%28incl.%20mirrors%29)](https://pypistats.org/packages/sunglasses)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/sunglasses-dev/sunglasses)
 
-**Open source input firewall for AI agents, beta.** A local scanner checks text, code, PDFs, images, QR codes, audio and video with 1,499 patterns that carry a matcher (1,570 are listed) across 117 listed categories and reports findings and incomplete scans. When the scanner cannot read part of an input, it says so and exits 3; an incomplete scan is never reported as clean. A Claude Code hook blocks secret material in tool calls and the paths and hosts your policy lists, before a tool runs, best effort under its 10 second timeout.
+**Open source input firewall for AI agents, beta.** A local scanner checks text, code, PDFs, images, QR codes, audio and video, and reports what it found and what it could not inspect. When the scanner cannot read part of an input, it says so and exits 3; an incomplete scan is never reported as clean. A Claude Code hook blocks secret material in tool calls and the paths and hosts your policy lists, before a tool runs, best effort under its 10 second timeout.
 
 **What works today**
 - Scan text, files, PDFs, images and QR codes from the CLI or from Python
@@ -34,17 +34,17 @@ on that result.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 python -m pip install --upgrade sunglasses
-curl -fsSL -o sixty-seconds.sh https://raw.githubusercontent.com/sunglasses-dev/sunglasses/main/demo/sixty-seconds.sh && bash sixty-seconds.sh
+sunglasses sixty-seconds
 ```
 
 An activated virtualenv keeps the install and the `sunglasses` your shell resolves in the
-same environment, and `--upgrade` matters if you already have an older version. `curl -fsSL`
-fails on an HTTP error instead of saving the error page, so the script only runs if the
-download actually succeeded.
+same environment, and `--upgrade` matters if you already have an older version. The demo ships
+inside the package (0.6.37 and later), so nothing is downloaded from anywhere else, and it scans
+with the interpreter that runs the command, not with whichever `sunglasses` comes first on your PATH.
 
-The script writes three fixture files into a temp directory, and deliberately scans a fourth
+The demo writes three fixture files into a temp directory, and deliberately scans a fourth
 path that does not exist, five scanner invocations in total, because the archive is scanned
-twice (human output and JSON). The script's own commands execute; **scanned content stays
+twice (human output and JSON). The demo's own commands execute; **scanned content stays
 data** (it is never executed, and the ZIP is not extracted).
 
 Abbreviated output, recorded on 0.5.6. Finding rows 2-5 are omitted below; timings and

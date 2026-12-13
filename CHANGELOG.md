@@ -15,6 +15,8 @@ All notable changes to Sunglasses are documented here.
 - A folder summary takes the worst decision of its files.
 - A folder with a file that holds a threat and lists no finding exits 1 and says so in the summary, as the library fold does.
 - A scan whose findings are all at review level, with every file read, prints one line naming `--fail-on low`.
+- **The README's first screen no longer tells a stranger to download a script and run it.** The sixty-seconds demo ships inside the package as `sunglasses sixty-seconds`, and the first screen is three lines: create a virtualenv, install, run that command. The command runs the same five scans and checks the same five exit statuses as before, and it scans with the interpreter that runs it, not with whichever `sunglasses` is first on PATH. `demo/sixty-seconds.sh` on `main` is now a four-line notice that exits 2 and names the command, so an older README that still points at it fails with a plain message. Rows in `tests/test_sixty_seconds.py`: the command exits 0 from the source tree, the built wheel contains the file, and the command exits 0 from a clean virtualenv that holds only that wheel, each with a decoy `sunglasses` first on PATH that a script using PATH would trip over.
+- The README's opening paragraph says what the scanner does and no longer leads with a pattern count; the counts stay in the stats table and the What works today line.
 
 ### Known limits
 
