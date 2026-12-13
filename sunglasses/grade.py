@@ -126,9 +126,10 @@ NOT_GRADED_REASONS = {
     "excluded": ("excluded", "a folder without agent files, left out by --exclude"),
     "left_out_folder": ("listed", "in a folder the grade never enters (see the limits)"),
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
-    "pointer_text": ("file", "holds a pointer to content kept elsewhere, not the content itself"),
+    "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
     "submodule_empty": ("listed", "a submodule named in .gitmodules whose folder holds no files here"),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
+    "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name"),
     "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
 }
 MAX_NOT_GRADED_SHOWN = 20
@@ -138,6 +139,7 @@ MAX_NOT_GRADED_SHOWN = 20
 MACHINE_GUARD = {
     "verified": ("Every MCP server on this machine runs through the guard and the route checked out.", None, None),
     "unverified": ("Every MCP server on this machine runs through the guard; the route has not been verified.", "sunglasses doctor", "see"),
+    "route_unknown": ("The check could not tell whether at least one MCP server on this machine runs through the guard.", "sunglasses doctor", "see"),
     "none": ("At least one MCP server on this machine is reached directly, without the guard.", "sunglasses install <server name>", "change"),
     "not_present": ("This machine has no MCP server to guard.", None, None),
     "unchecked": ("Not checked on this run.", "sunglasses doctor", "see"),
@@ -172,7 +174,7 @@ LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind tak
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
-    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out.",   # the list the collector skips
+    "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out; an agent file inside one is named and not graded, and costs nothing.",   # the list the collector skips
     "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
@@ -475,7 +477,13 @@ def _clean_scan(scan):
             held = seen.get(key)
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
                 seen[key] = one
-    unfinished = max(incomplete, time_limited)
+    # Two causes can fall on different files: count the union of the named files, never the larger of two counts.
+    named = set()
+    for key in ("partially_read", "time_limit_list"):
+        for entry in scan.get(key) or []:
+            if isinstance(entry, dict) and isinstance(entry.get("file"), str) and entry["file"]:
+                named.add(entry["file"])
+    unfinished = max(incomplete, time_limited, len(named))
     ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
     lowered_files = sorted(entry for key, entry in lowered.items() if key not in seen)
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
@@ -589,11 +597,80 @@ def _worse(a, b):
 _CUT_NAME = re.compile(r"\((?:at least )?([0-9]+) more agent files, not named\)\Z")
 
 
+# What a name left out by a flag looks like in the not-graded list: the exit code does not count these as unread when a floor is given,
+# because the letter already carries them. A cut list inside a left-out folder is the same folder, still left out by the flag.
+_LEFT_BY_FLAG = ("excluded", "excluded_file", "names_cut")
+# Reasons that cost nothing and change no exit: an ignore list and a folder the grade never enters. (A submodule folder with no files
+# here is listed and costs nothing in the letter, but it is something in scope that went unread, so the exit says so.)
+_COSTS_NOTHING = ("ignore_list", "left_out_folder", "names_cut_listed")
+
+
+def exit_facts(doc, not_graded, floor):
+    """The exit code and the facts behind it, so a reader of the JSON sees both without the code.
+
+    2 is the refusal and never gets here. With a floor: 1 when the printed letter is below it; else 3 when something in scope went
+    unread that was not left out by a flag; else 0. Without a floor: 3 when anything in scope went unread, flag or not.
+    Because 1 can hide a 3, both facts are always carried."""
+    sc = doc["scanned"]
+    reasons = [r for _n, r in not_graded]
+    incomplete = (any(sc[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered"))
+                  or any(r["state"] == "not_finished" for r in doc["checks"])
+                  or any(r not in _LEFT_BY_FLAG and r not in _COSTS_NOTHING for r in reasons))
+    by_flag = any(r in _LEFT_BY_FLAG for r in reasons)
+    unread_by_flag = any(r in ("excluded_file", "names_cut") for r in reasons)     # a folder with no agent file in it left nothing unread
+    below = None if floor is None else LETTER_ORDER.index(doc["letter"]) > LETTER_ORDER.index(floor)
+    if below:
+        code = 1
+    elif incomplete or (floor is None and unread_by_flag):
+        code = 3
+    else:
+        code = 0
+    return {"code": code, "floor": floor, "below_floor": below, "incomplete": bool(incomplete), "left_out_by_flag": bool(by_flag)}
+
+
+def _exit_words(facts):
+    """The first line's second half: the exit code and both facts, in plain words."""
+    part = []
+    if facts["floor"] is not None:
+        part.append("the letter is below the floor %s" % facts["floor"] if facts["below_floor"] else "the letter is at or above the floor %s" % facts["floor"])
+    part.append("something in scope was not read" if facts["incomplete"] else "nothing in scope went unread")
+    if facts["left_out_by_flag"]:
+        part.append("some was left out by a flag")
+    return "   Exit %d: %s." % (facts["code"], "; ".join(part))
+
+
+def _date_words(doc):
+    """What the date on a letter is: the one sentence for the four cases (live or saved scan, clock or typed date), the same in the text, the badge
+    title and its label. A saved scan or a typed date is never called a scan made on that day."""
+    from . import report_date
+    return report_date.statement_for(doc)
+
+
+_CUT_REASONS = ("names_cut", "names_cut_listed")
+
+
+def _cut_count(name, reason):
+    """How many names one cut pair stands for (1 for any other pair)."""
+    if reason in _CUT_REASONS:
+        found = _CUT_NAME.search(name)
+        if found:
+            return max(1, int(found.group(1)))
+    return 1
+
+
+def _shown_not_graded(not_graded):
+    """The rows that are printed: the cut summaries first (a summary is never pushed out of the list by the names before it), then the rest.
+    Returns (shown rows, how many NAMES the rows left out stand for)."""
+    ordered = [e for e in not_graded if e[1] in _CUT_REASONS] + [e for e in not_graded if e[1] not in _CUT_REASONS]
+    shown, hidden = ordered[:MAX_NOT_GRADED_SHOWN], ordered[MAX_NOT_GRADED_SHOWN:]
+    return shown, sum(_cut_count(n, r) for n, r in hidden)
+
+
 def _names_not_listed(not_graded):
     """How many agent files a cut list stands for beyond the one pair that says so (a pair of the reason names_cut carries the number)."""
     more = 0
     for name, reason in not_graded:
-        if reason == "names_cut":
+        if reason in ("names_cut", "names_cut_listed"):
             found = _CUT_NAME.search(name)
             if found:
                 more += max(0, int(found.group(1)) - 1)
@@ -865,19 +942,20 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     inspected_instr = 0 if staged is None else (staged["instructions_skills"] if inspected is None else min(inspected, staged["instructions_skills"]))
     if not scored:
         if flagged or not_graded_files:
-            named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
-            # Each name is counted once: a file left out is both a counter and a name in the not-graded list.
-            distinct = len({n for n, r in not_graded if NOT_GRADED_REASONS[r][0] in ("file", "folder", "excluded")})
+            named = ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0])
+            # Each name is counted once: a file left out is both a counter and a name in the not-graded list; a cut summary stands for its names.
+            distinct = (len({n for n, r in not_graded if NOT_GRADED_REASONS[r][0] in ("file", "folder", "excluded")})
+                        + sum(_cut_count(n, r) - 1 for n, r in not_graded if r == "names_cut"))
             extra = max(0, files_skipped + links_left_out + files_unreadable + folders_not_entered_n - distinct)
             raise GradeInputError("nothing to grade: %d file(s), folder(s) or link(s) were left out and nothing else was read%s" %
                                   (distinct + unfinished + extra, (": " + named) if named else ""))
         if not_graded:
             raise GradeInputError("nothing to grade: no agent-facing file was read; named and not graded: " +
-                                  ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN]))
+                                  ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0]))
         raise GradeInputError("nothing to grade: no agent-facing file was read")
     if staged is not None and sum(staged.values()) > 0 and scan_finished + inspected_instr == 0:
         # A letter needs at least one file on which a check or the scan finished; staging a file is not reading it.
-        named = ", ".join(display_name(n) for n, _r in not_graded[:MAX_NOT_GRADED_SHOWN])
+        named = ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0])
         raise GradeInputError("nothing to grade: no check or scan finished on any file it was given" + ((": " + named) if named else ""))
     total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
     letter = _band(total)
@@ -983,8 +1061,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "machine": machine_doc,
         "top_findings": top,
         "not_graded": {"count": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
-                       "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in not_graded[:MAX_NOT_GRADED_SHOWN]],
-                       "files_not_shown": max(0, len(not_graded) - MAX_NOT_GRADED_SHOWN),
+                       "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in _shown_not_graded(not_graded)[0]],
+                       "files_not_shown": _shown_not_graded(not_graded)[1],
                        "digest": hashlib.sha256(_canonical([[n, r] for n, r in not_graded]).encode("utf-8")).hexdigest()},
         "orders": {"count": len(order_findings),
                    "files": [{"file": f["file"], "line": f["line"], "id": f["id"], "name": f["name"], "severity": f["severity"]}
@@ -1005,6 +1083,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             "links_left_out": links_left_out,
             "files_unreadable": files_unreadable,
             "folders_not_entered": folders_not_entered_n,
+            "patterns_that_left_something_out": excluded,
             "not_graded": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
         },
         "tool_version": tool_version,
@@ -1072,7 +1151,7 @@ def render_badge(doc):
     if letter not in BADGE_COLORS or not valid_date(date):
         raise GradeInputError("the badge needs a graded document")
     width = _BADGE_LABEL_WIDTH + _BADGE_VALUE_WIDTH
-    title = "Sunglasses grade %s. Result of an automated scan on %s UTC." % (letter, date)
+    title = "Sunglasses grade %s. %s" % (letter, _date_words(doc))
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s">\n'
         '<title>%s</title>\n'
@@ -1114,7 +1193,8 @@ def render_text(doc):
     low = doc["lowered"]["in_instruction_files"]
     lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
              (f"   {ng} file(s) not graded" if ng else "") +
-             (f"   {low} lowered finding(s) in instruction files, listed below" if low else "")]
+             (f"   {low} lowered finding(s) in instruction files, listed below" if low else "") +
+             (_exit_words(doc["exit"]) if doc.get("exit") else "")]
     if doc["capped_by"]:
         lines.append(f"  {doc['cap_sentence']} The score alone would be {doc['banded_letter']}.")
     orders = doc["orders"]
@@ -1148,8 +1228,12 @@ def render_text(doc):
     if rc is not None:
         n_on = len(_gc.enabled_checks())
         who = "The check reads" if n_on == 1 else f"The {_gc.count_word()} checks read"
-        lines.append(f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s) to the end; "
-                     f"the scan finished {rc['config_files_finished']} config file(s)."
+        some_unfinished = any(r["state"] == "not_finished" for r in doc["checks"])
+        # "To the end" is said only when no check broke or ran out of time on any file; else it is "at least one check finished".
+        lines.append((f"  At least one of the checks finished on {rc['instruction_files_finished']} instruction file(s) and skill(s) "
+                      f"(the checks that did not finish are named below); " if some_unfinished else
+                      f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s) to the end; ")
+                     + f"the scan finished {rc['config_files_finished']} config file(s)."
                      + ("" if rc["instruction_files_finished"] == rc["instruction_files_read"] and rc["config_files_finished"] == rc["config_files_read"]
                         else f" Staged: {rc['instruction_files_read']} instruction file(s), {rc['config_files_read']} config file(s)."))
     lines.append("")
@@ -1207,8 +1291,8 @@ def render_text(doc):
             lines.append(f"  Folder   the folder's HEAD file names commit {gf['commit'][:12]}; the files were not compared with it")
         else:
             lines.append("  Folder   " + gf["words"])
-        lines.append(f"  Rules    set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")
-        set_flags = ([f"{rf['exclude_count']} pattern(s) left out"] if rf["exclude_count"] else []) + \
+        lines.append(f"  Rules    rule data set {doc['rule_set_digest'][:12]}; formula {rf['formula_version']}")
+        set_flags = ([f"{rf['exclude_count']} pattern(s) given, {doc['scanned']['patterns_that_left_something_out']} of them left something out"] if rf["exclude_count"] else []) + \
                     (["floor " + rf["fail_below"]] if rf["fail_below"] else []) + (["machine left out"] if rf["no_machine"] else []) + \
                     (["from a saved scan"] if rf["from_scan"] else [])
         lines.append("  Flags    " + (", ".join(set_flags) if set_flags else "none"))
@@ -1218,5 +1302,5 @@ def render_text(doc):
     lines.append("What this letter does not cover")
     lines.extend(f"  - {t}" for t in doc["known_limits"])
     lines.append("")
-    lines.append(f"Result of an automated scan on {doc['date']} UTC.  Input digest {doc['input_digest']}")
+    lines.append(f"{_date_words(doc)}  Input digest {doc['input_digest']}")
     return "\n".join(lines) + "\n"

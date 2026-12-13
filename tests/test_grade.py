@@ -562,7 +562,7 @@ def test_guard_and_evidence_mapping():
     assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "unchecked"      # a source that was never opened may hold any server
     assert gs({"inventory": [{"state": "WRAPPED"}, gone], "aggregate": "ROUTE_VERIFIED"}) == "unchecked"
     assert gs({"inventory": [{"state": "DIRECT"}, gone], "aggregate": "ROUTE_UNVERIFIED"}) == "none"             # a server reached directly is said whatever else is unread
-    assert gs({"inventory": [{"state": "UNVERIFIED"}], "aggregate": "ROUTE_UNVERIFIED"}) == "unverified"
+    assert gs({"inventory": [{"state": "UNVERIFIED"}], "aggregate": "ROUTE_UNVERIFIED"}) == "route_unknown"
     for bad in (None, [], {}, {"inventory": "x", "aggregate": "y"}, {"inventory": []}):
         assert gs(bad) == "unchecked"
     es = grade_inputs.evidence_state
@@ -846,7 +846,7 @@ def test_the_numbers_are_pinned_by_literals_not_by_the_tables_they_pin():
     assert grade.PENALTY == {"critical": 40, "high": 15, "medium": 5, "low": 1}
     assert grade.FORMULA_VERSION == 2 and grade.CHECK_PENALTY == 20
     assert grade.FILE_SECTIONS == ("agent_configs", "instructions_skills", "mcp_servers")
-    assert grade.GUARD_STATES == {"verified", "unverified", "none", "not_present", "unchecked"}
+    assert grade.GUARD_STATES == {"verified", "unverified", "route_unknown", "none", "not_present", "unchecked"}
     assert grade.EVIDENCE_STATES == {"verified", "limit", "no_log", "broken", "unchecked"}
     assert grade.LETTER_BANDS == ((90, "A"), (80, "B"), (70, "C"), (60, "D"))
     assert (grade.CAP_CRITICAL, grade.CAP_INCOMPLETE) == ("D", "D")
@@ -993,8 +993,12 @@ def test_a_staging_folder_that_cannot_be_made_is_refused_not_a_traceback(tmp_pat
     assert json.loads(capsys.readouterr().out)["graded"] is False
 
 
-def test_the_help_states_the_exit_order():
-    assert "2, then 1, then 3" in " ".join(cli.GRADE_HELP.split())
+def test_the_help_prints_the_exit_table():
+    words = " ".join(cli.GRADE_HELP.split())
+    for cell in ("2 refused before grading", "1 the printed letter is below it", "0 the letter is at or above it, and nothing in scope went unread",
+                 "3 the letter is at or above it, and something in scope went unread that you did not leave out",
+                 "3 anything in scope went unread, whether you left it out or not"):
+        assert cell in words, cell
 
 
 def test_the_children_use_the_guarded_launcher_and_the_folder_cannot_choose_what_they_import(tmp_path):
@@ -1439,14 +1443,15 @@ def test_a_name_with_a_line_break_a_backslash_a_colon_or_a_tab_is_read_and_shown
 
 
 def test_an_excluded_agent_file_caps_at_d_and_an_excluded_folder_without_one_caps_at_b(tmp_path):
-    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": HIDDEN, "vendor/readme.txt": "hello\n"})
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": HIDDEN, "extras/readme.txt": "hello\n"})
     code, doc = _json_run(folder, "--exclude", "tests/corpus")
     assert doc["not_graded"]["files"][0]["reason"] == "excluded_file" and doc["capped_by"] == "not_graded" and doc["letter"] == "D"
-    clean = _folder(tmp_path / "g", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "vendor/readme.txt": "hello\n"})
+    clean = _folder(tmp_path / "g", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "extras/readme.txt": "hello\n"})
     code, base = _json_run(clean)
     assert base["letter"] == "A" and base["not_graded"]["count"] == 0       # control: the folder read whole
-    code, doc = _json_run(clean, "--exclude", "vendor")
-    assert code == 0 and doc["letter"] == "A" and doc["not_graded"]["files"] == []       # nothing agent-facing was left out, so nothing is named or capped
+    code, doc = _json_run(clean, "--exclude", "extras")
+    assert code == 0 and doc["letter"] == "A" and [(f["file"], f["reason"]) for f in doc["not_graded"]["files"]] == [("extras", "excluded")]   # named, and nothing agent-facing was left out: no cap
+    assert doc["capped_by"] is None
     code, doc = _json_run(folder, "--exclude", "tests/corpus/CLAUDE.md")
     assert doc["not_graded"]["files"][0]["reason"] == "excluded_file" and doc["letter"] == "D"
 

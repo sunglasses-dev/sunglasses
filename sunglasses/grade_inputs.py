@@ -220,9 +220,11 @@ MAX_LISTED_IN_LEFT_OUT = 1000
 MAX_COUNTED_PAST_CUT = 200_000          # past the 1,000 named, files are only counted, up to this many
 
 
-def cut_name(folder, extra, at_least=False):
-    """The one pair that stands for the agent files of a folder past the list cut: the grade reads the number back out of it."""
-    return f"{folder}/ ({'at least ' if at_least else ''}{extra} more agent files, not named)"
+def cut_name(folder, extra, at_least=False, digest=None):
+    """The one pair that stands for the agent files of a folder past the list cut: the grade reads the number back out of it.
+    The digest is over every name that was counted and not named, in the order found, so two folders that differ in any of them differ here."""
+    mark = f" [names {digest}]" if digest else ""
+    return f"{folder}/{mark} ({'at least ' if at_least else ''}{extra} more agent files, not named)"
 
 
 def _list_agent_files(st_out, full_d, root, reason, already=0):
@@ -230,6 +232,7 @@ def _list_agent_files(st_out, full_d, root, reason, already=0):
     were named. Past the cut the files are only counted, and one pair says how many more there were. A folder that cannot be listed
     is named as such, and a link inside is named and not followed."""
     named, extra = 0, 0
+    names_seen = hashlib.sha256()
 
     def on_error(exc):
         where = getattr(exc, "filename", None)
@@ -254,13 +257,16 @@ def _list_agent_files(st_out, full_d, root, reason, already=0):
                 named += 1
             else:
                 extra += 1
+                names_seen.update(rel.encode("utf-8", "surrogatepass") + b"\0")        # hashed as found, kept or not
                 if extra >= MAX_COUNTED_PAST_CUT:
                     break
         if extra >= MAX_COUNTED_PAST_CUT:
             break
     if extra:
         rel_d = os.path.relpath(full_d, root).replace(os.sep, "/")
-        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT), "names_cut"))
+        # A folder the grade never enters (a dependency folder) is listed and costs nothing, cut or not; a folder the path rules cover is not.
+        cut_reason = "names_cut_listed" if reason == "left_out_folder" else "names_cut"
+        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT, digest=names_seen.hexdigest()[:16]), cut_reason))
     return named
 
 
@@ -343,7 +349,7 @@ def _run_config_check(st_out, rel, data):
         if st_out.checks.get(key) is None:
             continue                                      # a check this build does not have, or one that did not run
         st_out.checks[key][rel] = sorted(set(st_out.checks[key].get(rel, [])) | set(lines))
-    if _cc.read_in_part(data.decode("utf-8", errors="replace")):
+    if _cc.read_in_part(data.decode("utf-8", errors="replace"), rel):
         st_out.not_graded.append((rel, "read_in_part"))   # a string or a nesting past what the reader follows: said, not silent
         st_out.skipped += 1
 
@@ -553,7 +559,8 @@ def _folder_state(root, parts):
 
 
 def _name_missing_submodules(st_out, root):
-    """Each submodule .gitmodules names whose folder holds no files here is listed (no cap): its agent files were never in this folder."""
+    """Each submodule .gitmodules names whose folder holds no files here is listed (no cap in the letter; the exit says something in scope went unread):
+    its agent files were never in this folder. At most 200 paths of the file are looked at, and a longer list is cut without a count (a stated limit)."""
     path = os.path.join(root, ".gitmodules")
     try:
         got = _read_bounded(path, _MAX_GITMODULES)          # opened once, no link followed, never blocks, a plain file only
@@ -576,12 +583,24 @@ def _name_missing_submodules(st_out, root):
             st_out.not_graded.append((rel, "submodule_empty"))
 
 
+# The few PYTHON* variables a child may keep: they change how text is decoded or written, never what is imported or run at start-up.
+_KEEP_PYTHON_ENV = frozenset({"PYTHONIOENCODING", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "PYTHONHASHSEED"})
+
+
+def _grade_child_env():
+    """The environment of a grade child: no PYTHON* variable that decides what the child (or a worker it starts) imports or runs first,
+    and no user site, so a start-up file of the user's never runs inside a command that reads an untrusted folder."""
+    env = {k: v for k, v in child_env.scan_child_env().items() if not k.startswith("PYTHON") or k in _KEEP_PYTHON_ENV}
+    env["PYTHONNOUSERSITE"] = "1"
+    return env
+
+
 def _run(cmd, timeout):
     """Run one child of the grade. It starts in a fresh empty folder of ours, never in the folder the person ran the command from
     and never in the graded folder, so a file there is not found by the child's own start-up or by what it reads of "here"."""
     with tempfile.TemporaryDirectory(prefix="sunglasses-child-") as neutral:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=neutral,
-                              env=child_env.scan_child_env())
+                              env=_grade_child_env())
 
 
 def _child(*args):
@@ -639,7 +658,7 @@ def guard_state(doctor_doc):
     A source that doctor could not open is not a server and not a guard: it never counts as one. With nothing
     readable the state is 'unchecked'. Every readable server wrapped: 'verified' when the route passed its
     live check, else 'unverified'. Any server reached directly: 'none'. A server whose route is not known, and no server
-    reached directly: 'unverified'. A source that could not be read, with no server reached directly: 'unchecked'.
+    reached directly: 'route_unknown'. A source that could not be read, with no server reached directly: 'unchecked'.
     """
     if not isinstance(doctor_doc, dict):
         return "unchecked"
@@ -658,7 +677,7 @@ def guard_state(doctor_doc):
         return "unchecked"                     # a source that could not be read may hold any server: nothing is said about the machine
     if states == {"WRAPPED"}:
         return "verified" if aggregate == "ROUTE_VERIFIED" else "unverified"
-    return "unverified"                        # a server whose route is not known is neither wrapped nor reached directly
+    return "route_unknown"                     # a server whose route is not known is neither wrapped nor reached directly: said so, not printed as wrapped
 
 
 # The receipts exit codes that mean the chain itself failed, as opposed to a log we could not open.

@@ -11,16 +11,20 @@ that entry is the implicit one, and nothing else.
   * Python 3.11 and newer: the `-P` flag does exactly that.
   * Python 3.9 and 3.10 have no `-P`: a short start-up line does the same thing (`sys.path[0]`
     is '' under `-c`; it is dropped only when it is ''), then runs the module with `runpy`.
-`-I` is NOT used: it also drops the user site and every PYTHON* variable, so a copy of
-sunglasses installed with `pip install --user` would stop importing, and a hook that cannot
-import blocks every tool call. Entries a person put on the path on purpose (PYTHONPATH, an
-editable install, a source checkout reached through a .pth file) are left alone.
+`-I` is NOT used for the lines WRITTEN into a config file (the hook and the proxy wrapper): it also drops the user
+site and every PYTHON* variable, so a copy of sunglasses installed with `pip install --user` would stop importing, and a
+hook that cannot import blocks every tool call. Entries a person put on the path on purpose (PYTHONPATH, an editable
+install, a source checkout reached through a .pth file) are left alone there.
+
+A child we start ourselves (the scan, `doctor`, `receipts --verify`, the checks) IS started isolated, with `-I`: no PYTHON*
+variable and no user site decides what it imports, so a start-up file of the user's cannot run inside a command that reads
+an untrusted folder. It finds `sunglasses` through the package root below.
 
 THE PACKAGE ROOT, for a child we start ourselves. A child must still find `sunglasses` when
 its parent got the package from the current folder (an uninstalled checkout, our own test
 suite). So the parent hands the child its own package root in the start-up line, and the
-child appends it to the END of the path, and only when `sunglasses` cannot be found any other
-way. It is never put ahead of the standard library. It is the folder that holds the package the
+child puts it first only when the `sunglasses` it would import is not the one under that root (no
+other copy of the package, an older one installed beside the interpreter, ever wins). It is the folder that holds the package the
 parent itself imported, not a folder chosen by what is being scanned; it can be the scanned
 folder only when the checkout that holds the package is the thing being scanned.
 """
@@ -45,8 +49,9 @@ def package_root():
 def bootstrap(module, root=None):
     """One line of Python that drops the implicit first path entry, then runs `module` as `__main__`.
 
-    With `root`, the line also appends it to the END of `sys.path` when `sunglasses` is not
-    importable otherwise (see the module note). `module` and `root` are embedded as literals,
+    With `root`, the line also puts it FIRST on `sys.path` when the `sunglasses` the child would
+    import is not the one under `root` (or none can be imported): another copy installed beside
+    the interpreter never wins over the package the parent itself imported (see the module note). `module` and `root` are embedded as literals,
     so the child's own argv is left exactly as the caller built it.
     """
     parts = [
@@ -55,12 +60,16 @@ def bootstrap(module, root=None):
         "import importlib.util, runpy",
     ]
     if root is not None:
-        parts.append("importlib.util.find_spec('sunglasses') or sys.path.append(%r)" % (root,))
+        # Our own package root wins over any other copy of `sunglasses` on the path (an older one installed beside this interpreter):
+        # when the copy found is not the one under `root`, `root` goes first. It is the root of the package the parent itself imported.
+        parts.append("import os; _s = importlib.util.find_spec('sunglasses'); "
+                     "(_s is not None and _s.origin and os.path.realpath(os.path.dirname(os.path.dirname(_s.origin))) == os.path.realpath(%r)) "
+                     "or sys.path.insert(0, %r)" % (root, root))
     parts.append("runpy.run_module(%r, run_name='__main__', alter_sys=True)" % (module,))
     return "; ".join(parts)
 
 
-def child_argv(module, flags=("-B",)):
+def child_argv(module, flags=("-B", "-I")):
     """argv for a child we start with the running interpreter: `module` as `__main__`, with the guard."""
     argv = [sys.executable, *flags]
     if has_safe_path_flag():
