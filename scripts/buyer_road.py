@@ -32,6 +32,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -141,8 +142,9 @@ class Road:
         self.lines.append(text)
         print(text, flush=True)
 
-    def run(self, title, argv, code=0, has=(), lacks=(), cwd=None, env=None):
-        """Run one buyer step. `has` and `lacks` are plain strings that must / must not be in the output."""
+    def run(self, title, argv, code=0, has=(), lacks=(), cwd=None, env=None, any_of=()):
+        """Run one buyer step. `has` and `lacks` are plain strings that must / must not be in the output;
+        `any_of` is a tuple of strings of which at least one must be (for a line a release may word two ways)."""
         self.steps += 1
         shown = " ".join(str(a) for a in argv)
         self.say(f"\n== {title}\n$ {shown}")
@@ -156,6 +158,10 @@ class Road:
             problems.append(f"exit {proc.returncode}, expected {code}")
         problems += [f"missing: {s!r}" for s in has if s not in out]
         problems += [f"must not appear: {s!r}" for s in lacks if s in out]
+        if any_of and not any(s in out for s in any_of):
+            problems.append(f"none of {list(any_of)!r} appears")
+        if "Traceback (most recent call last)" in out:
+            problems.append("a Python traceback was printed")
         if problems:
             self.failed += 1
             self.say("FAILED STEP: " + title + " | " + "; ".join(problems))
@@ -163,6 +169,24 @@ class Road:
 
     def sg(self, title, *args, **kw):
         return self.run(title, [self.bin / "sunglasses", *args], **kw)
+
+    def split(self, title, argv, cwd=None, env=None):
+        """Run one step keeping stdout and stderr apart. Returns (exit code, stdout, stderr); the caller judges."""
+        self.steps += 1
+        self.say(f"\n== {title}\n$ " + " ".join(str(a) for a in argv))
+        proc = subprocess.run([str(a) for a in argv], cwd=cwd or self.repo, env=env or self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=600)
+        self.say(proc.stdout.rstrip("\n"))
+        if proc.stderr.strip():
+            self.say("[stderr] " + proc.stderr.rstrip("\n"))
+        self.say(f"[exit {proc.returncode}]")
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def judge(self, title, ok, why):
+        """Record the verdict for a step that `split` ran."""
+        if not ok:
+            self.failed += 1
+            self.say("FAILED STEP: " + title + " | " + why)
 
 
 def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
@@ -192,8 +216,11 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
 
     r.sg("the version", "--version", has=("sunglasses",))
     r.sg("licence status before anything", "licence", "status", code=1, has=("No licence file found",))
-    free = r.sg("the free report", "grade", "--no-machine", has=("Sunglasses grade", "Known limits", "Result of an automated scan on", " UTC"),
+    free = r.sg("the free report", "grade", "--no-machine", has=("Sunglasses grade", "Result of an automated scan on", " UTC"),
+                any_of=("Known limits", "What this letter does not cover"),
                 lacks=("Fix texts from pack",))
+    r.sg("the free report with the machine block (what a buyer runs with no flag)", "grade", code=0,
+         has=("This machine",))
     r.sg("a licence that does not match its signature is refused", "licence", "install",
          kit_dir / "licence_tampered.json", "--pack", dl / "test-pack.sgpack", code=1, has=("Not installed",))
     r.sg("an expired licence is refused", "licence", "install", kit_dir / "licence_expired.json",
@@ -208,6 +235,23 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
     r.sg("step 2: install the licence and the pack", "licence", "install", dl / "licence.json",
          "--pack", dl / "test-pack.sgpack", has=("Licence installed", "Pack installed"))
     r.sg("licence status after install", "licence", "status", has=("Licence ok", "Pack ok"))
+    if os.name == "posix":
+        r.steps += 1
+        paid_dir = r.home / ".sunglasses" / "paid"
+        wrong, seen = [], 0
+        try:
+            for here, dirs, files in os.walk(paid_dir):
+                for name, want in [(d, 0o700) for d in dirs] + [(f, 0o600) for f in files]:
+                    seen += 1
+                    got = stat.S_IMODE(os.stat(os.path.join(here, name)).st_mode)
+                    if got != want:
+                        wrong.append(f"{os.path.relpath(os.path.join(here, name), paid_dir)} is {got:o}, expected {want:o}")
+            if stat.S_IMODE(paid_dir.stat().st_mode) != 0o700:
+                wrong.append("the paid folder itself is not 0700")
+        except OSError as exc:
+            wrong.append(f"cannot read the paid folder ({type(exc).__name__})")
+        r.say(f"\n== the paid folder is owner only: every folder 0700, every file 0600\n(read) {paid_dir}: {seen} entries, wrong: {wrong or 'none'}")
+        r.judge("the paid folder is owner only", seen > 0 and not wrong, "; ".join(wrong) or "the folder is empty")
     keyout = r.sg("step 3: make your key", "receipts", "init", has=("Receipt key created", "fingerprint"))
     found = HEX64.findall(keyout)
     if not found:
@@ -226,12 +270,36 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
     else:
         r.say("FAILED STEP: no report file was written")
         r.failed += 1
+    r.steps += 1
+    r.say("\n== the report file is signed by the buyer's key: format 1, a 128 hex signature, the signer is the key from step 3, a fix text for each failed check")
+    try:
+        doc = json.loads(report.read_text())
+        att = doc.get("attestation") or {}
+        signed = (doc.get("paid_format") == 1 and isinstance(att.get("signature"), str)
+                  and re.fullmatch(r"[0-9a-f]{128}", att["signature"]) is not None and att.get("signer_fp") == fp
+                  and any(row.get("fix") for row in doc.get("check_fixes", [])))
+    except Exception:
+        signed = False
+    r.say(f"(read) {report}: signed {signed}")
+    r.judge("the report file is signed by the buyer's key", signed, "see the line above")
     r.sg("step 5: check it with the fingerprint", "verify", report, "--key-fp", fp,
          has=("SIGNATURE_OK", "DIGEST_OK", "KEY_TRUSTED"))
     r.sg("check it with the wrong fingerprint", "verify", report, "--key-fp", "0" * 64, code=1,
          has=("EXPECTED_KEY_MISMATCH",), lacks=("KEY_TRUSTED",))
     r.sg("check it without any fingerprint (signature holds, signer unknown)", "verify", report, code=3,
-         has=("SIGNATURE_OK",), lacks=("KEY_TRUSTED",))
+         has=("SIGNATURE_OK", "KEY_UNTRUSTED"), lacks=("KEY_TRUSTED",))
+    # (e) verify needs no licence, no pack and no key on the checking machine: a second empty home, the file alone
+    second_home, second_desk = work / "second-home", work / "second-desk"
+    second_home.mkdir()
+    second_desk.mkdir()
+    shutil.copy(report, second_desk / "report.json")
+    env2 = dict(r.env, HOME=str(second_home), USERPROFILE=str(second_home))
+    r.run("verify in a second empty home with only the report file", [r.bin / "sunglasses", "verify",
+          second_desk / "report.json", "--key-fp", fp], cwd=second_desk, env=env2, has=("KEY_TRUSTED",))
+    r.steps += 1
+    r.say("\n== the second home gained no licence, no pack and no key from checking")
+    r.judge("checking leaves the second home empty", not (second_home / ".sunglasses" / "paid").exists(),
+            f"{second_home / '.sunglasses' / 'paid'} exists")
     try:
         doc = json.loads(report.read_text())
         doc["letter"] = "A" if doc.get("letter") != "A" else "B"
@@ -280,6 +348,29 @@ def road(tree: pathlib.Path, work: pathlib.Path, python: str) -> int:
         r.say(f"FAILED STEP: the paid report must hold as many rows as the grade counts ({own}), "
               f"it shows {shown} and holds {held}")
         r.failed += 1
+    # (f) --json with --report: stdout is the report file, the signing notice goes to stderr
+    report_json = work / "report_json.json"
+    code, out, err = r.split("the signed report with --json: stdout is the report file",
+                             [r.bin / "sunglasses", "grade", "--no-machine", "--json", "--report", report_json])
+    try:
+        same = code == 0 and json.loads(out) == json.loads(report_json.read_text())
+    except Exception:
+        same = False
+    r.judge("--json --report", same and "Signed with your receipts key" in err,
+            f"exit {code}; stdout equals the file: {same}; signing notice on stderr: {'Signed with your receipts key' in err}")
+    # (g) the report with the machine block: a guidance row per machine state, still signed
+    machine_report = work / "report_machine.json"
+    mtext = r.sg("the signed report with the machine block", "grade", "--report", machine_report,
+                 has=("This machine", "Signed with your receipts key"))
+    try:
+        mdoc = json.loads(machine_report.read_text())
+        rows = [row.get("fix_key") for row in mdoc.get("guidance", [])]
+        mok = "attestation" in mdoc and bool(rows)
+    except Exception:
+        rows, mok = [], False
+    r.steps += 1
+    r.say(f"\n== the machine block adds guidance rows to the signed file\n(read) {machine_report}: guidance rows {rows}")
+    r.judge("guidance rows in the signed file", mok, "no attestation or no guidance rows")
     # Same folder, same date, same bytes (the page and the help text both say so).
     one = r.run("the free report twice with a fixed date is the same bytes",
                 [r.bin / "sunglasses", "grade", "--no-machine", "--date", "2026-01-02"])
