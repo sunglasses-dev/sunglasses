@@ -220,6 +220,11 @@ MAX_LISTED_IN_LEFT_OUT = 1000
 MAX_COUNTED_PAST_CUT = 200_000          # past the 1,000 named, files are only counted, up to this many
 
 
+def cut_name(folder, extra, at_least=False):
+    """The one pair that stands for the agent files of a folder past the list cut: the grade reads the number back out of it."""
+    return f"{folder}/ ({'at least ' if at_least else ''}{extra} more agent files, not named)"
+
+
 def _list_agent_files(st_out, full_d, root, reason, already=0):
     """Name (never open) the agent files under a folder that is left out, one pair each, up to MAX_LISTED_IN_LEFT_OUT. Returns how many
     were named. Past the cut the files are only counted, and one pair says how many more there were. A folder that cannot be listed
@@ -254,9 +259,8 @@ def _list_agent_files(st_out, full_d, root, reason, already=0):
         if extra >= MAX_COUNTED_PAST_CUT:
             break
     if extra:
-        more = f"{extra}" if extra < MAX_COUNTED_PAST_CUT else f"at least {extra}"
         rel_d = os.path.relpath(full_d, root).replace(os.sep, "/")
-        st_out.not_graded.append((f"{rel_d}/ ({more} more agent files, not named)", "names_cut"))
+        st_out.not_graded.append((cut_name(rel_d, extra, at_least=extra >= MAX_COUNTED_PAST_CUT), "names_cut"))
     return named
 
 
@@ -624,7 +628,8 @@ def guard_state(doctor_doc):
 
     A source that doctor could not open is not a server and not a guard: it never counts as one. With nothing
     readable the state is 'unchecked'. Every readable server wrapped: 'verified' when the route passed its
-    live check, else 'unverified'. Any server reached directly: 'none'.
+    live check, else 'unverified'. Any server reached directly: 'none'. A server whose route is not known, and no server
+    reached directly: 'unverified'. A source that could not be read, with no server reached directly: 'unchecked'.
     """
     if not isinstance(doctor_doc, dict):
         return "unchecked"
@@ -637,9 +642,13 @@ def guard_state(doctor_doc):
     if not entries:
         return "unchecked" if unread else "not_present"
     states = {e.get("state") for e in entries}
+    if "DIRECT" in states:
+        return "none"                          # a server reached directly is a fact whatever else could not be read
+    if unread:
+        return "unchecked"                     # a source that could not be read may hold any server: nothing is said about the machine
     if states == {"WRAPPED"}:
-        return "verified" if aggregate == "ROUTE_VERIFIED" and not unread else "unverified"
-    return "none"
+        return "verified" if aggregate == "ROUTE_VERIFIED" else "unverified"
+    return "unverified"                        # a server whose route is not known is neither wrapped nor reached directly
 
 
 # The receipts exit codes that mean the chain itself failed, as opposed to a log we could not open.
