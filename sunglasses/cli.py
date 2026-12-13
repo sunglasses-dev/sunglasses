@@ -3190,9 +3190,16 @@ def _verify_folder(folder, raw, verdict, code):
     except Exception:
         print(f"  {RED}The folder was not compared:{RESET} something unexpected stopped the check. Nothing was changed.")
         return attest.EXIT_USAGE
-    colour = GREEN if result.code == receiver_check.MATCH else (RED if result.code == receiver_check.DIFFER else YELLOW)
+    pinned = bool(getattr(verdict, "trusted", False))
+    if result.code == receiver_check.MATCH:
+        colour = GREEN if pinned else ""         # a match with a key nobody pinned is not shown as good news
+    else:
+        colour = RED if result.code == receiver_check.DIFFER else YELLOW
     for line in result.lines:
-        print(f"  {colour}{printable(line)}{RESET}")
+        print(f"  {colour}{printable(line)}{RESET if colour else ''}")
+    if result.code == receiver_check.MATCH and not pinned:
+        print(f"  {YELLOW}The folder matches, but the report's key was not pinned, so who signed it is not shown. "
+              f"Pin the fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
     return code if result.code == receiver_check.MATCH else result.code
 
 
@@ -4490,7 +4497,8 @@ def main():
     verify_parser.add_argument(
         "--folder", metavar="DIR", default=None,
         help="After the signature holds, compare the files the report says were graded with this folder and name "
-             "every file that changed, is gone, or is a new agent file. Needs no licence; it is a compare, not a new grade.")
+             "every file that changed, is gone, or is a new agent file. Needs no licence; it is a compare, not a new grade. "
+             "A file over 2 MiB is compared by the part the grade read. Without --key-fp a match does not show who signed.")
     verify_parser.set_defaults(func=cmd_verify)
 
     licence_parser = subparsers.add_parser(
