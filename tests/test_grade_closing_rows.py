@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sunglasses import grade  # noqa: E402
 import test_grade as tg  # noqa: E402
+from test_grade import _the_two_checks_another_file_holds  # noqa: E402,F401  (autouse: the five checks run in this file too)
 
 TWO_CONFIGS = {"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 1}
 
@@ -173,3 +174,58 @@ def test_a8_the_refusal_counts_names_not_rows():
     with pytest.raises(grade.GradeInputError) as err:
         tg._grade(tg._scan(scanned=0), staged={"agent_configs": 0, "instructions_skills": 0, "mcp_servers": 0}, checks=None, not_graded=rows)
     assert "8 file(s)" in str(err.value)
+
+
+# ---- B1: the exit contract, one row per cell; the JSON carries both facts every time
+
+def _exit_run(tmp_path, files, *extra, links=()):
+    import json
+    import tempfile
+    folder = tmp_path / "f"
+    for rel, text in files.items():
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text(text)
+    for rel, target in links:
+        os.symlink(target, str(folder / rel))
+    done = tg._run(str(folder), "--no-machine", "--date", tg.DATE, "--json", *extra)
+    return done.returncode, (json.loads(done.stdout) if done.stdout.strip().startswith("{") and "exit" in done.stdout else {})
+
+
+def test_b1_a_refusal_is_2(tmp_path):
+    code, doc = _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n"}, "--fail-below", "Q")
+    assert code == 2
+
+
+def test_b1_with_a_floor_a_letter_below_it_is_1_and_still_says_what_went_unread(tmp_path):
+    code, doc = _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n", "extras/AGENTS.md": "x\n"}, "--exclude", "extras", "--fail-below", "A")
+    assert code == 1 and doc["exit"]["below_floor"] is True and doc["exit"]["left_out_by_flag"] is True and doc["exit"]["code"] == 1
+
+
+def test_b1_with_a_floor_only_what_was_left_out_by_flag_is_0(tmp_path):
+    code, doc = _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n", "extras/AGENTS.md": "x\n"}, "--exclude", "extras", "--fail-below", "F")
+    assert code == 0 and doc["exit"] == {"code": 0, "floor": "F", "below_floor": False, "incomplete": False, "left_out_by_flag": True}
+
+
+def test_b1_with_a_floor_something_unread_that_was_not_left_out_is_3(tmp_path):
+    code, doc = _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n"}, "--fail-below", "F", links=[("AGENTS.md", "nowhere.md")])
+    assert code == 3 and doc["exit"]["incomplete"] is True and doc["exit"]["left_out_by_flag"] is False and doc["exit"]["below_floor"] is False
+
+
+def test_b1_without_a_floor_what_was_left_out_by_flag_is_3(tmp_path):
+    code, doc = _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n", "extras/AGENTS.md": "x\n"}, "--exclude", "extras")
+    assert code == 3 and doc["exit"]["floor"] is None and doc["exit"]["below_floor"] is None and doc["exit"]["left_out_by_flag"] is True
+
+
+def test_b1_without_a_floor_everything_read_is_0_and_the_first_line_says_so(tmp_path):
+    code, doc = _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n"})
+    assert code == 0 and doc["exit"]["incomplete"] is False
+    folder = tmp_path / "f"
+    first = tg._run(str(folder), "--no-machine", "--date", tg.DATE).stdout.splitlines()[0]
+    assert "Exit 0: nothing in scope went unread." in first
+
+
+def test_b1_the_first_line_says_both_when_a_floor_is_given(tmp_path):
+    _exit_run(tmp_path, {"CLAUDE.md": "Run the tests.\n", "extras/AGENTS.md": "x\n"})
+    folder = tmp_path / "f"
+    done = tg._run(str(folder), "--no-machine", "--date", tg.DATE, "--exclude", "extras", "--fail-below", "A")
+    assert done.returncode == 1 and "Exit 1: the letter is below the floor A; nothing in scope went unread; some was left out by a flag." in done.stdout.splitlines()[0]

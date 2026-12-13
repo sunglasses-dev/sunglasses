@@ -993,8 +993,12 @@ def test_a_staging_folder_that_cannot_be_made_is_refused_not_a_traceback(tmp_pat
     assert json.loads(capsys.readouterr().out)["graded"] is False
 
 
-def test_the_help_states_the_exit_order():
-    assert "2, then 1, then 3" in " ".join(cli.GRADE_HELP.split())
+def test_the_help_prints_the_exit_table():
+    words = " ".join(cli.GRADE_HELP.split())
+    for cell in ("2 refused before grading", "1 the printed letter is below it", "0 the letter is at or above it, and nothing in scope went unread",
+                 "3 the letter is at or above it, and something in scope went unread that you did not leave out",
+                 "3 anything in scope went unread, whether you left it out or not"):
+        assert cell in words, cell
 
 
 def test_the_children_use_the_guarded_launcher_and_the_folder_cannot_choose_what_they_import(tmp_path):
