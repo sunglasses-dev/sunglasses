@@ -1565,3 +1565,56 @@ def test_five_config_files_with_one_finding_each_are_five_files_with_findings():
     scan = _scan(*[(n, [("R-1", "high")]) for n in names])
     doc = _grade(scan, staged={"agent_configs": 1, "instructions_skills": 1, "mcp_servers": 4})
     assert doc["scanned"]["files_with_findings"] == 5
+
+
+# ------------------------------------------------ what the paid view reads: every finding, every file read, one digest
+
+def test_the_graded_document_is_a_plain_dict_with_the_two_paid_attributes():
+    scan = _scan(*[("pkg%d/mcp.json" % i, [("R-%d" % i, "high")]) for i in range(7)], ("sub/.mcp.json", [("R-x", "critical")]))
+    doc = _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 8})
+    assert isinstance(doc, dict) and len(doc["top_findings"]) == 3
+    assert len(doc.all_findings) == 8 and doc.all_findings[0]["severity"] == "critical"
+    assert set(doc.all_findings[0]) == {"id", "name", "severity", "category", "section", "file", "line"}
+    assert json.loads(grade.render_json(doc)) == json.loads(json.dumps(dict(doc)))
+    assert not hasattr(dict(doc), "all_findings")
+
+
+def test_a_finding_line_is_kept_when_the_scan_gives_one_and_none_otherwise():
+    scan = _scan(("a/mcp.json", [("R-1", "high")]))
+    scan["file_results"][0]["findings"][0]["line"] = 12
+    doc = _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 1})
+    assert doc.all_findings[0]["line"] == 12
+    scan["file_results"][0]["findings"][0]["line"] = "twelve"
+    assert _grade(scan, staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 1}).all_findings[0]["line"] is None
+
+
+def test_every_file_read_is_listed_with_its_hash_and_one_digest(tmp_path):
+    files = {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "sub/AGENTS.md": CLEAN_MD + "more\n"}
+    folder = _folder(tmp_path / "f", files)
+    code, doc = _json_run(folder)
+    got = {e["file"]: e for e in doc["files_read"]["files"]}
+    assert set(got) == set(files) and doc["files_read"]["count"] == 3 and doc["files_read"]["files_not_shown"] == 0
+    import hashlib
+    for name, body in files.items():
+        assert got[name]["sha256"] == hashlib.sha256(body.encode()).hexdigest()
+    assert got[".mcp.json"]["section"] == "mcp_servers" and got["CLAUDE.md"]["section"] == "instructions_skills"
+    assert re.fullmatch(r"[0-9a-f]{64}", doc["files_read"]["digest"])
+    assert _json_run(folder)[1]["files_read"]["digest"] == doc["files_read"]["digest"]
+    (folder / "CLAUDE.md").write_text(CLEAN_MD + "changed\n")
+    assert _json_run(folder)[1]["files_read"]["digest"] != doc["files_read"]["digest"]
+
+
+def test_the_list_is_capped_but_the_digest_and_the_attribute_cover_all(monkeypatch):
+    monkeypatch.setattr(grade, "MAX_FILES_READ_SHOWN", 3)
+    rows = [("f%02d.md" % i, "instructions_skills", "%064x" % i) for i in range(10)]
+    doc = _grade(_scan(), staged={"agent_configs": 0, "instructions_skills": 10, "mcp_servers": 0}, files_read=rows)
+    assert doc["files_read"]["count"] == 10 and len(doc["files_read"]["files"]) == 3 and doc["files_read"]["files_not_shown"] == 7
+    assert len(doc.files_read_full) == 10
+    other = _grade(_scan(), staged={"agent_configs": 0, "instructions_skills": 10, "mcp_servers": 0}, files_read=rows[:-1] + [("f09.md", "instructions_skills", "%064x" % 99)])
+    assert other["files_read"]["digest"] != doc["files_read"]["digest"] and other["input_digest"] != doc["input_digest"]
+
+
+@pytest.mark.parametrize("bad", [[("../x", "instructions_skills", "0" * 64)], [("a.md", "nope", "0" * 64)], [("a.md", "instructions_skills", "zz")], [("a.md",)], ["a.md"]])
+def test_a_file_read_that_is_not_well_formed_is_refused(bad):
+    with pytest.raises(grade.GradeInputError):
+        _grade(_scan(), staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, files_read=bad)

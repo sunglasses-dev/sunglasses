@@ -20,6 +20,7 @@ Nothing here reads a key, a token or a file's content into the grade.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import shutil
@@ -62,7 +63,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -76,6 +77,7 @@ class Staged:
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
         self.check_seconds = 0.0
+        self.read_files = []        # [(name, section, sha256 of the bytes read)] for every file the grade read
         self.skipped = 0
         self.links = 0
         self.unreadable = 0
@@ -342,6 +344,7 @@ def stage_files(root, dest, exclude=()):
                 left("changed_while_read", "skipped")
                 continue
             st_out.total_bytes += len(data)
+            st_out.read_files.append((rel, section, hashlib.sha256(data).hexdigest()))
             if use_checks:
                 # The five checks read it from the bytes in hand. An instruction file is not copied; a prompt file or a
                 # rules file under the config rules is read here and also copied for the scan.
