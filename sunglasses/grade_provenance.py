@@ -24,6 +24,7 @@ Comparing the files with the commit is not done here. Nothing here opens a netwo
 """
 from __future__ import annotations
 
+import dataclasses
 import errno
 import hashlib
 import json
@@ -286,14 +287,21 @@ def no_folder():
 
 
 def rule_set_digest():
-    """sha256 over every shipped rule (sorted by id, keys sorted) and the names of the checks that are switched on."""
-    from . import grade_checks
+    """sha256 over every shipped rule (sorted by id, keys sorted), the path rules and the table of places agent files are looked for,
+    and the names of the checks that are switched on."""
+    from . import grade, grade_agent_locations, grade_checks
     from .mechanisms import MECHANISM_PATTERNS
     from .patterns import PATTERNS
     h = hashlib.sha256()
     for rule in sorted([*PATTERNS, *MECHANISM_PATTERNS], key=lambda r: str(r.get("id"))):
         h.update(json.dumps(rule, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("ascii"))
         h.update(b"\n")
+    # which files are read at all: the path rules and the table of places each tool looks, so two builds that read different
+    # files do not print one digest
+    paths = [[name, [[p.pattern, p.flags] for p in patterns]] for name, patterns in grade._COMPILED_RULES]
+    places = [dataclasses.astuple(row) for row in grade_agent_locations.LOCATIONS]
+    h.update(b"paths:" + json.dumps(paths, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n")
+    h.update(b"places:" + json.dumps(places, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n")
     h.update(("checks:" + ",".join(grade_checks.enabled_keys())).encode("ascii"))
     return h.hexdigest()
 
