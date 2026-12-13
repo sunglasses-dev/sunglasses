@@ -54,7 +54,7 @@ Sunglasses grade  D  ...   Exit 0: the letter is at or above the floor F; nothin
 
 ```
 sunglasses grade . --fail-below F
-Sunglasses grade  D  ...   Exit 3: the letter is at or above the floor F; something in scope ... (the line goes on to say it went unread)
+Sunglasses grade  D  ...   Exit 3: the letter is at or above the floor F; something in scope was not read.
 ```
 
 **3, no floor, something left out by a flag.** Without `--fail-below`, a left-out agent file ends the run with 3 even though you chose it.
