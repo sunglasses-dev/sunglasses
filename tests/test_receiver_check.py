@@ -346,3 +346,34 @@ def test_a_report_that_lists_one_name_twice_is_not_compared():
     entries = [("CLAUDE.md", "instructions_skills", H(1)), ("CLAUDE.md", "instructions_skills", H(2))]
     result = receiver_check.compare(_doc(entries), ".", reader=_reader(entries))
     assert result.code == 2 and "not in the shape" in result.lines[0]
+
+
+def _folder_lines(monkeypatch, report, root, fp):
+    """What `verify --folder` prints for the folder, with the colours marked (main() switches them off when there is no terminal)."""
+    for name, mark in (("GREEN", "<G>"), ("YELLOW", "<Y>"), ("RED", "<R>"), ("RESET", "</>")):
+        monkeypatch.setattr(cli, name, mark)
+    raw = report.read_bytes()
+    verdict = attest.verify_report(raw, key_fp=fp)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cli._verify_folder(str(root), raw, verdict, verdict.exit_code())
+    return code, out.getvalue()
+
+
+def test_a_match_with_no_pinned_key_is_not_shown_as_good_news_and_says_who_signed_is_not_shown(made, monkeypatch):
+    root, report, fp = made
+    code, out = _folder_lines(monkeypatch, report, root, None)
+    line = next(l for l in out.splitlines() if "The folder matches the report" in l)
+    assert code == 3 and "<G>" not in line
+    assert "the report's key was not pinned, so who signed it is not shown" in out
+    code, out = _folder_lines(monkeypatch, report, root, fp)
+    line = next(l for l in out.splitlines() if "The folder matches the report" in l)
+    assert code == 0 and "<G>" in line and "was not pinned" not in out
+
+
+def test_the_match_says_a_file_over_the_read_limit_is_compared_by_the_part_the_grade_read(made, monkeypatch):
+    root, report, fp = made
+    code, out = _verify(monkeypatch, report, root, fp)
+    assert "A file over 2 MiB is compared by the part the grade read, its first 2 MiB; a change after that part is not seen." in out
+    (root / "AGENTS.md").write_text("x\n")
+    assert "compared by the part the grade read" not in _verify(monkeypatch, report, root, fp)[1]
