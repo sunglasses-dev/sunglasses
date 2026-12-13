@@ -296,14 +296,14 @@ def test_the_cap_sentence_is_printed_only_when_a_cap_was_applied():
 
 def test_the_scan_read_line_counts_files_the_scan_finished_not_files_staged():
     doc = _grade(_scan(scanned=0), staged={"agent_configs": 2, "instructions_skills": 1, "mcp_servers": 0})
-    text = grade.render_text(doc)
-    assert "The scan read 2" not in text
+    text = " ".join(grade.render_text(doc).split())
+    assert "the scan finished 0 config file(s). Staged: 1 instruction file(s), 2 config file(s)." in text
 
 
 def test_the_scan_read_line_names_the_files_it_finished_on():
     """Control for the row above."""
     doc = _grade(_scan((".claude/settings.json", [("A-1", "low")]), scanned=2), staged={"agent_configs": 2, "instructions_skills": 1, "mcp_servers": 0})
-    assert "2" in grade.render_text(doc)
+    assert "the scan finished 2 config file(s)." in " ".join(grade.render_text(doc).split())
 
 
 def test_a_priced_order_in_a_section_with_no_score_is_found_not_priced():
@@ -323,7 +323,8 @@ def test_a_priced_order_in_a_scored_section_still_says_priced():
 
 def test_a_server_route_that_is_unknown_is_not_printed_as_reached_directly():
     doctor = {"aggregate": "ROUTE_UNVERIFIED", "inventory": [{"name": "a", "state": "UNVERIFIED"}]}
-    assert gi.guard_state(doctor) != "none"
+    assert gi.guard_state(doctor) == "route_unknown"
+    assert not grade.MACHINE_GUARD[gi.guard_state(doctor)][0].startswith("Every MCP server")
 
 
 def test_a_server_reached_directly_is_still_said_to_be_reached_directly():
