@@ -43,6 +43,9 @@ def lines(doc) -> tuple:
     unlisted = _count(doc.get("findings_not_shown"))
     if isinstance(listed, list) and unlisted is not None and len(listed) <= _BOUND:
         parts.append("%d finding(s)" % (len(listed) + unlisted))
+    rows = doc.get("checks")
+    if isinstance(rows, list) and len(rows) <= 100 and all(isinstance(r, dict) for r in rows):
+        parts.append("%d check(s) failed" % sum(1 for r in rows if r.get("state") == "fail"))
     if parts:
         out.append("counts     " + "; ".join(parts))
     digest = doc.get("rule_set_digest")

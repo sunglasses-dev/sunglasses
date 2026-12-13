@@ -24,6 +24,8 @@ BODY = {
     "files_read": {"count": 41, "digest": DIGEST, "files": [], "files_not_shown": 41},
     "not_graded": {"count": 2, "files": [], "files_not_shown": 2},
     "findings_all": [{"id": "X-1"}, {"id": "X-2"}, {"id": "X-3"}], "findings_not_shown": 4,
+    "checks": [{"key": "hidden_text", "state": "pass"}, {"key": "fetch_and_run", "state": "fail"}, {"key": "approvals_off", "state": "fail"},
+               {"key": "secret_sent_out", "state": "not_run"}],
 }
 KW = dict(date="2026-12-15", tool_version="0.6.37", formula_version=2)
 
@@ -52,7 +54,7 @@ def test_a_full_pass_prints_the_commit_the_counts_and_the_rule_set(monkeypatch, 
     code, out = _verify(monkeypatch, str(path), "--key-fp", fp)
     assert code == 0
     assert "graded     commit 0123456789ab; changes outside it" in out
-    assert "counts     41 file(s) read; 2 agent file(s) not graded; 7 finding(s)" in out
+    assert "counts     41 file(s) read; 2 agent file(s) not graded; 7 finding(s); 2 check(s) failed" in out
     assert "rules      set abababababab; date given by hand" in out
 
 
@@ -155,3 +157,12 @@ def test_a_member_with_a_control_character_cannot_be_signed_so_it_cannot_reach_v
     body["graded_folder"]["words"] = "x\x1b[31m"
     with pytest.raises(attest.NotSignable):
         attest.sign_report(body, tmp_path / "home", **KW)
+
+
+@pytest.mark.parametrize("rows", [HOSTILE, [HOSTILE], [{"state": HOSTILE}], [{"state": "fail"}] * 101, {"state": "fail"}])
+def test_a_checks_member_of_another_shape_adds_no_count_and_no_text(rows):
+    body = copy.deepcopy(BODY)
+    body["checks"] = rows
+    text = " ".join(report_summary.lines(body))
+    assert "check(s) failed" not in text or rows == [{"state": HOSTILE}] and "0 check(s) failed" in text
+    assert "IGNORE" not in text
