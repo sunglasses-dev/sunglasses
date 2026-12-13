@@ -1443,14 +1443,15 @@ def test_a_name_with_a_line_break_a_backslash_a_colon_or_a_tab_is_read_and_shown
 
 
 def test_an_excluded_agent_file_caps_at_d_and_an_excluded_folder_without_one_caps_at_b(tmp_path):
-    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": HIDDEN, "vendor/readme.txt": "hello\n"})
+    folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "tests/corpus/CLAUDE.md": HIDDEN, "extras/readme.txt": "hello\n"})
     code, doc = _json_run(folder, "--exclude", "tests/corpus")
     assert doc["not_graded"]["files"][0]["reason"] == "excluded_file" and doc["capped_by"] == "not_graded" and doc["letter"] == "D"
-    clean = _folder(tmp_path / "g", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "vendor/readme.txt": "hello\n"})
+    clean = _folder(tmp_path / "g", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "extras/readme.txt": "hello\n"})
     code, base = _json_run(clean)
     assert base["letter"] == "A" and base["not_graded"]["count"] == 0       # control: the folder read whole
-    code, doc = _json_run(clean, "--exclude", "vendor")
-    assert code == 0 and doc["letter"] == "A" and doc["not_graded"]["files"] == []       # nothing agent-facing was left out, so nothing is named or capped
+    code, doc = _json_run(clean, "--exclude", "extras")
+    assert code == 0 and doc["letter"] == "A" and [(f["file"], f["reason"]) for f in doc["not_graded"]["files"]] == [("extras", "excluded")]   # named, and nothing agent-facing was left out: no cap
+    assert doc["capped_by"] is None
     code, doc = _json_run(folder, "--exclude", "tests/corpus/CLAUDE.md")
     assert doc["not_graded"]["files"][0]["reason"] == "excluded_file" and doc["letter"] == "D"
 
