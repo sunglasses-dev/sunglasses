@@ -373,6 +373,7 @@ _PACK_WHY = {
     "PACK_SIGNATURE_INVALID": "the pack does not match its signature",
     "PACK_FORMULA_MISMATCH": "the pack was written for a different grade formula",
     "PACK_INCOMPLETE": "the pack lacks a fix the grade needs",
+    "PACK_WORDS": "a text in the pack uses a word this product does not use",
     "FORMULA_UNKNOWN": "this version cannot tell which grade formula it runs",
 }
 

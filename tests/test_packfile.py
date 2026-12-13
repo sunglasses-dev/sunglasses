@@ -368,3 +368,49 @@ def test_a_signature_of_another_length_is_refused(kit, short):
 def test_the_one_spelling_still_loads(kit):
     private, fingerprint, trusted = kit
     assert packfile.verify_pack(_bytes(_signed(private, fingerprint)), trusted=trusted)
+
+
+# The pack's own texts (version, titles, prose, steps, check lines, references) are held to the product's vocabulary
+# as the pack loads: a signed pack that uses one of the words the product does not use is refused and names where.
+_STEMS = ("au" + "dit", "cert" + "ified", "assess" + "ment", "cert" + "ification")
+
+
+def _first_key():
+    return sorted(packfile.required_keys())[0]
+
+
+def _word_edits(word):
+    return {
+        "pack_version": lambda b: b.update(pack_version=f"2026.12 {word}"),
+        "title": lambda b: b["fixes"][_first_key()].update(title=f"A {word} title"),
+        "why": lambda b: b["fixes"][_first_key()].update(why=f"This is a {word.upper()} of it"),
+        "check": lambda b: b["fixes"][_first_key()].update(check=f"Run the {word.capitalize()}"),
+        "steps[1]": lambda b: b["fixes"][_first_key()].update(steps=["Fine step", f"then the {word}"]),
+        "refs.name": lambda b: b["fixes"][_first_key()]["refs"][0].update(name=f"The {word} guide"),
+        "refs.id": lambda b: b["fixes"][_first_key()]["refs"][0].update(id=f"{word}-1"),
+    }
+
+
+@pytest.mark.parametrize("where", ["pack_version", "title", "why", "check", "steps[1]", "refs.name", "refs.id"])
+@pytest.mark.parametrize("stem", _STEMS)
+def test_a_pack_text_with_a_word_the_product_does_not_use_is_refused_naming_where(kit, where, stem):
+    private, fp, trusted = kit
+    body = _body()
+    _word_edits(stem)[where](body)
+    err = _refused("PACK_WORDS", _bytes(_signed(private, fp, body)), trusted)
+    assert stem not in str(err).lower() and where.split(".")[-1].split("[")[0] in str(err)
+
+
+def test_a_pack_with_ordinary_words_that_only_look_similar_still_loads(kit):
+    private, fp, trusted = kit
+    body = _body()
+    body["fixes"][_first_key()].update(title="Cut the access a tool does not need", why="Credit goes to the owner of the file. A suite of checks.",
+                                       steps=["Review the file", "Assert nothing else changes"])
+    assert packfile.verify_pack(_bytes(_signed(private, fp, body)), trusted=trusted)
+
+
+def test_the_words_check_is_part_of_the_shape_pass_and_names_a_changed_text_before_the_signature_is_read(kit):
+    private, fp, trusted = kit
+    body = _signed(private, fp)
+    body["fixes"][_first_key()]["title"] = "An " + _STEMS[0] + " title"       # changed after signing
+    _refused("PACK_WORDS", _bytes(body), trusted)
