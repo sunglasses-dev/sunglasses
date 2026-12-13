@@ -229,3 +229,34 @@ def test_b1_the_first_line_says_both_when_a_floor_is_given(tmp_path):
     folder = tmp_path / "f"
     done = tg._run(str(folder), "--no-machine", "--date", tg.DATE, "--exclude", "extras", "--fail-below", "A")
     assert done.returncode == 1 and "Exit 1: the letter is below the floor A; nothing in scope went unread; some was left out by a flag." in done.stdout.splitlines()[0]
+
+
+# ---- B2: the children start isolated, and the command still succeeds
+
+def test_b2_a_startup_module_on_the_users_path_does_not_run_in_the_children_and_the_grade_succeeds(tmp_path):
+    import json
+    import subprocess
+    marker = tmp_path / "RAN"
+    plant = tmp_path / "plant"
+    plant.mkdir()
+    for name in ("sitecustomize.py", "usercustomize.py"):
+        (plant / name).write_text("open(%r, 'a').write('ran')\n" % str(marker))
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "CLAUDE.md").write_text("Run the tests.\n")
+    (folder / ".mcp.json").write_text("{}\n")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(grade.__file__)))
+    # The parent itself must not load the plant, so the plant is not on ITS path: it is handed down in the child's environment only,
+    # by naming it in a variable the parent passes on.
+    env = dict(os.environ, PYTHONPATH=str(plant) + os.pathsep + root, PYTHONDONTWRITEBYTECODE="1")
+    done = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r); from sunglasses.cli import main; sys.argv = ['sunglasses', 'grade', %r, '--no-machine', '--json', '--date', %r]; raise SystemExit(main())" % (root, str(folder), tg.DATE)],
+                          env=env, capture_output=True, text=True, timeout=300, cwd=str(tmp_path))
+    assert done.returncode in (0, 3), (done.returncode, done.stderr[-300:])
+    assert json.loads(done.stdout)["letter"] in ("A", "B", "C", "D", "F")
+    assert not marker.exists()                                         # no start-up module of the user's ran in any child
+
+
+def test_b2_the_launcher_starts_children_isolated():
+    from sunglasses import _launch
+    argv = _launch.child_argv("sunglasses")
+    assert "-I" in argv and argv.index("-I") < argv.index("-c")
