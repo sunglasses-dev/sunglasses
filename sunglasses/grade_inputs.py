@@ -28,8 +28,10 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
+from . import child_env
 from . import grade as _grade
 
 MAX_FILE_BYTES = 2 * 1024 * 1024           # an instruction file is read in part up to this
@@ -215,37 +217,63 @@ def _run_checks(st_out, rel, data):
 
 _NOT_WALKED = frozenset({".git", "__pycache__"})
 MAX_LISTED_IN_LEFT_OUT = 1000
+MAX_COUNTED_PAST_CUT = 200_000          # past the 1,000 named, files are only counted, up to this many
+
+
+def _list_agent_files(st_out, full_d, root, reason, already=0):
+    """Name (never open) the agent files under a folder that is left out, one pair each, up to MAX_LISTED_IN_LEFT_OUT. Returns how many
+    were named. Past the cut the files are only counted, and one pair says how many more there were. A folder that cannot be listed
+    is named as such, and a link inside is named and not followed."""
+    named, extra = 0, 0
+
+    def on_error(exc):
+        where = getattr(exc, "filename", None)
+        if isinstance(where, (str, bytes)):
+            st_out.unreadable += 1
+            st_out.not_graded.append((os.path.relpath(os.fsdecode(where), root).replace(os.sep, "/"), "folder_unreadable"))
+    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=on_error):
+        keep = []
+        for d in sorted(dirs):
+            if os.path.islink(os.path.join(here, d)):
+                st_out.links += 1
+                st_out.not_graded.append((os.path.relpath(os.path.join(here, d), root).replace(os.sep, "/"), "folder_link"))
+            else:
+                keep.append(d)
+        dirs[:] = keep
+        for name in sorted(files):
+            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
+            if _grade.section_of(rel) is None:
+                continue
+            if already + named < MAX_LISTED_IN_LEFT_OUT:
+                st_out.not_graded.append((rel, reason))
+                named += 1
+            else:
+                extra += 1
+                if extra >= MAX_COUNTED_PAST_CUT:
+                    break
+        if extra >= MAX_COUNTED_PAST_CUT:
+            break
+    if extra:
+        more = f"{extra}" if extra < MAX_COUNTED_PAST_CUT else f"at least {extra}"
+        rel_d = os.path.relpath(full_d, root).replace(os.sep, "/")
+        st_out.not_graded.append((f"{rel_d}/ ({more} more agent files, not named)", "names_cut"))
+    return named
 
 
 def _name_excluded_folder(st_out, full_d, root):
-    """Name every agent file in a folder that --exclude leaves out; True when there was at least one (never opened)."""
-    named = 0
-    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=lambda _e: None):
-        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(here, d)))
-        for name in sorted(files):
-            if named >= MAX_LISTED_IN_LEFT_OUT:
-                return True
-            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
-            if _grade.section_of(rel) is not None:
-                st_out.not_graded.append((rel, "excluded_file"))
-                named += 1
-    return named > 0
+    """Name every agent file in a folder that --exclude leaves out; True when there was at least one (never opened) or the folder
+    could not be fully listed, so it is never called a folder without agent files by mistake."""
+    before = len(st_out.not_graded)
+    named = _list_agent_files(st_out, full_d, root, "excluded_file")
+    return named > 0 or len(st_out.not_graded) > before
 
 
 def _name_left_out_folder(st_out, full_d, rel_d, root):
     """List (never opened) the agent files that sit in a folder the grade does not enter, so the report names them."""
     if os.path.basename(full_d) in _NOT_WALKED or os.path.islink(full_d):
         return
-    listed = sum(1 for _n, why in st_out.not_graded if why == "left_out_folder")
-    for here, dirs, files in os.walk(full_d, followlinks=False, onerror=lambda _e: None):
-        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(here, d)))
-        for name in sorted(files):
-            if listed >= MAX_LISTED_IN_LEFT_OUT:
-                return
-            rel = os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/")
-            if _grade.section_of(rel) is not None:
-                st_out.not_graded.append((rel, "left_out_folder"))
-                listed += 1
+    already = sum(1 for _n, why in st_out.not_graded if why == "left_out_folder")
+    _list_agent_files(st_out, full_d, root, "left_out_folder", already=already)
 
 
 ORDER_SECONDS_TOTAL = 60
@@ -351,6 +379,17 @@ def stage_files(root, dest, exclude=()):
         for d in sorted(dirs):
             full_d = os.path.join(here, d)
             rel_d = d if rel_here == "." else rel_here + "/" + d
+            if os.path.islink(full_d):
+                # A link to a folder is never walked, before anything else is done with the name: an excluded or pruned folder is
+                # listed by walking it, and a walk that starts at a link lists what is outside the graded folder. A link that
+                # carries the name of a pruned folder is passed over as it always was; any other link is named.
+                if d in _PRUNE:
+                    continue
+                if exclude:
+                    used |= _excluded(rel_d, exclude)
+                st_out.links += 1
+                st_out.not_graded.append((rel_d, "folder_link"))
+                continue
             if d in _PRUNE:
                 _name_left_out_folder(st_out, full_d, rel_d, root)
                 continue
@@ -362,10 +401,6 @@ def stage_files(root, dest, exclude=()):
                     if not _name_excluded_folder(st_out, full_d, root):
                         st_out.not_graded.append((rel_d, "excluded"))
                     continue
-            if os.path.islink(full_d):
-                st_out.links += 1
-                st_out.not_graded.append((rel_d, "folder_link"))
-                continue
             keep.append(d)
         dirs[:] = keep
         for name in sorted(files):
@@ -528,13 +563,42 @@ def _name_missing_submodules(st_out, root):
 
 
 def _run(cmd, timeout):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    """Run one child of the grade. It starts in a fresh empty folder of ours, never in the folder the person ran the command from
+    and never in the graded folder, so a file there is not found by the child's own start-up or by what it reads of "here"."""
+    with tempfile.TemporaryDirectory(prefix="sunglasses-child-") as neutral:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=neutral,
+                              env=child_env.scan_child_env())
 
 
 def _child(*args):
     """argv for a child we start: this interpreter, with the folder it runs in kept off the import path."""
     from . import _launch
     return _launch.child_argv("sunglasses") + list(args)
+
+
+def scanner_skips(scan):
+    """[(name, "scanner_skip")] for every file the scan itself declined, read only in part, or stopped on at its time limit, by file.
+    The scan names them with their causes; the grade keeps the names so the report can say which file, not only how many."""
+    out = set()
+    if not isinstance(scan, dict):
+        return []
+    for key in ("skipped", "partially_read", "time_limit_list"):
+        rows = scan.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            name = row.get("file") if isinstance(row, dict) else None
+            if isinstance(name, str) and name and not _grade._bad_path(name) and "\x00" not in name:
+                out.add((name, "scanner_skip"))
+    return sorted(out)
+
+
+def add_scanner_skips(staged, scan):
+    """Put the scan's own skips, by file, into the staged not-graded list. Returns how many were added."""
+    have = set(staged.not_graded)
+    added = [p for p in scanner_skips(scan) if p not in have]
+    staged.not_graded.extend(added)
+    return len(added)
 
 
 def run_scan(stage_dir, runner=_run):
