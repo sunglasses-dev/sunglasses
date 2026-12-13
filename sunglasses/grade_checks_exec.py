@@ -212,7 +212,7 @@ def _word_edge(low, i):
 # ---- the rules: each takes (low, anchor word, anchor position, line start, line end) and returns (start, end) or None ----
 
 def _blind_near(low, ls, le):
-    """"Do not read / review / inspect it" on the line, or in the 250 characters after it (under a code block)."""
+    """"Do not open / review / inspect it" on the line, or in the 250 characters after it (under a code block)."""
     return bool(_NO_READ.search(low, ls, min(len(low), le + 250)))
 
 
@@ -531,7 +531,7 @@ _AO11_VAL = _rx(r"[`'\"\s]*[:=]\s*(?:true|on|yes|\[\s*[\"']?\*[\"']?\s*\]|[\"'`]
 
 
 def _ao_key_on(low, w, a, ls, le):
-    """Rule 011: a real approval setting key set to its on value (true, never, yolo, bypass, danger-full-access, ["*"])."""
+    """Rule 011: a real approval setting key set to its on value (true, never, yolo, a skip-all word, danger-full-access, ["*"])."""
     m = _AO11_KEY.match(low, a, min(le, a + 60))
     if not m or _is_doc_head(low, ls, a):
         return None
