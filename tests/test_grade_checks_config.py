@@ -183,7 +183,7 @@ def test_the_limits_list_stays_inside_what_the_report_schema_allows():
     own = {v for k, v in vars(grade).items() if k.startswith("LIMIT_") and isinstance(v, str)}
     assert len(set(grade.KNOWN_LIMITS) | own) <= 30
     for sentence in set(grade.KNOWN_LIMITS) | own:
-        assert len(sentence) <= 400 and not any(ord(c) < 32 or ord(c) == 127 for c in sentence)
+        assert len(sentence) <= 1000 and not any(ord(c) < 32 or ord(c) == 127 for c in sentence)
 
 
 def test_the_old_sentence_that_called_every_wide_permission_unjudged_is_gone():

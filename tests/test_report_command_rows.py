@@ -39,6 +39,17 @@ def expected_json():
     return STORED_JSON.read_text().replace("{version}", __version__)
 
 
+EXIT_4_REPORT = "Exit 4: the grade was made and the report was not written.\n"
+
+
+def expected_json_exit_4(which):
+    """The stored free JSON with its exit member saying 4 and which file was not written (the other facts are the grade's own)."""
+    import json
+    doc = json.loads(expected_json())
+    doc["exit"] = dict(doc["exit"], code=4, not_written=which)
+    return json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+
+
 def _raw(private):
     return private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
@@ -50,14 +61,14 @@ def test_the_free_text_is_the_stored_text_with_no_report_asked_for(monkeypatch, 
 
 def test_the_free_text_stays_the_stored_text_when_a_report_is_asked_for_and_none_can_be_written(monkeypatch, tmp_path, project):
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--report", str(tmp_path / "r.json"))
-    assert code == 4 and out == expected_text()                      # every byte of it, nothing before or after
+    assert code == 4 and out == expected_text() + EXIT_4_REPORT                # every byte of the grade, then the one last line
 
 
 def test_the_free_json_is_the_stored_json_byte_for_byte_with_and_without_a_report_asked_for(monkeypatch, tmp_path, project):
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--json")
     assert out == expected_json()
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--json", "--report", str(tmp_path / "r.json"))
-    assert code == 4 and out == expected_json()                                  # the one thing that moved is the exit code, not one byte of the grade
+    assert code == 4 and out == expected_json_exit_4("report")                  # the one thing that moved is the exit member, not one byte of the grade
 
 
 def test_one_changed_character_anywhere_in_the_stored_files_is_seen(monkeypatch, tmp_path, project):
@@ -214,7 +225,7 @@ def test_a_good_licence_with_a_good_pack_writes_the_report(monkeypatch, tmp_path
 def test_a_good_licence_with_no_pack_gives_the_free_grade_and_exit_4_and_one_line(monkeypatch, tmp_path, project, real_licence):
     report = tmp_path / "r.json"
     code, out, err = _plain_run(monkeypatch, tmp_path, project, report)
-    assert code == 4 and not report.exists() and out == expected_text()
+    assert code == 4 and not report.exists() and out == expected_text() + EXIT_4_REPORT
     assert len(err.strip().splitlines()) == 1 and "no report was written" in err
 
 
@@ -223,7 +234,7 @@ def test_a_good_licence_with_a_refused_pack_gives_the_free_grade_and_exit_4_and_
     (folder / ("pack" + licence.PACK_SUFFIX)).write_text("{ not a pack")
     report = tmp_path / "r.json"
     code, out, err = _plain_run(monkeypatch, tmp_path, project, report)
-    assert code == 4 and not report.exists() and out == expected_text()
+    assert code == 4 and not report.exists() and out == expected_text() + EXIT_4_REPORT
     assert len(err.strip().splitlines()) == 1 and "no report was written" in err
 
 
