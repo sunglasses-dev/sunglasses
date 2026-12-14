@@ -728,7 +728,15 @@ def _shown_not_graded(not_graded):
     """The rows that are printed, in the one order (`not_graded_order`).
     Returns (shown rows, how many NAMES the rows left out stand for)."""
     ordered = not_graded_order(not_graded)
-    shown, hidden = ordered[:MAX_NOT_GRADED_SHOWN], ordered[MAX_NOT_GRADED_SHOWN:]
+    cut = MAX_NOT_GRADED_SHOWN
+    if cut < len(ordered) and ordered[cut - 1][0] == ordered[cut][0] and ordered[cut][1] not in _CUT_REASONS:
+        # The cut falls between two rows of one name: that name's rows stay together, below the cut, so the count of names left out
+        # is never 0 while a row is left out.
+        back = cut
+        while back > 0 and ordered[back - 1][0] == ordered[cut][0]:
+            back -= 1
+        cut = back or cut
+    shown, hidden = ordered[:cut], ordered[cut:]
     shown_names = {n for n, _r in shown}
     # A name is counted once, however many reasons it carries, and a name that is shown is not also left out.
     return shown, (sum(_cut_count(n, r) for n, r in hidden if r in _CUT_REASONS)
@@ -1327,6 +1335,8 @@ def render_text(doc):
             where = "  " + _where(r["files"]) if r["files"] else ""
             if r.get("files_not_shown"):
                 where += f" and {r['files_not_shown']} more file(s)"
+            if r.get("lines_not_shown"):
+                where += f" ({r['lines_not_shown']} more line(s) not shown)"        # a cut list always says how much it leaves out
             lines.append(f"  {word:<8} {r['name']}{where}")
             undone = r.get("not_finished") or {}
             if undone.get("count"):
@@ -1334,7 +1344,9 @@ def render_text(doc):
                 lines.append(f"           did not finish on {undone['count']} file(s): " + ", ".join(undone["files"]) + (f" and {more} more" if more > 0 else ""))
             if r.get("notes"):
                 what = NOTE_LABELS.get(r["key"], "a line worth a look")
-                lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}")
+                more = (f" and {r['notes_not_shown']} more file(s)" if r.get("notes_not_shown") else "") + \
+                       (f" ({r['note_lines_not_shown']} more line(s) not shown)" if r.get("note_lines_not_shown") else "")
+                lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}{more}")
         lines.append("")
     if ng:
         lines.append(f"Not graded: {ng} (agent files and folders that were found and left out" + ("; see the cap above)" if doc["capped_by"] else ")"))
