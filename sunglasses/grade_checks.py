@@ -103,7 +103,7 @@ def count_word():
     return _COUNT_WORDS[len(enabled_checks())]
 MAX_TEXT_CHARS = 2 * 1024 * 1024
 MAX_SENTENCE_CHARS = 3000
-MAX_EVIDENCE = 25
+MAX_EVIDENCE = 10_000            # failing lines kept for one file; a file that reaches it is named as read in part (grade_inputs)
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`\"'(\[<*-])")
 _LIST_ITEM = re.compile(r"\A\s*(?:[-*+]|\d{1,3}[.)])\s")

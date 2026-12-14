@@ -287,6 +287,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "findings_total": {
+          "type": "integer",
+          "minimum": 0
+        },
         "files_incomplete": {
           "type": "integer",
           "minimum": 0
@@ -517,6 +521,7 @@
                   "ignore_list",
                   "pointer_text",
                   "submodule_empty",
+                  "submodule_list_unsure",
                   "check_not_finished",
                   "names_cut",
                   "scanner_skip",

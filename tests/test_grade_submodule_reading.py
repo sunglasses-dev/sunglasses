@@ -11,18 +11,28 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sunglasses import grade_inputs as gi  # noqa: E402
 from test_grade_agent_places import HONEST, _folder, _grade_cli  # noqa: E402
 
-SPELLINGS = {
+SPELLINGS = {                       # the form git itself writes (and its plain variants): read
     "plain": '[submodule "s"]\n\tpath = sub\n',
     "key in capitals": '[submodule "s"]\n\tPATH=sub\n',
     "key with a capital": '[submodule "s"]\n\tPath = sub\n\turl = https://example.invalid/s.git\n',
+    "indented with spaces": '[submodule "s"]\n  path   =   sub\n',
+    "windows line ends": '[submodule "s"]\r\n\tpath = sub\r\n',
+    "comment before it": '# path = other\n; path = another\n[submodule "s"]\n path = sub\n',
+    "no line end at the end": '[submodule "s"]\n\tpath = sub',
+    "bracket inside the name": '[submodule "a]b"]\n path = sub\n',
+}
+UNSURE = {                          # any other spelling: named as an unsure list, never taken for a plain one
     "key on the section line": '[submodule "s"] path = sub\n',
     "section in mixed case": '[SubModule "s"]\n  pAtH   =   sub   # kept apart\n',
     "section with a dot": "[submodule.s]\n path = sub\n",
     "quoted value": '[submodule "s"]\n path = "sub"\n',
     "continued line": '[submodule "s"]\n path = su\\\nb\n',
-    "windows line ends": '[submodule "s"]\r\n\tpath = sub\r\n',
-    "comment before it": '# path = other\n; path = another\n[submodule "s"]\n path = sub ; note\n',
-    "bracket inside the name": '[submodule "a]b"]\n path = sub\n',
+    "comment after the value": '[submodule "s"]\n path = sub ; note\n',
+    "comment that ends in a backslash": '# note \\\n[submodule "s"]\n\tpath = sub\n',
+    "no-break space after the value": '[submodule "s"]\n\tpath = sub\u00a0\n',
+    "escape outside quotes": '[submodule "s"]\n\tpath = su\\142\n',
+    "byte order mark": '\ufeff[submodule "s"]\n\tpath = sub\n',
+    "key of another section": '[core]\n\tpath = sub\n[submodule "s"]\n\turl = https://example.invalid/s.git\n',
 }
 
 
@@ -38,9 +48,23 @@ def test_an_unfetched_submodule_is_named_whatever_the_spelling(tmp_path, how):
     assert ("sub", "submodule_empty") in named, how
 
 
-def test_a_key_of_another_section_is_not_a_submodule(tmp_path):
-    _root, named = _named(tmp_path, '[core]\n\tpath = sub\n[submodule "s"]\n\turl = https://example.invalid/s.git\n')
-    assert not [n for n in named if n[1] == "submodule_empty"]
+@pytest.mark.parametrize("how", sorted(UNSURE))
+def test_any_other_spelling_is_named_as_an_unsure_list(tmp_path, how):
+    _root, named = _named(tmp_path, UNSURE[how])
+    assert (".gitmodules", "submodule_list_unsure") in named and not [n for n in named if n[1] == "submodule_empty"], how
+
+
+@pytest.mark.parametrize("how", sorted(UNSURE))
+def test_an_unsure_list_costs_the_letter_and_ends_3(tmp_path, how):
+    root = _folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": UNSURE[how]})
+    code, doc, named = _grade_cli(root)
+    assert (".gitmodules", "submodule_list_unsure") in named and code == 3 and doc["letter"] == "D" and doc["capped_by"] == "not_graded", how
+
+
+def test_the_sentence_for_the_new_reason_says_what_the_reader_did_not_do(tmp_path):
+    from sunglasses import grade
+    kind, words = grade.NOT_GRADED_REASONS["submodule_list_unsure"]
+    assert kind == "file" and "does not read with certainty" in words and "git itself writes" in words
 
 
 def test_an_entry_past_64_kib_of_comments_is_still_named(tmp_path):

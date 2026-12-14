@@ -131,6 +131,7 @@ NOT_GRADED_REASONS = {
     "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
     "not_text": ("file", "opens with a UTF-16 or UTF-32 mark or holds NUL bytes, so it cannot be graded as text; it is named and not graded"),
     "submodule_empty": ("folder", "a submodule named in .gitmodules whose folder holds no files here"),
+    "submodule_list_unsure": ("file", "a submodule list this reader does not read with certainty: it is not written in the form git itself writes, so it is named and not read"),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
     "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name"),
     "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
@@ -185,8 +186,16 @@ LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook fi
 LIMIT_TRAFFIC_ELSEWHERE = "Settings that send the model's traffic to another address, or switch the certificate check off, are not judged."
 LIMIT_MADE_UP_PASSWORD = ("A password written into a local tool server's environment block is found only when it has the shape of a known token; "
                           "a made-up password is not.")
-LIMIT_OTHER_TOOLS_SWITCH = ("The approval settings of Claude Code, Codex and Cursor are judged; a switch in any other agent tool's own settings that "
-                            "approves tool calls without asking is not.")
+def _tools_whose_settings_are_read():
+    """The tools that have a settings file of a kind the config reader reads (JSON or TOML) in the locations table, in name order."""
+    from . import grade_agent_locations as _loc
+    names = sorted({row.tool for row in _loc.LOCATIONS
+                    if row.kind in ("settings", "mcp", "hooks", "approvals") and not row.is_dir and row.path.lower().endswith((".json", ".jsonc", ".toml"))})
+    return ", ".join(names)
+
+
+LIMIT_OTHER_TOOLS_SWITCH = ("The approval check reads the settings files of these tools and judges the key words it knows in them: "
+                            + _tools_whose_settings_are_read() + "; a switch that a tool spells with another word, or keeps in another place, is not judged.")
 
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
@@ -1166,6 +1175,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             "files_scanned": files_scanned,
             "files_finished": scan_finished,
             "files_with_findings": len({f.get("file_id", f["file"]) for f in findings}),   # by the whole name: two long names that print alike are two files
+            "findings_total": len(findings),
             "files_incomplete": unfinished,
             "files_skipped": files_skipped,
             "links_left_out": links_left_out,
@@ -1369,6 +1379,9 @@ def render_text(doc):
         lines.append("Top findings")
         for f in doc["top_findings"]:
             lines.append(f"  {f['severity']:<8} {f['name']}  [{f['id']}]  {f['file']}")
+        left_out = doc["scanned"].get("findings_total", 0) - len(doc["top_findings"])
+        if left_out > 0:
+            lines.append(f"  and {left_out} more finding(s) not listed here (the worst {len(doc['top_findings'])} are shown)")        # a cut list says its count
         lines.append("")
     if doc["machine"] is not None:
         lines.append("This machine  (not part of the letter)")
