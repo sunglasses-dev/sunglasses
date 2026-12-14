@@ -4520,7 +4520,7 @@ def main():
              "free grade writes with the report (the lists a licence adds are not compared), and the files the checks or the scan left "
              "out, which cannot be compared without it. Runs the grade's checks and its scan on the folder, so it takes longer. A report made by "
              "another version or rule set cannot be repeated and is said so.")
-    verify_parser.set_defaults(func=cmd_verify)
+    verify_parser.set_defaults(func=_guarded(cmd_verify, "verify"))
 
     licence_parser = subparsers.add_parser(
         "licence", help="Install and check the licence for the paid report (offline)")
@@ -4614,7 +4614,7 @@ def main():
     grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
                               help="Exit 1 when the letter is worse than this one (A to F). A file or folder left out with --exclude is already in the "
                                    "letter, so with this flag it does not force exit 3; without it a left-out file still does")
-    grade_parser.set_defaults(func=cmd_grade)
+    grade_parser.set_defaults(func=_guarded(cmd_grade, "grade"))
 
     config_parser = subparsers.add_parser("config", help="Configure SUNGLASSES")
     config_parser.add_argument("--email", "-e", help="Set email for daily reports")
@@ -4928,7 +4928,7 @@ applies and carry both facts, because a 1 can hide a 3):
   0  everything in scope was read
 A folder the grade never enters (node_modules and the like) and an ignore list are named and cost nothing.
 
-With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report. A file is written whole or not at all, and one that is whole on disk is never called not written. An interrupt (Ctrl-C) or an exit asked for from outside ends the run at once: nothing more is printed, and no part of a file is left."""
+With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report. A file is written whole or not at all, and one that is whole on disk is never called not written. Ctrl-C ends the run with one line and no traceback, exit 130, and removes the staging copy and any part of a file. A kill signal (SIGTERM or SIGHUP) ends the run where it is and can leave the staging folder `sunglasses-grade-` plus random letters in your temporary folder, with copies of the settings, tool server and hook files the grade read; delete it. A reader that closes the pipe early does not change the exit code."""
 
 
 def _grade_help():
@@ -5395,11 +5395,59 @@ def _free_pages(args, doc, facts, report, badge):
     return {"json": pages}
 
 
+def _short_line(doc, facts):
+    """One fixed line from the letter, the score and the code, for a grade whose page could not be made. Nothing in it is rendered."""
+    try:
+        letter, score, code = str(doc["letter"])[:2], str(doc["score"])[:8], int(facts["code"])
+        return f"Sunglasses grade {letter} ({score}): the page could not be made, so only the result is shown. Exit code {code}."
+    except Exception:
+        return "Sunglasses grade: the page could not be made."
+
+
+def _pages(args, doc, facts, report, badge):
+    """The free grade's page, or when it cannot be made the one fixed line: a fault while the page is made never takes the grade away."""
+    try:
+        return _free_pages(args, doc, facts, report, badge)
+    except Exception:
+        return {"short": _short_line(doc, facts)}
+
+
+def _lost_names(made):
+    return tuple(name for name, failed in (("report", getattr(made, "not_written", None) is not None),
+                                           ("badge", getattr(made, "badge_not_written", None) is not None)) if failed)
+
+
+def _fallback(args, pages, made):
+    """When the words cannot be put together: the page made first, and what was not written said from what WAS made, so the JSON never says
+    0 while the command ends 4."""
+    lost = _lost_names(made)
+    out, err = "", "sunglasses grade: the rest of the output could not be made.\n"
+    if "short" in pages:
+        if args.json:
+            err = pages["short"] + "\n" + err
+        else:
+            out = pages["short"] + "\n"
+    elif "json" in pages:
+        out = pages["json"].get(lost) or pages["json"][()]
+    else:
+        out = pages["text"]
+    if lost and not args.json:
+        try:
+            from . import grade as _grade
+            words = _grade.not_written_words(lost)
+        except Exception:
+            words = "the grade was made and a file asked for was not written."
+        out += ("" if out.endswith("\n") else "\n") + "Exit %d: %s\n" % (REPORT_NOT_WRITTEN, words)
+    return out, err
+
+
 def _compose(args, pages, made):
     """Everything the command prints, as two strings (standard output, standard error), from what is already made."""
     out, err = [], []
-    lost = tuple(name for name, failed in (("report", made.not_written is not None), ("badge", made.badge_not_written is not None)) if failed)
-    if made.paid is not None and not (args.json and made.badge_not_written is not None):
+    lost = _lost_names(made)
+    if "short" in pages:                            # the page could not be made: one line, on standard error when the output is JSON
+        (err if args.json else out).append(pages["short"] + "\n")
+    elif made.paid is not None and not (args.json and made.badge_not_written is not None):
         out.append(made.paid_out)
     elif args.json:
         out.append(pages["json"][lost])             # with --json and a badge that was not written, the JSON says 4; the report file holds the signed report
@@ -5432,6 +5480,18 @@ def _escape_what_cannot_print():
             pass
 
 
+def _stream_gone(stream):
+    """The reader of a stream is gone (a closed pipe): point the stream at the null device so that closing it at exit cannot change the exit code."""
+    try:
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, stream.fileno())
+        finally:
+            os.close(null)
+    except Exception:
+        pass
+
+
 def _emit(out, err):
     """Write the two strings. A stream that cannot take them is left alone: the exit code still says what happened."""
     for stream, text in ((sys.stdout, out), (sys.stderr, err)):
@@ -5439,16 +5499,45 @@ def _emit(out, err):
             continue
         try:
             stream.write(text)
+        except BrokenPipeError:
+            _stream_gone(stream)
         except Exception:
             try:
                 safe = text.encode(getattr(stream, "encoding", None) or "ascii", "backslashreplace").decode(getattr(stream, "encoding", None) or "ascii", "replace")
                 stream.write(safe)
             except Exception:
                 pass
-    try:
-        sys.stdout.flush()
-    except Exception:
-        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except BrokenPipeError:
+            _stream_gone(stream)
+        except Exception:
+            pass
+
+
+def _guarded(command, word):
+    """Run a command so that Ctrl-C is one line and no traceback, and a reader that is gone does not change the exit code."""
+    def run(args):
+        try:
+            code = command(args)
+        except KeyboardInterrupt:
+            _remove_our_temporaries(getattr(args, "report", None), getattr(args, "badge", None))
+            try:
+                sys.stderr.write(f"sunglasses {word}: interrupted; the run ended where it was and no part of a file was left.\n")
+            except Exception:
+                pass
+            return 130
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except BrokenPipeError:
+                _stream_gone(stream)
+            except Exception:
+                pass
+        return code
+    run.__name__, run.__doc__ = command.__name__, command.__doc__
+    return run
 
 
 def cmd_grade(args):
@@ -5550,17 +5639,19 @@ def cmd_grade(args):
     doc["exit"] = facts
     # The page is rendered now, before any file is made; everything from here that makes a file is one step that never raises, and the
     # printing is two strings written at the end. The grade is made; no file can take it away.
-    pages = _free_pages(args, doc, facts, report, badge)
+    pages = _pages(args, doc, facts, report, badge)
     try:
         made = _make_files(args, doc, report, badge, graded_id, free_text=pages.get("text"))
     except Exception as exc:                        # the step could not even start: nothing was written
         made = _lost(report, badge, exc)
     try:
         out, err = _compose(args, pages, made)
-    except Exception:                               # the words could not be put together: the grade's own page is still printed
-        out = pages["text"] if "text" in pages else pages["json"][()]
-        err = "sunglasses grade: the rest of the output could not be made.\n"
-    _emit(out, err)
+    except Exception:                               # the words could not be put together: what was made says what was not written
+        out, err = _fallback(args, pages, made)
+    try:
+        _emit(out, err)
+    except Exception:                               # nothing could be printed: the exit code still says what happened
+        pass
     if made.badge_not_written is not None or made.not_written is not None:
         return REPORT_NOT_WRITTEN
     return facts["code"]
