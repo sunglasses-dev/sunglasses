@@ -80,6 +80,23 @@ PYTHONS_AXIS = "${{ fromJSON(needs.classify.outputs.pythons) }}"
 PYTHONS_OUTPUT = "${{ steps.versions.outputs.pythons }}"
 SHARD_PARTS_DEFAULT = 4
 SHARD_AXIS = ["1", "2", "3", "4"]
+# The runner image ships package sources from packages.microsoft.com and that host has answered 403 on
+# whole runs. Both jobs that install native tools move those source files aside before the first
+# `apt-get update` (2026-12-13). The block between the two markers is the part the behaviour test runs.
+APT_STEP_NAME = "Install native media tools (Tesseract, zbar, ffmpeg)"
+APT_BEGIN = "# --- microsoft sources aside (begin)"
+APT_END = "# --- microsoft sources aside (end)"
+
+
+def _apt_step_run(job):
+    runs = [s.get("run", "") for s in job.get("steps", []) if s.get("name") == APT_STEP_NAME]
+    return runs[0] if len(runs) == 1 else None
+
+
+def _apt_block(run):
+    return run.split(APT_BEGIN, 1)[1].split(APT_END, 1)[0]
+
+
 INTEGRITY_SUITE_CMD = ("pytest -q -rfEs --durations=0 "
                        "${{ needs.classify.outputs.quick == 'true' && '-m \"not full_matrix\"' || '' }}")
 
@@ -307,6 +324,15 @@ def check_workflow(doc) -> list[str]:
     if INTEGRITY_SUITE_CMD not in [r.strip() for r in integ_runs]:
         p.append(f"integrity job must run the full suite as exactly "
                  f"`{INTEGRITY_SUITE_CMD}`")
+    # Both install-the-native-tools steps move the Microsoft package sources aside BEFORE the first update.
+    for jname, job in (("fast", fast), ("integrity", integrity)):
+        run = _apt_step_run(job)
+        if run is None:
+            p.append(f"job {jname} must have exactly one step named {APT_STEP_NAME!r}")
+        elif APT_BEGIN not in run or APT_END not in run or "packages\\.microsoft\\.com" not in run:
+            p.append(f"job {jname}: the apt step does not move the packages.microsoft.com sources aside")
+        elif run.index(APT_BEGIN) > run.index("apt-get"):
+            p.append(f"job {jname}: the Microsoft sources must be moved aside before the first apt-get")
     # Effective matrix: exactly six versions, no include/exclude, fail-fast off.
     strat = integrity.get("strategy") or {}
     if set(strat.keys()) - {"fail-fast", "matrix"} or strat.get("fail-fast") is not False:
@@ -1289,6 +1315,45 @@ def test_the_one_interpreter_run_cannot_certify_a_release():
     mod = importlib.util.module_from_spec(cert); cert.loader.exec_module(mod)
     one_run_legs = len([v for v in ("3.12",)]) * len(SHARD_AXIS)      # one interpreter, four parts
     assert one_run_legs < mod.REQUIRED_MATRIX_LEGS
+
+
+def test_the_apt_step_moves_only_microsoft_only_source_files_aside(tmp_path):
+    doc = _load()
+    for jname in ("fast", "integrity"):
+        block = _apt_block(_apt_step_run(doc["jobs"][jname]))
+        src = tmp_path / jname / "sources.list.d"; src.mkdir(parents=True)
+        (src / "microsoft-prod.list").write_text("deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n")
+        (src / "azure-cli.sources").write_text("Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\n")
+        (src / "ubuntu.sources").write_text("Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu/\n")
+        (src / "mixed.sources").write_text("URIs: http://archive.ubuntu.com/ubuntu/\nURIs: https://packages.microsoft.com/x\n")
+        (src / "other.list").write_text("deb https://example.org/apt stable main\n")
+        script = tmp_path / f"{jname}.sh"
+        script.write_text("set -e\nsudo() { \"$@\"; }\n" + block)
+        env = {**os.environ, "APT_SOURCES_DIR": str(src), "RUNNER_TEMP": str(tmp_path / jname / "tmp")}
+        (tmp_path / jname / "tmp").mkdir()
+        done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        assert sorted(f.name for f in src.iterdir()) == ["mixed.sources", "other.list", "ubuntu.sources"]
+        aside = tmp_path / jname / "tmp" / "apt-sources-aside"
+        assert sorted(f.name for f in aside.iterdir()) == ["azure-cli.sources", "microsoft-prod.list"]
+
+
+def test_control_the_apt_step_loses_the_microsoft_block():
+    for jname in ("fast", "integrity"):
+        def m(d, j=jname):
+            for s in d["jobs"][j]["steps"]:
+                if s.get("name") == APT_STEP_NAME:
+                    s["run"] = s["run"].replace(APT_BEGIN, "# removed")
+        assert check_workflow(_mutate(m))
+
+
+def test_control_the_microsoft_block_runs_after_the_first_update():
+    def m(d):
+        for s in d["jobs"]["integrity"]["steps"]:
+            if s.get("name") == APT_STEP_NAME:
+                b = s["run"].split(APT_BEGIN, 1)[1].split(APT_END, 1)[0]
+                s["run"] = s["run"].replace(APT_BEGIN + b + APT_END, "").replace("exit 1", "apt-get update\n          " + APT_BEGIN + b + APT_END + "\n          exit 1")
+    assert check_workflow(_mutate(m))
 
 
 def test_control_interpreter_lane_guard_narrowed(tmp_path):

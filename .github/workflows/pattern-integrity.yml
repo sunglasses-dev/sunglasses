@@ -235,6 +235,23 @@ jobs:
             cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
           }
           APT_OPTS="-o Acquire::http::Timeout=30 -o Acquire::Retries=2"
+          # --- microsoft sources aside (begin)
+          # The runner image ships package sources from packages.microsoft.com, and that host has answered
+          # 403 on whole runs (two pull requests on 2026-12-13): `apt-get update` then fails on every retry,
+          # before any test, and the mirror rewrite below cannot help because it does not touch that host.
+          # Only Ubuntu's own archive is needed for tesseract-ocr, libzbar0 and ffmpeg, so each source file
+          # that names that host, and does not also name Ubuntu's archive, is moved out of the list first.
+          APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+          APT_ASIDE="${RUNNER_TEMP:-/tmp}/apt-sources-aside"
+          mkdir -p "$APT_ASIDE"
+          for f in "$APT_SOURCES_DIR"/*; do
+            [ -f "$f" ] || continue
+            if sudo grep -qE 'packages\.microsoft\.com' "$f" && ! sudo grep -qE 'ubuntu\.com' "$f"; then
+              echo "apt source moved aside: $f"
+              sudo mv "$f" "$APT_ASIDE/"
+            fi
+          done
+          # --- microsoft sources aside (end)
           for attempt in 1 2 3; do
             if [ "$attempt" -gt 1 ]; then
               # An install stopped by the timeout leaves dpkg half-configured; repair it so the retry can run.
@@ -503,6 +520,23 @@ jobs:
             cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
           }
           APT_OPTS="-o Acquire::http::Timeout=30 -o Acquire::Retries=2"
+          # --- microsoft sources aside (begin)
+          # The runner image ships package sources from packages.microsoft.com, and that host has answered
+          # 403 on whole runs (two pull requests on 2026-12-13): `apt-get update` then fails on every retry,
+          # before any test, and the mirror rewrite below cannot help because it does not touch that host.
+          # Only Ubuntu's own archive is needed for tesseract-ocr, libzbar0 and ffmpeg, so each source file
+          # that names that host, and does not also name Ubuntu's archive, is moved out of the list first.
+          APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+          APT_ASIDE="${RUNNER_TEMP:-/tmp}/apt-sources-aside"
+          mkdir -p "$APT_ASIDE"
+          for f in "$APT_SOURCES_DIR"/*; do
+            [ -f "$f" ] || continue
+            if sudo grep -qE 'packages\.microsoft\.com' "$f" && ! sudo grep -qE 'ubuntu\.com' "$f"; then
+              echo "apt source moved aside: $f"
+              sudo mv "$f" "$APT_ASIDE/"
+            fi
+          done
+          # --- microsoft sources aside (end)
           for attempt in 1 2 3; do
             if [ "$attempt" -gt 1 ]; then
               # An install stopped by the timeout leaves dpkg half-configured; repair it so the retry can run.
