@@ -159,7 +159,7 @@ _BYPASS_MODES = frozenset({"bypasspermissions", "bypass", "yolo", "dangerously-s
 _MODE_KEYS = frozenset({"defaultmode", "permissionmode", "default_permission_mode", "approvalmode", "approval_mode"})
 _SKIP_KEYS = frozenset({"skipdangerousmodepermissionprompt", "dangerouslyskippermissions", "dangerously_skip_permissions"})
 _SHELL_TOOLS = frozenset({"bash", "shell", "powershell", "terminal", "cmd", "zsh", "sh", "exec", "run", "execute"})
-_ALLOW_KEYS = frozenset({"allow", "allowed", "allowedtools", "allow_tools", "autoapprove"})
+_ALLOW_KEYS = frozenset({"allow", "allowed", "allowedtools", "allow_tools", "autoapprove", "alwaysallow"})
 
 
 def _wildcard_allow(entry):

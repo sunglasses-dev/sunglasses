@@ -79,3 +79,34 @@ def test_a_hand_written_sentence_would_be_red_here(monkeypatch):
     monkeypatch.setitem(gst.SPELLINGS, "zed", [(".zed/settings.json", json.dumps({"permissions": {"allow": ["Shell(*)"]}}))])
     known, _ = gst.known_tools()
     assert "zed" in known and "Zed" in gst.sentence().split(" It knows none written for ")[0]
+
+
+# ---- the sentence says which file formats a key word is judged in, and Roo's own word is judged
+
+@pytest.mark.parametrize("allowed", [["run"], ["*"]], ids=["one tool", "every tool"])
+def test_roo_s_own_word_in_its_own_tool_server_file_is_judged(monkeypatch, tmp_path, allowed):
+    text = json.dumps({"mcpServers": {"s": {"command": "node", "args": ["s.js"], "alwaysAllow": allowed}}})
+    doc, failed = _graded(monkeypatch, tmp_path, "roo", {".roo/mcp.json": text})
+    assert failed and doc["letter"] in ("D", "F")
+    assert "Roo" in gst.sentence().split("It knows none")[0]
+
+
+def test_a_tool_with_no_switch_of_its_own_that_could_be_confirmed_is_named_as_one_whose_words_are_not_known():
+    known, not_known = gst.known_tools()
+    assert "windsurf" in not_known and "roo" in known
+
+
+@pytest.mark.parametrize("path,text,judged", [
+    (".codex/config.toml", 'approval_policy = "never"\n', True),
+    (".codex/config.toml", 'approvalMode = "yolo"\n', False),
+    (".codex/config.toml", '[permissions]\ndefaultMode = "yolo"\n', False),
+    (".aider.conf.yml", "permissions:\n  defaultMode: yolo\n", False),
+    (".continue/mcpServers/s.yaml", "name: s\nmcpServers:\n  - name: s\n    command: node\n    alwaysAllow: [run]\napprovalMode: yolo\n", False),
+    (".gemini/settings.json", json.dumps({"approvalMode": "yolo"}), True),
+])
+def test_the_sentence_matches_what_the_command_does_in_json_toml_and_yaml_files(monkeypatch, tmp_path, path, text, judged):
+    said = gst.sentence()
+    assert "any JSON settings or tool server file" in said and "A TOML file is read for Codex's key words only." in said
+    assert "A YAML file is read for no switch." in said and all(len(part) < 270 for part in said.split(". "))        # each sentence fits a page row
+    doc, failed = _graded(monkeypatch, tmp_path, "fmt", {path: text})
+    assert failed is judged, (path, doc["letter"])
