@@ -238,7 +238,10 @@ def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
     from . import grade_checks as _gc
     room = max(0, MAX_RECORDED_LINES - st_out.recorded)
     cut = len(lines) >= (_gc.MAX_EVIDENCE if cap is None else cap) or len(lines) > room
-    lines = list(lines)[:room]
+    # The fact that a check failed on a file is not a line to be rationed: a file a check failed on keeps at least its first line whatever the budget says,
+    # so a check whose only failing files come after the budget is spent still reads FAIL (the file is named as read in part, its count of lines is a floor).
+    # The most this adds past the budget is one line per file read.
+    lines = list(lines)[:max(room, 1)]
     st_out.recorded += len(lines)
     if cut:
         st_out.cut_files.add(rel)                           # the file was read to the end; only the list of its failing lines is cut, and the row says "at least"

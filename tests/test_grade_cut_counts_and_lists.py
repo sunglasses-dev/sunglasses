@@ -75,7 +75,7 @@ def test_the_run_keeps_a_limited_number_of_failing_lines_and_marks_each_file_pas
     files.update({".claude/skills/s%d/SKILL.md" % i: _prose(60) for i in range(4)})
     staged = _staged(tmp_path, files)
     cut = sorted(staged.cut_files)
-    assert 1 <= len(cut) < 4 and all(f.startswith(".claude/skills/") for f in cut) and staged.recorded <= 100
+    assert 1 <= len(cut) < 4 and all(f.startswith(".claude/skills/") for f in cut) and staged.recorded <= 100 + len(cut)       # past the budget a file a check failed on keeps its first line
 
 
 # ---- the findings list says how many it leaves out
