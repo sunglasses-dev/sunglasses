@@ -109,8 +109,20 @@ def test_signature_hex_not_hex_is_malformed_or_tampered_never_ok(tmp_path, vendo
     assert _check(tmp_path, vendor).status == licence.MALFORMED
 
 
+def _upper_first_ten(t):
+    """The first ten characters in upper case. A random signature starts with ten digits about once in a hundred, and upper case then changes nothing, so
+    the first character is made a letter first: the result is never a lower-case signature."""
+    return ("a" + t[1:10]).upper() + t[10:]
+
+
+def test_the_upper_first_ten_spelling_changes_a_signature_that_starts_with_ten_digits():
+    digits_first = "0123456789" + "ab" * 59
+    assert len(digits_first) == 128 and digits_first[:10].upper() == digits_first[:10]          # the old spelling would have changed nothing
+    assert _upper_first_ten(digits_first) != digits_first and _upper_first_ten(digits_first)[:10] != _upper_first_ten(digits_first)[:10].lower()
+
+
 @pytest.mark.parametrize("spell", [str.upper, lambda t: t + "\n", lambda t: " " + t[1:], lambda t: t[:-1] + "\u00e9",
-                                   lambda t: t[:10].upper() + t[10:], lambda t: t[:-2] + "\uff10\uff11"])
+                                   _upper_first_ten, lambda t: t[:-2] + "\uff10\uff11"])
 def test_a_signature_that_is_not_exactly_128_lower_case_hex_is_malformed(tmp_path, vendor, spell):
     record = _signed(vendor)
     record["signature"] = spell(record["signature"])
