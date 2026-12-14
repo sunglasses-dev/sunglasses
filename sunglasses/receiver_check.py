@@ -505,7 +505,7 @@ def _grade_here(doc, root, patterns):
     prov = {key: doc[key] for key in _PROVENANCE}
     with tempfile.TemporaryDirectory(prefix="sunglasses-verify-") as stage:
         staged = _inputs.stage_files(root, stage, exclude=patterns)
-        scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {"files_scanned": 0, "file_results": []}
+        scan = _inputs.run_scan(stage, renamed=staged.renamed) if sum(staged.counts.values()) else {"files_scanned": 0, "file_results": []}
         _inputs.add_scanner_skips(staged, scan)                    # the same steps, in the same order, as the grade command takes
         mine = _grade.grade(scan, machine, date=date, tool_version=__version__, staged=staged.counts, files_skipped=staged.skipped,
                             links_left_out=staged.links, files_unreadable=staged.unreadable, excluded=staged.excluded,
