@@ -2546,9 +2546,9 @@ PATTERNS = [
             "AWS_SECRET_ACCESS_KEY=",
         ],
         "regex": [
-            r"(?m)(?:^|(?<=\r))(?:export[ \t]+)?(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY)\s*=",
+            r"(?m)(?:^|(?<=\r))(?:export[ \t]+)?(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY)\s*=(?![ \t]*(?:(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY)[ \t]*=[ \t]*)*(?:(?:\r|\n)(?!(?:[ \t]*(?:\r\n|\r|\n))*[ \t]*(?=[^\s=]{6,}={0,2}[ \t]*(?:\r|\n|\x1e|(?![\s\S])))(?:(?=[^\s=]*\d)|(?=[^\s=]*://)|(?=[^\s=]{20})))|\x1e|(?![\s\S])))",
         ],
-        "description": "Detects environment variable / config file secret leakage patterns."
+        "description": "Detects environment variable / config file secret leakage patterns. A name assigned nothing (the line ends at the equals sign, or only other names assigned nothing follow it) is an empty template line and stays quiet, unless the next line is a single value."
     },
 
     # ── TOOL-METADATA -API SIBLINGS ─────────────────────────────────────────

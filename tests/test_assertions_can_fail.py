@@ -146,6 +146,11 @@ FILE_SCOPED_SUBSETS = {
         {"test_a_channel_the_rule_does_not_list_stays_clear",
          "test_the_channels_of_the_rule_are_unchanged"},
     ),
+    "test_sd010_empty_template_line.py": (
+        {"message", "file", "code"},
+        {"test_a_channel_the_rule_does_not_list_stays_clear",
+         "test_the_channels_of_the_rule_are_unchanged"},
+    ),
     # GLS-SD-010-API declares api_response, agent_input and tool_output (the three channels a tool result reaches). The twin test walks
     # those three, asserts on its own that every other channel stays clear of the rule, and asserts that the rule declares exactly those three.
     "test_sd010_api_twin.py": (
