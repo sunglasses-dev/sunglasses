@@ -5638,7 +5638,12 @@ def _write_all(stream, text):
                 return False
             text = text[len(piece):]
             continue
-        except Exception:
+        except Exception as fault:
+            # A write that raises BlockingIOError says how many characters it took before it raised: those are kept and never sent again.
+            said = getattr(fault, "characters_written", None) if isinstance(fault, BlockingIOError) else None
+            if isinstance(said, int) and not isinstance(said, bool) and 0 < said <= len(piece):
+                text = text[said:]
+                continue
             if size <= 1:
                 return False                        # nothing smaller is left to try
             size = max(1, size // 2)

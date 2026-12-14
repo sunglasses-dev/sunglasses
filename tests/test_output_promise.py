@@ -149,3 +149,56 @@ class _ClosedPipe:
 def test_a_reader_that_is_gone_does_not_change_the_exit_of_a_json_run(monkeypatch, tmp_path, project):
     base_code = _grade_into(monkeypatch, tmp_path, project, io.StringIO(), "--json")
     assert _grade_into(monkeypatch, tmp_path, project, _ClosedPipe(), "--json") == base_code
+
+
+class _TakesPartThenRaises:
+    """Over its capacity a write takes `fraction` of the request and then raises `how`; a smaller write is taken whole."""
+    encoding = "utf-8"
+
+    def __init__(self, capacity, how, fraction=0.5):
+        self.capacity, self.how, self.fraction, self.pieces = capacity, how, fraction, []
+
+    def write(self, text):
+        if len(text) > self.capacity:
+            kept = text[:int(len(text) * self.fraction)]
+            self.pieces.append(kept)
+            raise self.how(len(kept))
+        self.pieces.append(text)
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def getvalue(self):
+        return "".join(self.pieces)
+
+
+def _blocking(taken):
+    fault = BlockingIOError(11, "would block")
+    fault.characters_written = taken
+    return fault
+
+
+def _plain_error(taken):
+    return OSError(27, "too large for one write")
+
+
+@pytest.mark.parametrize("fraction", [0.5, 0.9])
+def test_a_stream_that_takes_part_and_raises_BlockingIOError_gets_each_character_once(monkeypatch, tmp_path, project, fraction):
+    base_out = io.StringIO()
+    base_code = _grade_into(monkeypatch, tmp_path, project, base_out, "--json")
+    stream = _TakesPartThenRaises(4096, _blocking, fraction)
+    code = _grade_into(monkeypatch, tmp_path, project, stream, "--json")
+    assert stream.getvalue() == base_out.getvalue()                    # not the first half twice
+    assert code == base_code
+
+
+@pytest.mark.xfail(strict=True, reason="a plain OSError after a part was taken does not say how much was taken; the text cannot be told from a repeat")
+def test_a_stream_that_takes_part_and_raises_a_plain_error_is_never_called_whole_with_a_wrong_document(monkeypatch, tmp_path, project):
+    stream = _TakesPartThenRaises(4096, _plain_error)
+    code = _grade_into(monkeypatch, tmp_path, project, stream, "--json")
+    try:
+        whole = json.loads(stream.getvalue())["letter"] is not None
+    except ValueError:
+        whole = False
+    assert whole or (code or 0) not in (0, 1, 3)                     # a command that ends without an exit code ends 0
