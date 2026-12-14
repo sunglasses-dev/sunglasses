@@ -534,7 +534,7 @@ LETTER_RULES_IN = True          # a check that does not finish says so, no lette
 EXCLUDE_FOLDER_NO_CAP_IN = True  # a folder without agent files left out by exclude costs nothing (letter A, listed); False = it still caps at B
 R21_TRUTHS_IN = True  # inside an agent place a folder name does not leave a file out, an installed store inside a skill is left out, a top level link named like one is named, a UTF-16 file is named and not graded, PYTHONEXECUTABLE is refused on macOS
 R24_TRUTHS_IN = True  # a file of an agent place under a folder name the scan skips is graded by its real name, and a .gitmodules with a byte order mark or a form feed names its unfetched submodule
-R26_TRUTHS_IN = False  # a folder that holds files is never called empty, an empty folder the list does not name is not called unfetched, a long settings list counts every line past the ten it prints, a file that cannot be written leaves the grade on screen (the round 26 repairs)
+R26_TRUTHS_IN = True  # a folder that holds files is never called empty, an empty folder the list does not name is not called unfetched, a long settings list counts every line past the ten it prints, a file that cannot be written leaves the grade on screen (the round 26 repairs)
 
 
 def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Path, fp: str) -> None:
