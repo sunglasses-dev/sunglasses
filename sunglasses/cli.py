@@ -5423,8 +5423,14 @@ def _make_files(args, doc, report, badge, graded_id, free_text=None):
                 made.paid, made.paid_lines = _paid_report(report, doc)
                 if made.paid is not None:
                     from . import paid_view as _paid_view
-                    made.paid_out = _report_text(made.paid) if args.json else _paid_view.render_text(
-                        made.paid, free_text=free_text if free_text is not None else _grade.render_text(doc))
+                    if args.json:
+                        made.paid_out = _report_text(made.paid)
+                    elif free_text is not None:
+                        try:
+                            made.paid_out = _paid_view.render_text(made.paid, free_text=free_text)
+                        except Exception:
+                            made.paid_out = None        # the page for the screen failed; the report file is still made below
+                    # With no free page (it was not made) the renderer is not called again: it would fail the same way and take the report with it.
             except Exception as exc:
                 made.paid, made.paid_lines, made.paid_out = None, [], None
                 made.not_written = f"the paid report could not be prepared ({exc.__class__.__name__})"
@@ -5563,7 +5569,7 @@ def _compose(args, pages, made):
         first_out, first_err = _short_output(args, pages, lost)
         out.append(first_out)
         err.append(first_err)
-    elif made.paid is not None and not (args.json and made.badge_not_written is not None):
+    elif made.paid is not None and made.paid_out is not None and not (args.json and made.badge_not_written is not None):
         out.append(made.paid_out)
     elif args.json:
         out.append(pages["json"][lost])             # with --json and a badge that was not written, the JSON says 4; the report file holds the signed report
@@ -5608,19 +5614,31 @@ def _stream_gone(stream):
         pass
 
 
+def _write_all(stream, text):
+    """Write the whole string. A stream that takes only part of a write and says how many characters it took is given the rest, until all of it is
+    taken; one that takes nothing more is left alone, as a stream that cannot take the text always was."""
+    while text:
+        taken = stream.write(text)
+        if not isinstance(taken, int) or isinstance(taken, bool) or taken >= len(text):
+            return                                  # a stream that does not say how much it took (None) is taken to have taken all
+        if taken <= 0:
+            return
+        text = text[taken:]
+
+
 def _emit(out, err):
     """Write the two strings. A stream that cannot take them is left alone: the exit code still says what happened."""
     for stream, text in ((sys.stdout, out), (sys.stderr, err)):
         if not text:
             continue
         try:
-            stream.write(text)
+            _write_all(stream, text)
         except BrokenPipeError:
             _stream_gone(stream)
         except Exception:
             try:
                 safe = text.encode(getattr(stream, "encoding", None) or "ascii", "backslashreplace").decode(getattr(stream, "encoding", None) or "ascii", "replace")
-                stream.write(safe)
+                _write_all(stream, safe)
             except Exception:
                 pass
     for stream in (sys.stdout, sys.stderr):
