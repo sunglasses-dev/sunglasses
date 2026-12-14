@@ -52,15 +52,22 @@ def test_the_order_the_grade_writes_is_the_one_the_receiver_holds_it_to_and_a_th
     assert _compare(report, root, twice).code == receiver_check.CANNOT
 
 
-def test_an_unpinned_limit_is_not_called_a_match_and_an_unpinned_match_still_is(monkeypatch, tmp_path):
+def test_an_unpinned_limit_is_not_called_a_match(monkeypatch, tmp_path):
     root, report, fp = _make(monkeypatch, tmp_path, {**FILES, "legacy/CLAUDE.md": "left out\n"}, "--exclude", "legacy*")
     code, out = _verify(monkeypatch, report, _copy(root, tmp_path))             # no --key-fp
     assert code == 3 and "limit  not read" in out
-    assert "The folder matches" not in out and "Nothing that was compared differs, but the report's key was not pinned" in out
-    (tmp_path / "second").mkdir()
-    plain_root, plain_report, _fp = _make(monkeypatch, tmp_path / "second", FILES)
-    code, out = _verify(monkeypatch, plain_report, _copy(plain_root, tmp_path, "plain"))
-    assert code == 3 and "The folder matches, but the report's key was not pinned" in out
+    assert "The folder matches" not in out and "Nothing that was compared differs" in out and "Who signed this report is not shown" in out
+
+
+@pytest.mark.parametrize("extra", [(), ("--regrade",), ("--strict",), ("--regrade", "--strict")], ids=["lists", "regrade", "strict", "regrade-strict"])
+def test_no_sentence_says_the_folder_matches_when_the_key_is_not_pinned_and_one_says_so_when_it_is(monkeypatch, tmp_path, extra):
+    root, report, fp = _make(monkeypatch, tmp_path, FILES)
+    code, out = _verify(monkeypatch, report, _copy(root, tmp_path), None, *extra)             # no --key-fp
+    assert code == (1 if "--strict" in extra else 3)
+    assert "matches the report" not in out and "The folder matches" not in out
+    assert "Nothing that was compared differs." in out and "Who signed this report is not shown" in out
+    code, out = _verify(monkeypatch, report, _copy(root, tmp_path, "pinned"), fp, *extra)
+    assert code == 0 and "The folder matches the report." in out and "Who signed this report is not shown" not in out
 
 
 def test_a_left_out_pattern_of_exactly_the_longest_shown_length_is_compared_by_its_digest(monkeypatch, tmp_path):
