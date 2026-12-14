@@ -245,7 +245,9 @@ def read_lists(doc):
 
     ng = doc.get("not_graded")
     ng_shape = _Refuse("the report's not-graded list is not one this tool's grade writes")
-    if not isinstance(ng, dict) or set(ng) != {"count", "files", "files_not_shown", "digest", "folders"}:
+    if not isinstance(ng, dict) or set(ng) - {"count_at_least"} != {"count", "files", "files_not_shown", "digest", "folders"}:
+        raise ng_shape
+    if "count_at_least" in ng and ng["count_at_least"] is not True:          # written only when the count is a lower bound, and then it is true
         raise ng_shape
     out.ng_count, out.ng_unshown, out.ng_digest = ng["count"], ng["files_not_shown"], ng["digest"]
     folders = ng["folders"]
@@ -328,6 +330,7 @@ def walk(root, exclude=()):
 # walk runs none of them, so it never writes these; they are compared only when the grade is repeated (--regrade).
 _RUN_MADE = frozenset(("scanner_skip", "checks_stopped", "checks_timed_out", "check_not_finished"))
 NOT_COMPARED = "not compared without --regrade"
+AT_LEAST = re.compile(r"\(at least [0-9]+ more agent files, not named\)")      # the grade writes this into a name whose count stopped at its ceiling
 
 
 def _run_made(pair, walk_pairs):
@@ -445,6 +448,12 @@ def compare_lists(lists, entries, pairs):
             details += [f"  the report names {len(report_ng)} of its {lists.ng_count}; {len(pairs)} here"]
             details += _pair_lines("here, not in the named", sorted(here_set - report_ng)[:10], limit=10)
         rows.append(_row("fail", "not graded", "the agent files left out here are not the ones the report names", details))
+    stopped = sorted(p for p in (report_ng | here_set) if p[1] in _grade._CUT_REASONS and AT_LEAST.search(p[0]))
+    if stopped and not any(status == "fail" for status, _l in rows):
+        # The count of the names past the list cut stops at a ceiling, and a name after the stop is neither counted nor hashed: the digest
+        # agreeing here says nothing about it, so the folder is not said to match whole, with or without --regrade (the grade counts the same way).
+        rows.append(_row("limit", "not graded", "the count stopped here: a file past the stop in a folder named below is neither counted nor compared",
+                         _pair_lines("count stopped", stopped, limit=10)))
     unread = sorted(p for p in pairs if _grade.NOT_GRADED_REASONS[p[1]][0] != "excluded")
     if unread:
         details = [f"  {len(unread)} agent file(s) or folder(s) here"] + _pair_lines("not read", unread, limit=10)
