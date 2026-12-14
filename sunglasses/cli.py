@@ -1590,7 +1590,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             print(f"    {DIM}... and {len(walker_skips) - 10} more{RESET}")
     print(f"  Not inspected:   {BOLD}{len(walker_skips) + len(partially_read)}{RESET} files, "
           f"{BOLD}{len(folder_gaps)}{RESET} folders  "
-          f"{DIM}(+ {n_dependency} dependency/VCS, {n_tool_cache} tool-cache folders named, "
+          f"{DIM}(+ {n_dependency} dependency/VCS, {n_tool_cache} tool-cache folders, "
           f"not entered){RESET}")
     print(f"  Total threats:   {BOLD}{printed_threats}{RESET}")
     print(f"  Decision:        {BOLD}{str(summary['decision']).upper()}{RESET}")
@@ -1658,6 +1658,13 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             print(f"  {DIM}{files_incomplete + len(time_limit_list) + len(walker_skips)} file(s) were not "
                   f"read in full, so this is not a clean bill of health for the "
                   f"repo.{RESET}\n")
+    elif n_dependency + n_tool_cache:
+        # The walk did not enter these folders (counted; the screen lists at most ten): nothing is said about what is in them,
+        # so the screen does not call the repo clean. The verdict and the exit code are the ones of the files read.
+        _left = n_dependency + n_tool_cache
+        print(f"\n  {GREEN}{BOLD}No threats found in the files read.{RESET}")
+        print(f"  {DIM}{_left} folder{'s' if _left != 1 else ''} not entered. This is not a statement "
+              f"about what is in {'them' if _left != 1 else 'it'}.{RESET}\n")
     else:
         print(f"\n  {GREEN}{BOLD}No threats found.{RESET} This repo looks clean.\n")
 
