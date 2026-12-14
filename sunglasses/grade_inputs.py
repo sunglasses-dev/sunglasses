@@ -781,6 +781,9 @@ def _name_missing_submodules(st_out, root):
         st_out.skipped += 1
         return
     data, _ident, truncated = got
+    # The list is named with the hash of the bytes read, so a receiver sees it appear, vanish or change by name and hash and never has to
+    # agree with this reader about what the file means.
+    st_out.read_files.append((".gitmodules", "agent_configs", hashlib.sha256(data).hexdigest()))
     if _is_not_text(data):
         st_out.not_graded.append((".gitmodules", "not_text"))
         st_out.skipped += 1
