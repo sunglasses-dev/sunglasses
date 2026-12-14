@@ -517,6 +517,12 @@ def _grade_here(doc, root, patterns):
         return mine
 
 
+# The members of a grade that take their value from what the scan found: when the scan here did not finish, a difference in one of these
+# may be the unfinished scan and is said as a limit. Every other member is made from the folder alone and is compared as ever.
+_SCAN_MEMBERS = frozenset({"letter", "banded_letter", "score", "sections", "top_findings", "scanned", "capped_by", "cap_sentence", "lowered",
+                           "exit", "coverage", "known_limits", "input_digest", "orders", "checks", "not_graded", "read_counts"})
+
+
 def regrade(doc, root, patterns, grader=_grade_here):
     """This tool's own grade of the folder, compared with the report: the letter, the score and every member the free grade writes
     (the input digest among them; the lists only a licence adds are not compared). A report made by another version or rule set cannot be repeated, and is said so, never matched."""
@@ -535,7 +541,10 @@ def regrade(doc, root, patterns, grader=_grade_here):
     if not differing and not unknown:
         return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the free grade writes; "
                     "the paid lists were not compared", (f"  {said}",))
-    if mine["scanned"]["files_incomplete"] and doc.get("letter") == mine["letter"]:
+    if mine["scanned"]["files_incomplete"] and doc.get("letter") == mine["letter"] and not unknown \
+            and all(k in _SCAN_MEMBERS for k in differing):
+        # Only members that depend on what the scan found differ, and the scan here did not finish: that is a limit. A member that does not
+        # depend on the scan (a count of files read, the date, a member this tool does not write) is a difference whatever the scan did.
         return _row("limit", "re-grade", "cannot repeat: the scan here did not finish every file", (f"  {said}",))
     details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
     return _row("fail", "re-grade", "this tool's own grade of this folder does not give what the report says", details)

@@ -40,7 +40,7 @@ HOOK_FLAGS_MIN_VERSION = (3, 11)
 # variable when it is set, so a child started "as this Python" would be the program the variable names. We refuse to start a child then.
 EXECUTABLE_VARIABLE = "PYTHONEXECUTABLE"
 EXIT_REFUSED = 2                                    # the CLI's usage-error code: the invocation cannot be run as it stands
-LAUNCHER_COMMANDS = ("grade", "scan")               # the commands that start a child through the launcher from their own start
+LAUNCHER_COMMANDS = ("grade", "scan", "verify")      # the commands that start a child through the launcher from their own start (verify: only with --regrade)
 
 
 class LaunchRefused(OSError):
@@ -64,12 +64,20 @@ def scan_starts_a_child(args):
     return bool(getattr(args, "directory", None) is not None or getattr(args, "repo", None) or getattr(args, "file", None) is not None)
 
 
+def verify_starts_a_child(args):
+    """True when this `verify` repeats the grade (`--regrade`), which starts the scan and the checks as children of ours; a plain check of a
+    report, or a comparison of its file lists, starts none."""
+    return bool(getattr(args, "regrade", False))
+
+
 def refuse_if_overridden(command, stderr=None, platform=None, env=None, args=None):
     """None when `command` may start children here, else EXIT_REFUSED after printing the one sentence. Given the parsed arguments, a `scan`
     that starts no child is not refused: it answers as it did before the guard."""
     if command not in LAUNCHER_COMMANDS:
         return None
     if command == "scan" and args is not None and not scan_starts_a_child(args):
+        return None
+    if command == "verify" and (args is None or not verify_starts_a_child(args)):
         return None
     sentence = refusal(platform, env)
     if sentence is None:
