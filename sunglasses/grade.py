@@ -131,10 +131,9 @@ NOT_GRADED_REASONS = {
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
     "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
     "not_text": ("file", "opens with a UTF-16 or UTF-32 mark or holds NUL bytes, so it cannot be graded as text; it is named and not graded"),
-    "submodule_empty": ("folder", "a submodule named in .gitmodules whose folder holds no files here"),
-    "submodule_list_unsure": ("file", "a submodule list this reader does not read with certainty: it is not written in the form git itself writes, so it is named and not read"),
-    "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name"),
-    "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name"),
+    "submodule_empty": ("folder", "an empty folder whose name appears in the submodule list file; a submodule that was not fetched leaves exactly this"),
+    "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
+    "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
     "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
 }
 MAX_NOT_GRADED_SHOWN = 20
@@ -870,7 +869,7 @@ def _clean_not_finished(not_finished):
     return out
 
 
-def _check_rows(checks, notes=None, checks_read=None, not_finished=None):
+def _check_rows(checks, notes=None, checks_read=None, not_finished=None, cut_files=frozenset()):
     """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text.
 
     A check has three outcomes: pass, pass with notes (the letter does not move; the note lines are shown and counted),
@@ -910,6 +909,8 @@ def _check_rows(checks, notes=None, checks_read=None, not_finished=None):
                      "note_lines_not_shown": sum(len(v) for v in mine.values()) - sum(len(f["lines"]) for f in note_files),
                      "not_finished": {"count": len(undone) + (1 if whole and not undone else 0), "files": undone[:MAX_FILES_SHOWN],
                                       "files_not_shown": max(0, len(undone) - MAX_FILES_SHOWN)}})
+        if any(f in cut_files for f in got):
+            rows[-1]["lines_at_least"] = True    # a failing file that was read only in part: its count of lines is a floor, and says so
     return rows, failed, all_ran
 
 
@@ -991,7 +992,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     findings = [f for f in findings if f["section"] != "instructions_skills"]
     order_findings = _clean_orders(orders)
     findings = findings + order_findings                  # priced in the instruction section below, named with file and line
-    check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read, not_finished)
+    check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read, not_finished,
+                                                        {n for n, r in not_graded if r in ("read_in_part", "too_large")})
     unfinished_checks = sum(1 for r in check_rows if r["state"] == "not_finished")
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
@@ -1105,9 +1107,14 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "not_present": [name for key, name in SECTIONS if states_of[key] == "not_present"],
         "not_checked": [name for key, name in SECTIONS if states_of[key] == "not_checked"],
     }
+    # The real fact behind "to the end": how many instruction files, prompt files included, had only a prefix of their text handed to the checks.
+    # It is read from the whole list of files left out, so a row that is not printed (the list is cut) is counted too, and a row that names a
+    # dependency or a script never is.
+    instruction_cut = len({n for n, r in not_graded if r in ("read_in_part", "too_large") and checked_by_checks(n)})
     read_counts = None if staged is None else {
         "instruction_files_read": staged["instructions_skills"],
         "instruction_files_finished": inspected_instr,
+        "instruction_files_cut": instruction_cut,
         "config_files_read": staged["agent_configs"] + staged["mcp_servers"],
         "config_files_finished": min(scan_finished, staged["agent_configs"] + staged["mcp_servers"]),
     }
@@ -1324,7 +1331,10 @@ def render_text(doc):
         # finished" or "not all of them to the end". A not-graded row we cannot see (the list is cut) may be a cut file, so it holds the claim back too.
         ng_rows = doc["not_graded"]
         cut_rows = [e["file"] for e in ng_rows["files"] if e["reason"] == "read_in_part"]
-        some_cut = any(section_of(n) == "instructions_skills" for n in cut_rows) or bool(ng_rows["files_not_shown"])
+        if "instruction_files_cut" in rc:
+            some_cut = rc["instruction_files_cut"] > 0                                  # the real count: not guessed from the rows that are printed
+        else:                                                                           # a stored report from before the count existed
+            some_cut = any(section_of(n) == "instructions_skills" for n in cut_rows) or bool(ng_rows["files_not_shown"])
         other_cut = any(section_of(n) != "instructions_skills" for n in cut_rows)      # a config file or a script cut by size: said of the config files
         lines.append((f"  At least one of the checks finished on {rc['instruction_files_finished']} instruction file(s) and skill(s) "
                       f"(the checks that did not finish are named below); " if some_unfinished else
@@ -1343,7 +1353,7 @@ def render_text(doc):
             if r.get("files_not_shown"):
                 where += f" and {r['files_not_shown']} more file(s)"
             if r.get("lines_not_shown"):
-                where += f" ({r['lines_not_shown']} more line(s) not shown)"        # a cut list always says how much it leaves out
+                where += f" ({'at least ' if r.get('lines_at_least') else ''}{r['lines_not_shown']} more line(s) not shown)"      # a cut list always says how much it leaves out
             lines.append(f"  {word:<8} {r['name']}{where}")
             undone = r.get("not_finished") or {}
             if undone.get("count"):

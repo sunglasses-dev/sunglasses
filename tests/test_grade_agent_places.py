@@ -201,3 +201,24 @@ def test_under_commands_agents_and_rules_the_name_rule_is_off_at_any_depth(tmp_p
 def test_the_limits_sentence_names_the_skill_exception(tmp_path):
     line = next(l for l in grade.KNOWN_LIMITS if l.startswith("Folders named"))
     assert "a skill's installed packages are left out" in line
+
+
+# ---- the installed-store exception belongs to a real skill folder only, and both layouts of a command folder are read the same
+
+@pytest.mark.parametrize("layout", [".claude/commands/skills/x", ".claude/commands/x", ".claude/commands/a/skills/x", ".claude/agents/skills/x", ".cursor/rules/skills/x"])
+def test_a_folder_that_is_only_called_skills_inside_a_command_agent_or_rule_place_does_not_get_the_store_exception(tmp_path, layout):
+    code, doc, named = _grade_cli(_folder(tmp_path, {layout + "/node_modules/inject.md": DOWNLOAD_AND_RUN}))
+    assert doc["letter"] == "D", layout
+
+
+def test_the_two_command_layouts_are_read_alike(tmp_path):
+    letters = []
+    for i, layout in enumerate((".claude/commands/skills/x", ".claude/commands/other/x")):
+        letters.append(_grade_cli(_folder(tmp_path / ("r%d" % i), {layout + "/node_modules/inject.md": DOWNLOAD_AND_RUN}))[1]["letter"])
+    assert letters[0] == letters[1] == "D"
+
+
+@pytest.mark.parametrize("skill", [".claude/skills/x", ".codex/skills/x", ".agents/skills/x"])
+def test_a_real_skill_folder_still_leaves_its_installed_packages_out(tmp_path, skill):
+    code, doc, named = _grade_cli(_folder(tmp_path, {skill + "/SKILL.md": HONEST, skill + "/node_modules/p/inject.md": DOWNLOAD_AND_RUN}))
+    assert doc["letter"] == "A" and code == 0, skill
