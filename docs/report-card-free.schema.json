@@ -445,7 +445,6 @@
                 "enum": [
                   "too_large",
                   "read_in_part",
-                  "lines_cut",
                   "past_file_limit",
                   "past_size_budget",
                   "unreadable",

@@ -1,5 +1,5 @@
 """A count printed beside a cut list is never one taken after the cut: a file's failing lines are counted whole up to a limit, a file that reaches the
-limit is named as read in part, the findings list says how many it leaves out, and the verify page counts only the files the grade read."""
+limit was read to the end (its count of lines is a floor and says so, and it is not counted as left out), the findings list says how many it leaves out, and the verify page counts only the files the grade read."""
 import json
 import os
 import sys
@@ -49,32 +49,32 @@ def _staged(tmp_path, files):
     return gi.stage_files(str(root), str(tmp_path / "stage"))
 
 
-def test_a_file_that_reaches_the_limit_on_failing_lines_is_named_as_read_to_the_end_with_more_lines_than_listed(tmp_path, monkeypatch):
+def test_a_file_that_reaches_the_limit_on_failing_lines_was_read_to_the_end_and_is_not_counted_as_left_out(tmp_path, monkeypatch):
     from sunglasses import grade_checks_config as cc
     monkeypatch.setattr(cc, "MAX_LINES", 50)
     staged = _staged(tmp_path, {"CLAUDE.md": CLEAN, SETTINGS: _settings(80)})
-    assert (SETTINGS, "lines_cut") in staged.not_graded and (SETTINGS, "read_in_part") not in staged.not_graded and staged.skipped >= 1 and len(staged.checks["approvals_off"][SETTINGS]) == 50
+    assert SETTINGS in staged.cut_files and staged.not_graded == [] and staged.skipped == 0 and len(staged.checks["approvals_off"][SETTINGS]) == 50
 
 
-def test_an_instruction_file_that_reaches_the_limit_is_named_as_read_to_the_end_with_more_lines_than_listed(tmp_path, monkeypatch):
+def test_an_instruction_file_that_reaches_the_limit_was_read_to_the_end_and_is_not_counted_as_left_out(tmp_path, monkeypatch):
     monkeypatch.setattr("sunglasses.grade_checks.MAX_EVIDENCE", 50)
     staged = _staged(tmp_path, {"CLAUDE.md": _prose(80)})
-    assert ("CLAUDE.md", "lines_cut") in staged.not_graded and ("CLAUDE.md", "read_in_part") not in staged.not_graded
+    assert "CLAUDE.md" in staged.cut_files and staged.not_graded == [] and staged.skipped == 0
 
 
-def test_a_file_just_under_the_limit_is_counted_whole_and_not_named(tmp_path, monkeypatch):
+def test_a_file_just_under_the_limit_is_counted_whole_and_not_cut(tmp_path, monkeypatch):
     from sunglasses import grade_checks_config as cc
     monkeypatch.setattr(cc, "MAX_LINES", 50)
     staged = _staged(tmp_path, {"CLAUDE.md": CLEAN, SETTINGS: _settings(49)})
-    assert (SETTINGS, "lines_cut") not in staged.not_graded and len(staged.checks["approvals_off"][SETTINGS]) == 49
+    assert SETTINGS not in staged.cut_files and len(staged.checks["approvals_off"][SETTINGS]) == 49
 
 
-def test_the_run_keeps_a_limited_number_of_failing_lines_and_names_each_file_past_it(tmp_path, monkeypatch):
+def test_the_run_keeps_a_limited_number_of_failing_lines_and_marks_each_file_past_it_as_cut(tmp_path, monkeypatch):
     monkeypatch.setattr(gi, "MAX_RECORDED_LINES", 100)
     files = {"CLAUDE.md": CLEAN}
     files.update({".claude/skills/s%d/SKILL.md" % i: _prose(60) for i in range(4)})
     staged = _staged(tmp_path, files)
-    cut = sorted(f for f, why in staged.not_graded if why == "lines_cut")
+    cut = sorted(staged.cut_files)
     assert 1 <= len(cut) < 4 and all(f.startswith(".claude/skills/") for f in cut) and staged.recorded <= 100
 
 

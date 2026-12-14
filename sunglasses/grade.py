@@ -113,7 +113,6 @@ CAP_WEAKEST = "weakest_section"
 NOT_GRADED_REASONS = {
     "too_large": ("file", "larger than the limit the grade reads"),
     "read_in_part": ("file", "read only in part: it is larger than the limit, or a line or string in it is longer than the reader reads"),
-    "lines_cut": ("file", "read to the end; it has more failing lines than are listed"),
     "past_file_limit": ("file", "past the limit on how many files are read"),
     "past_size_budget": ("file", "past the limit on how much is read in all"),
     "unreadable": ("file", "could not be opened or read in full"),
@@ -940,7 +939,7 @@ def valid_date(date):
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
           files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None,
-          not_finished=None, inspected=None, finished_other=0):
+          not_finished=None, inspected=None, finished_other=0, cut_files=frozenset()):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -1006,7 +1005,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     order_findings = _clean_orders(orders)
     findings = findings + order_findings                  # priced in the instruction section below, named with file and line
     check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read, not_finished,
-                                                        {n for n, r in not_graded if r in ("read_in_part", "too_large", "lines_cut")})
+                                                        {n for n, r in not_graded if r in ("read_in_part", "too_large")} | set(cut_files))
     unfinished_checks = sum(1 for r in check_rows if r["state"] == "not_finished")
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():

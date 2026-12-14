@@ -31,7 +31,8 @@ def _in_process(root, tmp_path):
     staged = gi.stage_files(str(root), str(tmp_path / "stage"))
     doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date="2026-12-15", tool_version="9.9.9",
                       staged={"agent_configs": 0, "instructions_skills": staged.counts["instructions_skills"], "mcp_servers": 0},
-                      checks=staged.checks, checks_read=staged.checks_read, not_graded=staged.not_graded, files_read=staged.read_files)
+                      checks=staged.checks, checks_read=staged.checks_read, not_graded=staged.not_graded, files_read=staged.read_files,
+                      cut_files=staged.cut_files)
     return doc, set(staged.not_graded), grade.render_text(doc)
 
 
@@ -44,14 +45,14 @@ def test_an_instruction_file_read_whole_with_more_failing_lines_than_are_listed_
     root = _folder(tmp_path, {"CLAUDE.md": _prose(n)})
     code = "import sys; sys.path.insert(0, %r); from sunglasses.cli import main; sys.argv = ['sunglasses','grade',%r,'--no-machine','--json','--date','2026-12-15']; raise SystemExit(main())"
     staged = gi.stage_files(str(root), str(tmp_path / "s"))
-    assert ("CLAUDE.md", "lines_cut") in staged.not_graded and ("CLAUDE.md", "read_in_part") not in staged.not_graded
+    assert "CLAUDE.md" in staged.cut_files and staged.not_graded == [] and staged.skipped == 0
     doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date="2026-12-15", tool_version="9.9.9",
                       staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, checks=staged.checks, checks_read=staged.checks_read,
-                      not_graded=staged.not_graded, files_read=staged.read_files)
+                      not_graded=staged.not_graded, files_read=staged.read_files, cut_files=staged.cut_files)
     text = grade.render_text(doc)
     assert doc["read_counts"]["instruction_files_cut"] == 0 and TO_THE_END in text and NOT_ALL not in text
     row = next(r for r in doc["checks"] if r["key"] == "fetch_and_run")
-    assert row["lines_at_least"] is True and ("CLAUDE.md", "lines_cut") in {(e["file"], e["reason"]) for e in doc["not_graded"]["files"]}
+    assert row["lines_at_least"] is True and doc["not_graded"]["count"] == 0 and doc["not_graded"]["files"] == []
 
 
 def test_a_file_cut_at_the_size_limit_is_still_not_said_to_be_read_to_the_end(tmp_path, monkeypatch):
@@ -67,16 +68,15 @@ def test_a_file_cut_at_the_size_limit_that_also_has_more_failing_lines_than_are_
     assert ("CLAUDE.md", "read_in_part") in named and doc["read_counts"]["instruction_files_cut"] == 1 and NOT_ALL in text
 
 
-def test_the_reason_for_a_cut_list_of_lines_says_the_file_was_read_to_the_end():
-    kind, words = grade.NOT_GRADED_REASONS["lines_cut"]
-    assert kind == "file" and words == "read to the end; it has more failing lines than are listed"
+def test_a_cut_list_of_lines_has_no_reason_of_its_own_because_the_file_is_not_left_out():
+    assert "lines_cut" not in grade.NOT_GRADED_REASONS
 
 
 def test_a_settings_file_with_more_failing_lines_than_are_listed_says_the_same(tmp_path, monkeypatch):
     from sunglasses import grade_checks_config as cc
     monkeypatch.setattr(cc, "MAX_LINES", 50)
     staged = gi.stage_files(str(_folder(tmp_path / "r", {"CLAUDE.md": CLEAN, SETTINGS: _settings(80)})), str(tmp_path / "s"))
-    assert (SETTINGS, "lines_cut") in staged.not_graded and (SETTINGS, "read_in_part") not in staged.not_graded
+    assert SETTINGS in staged.cut_files and staged.not_graded == []
 
 
 # ---- a count of names that the walk stopped counting
@@ -145,3 +145,33 @@ def test_the_cap_sentence_is_the_one_printed_beside_an_unfetched_submodule(tmp_p
     (root / "libs" / "a").mkdir(parents=True)
     _code, doc, named, _text = _text_and_doc(root)
     assert ("libs/a", "submodule_empty") in named and doc["cap_sentence"] == grade.CAP_SENTENCES["not_graded"]
+
+
+# ---- a file whose only reason is a cut list of failing lines was read: the exit is the one a file just under the limit gets (round 28)
+
+def _first_line(text):
+    return text.splitlines()[0]
+
+
+@pytest.mark.parametrize("n", [9_999, 10_000, 10_001, 12_000])
+def test_an_instruction_file_with_ten_thousand_failing_lines_gives_the_exit_of_one_with_fewer(tmp_path, n):
+    code, doc, named, text = _text_and_doc(_folder(tmp_path, {"CLAUDE.md": _prose(n)}))
+    assert code == 0 and not named and doc["not_graded"]["count"] == 0 and doc["scanned"]["files_skipped"] == 0
+    assert doc["exit"]["incomplete"] is False and "not graded" not in _first_line(text) and TO_THE_END in text and NOT_ALL not in text
+    row = next(r for r in doc["checks"] if r["key"] == "fetch_and_run")
+    assert row["state"] == "fail" and (row.get("lines_at_least") is True) == (n >= 10_000)
+    assert "Not graded" not in text
+
+
+@pytest.mark.parametrize("n", [9_999, 10_000, 12_000])
+def test_a_settings_file_with_ten_thousand_failing_lines_gives_the_exit_of_one_with_fewer(tmp_path, n):
+    code, doc, named, text = _text_and_doc(_folder(tmp_path, {"CLAUDE.md": CLEAN, SETTINGS: _settings(n)}))
+    assert code == 0 and not named and doc["not_graded"]["count"] == 0 and doc["exit"]["incomplete"] is False
+    assert "not graded" not in _first_line(text) and "Not graded" not in text
+
+
+def test_a_cut_list_beside_a_file_that_was_really_left_out_still_exits_with_the_left_out_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(gi, "MAX_FILE_BYTES", 6000)
+    monkeypatch.setattr("sunglasses.grade_checks.MAX_EVIDENCE", 10)
+    doc, named, _text = _in_process(_folder(tmp_path, {"CLAUDE.md": _prose(300)}), tmp_path)
+    assert ("CLAUDE.md", "read_in_part") in named and doc["not_graded"]["count"] == 1

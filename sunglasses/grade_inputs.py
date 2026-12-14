@@ -86,7 +86,7 @@ class Staged:
         self.renamed = {}           # {name in the staging copy: the file's real name}: a folder the scan's own walk skips is given another name there
         self.aliases = {}           # {real folder path: the name it has in the staging copy}, for the folders just named
         self.recorded = 0           # failing lines kept so far for the whole run (MAX_RECORDED_LINES)
-        self.cut_files = set()      # files whose failing lines were cut at a limit: each is named as read in part
+        self.cut_files = set()      # files read to the end whose list of failing lines was cut at a limit: their count of lines is a floor
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -239,10 +239,8 @@ def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
     cut = len(lines) >= (_gc.MAX_EVIDENCE if cap is None else cap) or len(lines) > room
     lines = list(lines)[:room]
     st_out.recorded += len(lines)
-    if cut and rel not in st_out.cut_files:
-        st_out.cut_files.add(rel)
-        st_out.not_graded.append((rel, "lines_cut"))        # the file itself was read to the end; only the list of its failing lines is cut
-        st_out.skipped += 1
+    if cut:
+        st_out.cut_files.add(rel)                           # the file was read to the end; only the list of its failing lines is cut, and the row says "at least"
     if lines:
         (st_out.notes if notes else st_out.checks)[key][rel] = lines
     return cut
@@ -506,7 +504,7 @@ def grade_arguments(staged):
     return {"staged": staged.counts, "files_skipped": staged.skipped, "links_left_out": staged.links, "files_unreadable": staged.unreadable,
             "excluded": staged.excluded, "checks": staged.checks, "notes": staged.notes, "checks_read": staged.checks_read,
             "not_graded": staged.not_graded, "files_read": staged.read_files, "orders": staged.orders, "not_finished": staged.not_finished,
-            "inspected": staged.inspected, "finished_other": staged.finished_other}
+            "inspected": staged.inspected, "finished_other": staged.finished_other, "cut_files": frozenset(staged.cut_files)}
 
 
 def stage_files(root, dest, exclude=(), observe_only=False):
