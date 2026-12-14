@@ -1,6 +1,6 @@
 """A fault at any call the step that makes the report and the badge makes never takes the finished grade away.
 
-The row counts the calls that step makes (Python functions and built-ins its own code calls), then runs the real command once for each of them with that
+The row counts the calls that step makes (Python functions and built-ins its own code calls), and the same for every call the two writers make, then runs the real command once for each of them with that
 one call raising. Every run must print the grade, end 4 exactly when a file that was asked for is not on disk, and leave nothing else behind.
 """
 from __future__ import annotations
@@ -20,6 +20,9 @@ from sunglasses.receipts import keys  # noqa: E402
 DATE = ("--no-machine", "--date", "2026-12-15")
 REAL = cli._make_files                                          # kept here: the row replaces the name on every run
 STEP = REAL.__code__
+WRITERS = (cli._write_badge.__code__, cli._write_report_file.__code__,
+           *(c for c in cli._write_report_file.__code__.co_consts if hasattr(c, "co_code")))     # the two writers and the cleanup inside the report's
+CODES = (STEP, *WRITERS)
 KINDS = {"text_both": ("--report", "--badge"), "json_both": ("--report", "--badge", "--json"), "text_badge": ("--badge",), "json_badge": ("--badge", "--json")}
 
 
@@ -63,11 +66,13 @@ def _run_with(monkeypatch, tmp_path, project, kind, fault_at):
         mon = sys.monitoring                                    # a callback on every call the step's own code makes, built-ins included
         TOOL = _free_tool(mon)
         mon.register_callback(TOOL, mon.events.CALL, watch)
-        mon.set_local_events(TOOL, STEP, mon.events.CALL)
+        for code in CODES:
+            mon.set_local_events(TOOL, code, mon.events.CALL)
         try:
             return real(*a, **k)
         finally:
-            mon.set_local_events(TOOL, STEP, 0)
+            for code in CODES:
+                mon.set_local_events(TOOL, code, 0)
             mon.register_callback(TOOL, mon.events.CALL, None)
             mon.free_tool_id(TOOL)
     monkeypatch.setattr(cli, "_make_files", wrapped)
