@@ -205,12 +205,12 @@ def test_the_signer_and_verify_hold_a_4096_file_list_at_its_size_and_the_signer_
     from sunglasses import attest
     keys.init(tmp_path / "home")
     kw = dict(date="2026-12-15", tool_version="0.6.38", formula_version=2)
-    signed = attest.sign_report({"letter": "A", "files_read": _listed(4096)}, tmp_path / "home", **kw)
+    signed = attest.sign_report({"letter": "A", "date": "2026-12-15", "files_read": _listed(4096)}, tmp_path / "home", **kw)
     raw = (json.dumps(signed, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     assert 500_000 < len(raw) < attest.MAX_REPORT_BYTES
     assert attest.verify_report(raw, key_fp=signed["attestation"]["signer_fp"]).exit_code() == 0
     with pytest.raises(attest.NotSignable):
-        attest.sign_report({"letter": "A", "files_read": _listed(4097)}, tmp_path / "home", **kw)
+        attest.sign_report({"letter": "A", "date": "2026-12-15", "files_read": _listed(4097)}, tmp_path / "home", **kw)
 
 
 # ---- the schema names every word and state the grade's provenance can write, and the not-graded digest

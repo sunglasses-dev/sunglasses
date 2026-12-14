@@ -516,7 +516,7 @@ def test_after_a_bad_signature_no_comparison_is_made(tmp_path, monkeypatch):
 def _degenerate_report(public_hex, body=None):
     """A report that names a small-order key and carries a signature that no one made."""
     public = bytes.fromhex(public_hex)
-    body = dict(BODY if body is None else body)
+    body = dict(BODY if body is None else body, date="2026-12-12")      # a grade's body names its date, and a report without one does not verify
     block = {"attestation_format": 1, "statement": attest.statement_for_report("2026-12-12", body), "date": "2026-12-12",
              "tool_version": "0.6.36", "formula_version": 2,
              "report_digest": signed_json.digest(body), "licence_ref": None,
