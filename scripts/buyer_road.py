@@ -532,8 +532,8 @@ PROJECT_CONFIG_SAFE_IN = True  # the machine check reads no pipe and no link out
 EXCLUDED_LINK_SAFE_IN = True   # an excluded starting folder that is a link out lists no name from outside
 LETTER_RULES_IN = True          # a check that does not finish says so, no letter without a finished file, one price for what is left unread
 EXCLUDE_FOLDER_NO_CAP_IN = True  # a folder without agent files left out by exclude costs nothing (letter A, listed); False = it still caps at B
-R21_TRUTHS_IN = False  # inside an agent place a folder name does not leave a file out, an installed store inside a skill is left out, a top level link named like one is named, a UTF-16 file is named and not graded, PYTHONEXECUTABLE is refused on macOS
-R24_TRUTHS_IN = False  # a file of an agent place under a folder name the scan skips is graded by its real name, and a .gitmodules with a byte order mark or a form feed names its unfetched submodule
+R21_TRUTHS_IN = True  # inside an agent place a folder name does not leave a file out, an installed store inside a skill is left out, a top level link named like one is named, a UTF-16 file is named and not graded, PYTHONEXECUTABLE is refused on macOS
+R24_TRUTHS_IN = True  # a file of an agent place under a folder name the scan skips is graded by its real name, and a .gitmodules with a byte order mark or a form feed names its unfetched submodule
 
 
 def rulings(r: "Road", work: pathlib.Path, dl: pathlib.Path, kit_dir: pathlib.Path, fp: str) -> None:
