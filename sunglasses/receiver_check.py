@@ -534,9 +534,16 @@ def _grade_here(doc, root, patterns):
         listed = {i.get("file") for i in listed.get("files", ()) if isinstance(i, dict) and i.get("reason") == "scanner_skip"} \
             if isinstance(listed, dict) and isinstance(listed.get("files"), list) else set()
         timed = _inputs.time_made_skips(scan) - listed
+        # The report names only the first rows of a cut list. A file stopped here that is not among them may be one the report lists past the cut,
+        # so it is not taken as finished on the strength of the shown rows: every file stopped here is taken out for the second grade, and the
+        # compare asks whether the report is either of the two or holds together between them.
+        cut_list = isinstance(doc.get("not_graded"), dict) and _is_count(doc["not_graded"].get("files_not_shown")) and doc["not_graded"]["files_not_shown"] > 0
+        if cut_list:
+            timed = _inputs.time_made_skips(scan)
         # What this tool's own unfinished scan put into the grade (a file stopped at a time limit here) is a fact about this run, not about the
         # folder: the same grade with those files taken as finished is kept beside it, so the compare can tell the two apart.
         mine.finished_here = made(_inputs.without_time_made(scan, timed)) if timed else None
+        mine.listing_unknown = bool(cut_list and timed)
         return mine
 
 
@@ -635,6 +642,9 @@ def _only_the_scan_could_say(key, theirs, mine):
 
 # The input digest follows the findings and the scan counts, so it differs whenever one of them does; it is no explanation of its own.
 _FOLLOWS_THE_SCAN = "input_digest"
+# The members a file stopped here changes by being listed or not listed as not graded: the list, the counts, the limits sentence, the exit and
+# the digest. The letter and the cap follow from the report's own facts (`_formula_holds`).
+_THE_LISTING_CHANGES = frozenset({"not_graded", "scanned", "read_counts", "known_limits", "exit", "input_digest"})
 # What a finding moves: the letter and the score, the sections, the findings listed and counted. The cap, the exit, the limits sentence
 # and the banded letter follow from them, and are said only beside one of these (the limits sentences do not follow a finding).
 _FINDINGS_MEMBERS = ("letter", "score", "sections", "top_findings", "lowered", "orders")
@@ -642,58 +652,59 @@ _FOLLOWS_THE_FINDINGS = frozenset({"banded_letter", "capped_by", "cap_sentence",
 UNFINISHED = "cannot repeat: the scan here did not finish every file"
 
 
+# What a cut list can hide. The report carries the first rows of its not-graded list only; the rest are names of some of these kinds, and the
+# report does not say which. Each of these stands for a kind of reason (it costs the letter or not, is left by a flag or not, is unread or not).
+_HIDDEN_KINDS = ("scanner_skip", "excluded_file", "excluded", "folder_link", "left_out_folder", "names_cut")
+
+
+def _hidden_sets():
+    """Every combination of the kinds above that a cut list could be holding past its shown rows (the effects of reasons add up, so these
+    cover every list)."""
+    sets = [()]
+    for kind in _HIDDEN_KINDS:
+        sets += [s + (kind,) for s in sets]
+    return sets
+
+
 def _formula_holds(doc):
-    """True when the members that follow from the findings are the ones this tool's own formula gives from the report's OWN other facts: the
-    score from its sections, the banded letter from the score, the caps from its checks, findings and counts, the letter and the cap sentence
-    from the caps, the exit member from the letter, the floor and what was left out. A report that says one point less and writes another cap,
-    another banded letter or another exit beside it does not hold, and is a difference whatever the scan here left unfinished."""
+    """True when the members that follow from the findings are the ones this tool's own grade gives from the report's OWN other facts: the
+    score from its sections, the banded letter from the score, the letter and the cap from its checks, findings and counts (the grade's own
+    `letter_and_cap` is called, not copied), the cap sentence from the cap, the exit member from the grade's own `exit_facts`. Where the report
+    does not carry a fact the grade used (the reasons of the names past a cut list) every possibility is allowed and the report holds if any
+    one of them gives what it says. A report that says one point less and writes another cap, another banded letter or another exit beside it does
+    not hold, and is a difference whatever the scan here left unfinished."""
     try:
         sections, checks, scanned, ng = doc["sections"], doc["checks"], doc["scanned"], doc["not_graded"]
         scored = [x["score"] for x in sections if _is_count(x.get("score"))]
-        if not scored or doc["score"] != (2 * sum(scored) + len(scored)) // (2 * len(scored)):
-            return False
         total, with_findings, top = scanned["findings_total"], scanned["files_with_findings"], doc["top_findings"]
-        if not all(_is_count(x) for x in (total, with_findings)) or len(top) != min(_TOP_FINDINGS, total) \
+        if not scored or not all(_is_count(x) for x in (total, with_findings)) or len(top) != min(_TOP_FINDINGS, total) \
                 or (total == 0) != (with_findings == 0) or with_findings > total:
             return False                  # the counts say more findings than the report lists, or a count with no file behind it
-        banded = _grade._band(doc["score"])
         shown = [(i["file"], i["reason"]) for i in ng["files"]]
-        kinds = [_grade.NOT_GRADED_REASONS[r][0] for _n, r in shown]
-        cut = ng["files_not_shown"] > 0
-        if (not cut and (len(set(n for n, _r in shown)) != ng["count"] and not ng.get("count_at_least"))) or ng["folders"] < 0:
+        if any(r not in _grade.NOT_GRADED_REASONS for _n, r in shown):
             return False
-        has_files = "file" in kinds or (cut and ng["count"] > ng["folders"])
-        has_folders = ng["folders"] > 0
-        flagged = sum(scanned[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")) + (1 if has_folders else 0)
-        caps = []
-        if any(f.get("severity") == "critical" for f in doc["top_findings"]):
-            caps.append(("critical_finding", _grade.CAP_CRITICAL))
-        if any(r.get("state") == "fail" for r in checks):
-            caps.append(("failed_check", _grade.CAP_CRITICAL))
-        if has_files or has_folders:
-            caps.append(("not_graded", _grade.CAP_NOT_GRADED))
-        if flagged:
-            caps.append(("incomplete_scan", _grade.CAP_INCOMPLETE))
-        if any(r.get("state") == "not_finished" for r in checks):
-            caps.append(("check_not_finished", _grade.CAP_NOT_GRADED))
-        caps.append((_grade.CAP_WEAKEST, _grade._band(min(scored))))
-        letter, capped_by = banded, None
-        for reason, ceiling in caps:
-            lowered = _grade._worse(letter, ceiling)
-            if lowered != letter:
-                letter, capped_by = lowered, reason
-        if (doc["banded_letter"], doc["letter"], doc["capped_by"], doc["cap_sentence"]) != (banded, letter, capped_by, _grade.CAP_SENTENCES.get(capped_by)):
+        cut = ng["files_not_shown"] > 0
+        if not cut and len(set(n for n, _r in shown)) != ng["count"] and not ng.get("count_at_least"):
             return False
         flags = doc["rule_set_flags"] if isinstance(doc.get("rule_set_flags"), dict) else {}
         floor = flags.get("fail_below") if flags.get("fail_below") in _grade.LETTER_ORDER else None
         theirs = doc["exit"]
         if not isinstance(theirs, dict) or set(theirs) != {"code", "floor", "below_floor", "incomplete", "left_out_by_flag"}:
             return False
-        want = _grade.exit_facts({"scanned": scanned, "checks": checks, "letter": letter}, shown, floor)
-        if cut:                       # the reasons past the shown part are not in the report: what they add can only be unread or left out by a flag
-            return (theirs["floor"], theirs["below_floor"]) == (want["floor"], want["below_floor"]) and theirs["code"] in (want["code"], 3, 1) \
-                and (want["code"] == 1) == (theirs["code"] == 1) and (theirs["incomplete"] or not want["incomplete"])
-        return theirs == want
+        critical = any(f.get("severity") == "critical" for f in top)
+        failed = any(r.get("state") == "fail" for r in checks)
+        check_open = any(r.get("state") == "not_finished" for r in checks)
+        counted = sum(scanned[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered"))
+        for hidden in (_hidden_sets() if cut else [()]):
+            rows = shown + [(f"\0hidden{n}", kind) for n, kind in enumerate(hidden)]
+            files, left = _grade.not_graded_by_kind(rows)
+            want_total, banded, letter, capped_by = _grade.letter_and_cap(scored, critical, failed, bool(files or left), counted + len(left), check_open)
+            if doc["score"] != want_total or (doc["banded_letter"], doc["letter"], doc["capped_by"], doc["cap_sentence"]) != (
+                    banded, letter, capped_by, _grade.CAP_SENTENCES.get(capped_by)):
+                continue
+            if theirs == _grade.exit_facts({"scanned": scanned, "checks": checks, "letter": letter}, rows, floor):
+                return True
+        return False
     except (KeyError, TypeError, ValueError, AttributeError):
         return False
 
@@ -727,14 +738,17 @@ def regrade(doc, root, patterns, grader=_grade_here):
         # A member is a limit only when it is one the unfinished part of the scan could change, and only in the direction it could change it;
         # every other member, and a report that says better than this repeat already found, is a difference. When the report found more than
         # this repeat, what follows from the findings is held to this tool's own formula over the report's own facts, never skipped.
-        scan_says = [k for k in differing if k != _FOLLOWS_THE_SCAN and k not in _FOLLOWS_THE_FINDINGS]
-        follows = [k for k in differing if k in _FOLLOWS_THE_FINDINGS or k == _FOLLOWS_THE_SCAN]
+        # With a cut list the report does not say which of the files stopped here it lists past the cut: the members that listing changes are
+        # not judged by direction then (the report must hold together, below), and the counts are judged as before.
+        listing = _THE_LISTING_CHANGES - {"scanned"} if getattr(mine, "listing_unknown", False) else frozenset()
+        scan_says = [k for k in differing if k != _FOLLOWS_THE_SCAN and k not in _FOLLOWS_THE_FINDINGS and k not in listing]
+        follows = [k for k in differing if (k in _FOLLOWS_THE_FINDINGS or k == _FOLLOWS_THE_SCAN) and k not in listing]
         found_more = any(k in _FINDINGS_MEMBERS and k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in differing) \
             or (isinstance(doc.get("scanned"), dict) and any(
                 _is_count(doc["scanned"].get(k)) and _is_count(base["scanned"].get(k)) and doc["scanned"][k] > base["scanned"][k] for k in _SCAN_FOUND))
         # Every excuse needs a report that holds together by this tool's own formula: one that says worse than here may not do it in a way the
         # grade could not have written. A digest that differs only follows the rest.
-        if scan_says and all(k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in scan_says) \
+        if (scan_says or any(k in listing for k in differing)) and all(k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in scan_says) \
                 and (not [k for k in follows if k != _FOLLOWS_THE_SCAN] or found_more) and _formula_holds(doc):
             return _row("limit", "re-grade", UNFINISHED, (f"  {said}",))
     details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
@@ -752,7 +766,11 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
     if made_by != __version__:
         # A version reads and records files in its own way, so a report of another version is not compared with a folder: an honest folder could
         # be called a difference. The report's own words about it stay; this is a limit, never a match and never a difference.
-        shown_version = made_by if isinstance(made_by, str) and re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,30}", made_by) else "an unknown version"
+        if not isinstance(made_by, str) or not made_by:
+            return Result(LIMIT, ["Nothing was compared: the report names no version of this tool that this tool reads, and a version reads and records files in its own way.",
+                                  f"  report: names no version; here: {__version__}",
+                                  "Ask the signer for a report made by this version, or check it with the version that made it."])
+        shown_version = made_by if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z][A-Za-z0-9.+-]{0,11})?", made_by) else "an unknown version"
         return Result(LIMIT, ["Nothing was compared: the report was made by another version of this tool, and a version reads and records files in its own way.",
                               f"  report: {shown_version}; here: {__version__}",
                               "Ask the signer for a report made by this version, or check it with the version that made it."])
