@@ -33,6 +33,15 @@ def test_a_long_run_of_blank_lines_is_read_in_well_under_the_bound(unit):
     assert result["hidden_text"] == []                    # nothing in it, and the answer is an answer, not a stop
 
 
+@pytest.mark.parametrize("unit", ["\t\n", " \n", "\r\n"], ids=["tab-newline", "space-newline", "crlf"])
+def test_a_run_of_blank_lines_twice_the_size_of_a_small_file_is_read_in_the_same_small_time(unit):
+    """A cost that grows with the square of the size is told from a fast machine by doubling the size: a quarter of the bound at the size, the whole bound at twice it."""
+    text = _shape(unit, 2 * SIZE)
+    start = time.monotonic()
+    assert gc.check_hidden_text(text, "CLAUDE.md") == []
+    assert time.monotonic() - start < BOUND_SECONDS
+
+
 @pytest.mark.parametrize("unit", ["https://", "http://", "https://a."], ids=["https", "http", "dotted"])
 def test_a_long_run_of_address_starts_is_read_in_well_under_the_bound(unit):
     result, took = _run(_shape(unit))
