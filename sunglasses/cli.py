@@ -3198,11 +3198,13 @@ def _verify_folder(folder, raw, verdict, code, strict=False, do_regrade=False):
         colour = GREEN if pinned else ""         # a match with a key nobody pinned is not shown as good news
     else:
         colour = RED if result.code == receiver_check.DIFFER else YELLOW
-    for line in result.lines:
+    lines = list(result.lines)
+    if result.code == receiver_check.MATCH and not pinned and lines:
+        lines[0] = "Nothing that was compared differs."        # the answer here is 3: no sentence says "matches" when who signed is not shown
+    for line in lines:
         print(f"  {colour}{printable(line)}{RESET if colour else ''}")
     if result.code in (receiver_check.MATCH, receiver_check.LIMIT) and not pinned:
-        said = "The folder matches" if result.code == receiver_check.MATCH else "Nothing that was compared differs"
-        print(f"  {YELLOW}{said}, but the report's key was not pinned, so who signed it is not shown. "
+        print(f"  {YELLOW}Who signed this report is not shown: its key was not pinned. "
               f"Pin the fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
     if result.code == receiver_check.MATCH:
         return code

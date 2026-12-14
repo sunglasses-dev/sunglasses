@@ -206,7 +206,7 @@ def test_a_report_that_did_not_pass_its_checks_is_not_compared_and_the_folder_is
 def test_a_match_with_no_pinned_key_is_not_shown_as_good_news_and_says_who_signed_is_not_shown(made, monkeypatch):
     root, report, fp = made
     code, out = _verify(monkeypatch, report, root)
-    assert code == 3 and "report's key was not pinned" in out and "who signed it is not shown" in out
+    assert code == 3 and "its key was not pinned" in out and "Who signed this report is not shown" in out and "The folder matches" not in out
     assert "\x1b[32m" not in out
 
 
