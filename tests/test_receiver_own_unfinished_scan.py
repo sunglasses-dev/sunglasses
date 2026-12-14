@@ -287,3 +287,20 @@ def test_a_report_that_names_no_version_is_said_to_name_none(monkeypatch, tmp_pa
     assert "an unknown version" in text and "free text" not in text, text
     text = "\n".join(_compare(dict(doc, tool_version="0.6.38rc1"), root).lines)
     assert "report: 0.6.38rc1" in text, text
+
+
+def test_a_cut_list_of_files_stopped_on_both_machines_with_a_slower_scan_here_is_a_limit(monkeypatch, tmp_path):
+    """The signer's scan stopped on 27 files (the list is cut), the scan here stops on every one of 28: the report lies between the two grades."""
+    decl = {".claude/hooks/a%02d/run.bin" % i: DECLINED[".claude/skills/x/run.bin"] for i in range(26)}
+    root, report = _made(monkeypatch, tmp_path, dict(CLEAN, **LONG, **decl), ONE_LONG_FILE)
+    doc = json.loads(report.read_text())
+    assert doc["not_graded"]["files_not_shown"] > 0, "CONTROL: the list is cut"
+    _slow(monkeypatch, NO_FILE_FINISHES)
+    result = _compare(doc, root)
+    assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), result.lines
+    forged = json.loads(report.read_text())
+    forged["scanned"] = dict(forged["scanned"], files_scanned=forged["scanned"]["files_scanned"] + 3)       # a count the stop cannot change
+    assert _compare(forged, root).code == receiver_check.DIFFER
+    forged = json.loads(report.read_text())
+    forged["scanned"] = dict(forged["scanned"], files_incomplete=forged["scanned"]["files_incomplete"] + 5)   # more than this repeat stopped on
+    assert _compare(forged, root).code == receiver_check.DIFFER
