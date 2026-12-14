@@ -688,6 +688,15 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
         return _cannot("the report is not in the shape this tool's grade writes")
     if os.path.islink(root) or not os.path.isdir(root):
         return _cannot("the path is not a plain folder")
+    from . import __version__
+    made_by = doc.get("tool_version")
+    if made_by != __version__:
+        # A version reads and records files in its own way, so a report of another version is not compared with a folder: an honest folder could
+        # be called a difference. The report's own words about it stay; this is a limit, never a match and never a difference.
+        shown_version = made_by if isinstance(made_by, str) and re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,30}", made_by) else "an unknown version"
+        return Result(LIMIT, ["Nothing was compared: the report was made by another version of this tool, and a version reads and records files in its own way.",
+                              f"  report: {shown_version}; here: {__version__}",
+                              "Ask the signer for a report made by this version, or check it with the version that made it."])
     try:
         lists = read_lists(doc)
         patterns = read_patterns(doc)

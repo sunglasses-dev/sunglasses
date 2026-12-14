@@ -659,7 +659,8 @@ def test_a_report_of_another_version_or_rule_set_cannot_be_repeated_and_is_not_c
         doc[member] = value
     ran = []
     result = receiver_check.compare(doc, str(root), do_regrade=True, grader=lambda *a: ran.append(a))
-    assert result.code == receiver_check.LIMIT and "cannot repeat" in "\n".join(result.lines)
+    words = "Nothing was compared: the report was made by another version" if member == "tool_version" else "cannot repeat"       # another version is not compared at all
+    assert result.code == receiver_check.LIMIT and words in "\n".join(result.lines)
     assert ran == [] and "same letter" not in "\n".join(result.lines)
 
 
