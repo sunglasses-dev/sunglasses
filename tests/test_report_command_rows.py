@@ -285,9 +285,12 @@ def test_a_guard_that_sees_the_real_loader_does_fire_when_the_loader_starts_a_ch
         subprocess.run(["true"])
         return real(*a, **k)
     monkeypatch.setattr(licence, "paid_state", noisy)
-    with pytest.raises(AssertionError):
-        _saved_run(monkeypatch, tmp_path, _saved_scan(tmp_path), tmp_path / "c.json")
-    assert guarded == ["subprocess.run"]
+    try:
+        result = _saved_run(monkeypatch, tmp_path, _saved_scan(tmp_path), tmp_path / "c.json")
+    except AssertionError:
+        result = None
+    assert guarded == ["subprocess.run"]            # the guard saw the loader's child; the command may end 4 with the free grade, as for any preparation error
+    assert result is None or result[0] == 4
 
 
 # ---- scored and lowered findings through one real command
@@ -329,3 +332,55 @@ def test_the_same_row_sees_a_lowered_finding_that_is_scored_instead(monkeypatch,
     report = tmp_path / "r.json"
     _run(monkeypatch, tmp_path, _unlocked(), "--from-scan", str(path), "--no-machine", "--date", "2026-12-15", "--report", str(report))
     assert {f["id"] for f in json.loads(report.read_text())["findings_all"]} == {"M-1", "M-3"}
+
+
+# ---- the stored free grade is held to the byte, from a real process and not from a text stream
+
+def _process(project, *extra, home):
+    """A real run of the command: its own process, an empty home, no licence, and the bytes it wrote to the standard output as they came."""
+    import os
+    import subprocess
+    import sys
+    root = pathlib.Path(__file__).resolve().parent.parent
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "SUNGLASSES_HOME": str(home / "sg"), "PYTHONPATH": str(root), "LC_ALL": "C", "PYTHONUTF8": "1",
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    done = subprocess.run([sys.executable, "-m", "sunglasses", "grade", str(project), *ARGS, *extra], capture_output=True, env=env, cwd=str(home))
+    return done.returncode, done.stdout, done.stderr
+
+
+def _stored_bytes(path):
+    return path.read_bytes().replace(b"{date_note}", DATE_NOTE.encode("utf-8")).replace(b"{version}", __version__.encode("utf-8"))
+
+
+def test_the_stored_files_are_plain_utf8_with_newlines_only_and_one_final_newline():
+    for path in (STORED, STORED_JSON):
+        raw = path.read_bytes()
+        raw.decode("utf-8")
+        assert b"\r" not in raw and raw.endswith(b"\n") and not raw.endswith(b"\n\n"), path.name
+
+
+def test_a_real_process_prints_the_stored_free_text_and_json_to_the_byte(tmp_path, project):
+    home = tmp_path / "h"
+    home.mkdir()
+    code, out, err = _process(project, home=home)
+    assert out == _stored_bytes(STORED) and err == b"" and code in (0, 1, 3)
+    code, out, err = _process(project, "--json", home=home)
+    assert out == _stored_bytes(STORED_JSON) and err == b"" and code in (0, 1, 3)
+
+
+def test_a_real_process_with_a_report_asked_for_and_no_licence_prints_the_stored_grade_then_the_one_line_and_ends_4(tmp_path, project):
+    home = tmp_path / "h"
+    home.mkdir()
+    code, out, err = _process(project, "--report", str(tmp_path / "r.json"), home=home)
+    assert code == 4 and out == _stored_bytes(STORED) + EXIT_4_REPORT.encode("utf-8") and err.count(b"\n") == 1
+    code, out, err = _process(project, "--json", "--report", str(tmp_path / "r2.json"), home=home)
+    assert code == 4 and out == expected_json_exit_4("report").encode("utf-8") and err.count(b"\n") == 1
+    assert not (tmp_path / "r.json").exists() and not (tmp_path / "r2.json").exists()
+
+
+def test_one_changed_byte_is_seen_by_the_byte_comparison(tmp_path, project):
+    home = tmp_path / "h"
+    home.mkdir()
+    _, out, _ = _process(project, home=home)
+    stored = _stored_bytes(STORED)
+    assert out == stored and out != stored.replace(b"\n", b"\r\n", 1) and out != stored[:-1] and out != stored.replace(b"Date", b"Dat\xc3\xa9", 1)

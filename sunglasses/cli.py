@@ -5130,14 +5130,17 @@ def _report_folder_fd(folder, graded=None, what="report"):
 
 def _publish_folder(folder, graded_folder=None, what="report"):
     """The held folder a file of ours (the report or the badge) is published into, reached one entry at a time with the guard against a link
-    inside the graded folder. `graded_folder` is the folder that was graded (None when the grade came from a saved scan)."""
+    inside the graded folder. `graded_folder` is the graded folder's device and inode taken when it was graded, or its path (None when the grade
+    came from a saved scan). When the graded folder cannot be looked up, nothing is published."""
     graded = None
-    if graded_folder is not None:
+    if isinstance(graded_folder, tuple):
+        graded = graded_folder                                   # the device and inode taken when the folder was graded
+    elif graded_folder is not None:
         try:
-            made = os.stat(graded_folder)                    # what the graded folder is; the grade has refused a graded path that is a link
+            made = os.stat(graded_folder)                        # what the graded folder is; the grade has refused a graded path that is a link
             graded = (made.st_dev, made.st_ino)
         except OSError:
-            graded = None
+            raise ReportRefused(f"the folder that was graded can no longer be looked up, so no {what} is written") from None
     return _report_folder_fd(folder, graded, what)
 
 
@@ -5145,7 +5148,11 @@ def _link_refusal(exc):
     """One sentence for why the last step of publishing a report failed, chosen by the cause the system gave; fixed words only."""
     import errno as _errno
     code = exc.errno
-    if code in tuple(c for c in (getattr(_errno, "EPERM", None), getattr(_errno, "ENOTSUP", None), getattr(_errno, "EOPNOTSUPP", None),
+    if code == getattr(_errno, "EPERM", None):
+        # The system gives this code for a folder that takes no hard links and for an operation it does not allow here; it does not say which.
+        return ("the system did not allow the report to be linked into place here, which can mean this folder does not allow hard links "
+                "or that the operation is not permitted; no report was published, so choose a folder on another disk or check who owns this one")
+    if code in tuple(c for c in (getattr(_errno, "ENOTSUP", None), getattr(_errno, "EOPNOTSUPP", None),
                                  getattr(_errno, "ENOSYS", None), getattr(_errno, "EXDEV", None)) if c is not None):
         return ("this folder takes no hard links, so a report cannot be published whole here; "
                 "choose a folder on another disk")
@@ -5244,6 +5251,7 @@ def cmd_grade(args):
         if not os.path.isdir(os.path.dirname(os.path.abspath(badge))):
             return refuse("the folder for --badge does not exist")
     ng_pairs = []
+    graded_id = None                                # the graded folder's device and inode, taken before it is read (None for a saved scan)
     report = getattr(args, "report", None)
     if report is not None:
         if _on_windows():
@@ -5283,6 +5291,11 @@ def cmd_grade(args):
             if not os.path.isdir(root) or os.path.islink(root):
                 return refuse("the path is not a plain folder")
             try:
+                made = os.stat(root)
+                graded_id = (made.st_dev, made.st_ino)               # what the graded folder is, taken now and kept for where the files may go
+            except OSError as exc:
+                return refuse(f"the graded folder could not be looked at ({exc.__class__.__name__})")
+            try:
                 with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
                     staged = _inputs.stage_files(root, stage, exclude=args.exclude or ())
                     scan = _inputs.run_scan(stage) if sum(staged.counts.values()) else {
@@ -5311,7 +5324,7 @@ def cmd_grade(args):
     badge_not_written = None                        # the grade is made by now: a badge that cannot be written is not a refusal, it is exit 4
     if badge is not None:
         try:
-            _write_badge(badge, _grade.render_badge(doc), graded_folder=None if args.from_scan is not None else args.path)
+            _write_badge(badge, _grade.render_badge(doc), graded_folder=graded_id)
         except OSError as exc:
             badge_not_written = str(exc) if isinstance(exc, ReportRefused) else f"the badge could not be written ({exc.__class__.__name__})"
         else:
@@ -5320,23 +5333,32 @@ def cmd_grade(args):
             shown = _grade.shown_path(shown)                     # what is printed to the screen goes through the display routine
     paid, paid_lines = (None, [])
     not_written = None                              # why a report that was asked for was not written
+    paid_out = None                                 # what is printed in place of the free grade when the report was made and written
     if report is not None:
-        paid, paid_lines = _paid_report(report, doc)
-        if paid is None:
+        try:
+            # The licence and pack lookup, the paid document, the signing and the page are all inside this road: whatever goes wrong in them, the
+            # free grade is still printed and the run ends 4.
+            paid, paid_lines = _paid_report(report, doc)
+            if paid is not None:
+                from . import paid_view as _paid_view
+                paid_out = _report_text(paid) if args.json else _paid_view.render_text(paid, free_text=_grade.render_text(doc))
+        except Exception as exc:
+            paid, paid_lines, paid_out = None, [], None
+            not_written = f"the paid report could not be prepared ({exc.__class__.__name__})"
+        if not_written is None and paid is None:
             not_written = paid_lines[0] if paid_lines else "no paid report was made"
-        else:
+        elif not_written is None:
             try:
-                _write_report_file(report, paid, graded_folder=None if args.from_scan is not None else args.path)
-            except OSError as exc:
+                _write_report_file(report, paid, graded_folder=graded_id)
+            except Exception as exc:
                 not_written = str(exc) if isinstance(exc, ReportRefused) else f"the report could not be written ({exc.__class__.__name__})"
                 paid_lines = [not_written]
-                paid = None
+                paid = paid_out = None
     # What was asked for and not written, in the words of the last line and the "not_written" member. The signed report keeps the grade's own
     # facts (a re-grade of the folder must find the same ones); the free JSON says the run ends 4, and the text says it on its last line.
     asked_not_written = [name for name, failed in (("report", not_written is not None), ("badge", badge_not_written is not None)) if failed]
     if paid is not None:
-        from . import paid_view as _paid_view
-        sys.stdout.write(_report_text(paid) if args.json else _paid_view.render_text(paid, free_text=_grade.render_text(doc)))
+        sys.stdout.write(paid_out)
     else:
         if asked_not_written and args.json:
             doc["exit"] = dict(facts, code=REPORT_NOT_WRITTEN, not_written=" and ".join(asked_not_written))
