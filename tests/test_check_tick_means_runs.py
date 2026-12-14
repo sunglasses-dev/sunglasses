@@ -1,0 +1,228 @@
+"""A green tick in `sunglasses check` means the tool ran once, for every tool, not that a file of that name exists.
+
+The zbar row already worked this way: the package imports without the system library, so the check imports the module that loads
+it. The same was not true of the others: Tesseract was ticked when a file called tesseract was on the path, FFmpeg was ticked
+when its version command failed, and a Whisper that could not load its libraries stopped the check with a traceback. Each tool is
+faked here the way it fails for real: absent, present and broken, present and slow, and fine. Only the tool under test varies;
+the others are fine.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import stat
+import subprocess
+import sys
+import types
+
+import pytest
+
+from sunglasses import cli
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+BANNER = "ffmpeg version 9.9.9 Copyright (c) the FFmpeg developers\nbuilt with a compiler\n"
+
+
+class Rig:
+    def __init__(self, monkeypatch, tmp_path):
+        self.mp, self.tmp = monkeypatch, tmp_path
+        self.which = {"tesseract": "/fake/tesseract", "ffmpeg": "/fake/ffmpeg"}
+        self.ffmpeg = ("ok",)
+        self.ocr = "ok"
+        self.set_pyzbar_ok()
+        self.set_whisper("ok")
+        self.set_ocr("ok")
+        monkeypatch.setattr(cli.shutil, "which", lambda name, *a, **k: self.which.get(name))
+        real_run = subprocess.run
+
+        def run(argv, *a, **k):
+            if argv and argv[0] == "ffmpeg":
+                mode = self.ffmpeg
+                if mode[0] == "ok":
+                    return subprocess.CompletedProcess(argv, 0, stdout=BANNER, stderr="")
+                if mode[0] == "exit":
+                    return subprocess.CompletedProcess(argv, mode[1], stdout="", stderr="dyld: Library not loaded")
+                if mode[0] == "silent":
+                    return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+                if mode[0] == "gone":
+                    raise FileNotFoundError(2, "No such file", "ffmpeg")
+                if mode[0] == "denied":
+                    raise PermissionError(13, "Permission denied", "ffmpeg")
+                if mode[0] == "slow":
+                    raise subprocess.TimeoutExpired(argv, 20)
+            return real_run(argv, *a, **k)
+        monkeypatch.setattr(cli.subprocess, "run", run)
+
+    def _module(self, name, **attrs):
+        mod = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(mod, k, v)
+        return mod
+
+    def set_pyzbar_ok(self):
+        pkg = self._module("pyzbar")
+        pkg.__path__ = []
+        self.mp.setitem(sys.modules, "pyzbar", pkg)
+        self.mp.setitem(sys.modules, "pyzbar.pyzbar", self._module("pyzbar.pyzbar", decode=lambda image: []))
+        pkg.pyzbar = sys.modules["pyzbar.pyzbar"]
+
+    def set_whisper(self, mode):
+        for k in [k for k in sys.modules if k == "whisper" or k.startswith("whisper.")]:
+            self.mp.delitem(sys.modules, k)
+        if mode == "ok":
+            self.mp.setitem(sys.modules, "whisper", self._module("whisper"))
+        elif mode == "absent":
+            self.mp.setitem(sys.modules, "whisper", None)
+        else:                                                           # "broken": the package is there and its library will not load
+            d = self.tmp / "whisper_broken"
+            d.mkdir(exist_ok=True)
+            (d / "whisper.py").write_text("raise OSError('Library not loaded: libtorch.dylib')\n")
+            self.mp.syspath_prepend(str(d))
+
+    def set_ocr(self, mode):
+        self.ocr = mode
+        img = self._module("PIL.Image", new=lambda m, size, color=0: object())
+        self.mp.setitem(sys.modules, "PIL", self._module("PIL", Image=img))
+        self.mp.setitem(sys.modules, "PIL.Image", img)
+        if mode == "python_side_absent":
+            self.mp.setitem(sys.modules, "pytesseract", None)
+            return
+
+        def image_to_string(image, timeout=0):
+            if mode == "ok":
+                return ""
+            if mode == "no_data":
+                raise RuntimeError("Error opening data file eng.traineddata")
+            if mode == "exits":
+                raise RuntimeError("tesseract exited 1")
+            raise AssertionError(mode)
+        self.mp.setitem(sys.modules, "pytesseract", self._module("pytesseract", image_to_string=image_to_string))
+
+    def check(self, capsys):
+        cli.cmd_check(argparse.Namespace())
+        return ANSI.sub("", capsys.readouterr().out)
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    return Rig(monkeypatch, tmp_path)
+
+
+def test_every_tool_fine_ticks_every_row_and_says_all_ready(rig, capsys):
+    out = rig.check(capsys)
+    for row in ("✓ Tesseract (image OCR)", "✓ Whisper (audio transcription)", "✓ FFmpeg (ffmpeg version 9.9.9)", "✓ pyzbar (QR code scanning)"):
+        assert row in out, out
+    assert "All systems ready." in out and "✗" not in out
+
+
+# -- FFmpeg ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode,words", [
+    (("exit", 1), "it exited 1 when asked for its version"),
+    (("exit", 134), "it exited 134 when asked for its version"),
+    (("silent",), "it printed no version"),
+    (("denied",), "it did not start (PermissionError)"),
+    (("gone",), "it did not start (FileNotFoundError)"),
+    (("slow",), "it did not answer in 20 seconds"),
+])
+def test_ffmpeg_on_the_path_that_does_not_run_is_not_ticked(rig, capsys, mode, words):
+    rig.ffmpeg = mode
+    out = rig.check(capsys)
+    assert "✓ FFmpeg" not in out and "✗ FFmpeg (optional)" in out and words in out
+    assert "All systems ready." not in out and "FFmpeg (does not run)" in out
+    assert "✓ Tesseract" in out and "✓ Whisper" in out                    # only the broken tool changes
+
+
+def test_ffmpeg_absent_still_says_install_it(rig, capsys):
+    rig.which["ffmpeg"] = None
+    out = rig.check(capsys)
+    assert "✗ FFmpeg (optional)" in out and "brew install ffmpeg" in out and "does not run" not in out
+
+
+# -- Tesseract ------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode,words", [
+    ("no_data", "it did not run (RuntimeError)"),
+    ("exits", "it did not run (RuntimeError)"),
+    ("python_side_absent", "the Python side is not installed"),
+])
+def test_tesseract_on_the_path_that_does_not_run_is_not_ticked(rig, capsys, mode, words):
+    rig.set_ocr(mode)
+    out = rig.check(capsys)
+    assert "✓ Tesseract" not in out and "✗ Tesseract (optional)" in out and words in out
+    assert "Tesseract (does not run)" in out and "All systems ready." not in out
+    assert "✓ FFmpeg" in out and "✓ Whisper" in out
+
+
+def test_tesseract_absent_still_says_install_it(rig, capsys):
+    rig.which["tesseract"] = None
+    out = rig.check(capsys)
+    assert "✗ Tesseract (optional)" in out and "brew install tesseract" in out and "does not run" not in out
+
+
+def test_the_ocr_probe_runs_the_program_on_a_blank_image_and_reads_no_file_of_anyones(rig, monkeypatch):
+    seen = []
+    pt = sys.modules["pytesseract"]
+    monkeypatch.setattr(pt, "image_to_string", lambda image, timeout=0: seen.append(timeout) or "")
+    assert cli._tool_ran_once_ocr() is None and seen == [20]
+
+
+# -- Whisper --------------------------------------------------------------------------------------------------------------
+
+def test_whisper_whose_library_will_not_load_is_not_ticked_and_does_not_stop_the_check(rig, capsys):
+    rig.set_whisper("broken")
+    out = rig.check(capsys)
+    assert "✓ Whisper" not in out and "✗ Whisper (optional)" in out and "it did not load (OSError)" in out
+    assert "Whisper (does not load)" in out and "✓ pyzbar" in out                  # the rows after it are still printed
+
+
+def test_whisper_absent_still_says_install_it(rig, capsys):
+    rig.set_whisper("absent")
+    out = rig.check(capsys)
+    assert "✗ Whisper (optional)" in out and "pip install sunglasses[all]" in out and "did not load" not in out
+
+
+# -- all of them, and the closing line ------------------------------------------------------------------------------------
+
+def test_every_tool_broken_at_once_lists_every_one_and_ticks_none(rig, capsys):
+    rig.ffmpeg = ("exit", 1)
+    rig.set_ocr("no_data")
+    rig.set_whisper("broken")
+    out = rig.check(capsys)
+    assert out.count("✓") == 2                                                        # the core line and pyzbar
+    assert "3 optional extras not installed" in out
+    for word in ("Tesseract (does not run)", "Whisper (does not load)", "FFmpeg (does not run)"):
+        assert word in out
+
+
+# -- the real programs, on the real path -----------------------------------------------------------------------------------
+
+def _script(directory, name, body):
+    path = directory / name
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell scripts stand in for the programs")
+@pytest.mark.parametrize("body,ticked", [
+    ("echo 'ffmpeg version 8.8.8 Copyright (c) x'\nexit 0\n", True),
+    ("echo 'dyld: Library not loaded: libavcodec.dylib' >&2\nexit 1\n", False),
+    ("exit 0\n", False),
+])
+def test_a_real_program_on_the_path_is_ticked_only_when_it_answers(monkeypatch, tmp_path, capsys, body, ticked):
+    _script(tmp_path, "ffmpeg", body)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":/usr/bin:/bin")
+    cli.cmd_check(argparse.Namespace())
+    out = ANSI.sub("", capsys.readouterr().out)
+    assert ("✓ FFmpeg" in out) is ticked
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell scripts stand in for the programs")
+def test_a_real_tesseract_that_exits_nonzero_is_not_ticked(monkeypatch, tmp_path, capsys):
+    pytest.importorskip("pytesseract")
+    pytest.importorskip("PIL")
+    _script(tmp_path, "tesseract", "echo 'Error opening data file' >&2\nexit 1\n")
+    monkeypatch.setenv("PATH", str(tmp_path) + ":/usr/bin:/bin")
+    cli.cmd_check(argparse.Namespace())
+    out = ANSI.sub("", capsys.readouterr().out)
+    assert "✓ Tesseract" not in out and "✗ Tesseract (optional)" in out and "found on the path, but" in out

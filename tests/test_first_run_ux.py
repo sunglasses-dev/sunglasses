@@ -82,6 +82,15 @@ def test_check_on_a_fresh_install_labels_every_cross_optional_and_counts_them(tm
     assert "All systems ready" not in out
 
 
+def _working_ocr(mods):
+    """The Python side of OCR, faked: check runs the program once through it, so a present tesseract needs a working one."""
+    (mods / "PIL").mkdir(parents=True, exist_ok=True)
+    (mods / "PIL" / "__init__.py").write_text("")
+    (mods / "PIL" / "Image.py").write_text("def new(mode, size, color=0):\n    return object()\n")
+    (mods / "pytesseract").mkdir(parents=True, exist_ok=True)
+    (mods / "pytesseract" / "__init__.py").write_text("def image_to_string(image, timeout=0):\n    return ''\n")
+
+
 def test_check_names_only_what_is_missing_and_uses_the_singular(tmp_path):
     bin_dir = tmp_path / "bin"
     _fake_tool(bin_dir, "tesseract")
@@ -89,6 +98,7 @@ def test_check_names_only_what_is_missing_and_uses_the_singular(tmp_path):
     mods = tmp_path / "mods"
     (mods / "whisper").mkdir(parents=True)
     (mods / "whisper" / "__init__.py").write_text("")
+    _working_ocr(mods)
     proc = _run(tmp_path, ["check"], blocked="pyzbar", path_dirs=[bin_dir], pythonpath=[mods])
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     out = proc.stdout
@@ -108,6 +118,7 @@ def test_check_with_everything_present_has_no_optional_wording(tmp_path):
         (mods / name / "__init__.py").write_text("")
     # check loads the module that loads the zbar library, as the scanner does, so a working pyzbar has that module
     (mods / "pyzbar" / "pyzbar.py").write_text("def decode(image):\n    return []\n")
+    _working_ocr(mods)
     proc = _run(tmp_path, ["check"], blocked="", path_dirs=[bin_dir], pythonpath=[mods])
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     assert "All systems ready" in proc.stdout

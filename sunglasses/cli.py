@@ -2552,6 +2552,39 @@ EXIT CODES
 """
 
 
+def _tool_ran_once_ocr():
+    """None when OCR ran once on a blank 16-pixel image through Pillow and pytesseract (the scan's own path); else
+    (what failed, what to do) in plain words. The image carries no text, so nothing here reads anyone's file."""
+    try:
+        from PIL import Image
+        import pytesseract
+    except ImportError:
+        return ("the Python side is not installed, so image text is not read",
+                "Install: pip install sunglasses[image]")
+    try:
+        pytesseract.image_to_string(Image.new("L", (16, 16), 255), timeout=20)
+    except Exception as exc:
+        return (f"it did not run ({exc.__class__.__name__})",
+                "Check: tesseract --version, and that the English language data is installed (tesseract-ocr-eng)")
+    return None
+
+
+def _ffmpeg_ran_once():
+    """(first line of its version text, None) when `ffmpeg -version` answered and exited 0; else ("", why)."""
+    try:
+        result = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return "", "it did not answer in 20 seconds"
+    except Exception as exc:
+        return "", f"it did not start ({exc.__class__.__name__})"
+    if result.returncode != 0:
+        return "", f"it exited {result.returncode} when asked for its version"
+    first = (result.stdout or "").split("\n")[0].split(" Copyright")[0].strip()
+    if not first:
+        return "", "it printed no version"
+    return first, None
+
+
 def cmd_check(args):
     """Check what's installed on the user's system."""
     print(f"\n  {BOLD}SUNGLASSES — System Check{RESET}")
@@ -2569,16 +2602,24 @@ def cmd_check(args):
     info = engine.info()
     print(f"    {DIM}{info['patterns_with_matcher']} patterns, {info['keywords']} keywords, {info['regex_patterns']} regex{RESET}")
 
-    # Tesseract (OCR for images)
+    # A tick below means the tool RAN once, the way the scan runs it, not that a file of that name exists.
+    # Tesseract (OCR for images): the scan reads an image through Pillow and pytesseract, which start the program.
     if shutil.which("tesseract"):
-        print(f"  {GREEN}✓{RESET} Tesseract (image OCR)")
+        ran = _tool_ran_once_ocr()
+        if ran is None:
+            print(f"  {GREEN}✓{RESET} Tesseract (image OCR)")
+        else:
+            print(f"  {YELLOW}✗{RESET} Tesseract (optional) {DIM}— found on the path, but {ran[0]}{RESET}")
+            print(f"    {DIM}{ran[1]}{RESET}")
+            all_good = False
+            missing.append("Tesseract (does not run)")
     else:
         print(f"  {YELLOW}✗{RESET} Tesseract (optional) {DIM}— needed for image text scanning{RESET}")
         print(f"    {DIM}Install: brew install tesseract (Mac) or apt install tesseract-ocr (Linux){RESET}")
         all_good = False
         missing.append("Tesseract")
 
-    # Whisper
+    # Whisper: importing it loads its libraries, as the scan does before it starts a transcript.
     try:
         import whisper
         print(f"  {GREEN}✓{RESET} Whisper (audio transcription)")
@@ -2587,15 +2628,22 @@ def cmd_check(args):
         print(f"    {DIM}Install: pip install sunglasses[all]{RESET}")
         all_good = False
         missing.append("Whisper")
+    except Exception as exc:
+        print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— installed, but it did not load ({exc.__class__.__name__}){RESET}")
+        print(f"    {DIM}Reinstall: pip install --force-reinstall sunglasses[all]{RESET}")
+        all_good = False
+        missing.append("Whisper (does not load)")
 
-    # FFmpeg
+    # FFmpeg: the scan runs `ffmpeg -version` first; a tick needs that command to answer and exit 0.
     if shutil.which("ffmpeg"):
-        try:
-            result = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True)
-            version_line = result.stdout.split('\n')[0] if result.stdout else "unknown version"
-            print(f"  {GREEN}✓{RESET} FFmpeg ({DIM}{version_line.split(' Copyright')[0]}{RESET})")
-        except Exception:
-            print(f"  {GREEN}✓{RESET} FFmpeg")
+        version_line, why = _ffmpeg_ran_once()
+        if why is None:
+            print(f"  {GREEN}✓{RESET} FFmpeg ({DIM}{version_line}{RESET})")
+        else:
+            print(f"  {YELLOW}✗{RESET} FFmpeg (optional) {DIM}— found on the path, but {why}{RESET}")
+            print(f"    {DIM}Reinstall: brew reinstall ffmpeg (Mac) or apt install --reinstall ffmpeg (Linux){RESET}")
+            all_good = False
+            missing.append("FFmpeg (does not run)")
     else:
         print(f"  {YELLOW}✗{RESET} FFmpeg (optional) {DIM}— needed for audio/video scanning{RESET}")
         print(f"    {DIM}Install: brew install ffmpeg (Mac) or apt install ffmpeg (Linux){RESET}")
