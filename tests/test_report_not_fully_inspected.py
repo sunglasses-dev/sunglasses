@@ -127,7 +127,7 @@ def test_every_label_is_the_decision_and_no_unread_row_is_an_attack(home, decisi
         return
 
     rows = HTML_ROW.findall(report)
-    shown = {"block": "NEUTRALIZED", "quarantine": "QUARANTINED", "allow_redacted": "REDACTED"}
+    shown = {"block": "BLOCK DECISION", "quarantine": "QUARANTINED", "allow_redacted": "FLAGGED FOR REVIEW"}
     if kind == "attack":
         assert [(r[0], r[2]) for r in rows] == [("", shown.get(decision, decision.upper()))]
     elif kind == "not_inspected":
@@ -359,7 +359,7 @@ def test_a_scan_that_ends_on_its_time_limit_is_not_an_attack_in_the_report(home)
     assert "Attacks blocked:    0" in text and "Without SUNGLASSES: 0 attack(s)" in text
     assert "Attack log:" not in text and "Threats by category" not in text and "scan_time_limit" not in text
     page = reporter.generate_report(_logged(home)[0]["ts"][:10], as_html=True)
-    assert "NEUTRALIZED" not in page and '<div class="impact-num">0</div>' in page
+    assert "BLOCK DECISION" not in page and '<div class="impact-num">0</div>' in page
 
 
 def test_real_scans_of_the_unread_class_lower_the_score_by_the_sentence(home, tmp_path):
@@ -408,3 +408,14 @@ def test_the_log_and_the_mail_config_stay_inside_sunglasses_home(home, tmp_path)
     user_home = tmp_path / "user_home"
     assert not (user_home / ".sunglasses").exists()
     assert list(user_home.iterdir()) == []
+
+
+@pytest.mark.parametrize("decision,label", [("block", "BLOCK DECISION"), ("allow_redacted", "FLAGGED FOR REVIEW")])
+def test_the_html_label_of_a_decision_claims_neither_a_stop_nor_a_removal(home, decision, label):
+    """The report reads a log. The library stops nothing and removes nothing by itself, so a row with a finding says what the
+    decision is: a block decision, or a finding flagged for review. The old words (neutralized, redacted) said otherwise."""
+    write_log(home, [row(decision, True, 1)])
+    page = reporter.generate_report(DATE, as_html=True)
+    rows = HTML_ROW.findall(page)
+    assert [r[2] for r in rows] == [label]
+    assert "NEUTRALIZED" not in page and ">REDACTED<" not in page

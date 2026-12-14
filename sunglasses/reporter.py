@@ -190,7 +190,8 @@ def _row_kind(e: dict) -> str:
 
 
 # The word each decision carries in the report. A decision this table does not know prints as itself.
-_HTML_LABEL = {"block": "NEUTRALIZED", "quarantine": "QUARANTINED", "allow_redacted": "REDACTED"}
+# The report only reads a log: the library stops nothing and removes nothing by itself, so the words say what the decision is.
+_HTML_LABEL = {"block": "BLOCK DECISION", "quarantine": "QUARANTINED", "allow_redacted": "FLAGGED FOR REVIEW"}
 
 
 def _label(e: dict, html: bool = False) -> str:
