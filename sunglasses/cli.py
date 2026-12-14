@@ -4928,7 +4928,7 @@ applies and carry both facts, because a 1 can hide a 3):
   0  everything in scope was read
 A folder the grade never enters (node_modules and the like) and an ignore list are named and cost nothing.
 
-With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report. A file is written whole or not at all, and one that is whole on disk is never called not written. Ctrl-C ends the run with one line and no traceback, exit 130, and removes the staging copy and any part of a file. A kill signal (SIGTERM or SIGHUP) ends the run where it is and can leave the staging folder `sunglasses-grade-` plus random letters in your temporary folder, with copies of the settings, tool server and hook files the grade read; delete it. A reader that closes the pipe early does not change the exit code."""
+With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report. A file is written whole or not at all, and one that is whole on disk is never called not written. Once the grade has started, Ctrl-C ends the run with one line and no traceback, exit 130, and removes the staging copy and any part of a file. A kill signal (SIGTERM or SIGHUP) ends the run where it is and can leave the staging folder `sunglasses-grade-` plus random letters in your temporary folder, with copies of the settings, tool server and hook files the grade read; delete it. A reader that closes the pipe early does not change the exit code."""
 
 
 def _grade_help():
@@ -5398,8 +5398,8 @@ def _free_pages(args, doc, facts, report, badge):
 def _short_line(doc, facts):
     """One fixed line from the letter, the score and the code, for a grade whose page could not be made. Nothing in it is rendered."""
     try:
-        letter, score, code = str(doc["letter"])[:2], str(doc["score"])[:8], int(facts["code"])
-        return f"Sunglasses grade {letter} ({score}): the page could not be made, so only the result is shown. Exit code {code}."
+        letter, score = str(doc["letter"])[:2], str(doc["score"])[:8]
+        return f"Sunglasses grade {letter} ({score}): the page could not be made, so only the result is shown."
     except Exception:
         return "Sunglasses grade: the page could not be made."
 
@@ -5409,7 +5409,26 @@ def _pages(args, doc, facts, report, badge):
     try:
         return _free_pages(args, doc, facts, report, badge)
     except Exception:
-        return {"short": _short_line(doc, facts)}
+        facts_code, letter, score = 0, None, None
+        try:
+            facts_code, letter, score = int(facts["code"]), str(doc["letter"])[:2], doc["score"]
+            score = score if isinstance(score, (int, float)) else str(score)[:8]
+        except Exception:
+            pass
+        return {"short": _short_line(doc, facts), "code": facts_code, "letter": letter, "score": score}
+
+
+def _short_output(args, pages, lost):
+    """What the command prints when the page could not be made: the one line with the code the command ENDS with, and with --json a small
+    document on standard output (the letter, the score and the exit member), so a reader of the output never sees an empty page and a code of 0."""
+    code = REPORT_NOT_WRITTEN if lost else pages.get("code", 0)
+    if args.json:
+        exit_member = {"code": code}
+        if lost:
+            exit_member["not_written"] = " and ".join(lost)
+        doc = {"exit": exit_member, "letter": pages.get("letter"), "page": "not made", "score": pages.get("score")}
+        return json.dumps(doc, sort_keys=True) + "\n", pages["short"] + "\n"
+    return pages["short"] + ("" if lost else " Exit code %d." % code) + "\n", ""
 
 
 def _lost_names(made):
@@ -5423,10 +5442,8 @@ def _fallback(args, pages, made):
     lost = _lost_names(made)
     out, err = "", "sunglasses grade: the rest of the output could not be made.\n"
     if "short" in pages:
-        if args.json:
-            err = pages["short"] + "\n" + err
-        else:
-            out = pages["short"] + "\n"
+        out, first = _short_output(args, pages, lost)
+        err = first + err
     elif "json" in pages:
         out = pages["json"].get(lost) or pages["json"][()]
     else:
@@ -5445,8 +5462,10 @@ def _compose(args, pages, made):
     """Everything the command prints, as two strings (standard output, standard error), from what is already made."""
     out, err = [], []
     lost = _lost_names(made)
-    if "short" in pages:                            # the page could not be made: one line, on standard error when the output is JSON
-        (err if args.json else out).append(pages["short"] + "\n")
+    if "short" in pages:                            # the page could not be made: one line, and with --json a small document on standard output
+        first_out, first_err = _short_output(args, pages, lost)
+        out.append(first_out)
+        err.append(first_err)
     elif made.paid is not None and not (args.json and made.badge_not_written is not None):
         out.append(made.paid_out)
     elif args.json:

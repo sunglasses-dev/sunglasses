@@ -100,4 +100,4 @@ def test_the_help_says_a_whole_file_is_never_called_not_written_and_what_ctrl_c_
         sys.argv = ["sunglasses", "grade", "--help"]
         cli.main()
     text = " ".join(capsys.readouterr().out.split())
-    assert "one that is whole on disk is never called not written" in text and "Ctrl-C ends the run with one line and no traceback, exit 130" in text
+    assert "one that is whole on disk is never called not written" in text and "Once the grade has started, Ctrl-C ends the run with one line and no traceback, exit 130" in text

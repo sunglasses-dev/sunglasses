@@ -125,12 +125,19 @@ def test_a_fault_at_each_call_of_the_page_step_never_takes_the_grade_away_or_mak
                 if lost and doc.get("exit"):
                     assert doc["exit"]["code"] == 4 and doc["exit"].get("not_written"), (kind, at)
             else:
+                assert False, (kind, at, "the output is never empty: a page that cannot be made gives a small document", err[-200:])
+            if out.strip() and json.loads(out).get("page") == "not made":
                 assert "the page could not be made" in err and "Sunglasses grade" in err, (kind, at, err[-200:])
                 shown_short += 1
         else:
             assert out.startswith("Sunglasses grade"), (kind, at, out[:120])
             if "the page could not be made" in out:
                 shown_short += 1
+                first = out.splitlines()[0]
+                if lost:
+                    assert "Exit code" not in first, (kind, at, first)                                 # the last line of the page names the 4
+                else:
+                    assert f"Exit code {code}." in first, (kind, at, first, code)                      # the line names the code the command ends with
             if lost:
                 assert out.rstrip().splitlines()[-1].startswith("Exit 4: "), (kind, at, out[-200:])
     assert shown_short >= 3                                              # the faults really landed in the page
@@ -146,6 +153,25 @@ def test_the_fixed_line_is_made_from_the_letter_the_score_and_the_code_alone(mon
     first = out.splitlines()[0]
     assert first.startswith("Sunglasses grade ") and "the page could not be made, so only the result is shown. Exit code " in first
     assert (tmp_path / "g.svg").exists() and "Badge written to" in out and "Traceback" not in err
+
+
+@pytest.mark.parametrize("licensed,asked", [(True, ("--badge",)), (False, ("--report",)), (False, ())], ids=["badge written", "report refused", "no file asked"])
+def test_with_json_a_page_that_cannot_be_made_prints_a_small_document_with_the_code_the_command_ends_with(monkeypatch, tmp_path, project, licensed, asked):
+    keys.init(tmp_path / "home")
+
+    def broken(*a, **k):
+        raise RuntimeError("no page")
+    monkeypatch.setattr(_grade, "render_json", broken)
+    argv = [str(project), *DATE, "--json"]
+    for flag in asked:
+        argv += [flag, str(tmp_path / ("report.json" if flag == "--report" else "g.svg"))]
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked() if licensed else _locked(), *argv)
+    doc = json.loads(out)                                                # never an empty page with a code of 0
+    assert doc["page"] == "not made" and doc["letter"] and doc["score"] is not None
+    assert doc["exit"]["code"] == (code or 0)
+    lost = "--report" in asked and not licensed
+    assert (code or 0) == (4 if lost else doc["exit"]["code"]) and ("not_written" in doc["exit"]) == lost
+    assert "the page could not be made" in err and "Traceback" not in err
 
 
 # ---- a reader that is gone, and Ctrl-C
@@ -210,6 +236,6 @@ def test_the_help_says_what_ctrl_c_does_and_what_a_kill_signal_leaves(capsys):
         sys.argv = ["sunglasses", "grade", "--help"]
         cli.main()
     text = " ".join(capsys.readouterr().out.split())
-    assert "Ctrl-C ends the run with one line and no traceback, exit 130" in text
+    assert "Once the grade has started, Ctrl-C ends the run with one line and no traceback, exit 130" in text
     assert "A kill signal (SIGTERM or SIGHUP) ends the run where it is and can leave the staging folder" in text
     assert "A reader that closes the pipe early does not change the exit code." in text
