@@ -14,7 +14,7 @@ from sunglasses import attest
 from sunglasses.receipts import keys
 
 TREE = pathlib.Path(__file__).resolve().parents[1]
-BODY = {"letter": "B", "score": 84, "findings_all": [{"file": "CLAUDE.md", "line": 3}]}
+BODY = {"date": "2026-12-15", "letter": "B", "score": 84, "findings_all": [{"file": "CLAUDE.md", "line": 3}]}
 
 
 def _cli(*argv, stdin=None):

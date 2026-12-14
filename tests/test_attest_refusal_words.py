@@ -37,7 +37,7 @@ def test_a_member_name_that_looks_like_a_parser_line_gets_the_same_fixed_words(t
 
 
 def test_a_member_count_the_reader_cannot_take_is_named_in_fixed_words(tmp_path):
-    body = {f"{NAME}{n}": n for n in range(signed_json.MAX_KEYS)}
+    body = {"date": "2026-12-15", **{f"{NAME}{n}": n for n in range(signed_json.MAX_KEYS - 1)}}
     text = _refusal(tmp_path, body)
     assert "verify takes" in text and NAME not in text and str(signed_json.MAX_KEYS) not in text
 

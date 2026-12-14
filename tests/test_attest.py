@@ -16,6 +16,7 @@ from sunglasses.receipts import keys, wire
 
 BODY = {
     "grade_format": 1,
+    "date": "2026-12-15",
     "letter": "B",
     "score": 84,
     "sections": [{"key": "agent_configs", "score": 100, "max": 100}],
@@ -606,11 +607,11 @@ def test_no_other_member_of_the_attestation_takes_a_trailing_line_break(tmp_path
 
 def test_the_signer_refuses_a_report_the_reader_cannot_take_with_the_attestation_added(tmp_path):
     keys.init(tmp_path)
-    body = {f"k{n}": n for n in range(attest.signed_json.MAX_KEYS)}      # the most members the reader takes
+    body = {"date": "2026-12-15", **{f"k{n}": n for n in range(attest.signed_json.MAX_KEYS - 1)}}      # the most members the reader takes
     with pytest.raises(attest.NotSignable) as caught:
         attest.sign_report(body, tmp_path, **KW)
     assert "verify takes" in str(caught.value)
-    smaller = {f"k{n}": n for n in range(attest.signed_json.MAX_KEYS - 1)}
+    smaller = {"date": "2026-12-15", **{f"k{n}": n for n in range(attest.signed_json.MAX_KEYS - 2)}}
     signed = attest.sign_report(smaller, tmp_path, **KW)
     assert attest.verify_report(json.dumps(signed).encode()).checks[0].ok
 
@@ -626,7 +627,7 @@ def test_the_signer_refuses_a_report_whose_written_file_is_over_the_reader_limit
 
 def test_what_the_signer_returns_is_always_read_by_verify(tmp_path):
     keys.init(tmp_path)
-    for body in (BODY, {}, {"a": "é€😀"}, {"nested": {"deep": [1, 2, {"x": None}]}}):
+    for body in (BODY, {"date": "2026-12-15"}, {"date": "2026-12-15", "a": "é€😀"}, {"date": "2026-12-15", "nested": {"deep": [1, 2, {"x": None}]}}):
         signed = attest.sign_report(copy.deepcopy(body), tmp_path, **KW)
         for raw in (signed_json.encode(signed), attest._written_text(signed)):
             assert attest.verify_report(raw).checks[0].ok
