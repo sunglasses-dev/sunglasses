@@ -930,6 +930,43 @@ def scanner_skips(scan):
     return sorted(out)
 
 
+_TIME_REASON = "not finished within the file deadline"
+
+
+def time_made_skips(scan):
+    """The names of the files the scan here did not finish for time alone: stopped at the file deadline or at a rule's time limit. A file
+    the scan also declines or reads in part for another reason is not one of them (that holds on every machine)."""
+    if not isinstance(scan, dict):
+        return set()
+    timed, other = set(), set()
+    for key in ("partially_read", "time_limit_list", "skipped"):
+        rows = scan.get(key)
+        for row in rows if isinstance(rows, list) else ():
+            name = row.get("file") if isinstance(row, dict) else None
+            if not isinstance(name, str):
+                continue
+            reason = row.get("reason")
+            if key == "time_limit_list" or (key == "partially_read" and isinstance(reason, str) and reason.startswith(_TIME_REASON)):
+                timed.add(name)
+            else:
+                other.add(name)
+    return timed - other
+
+
+def without_time_made(scan, names):
+    """The scan document as it would read had the files in `names` finished: their rows and their share of the counts taken out, nothing else."""
+    out = dict(scan)
+    partial = [r for r in scan.get("partially_read", ()) if not (isinstance(r, dict) and r.get("file") in names)]
+    limited = [r for r in scan.get("time_limit_list", ()) if not (isinstance(r, dict) and r.get("file") in names)]
+    out["partially_read"], out["time_limit_list"] = partial, limited
+    gone_partial = len(scan.get("partially_read", ())) - len(partial)
+    gone_limited = len(scan.get("time_limit_list", ())) - len(limited)
+    for key, gone in (("files_incomplete", gone_partial), ("files_not_inspected", gone_partial), ("time_limit_files", gone_limited)):
+        if isinstance(scan.get(key), int) and not isinstance(scan.get(key), bool):
+            out[key] = max(0, scan[key] - gone)
+    return out
+
+
 def add_scanner_skips(staged, scan):
     """Put the scan's own skips, by file, into the staged not-graded list. Returns how many were added."""
     have = set(staged.not_graded)

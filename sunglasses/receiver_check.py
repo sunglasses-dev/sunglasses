@@ -514,22 +514,35 @@ def _grade_here(doc, root, patterns):
     if not isinstance(date, str) or not _grade.valid_date(date):
         raise _Refuse("the date of the report is not one this tool's grade writes")
     prov = {key: doc[key] for key in _PROVENANCE}
+    flags = prov["rule_set_flags"] if isinstance(prov["rule_set_flags"], dict) else {}
+    floor = flags.get("fail_below") if flags.get("fail_below") in _grade.LETTER_ORDER else None
     with tempfile.TemporaryDirectory(prefix="sunglasses-verify-") as stage:
         staged = _inputs.stage_files(root, stage, exclude=patterns)
         scan = _inputs.run_scan(stage, renamed=staged.renamed) if sum(staged.counts.values()) else {"files_scanned": 0, "file_results": []}
-        _inputs.add_scanner_skips(staged, scan)                    # the same steps, in the same order, as the grade command takes
-        mine = _grade.grade(scan, machine, date=date, tool_version=__version__, **_inputs.grade_arguments(staged), provenance=prov)
-        # The command adds the exit and the facts behind it to the document it writes; the floor is the one the report's own flags name.
-        flags = prov["rule_set_flags"] if isinstance(prov["rule_set_flags"], dict) else {}
-        floor = flags.get("fail_below") if flags.get("fail_below") in _grade.LETTER_ORDER else None
-        mine["exit"] = _grade.exit_facts(mine, list(staged.not_graded), floor)
+        walked = list(staged.not_graded)
+
+        def made(scan_doc):
+            # The same steps, in the same order, as the grade command takes; the exit is added the way the command adds it.
+            staged.not_graded = list(walked)
+            _inputs.add_scanner_skips(staged, scan_doc)
+            doc_here = _grade.grade(scan_doc, machine, date=date, tool_version=__version__, **_inputs.grade_arguments(staged), provenance=prov)
+            doc_here["exit"] = _grade.exit_facts(doc_here, list(staged.not_graded), floor)
+            return doc_here
+        mine = made(scan)
+        # A file the report itself lists as one the scan did not finish is not taken out: it stays as the report has it.
+        listed = doc.get("not_graded")
+        listed = {i.get("file") for i in listed.get("files", ()) if isinstance(i, dict) and i.get("reason") == "scanner_skip"} \
+            if isinstance(listed, dict) and isinstance(listed.get("files"), list) else set()
+        timed = _inputs.time_made_skips(scan) - listed
+        # What this tool's own unfinished scan put into the grade (a file stopped at a time limit here) is a fact about this run, not about the
+        # folder: the same grade with those files taken as finished is kept beside it, so the compare can tell the two apart.
+        mine.finished_here = made(_inputs.without_time_made(scan, timed)) if timed else None
         return mine
 
 
 # What an unfinished scan here can explain. A scan that stopped early can only have found LESS than the whole folder holds, so a
 # report that says the same or more than this repeat found may be right about the rest of the folder; a report that gives a better value (a better letter,
 # a higher score, fewer findings) is already a difference. Every other member is made from the folder alone and is compared as it stands.
-_SCAN_COUNTS = frozenset({"files_scanned", "files_finished", "files_incomplete", "files_skipped", "files_unreadable"})
 _SCAN_FOUND = ("files_with_findings", "findings_total")
 
 
@@ -541,6 +554,22 @@ def _letter_no_better(theirs, mine):
     return theirs in _grade.LETTER_ORDER and mine in _grade.LETTER_ORDER and _grade.LETTER_ORDER.index(theirs) >= _grade.LETTER_ORDER.index(mine)
 
 
+_TOP_FINDINGS = 3                     # the grade lists this many findings, the most severe first
+
+
+def _finding_key(finding):
+    return (_grade.SEVERITY_RANK.get(finding.get("severity"), 99), str(finding.get("file")), str(finding.get("id"))) if isinstance(finding, dict) else None
+
+
+def _listed_or_below_the_cut(finding, listed):
+    """A finding of this repeat is in the report's list, or the report's list is full and the finding ranks after its last entry (the report
+    names only the top few, so a finding this repeat found that ranks lower is one the report left out, not one it does not have)."""
+    if any(_same_json(finding, other) for other in listed):
+        return True
+    mine, last = _finding_key(finding), _finding_key(listed[-1]) if listed else None
+    return len(listed) >= _TOP_FINDINGS and mine is not None and last is not None and mine > last
+
+
 def _only_the_scan_could_say(key, theirs, mine):
     """True when the report's value for `key` differs from this repeat's only in the direction a scan that stopped early could explain."""
     if key in ("letter", "banded_letter"):
@@ -548,7 +577,7 @@ def _only_the_scan_could_say(key, theirs, mine):
     if key == "score":
         return _is_count(theirs) and _is_count(mine) and theirs <= mine
     if key == "top_findings":
-        return isinstance(theirs, list) and isinstance(mine, list) and all(any(_same_json(m, t) for t in theirs) for m in mine)
+        return isinstance(theirs, list) and isinstance(mine, list) and all(_listed_or_below_the_cut(m, theirs) for m in mine)
     if key == "sections":
         if not (isinstance(theirs, list) and isinstance(mine, list) and len(theirs) == len(mine)):
             return False
@@ -569,13 +598,16 @@ def _only_the_scan_could_say(key, theirs, mine):
         if not (isinstance(theirs, dict) and isinstance(mine, dict) and set(theirs) == set(mine)):
             return False
         for k in theirs:
-            if k in _SCAN_COUNTS:
-                if not (_is_count(theirs[k]) and _is_count(mine[k])):
-                    return False
-            elif k in _SCAN_FOUND:
+            if k in _SCAN_FOUND:                                    # the report found the same or more
                 if not (_is_count(theirs[k]) and _is_count(mine[k]) and theirs[k] >= mine[k]):
                     return False
-            elif not _same_json(theirs[k], mine[k]):
+            elif k == "files_incomplete":                           # the report names the same or more files not finished
+                if not (_is_count(theirs[k]) and _is_count(mine[k]) and theirs[k] >= mine[k]):
+                    return False
+            elif k == "files_finished":                             # and so the same or fewer finished, never more than were scanned
+                if not (_is_count(theirs[k]) and _is_count(mine[k]) and 0 <= theirs[k] <= mine[k]):
+                    return False
+            elif not _same_json(theirs[k], mine[k]):                # every other count is made from the folder alone
                 return False
         return True
     if key in ("lowered", "orders"):
@@ -587,10 +619,13 @@ def _only_the_scan_could_say(key, theirs, mine):
                     return False
             elif k == "files":
                 if not (isinstance(theirs[k], list) and isinstance(mine[k], list)
-                        and all(any(_same_json(m, t) for t in theirs[k]) for m in mine[k])):
-                    return False
+                        and (len(theirs[k]) >= _grade.MAX_FILES_SHOWN or all(any(_same_json(m, t) for t in theirs[k]) for m in mine[k]))):
+                    return False                                # a list cut at the grade's own limit names only the first files
             elif k == "files_not_shown":
-                if not (_is_count(theirs[k]) and _is_count(mine[k])):
+                # the grade lists the first files only, and the number not listed follows from the count it writes beside them
+                if not (_is_count(theirs[k]) and _is_count(mine[k]) and _is_count(theirs.get("count"))
+                        and mine[k] <= theirs[k] <= max(0, theirs["count"] - _grade.MAX_FILES_SHOWN)
+                        and (key == "lowered" or theirs[k] == max(0, theirs["count"] - _grade.MAX_FILES_SHOWN))):
                     return False
             elif not _same_json(theirs[k], mine[k]):
                 return False
@@ -600,6 +635,10 @@ def _only_the_scan_could_say(key, theirs, mine):
 
 # The input digest follows the findings and the scan counts, so it differs whenever one of them does; it is no explanation of its own.
 _FOLLOWS_THE_SCAN = "input_digest"
+# What a finding moves: the letter and the score, the sections, the findings listed and counted. The cap, the exit, the limits sentence
+# and the banded letter follow from them, and are said only beside one of these (the limits sentences do not follow a finding).
+_FINDINGS_MEMBERS = ("letter", "score", "sections", "top_findings", "lowered", "orders")
+_FOLLOWS_THE_FINDINGS = frozenset({"banded_letter", "capped_by", "cap_sentence", "exit"})
 
 
 def regrade(doc, root, patterns, grader=_grade_here):
@@ -615,16 +654,29 @@ def regrade(doc, root, patterns, grader=_grade_here):
     except (OSError, _grade.GradeInputError):
         return _row("limit", "re-grade", "cannot repeat: the grade could not be made here from this folder")
     said = f"report: {doc.get('letter') if doc.get('letter') in _grade.LETTER_ORDER else '?'}; here: {mine['letter']}"
-    differing = sorted(k for k in mine if k not in doc or not _same_json(doc[k], mine[k]))
     unknown = sorted(k for k in doc if k not in mine and k not in _PAID_MEMBERS and k != _attest.MEMBER)
-    if not differing and not unknown:
+    if not unknown and not [k for k in mine if k not in doc or not _same_json(doc[k], mine[k])]:
         return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the free grade writes; "
                     "the paid lists were not compared", (f"  {said}",))
-    if mine["scanned"]["files_incomplete"] and not unknown and differing:
-        # The scan here did not finish every file. A member is a limit only when it is one the unfinished part of the scan could change, and
-        # only in the direction it could change it; every other member, and a report that says better than this repeat already found, is a difference.
+    # What this tool's own scan left unfinished for time alone is a fact about this run. The grade with those files taken as finished is the
+    # one the report is compared with; whether the report may differ from it only where the unfinished part could have found something is
+    # decided below.
+    finished_here = getattr(mine, "finished_here", None)
+    unfinished = finished_here is not None or bool(mine["scanned"]["files_incomplete"])
+    base = mine if finished_here is None else finished_here
+    differing = sorted(k for k in base if k not in doc or not _same_json(doc[k], base[k]))
+    if not differing and not unknown:
+        return _row("limit", "re-grade", "cannot repeat: the scan here did not finish every file", (f"  {said}",))
+    if unfinished and not unknown and differing:
+        # A member is a limit only when it is one the unfinished part of the scan could change, and only in the direction it could change it;
+        # every other member, and a report that says better than this repeat already found, is a difference. When the report found more than
+        # this repeat, what follows from the findings (the cap, the exit, the limits sentence, the digest) follows.
         scan_says = [k for k in differing if k != _FOLLOWS_THE_SCAN]
-        if scan_says and all(k in doc and _only_the_scan_could_say(k, doc[k], mine[k]) for k in scan_says):
+        found_more = any(k in _FINDINGS_MEMBERS and k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in differing) \
+            or (isinstance(doc.get("scanned"), dict) and any(
+                _is_count(doc["scanned"].get(k)) and _is_count(base["scanned"].get(k)) and doc["scanned"][k] > base["scanned"][k] for k in _SCAN_FOUND))
+        rest = [k for k in scan_says if not (found_more and k in _FOLLOWS_THE_FINDINGS)]
+        if rest and all(k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in rest):
             return _row("limit", "re-grade", "cannot repeat: the scan here did not finish every file", (f"  {said}",))
     details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
     return _row("fail", "re-grade", "this tool's own grade of this folder does not give what the report says", details)

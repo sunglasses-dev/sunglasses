@@ -34,6 +34,7 @@ def _verdict(monkeypatch, tmp_path, change):
     mine = receiver_check._grade_here(doc, str(root), [])
     assert mine["checks"] and any(r["state"] == "fail" for r in mine["checks"]), "CONTROL: a check fails on this folder"
     assert doc["score"] < 100 and doc["letter"] != "A", "CONTROL: the folder does not grade at the top"
+    doc["scanned"] = dict(doc["scanned"], files_incomplete=1)          # the report itself names one file the scan did not finish, as this repeat does
     change(doc)
     complete = receiver_check.compare(doc, str(root), do_regrade=True, grader=receiver_check._grade_here)
     partial = receiver_check.compare(doc, str(root), do_regrade=True, grader=_incomplete)
@@ -69,6 +70,7 @@ DIFFERENCES = {
     "the exit member changed": lambda d: d.update(exit=dict(d["exit"], code=1, floor="A", below_floor=True)),
     "a finding taken out of the top findings": lambda d: d.update(top_findings=d["top_findings"][1:]),
     "fewer findings counted": lambda d: d.update(scanned=dict(d["scanned"], findings_total=0, files_with_findings=0)),
+    "a count made from the folder alone raised": lambda d: d.update(scanned=dict(d["scanned"], files_scanned=d["scanned"]["files_scanned"] + 3)),
     "the date's zone": lambda d: d.update(date_zone="local"),
     "a member this tool does not write": lambda d: d.update(extra_claim="all clear"),
 }
@@ -88,7 +90,7 @@ LIMITS = {
     "a section's score lowered": lambda d: d.update(sections=[dict(x, score=x["score"] - 1) if isinstance(x.get("score"), int) else x for x in d["sections"]]),
     "one more finding counted": lambda d: d.update(scanned=dict(d["scanned"], findings_total=d["scanned"]["findings_total"] + 1)),
     "the score lowered and the digest, which follows it": lambda d: d.update(score=d["score"] - 1, input_digest="0" * 64),
-    "the counts of files the scan read changed": lambda d: d.update(scanned=dict(d["scanned"], files_scanned=d["scanned"]["files_scanned"] + 3)),
+    "more files named as not finished": lambda d: d.update(scanned=dict(d["scanned"], files_incomplete=d["scanned"]["files_incomplete"] + 2)),
 }
 
 
