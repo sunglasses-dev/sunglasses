@@ -89,7 +89,7 @@ def test_a_typed_date_flag_that_is_not_exactly_true_is_not_a_typed_date(tmp_path
 
 
 def test_a_body_with_neither_member_is_the_clock_case(tmp_path):
-    doc = _sign(tmp_path, {"grade_format": 1, "letter": "B"})
+    doc = _sign(tmp_path, {"grade_format": 1, "letter": "B", "date": "2026-12-15"})
     assert doc["attestation"]["statement"] == CASES[0][2] and _verify(doc).holds
 
 
@@ -108,3 +108,17 @@ def test_the_signer_refuses_a_date_that_is_not_the_one_in_the_report(tmp_path):
     with pytest.raises(attest.NotSignable):
         attest.sign_report(_body(False, False), tmp_path, **{**KW, "date": "2026-12-14"})
     assert attest.sign_report(_body(False, False), tmp_path, **KW)["attestation"]["date"] == "2026-12-15"
+
+
+def test_a_report_whose_body_has_no_date_is_not_signed_and_one_signed_without_it_does_not_verify(tmp_path):
+    doc = _sign(tmp_path, _body(False, False))
+    with pytest.raises(attest.NotSignable):
+        attest.sign_report({"grade_format": 1, "letter": "B"}, tmp_path, **KW)                 # the signer refuses a body with no date
+    body = {k: v for k, v in doc.items() if k not in ("attestation", "date")}                 # the same report with its date taken out, re-signed by hand
+    private = ed25519.Ed25519PrivateKey.from_private_bytes(keys.private_path(tmp_path).read_bytes())
+    block = {k: v for k, v in doc["attestation"].items() if k not in ("signature", "report_digest")}
+    block["report_digest"] = attest.signed_json.digest(body)
+    block["signature"] = private.sign(attest._signing_bytes(block)).hex()
+    forged = {**body, "attestation": block}
+    verdict = _verify(forged)
+    assert not verdict.holds and {c.name: c.code for c in verdict.checks if not c.ok} == {"statement": "STATEMENT_DATE"}

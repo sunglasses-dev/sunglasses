@@ -189,8 +189,6 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
         raise NotSignable("the report must be an object with no attestation member")
     if not _valid_date(date):
         raise NotSignable("the date must be YYYY-MM-DD")
-    if "date" in body and body["date"] != date:                  # a grade's body always names its date: the two must agree
-        raise NotSignable("the date to sign is not the date the report itself carries")
     if not _plain_version(tool_version):
         raise NotSignable("the tool version is not a plain version string")
     if type(formula_version) is not int:
@@ -202,6 +200,8 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
         report_digest = signed_json.digest(body)
     except signed_json.NotEncodable as exc:
         raise NotSignable("the report cannot be signed: " + _why(exc)) from exc
+    if body.get("date") != date:                                 # a grade's body always names its date: the two must agree
+        raise NotSignable("the date to sign is not the date the report itself carries")
     signer = keys.load(home)
     if signer is None:
         raise NoKey("no receipt key; run `sunglasses receipts init` first")
@@ -312,7 +312,7 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
         return Verdict(tuple(rows), readable=True)
 
     checks = [Check("document", True, "FORMAT_OK")]
-    if "date" in body and body["date"] != block["date"]:
+    if body.get("date") != block["date"]:
         checks.append(Check("statement", False, "STATEMENT_DATE"))
     elif block["statement"] == statement_for_report(block["date"], body):
         checks.append(Check("statement", True, "STATEMENT_OK"))

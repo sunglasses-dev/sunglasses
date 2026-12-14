@@ -18,7 +18,7 @@ from sunglasses.receipts import keys
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 DIGEST = "ab" * 32
 BODY = {
-    "grade_format": 1, "letter": "B", "score": 84,
+    "grade_format": 1, "date": "2026-12-15", "letter": "B", "score": 84,
     "graded_folder": {"state": "git", "commit": COMMIT, "commit_dirty": True, "words": "the folder is a git checkout"},
     "rule_set_digest": DIGEST, "date_given_by_hand": True,
     "files_read": {"count": 41, "digest": DIGEST, "files": [], "files_not_shown": 41},
@@ -129,7 +129,7 @@ def test_nothing_is_printed_with_the_wrong_fingerprint(monkeypatch, tmp_path):
 
 
 def test_a_report_with_none_of_the_members_verifies_exactly_as_before(monkeypatch, tmp_path):
-    path, fp = _write(tmp_path, {"grade_format": 1, "letter": "B"})
+    path, fp = _write(tmp_path, {"grade_format": 1, "letter": "B", "date": "2026-12-15"})
     code, out = _verify(monkeypatch, str(path), "--key-fp", fp)
     assert code == 0 and "graded     " not in out and "counts     " not in out and "rules      " not in out
 
