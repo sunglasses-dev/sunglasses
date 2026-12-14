@@ -104,10 +104,10 @@ def test_a_submodule_whose_folder_holds_nothing_here_is_named_and_one_that_holds
     assert doc["letter"] == "D" and code == 3                            # one price: the letter is capped and the grade says it is incomplete
 
 
-def test_a_modules_file_that_names_a_way_up_or_an_absolute_path_names_nothing(tmp_path_factory):
+def test_a_modules_file_that_names_a_way_up_or_an_absolute_path_names_itself_and_no_path(tmp_path_factory):
     modules = '[submodule "a"]\n\tpath = ../outside\n[submodule "b"]\n\tpath = /etc\n'
     code, doc = _grade(_tree(tmp_path_factory.mktemp("u"), {"CLAUDE.md": CLEAN, ".gitmodules": modules}), tmp_path_factory)
-    assert doc["not_graded"]["count"] == 0 and code == 0
+    assert {e["file"]: e["reason"] for e in doc["not_graded"]["files"]} == {".gitmodules": "submodule_list_unsure"} and code == 3
 
 
 def _in_process(not_graded):
