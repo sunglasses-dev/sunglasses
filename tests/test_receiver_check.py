@@ -513,8 +513,10 @@ def test_a_not_graded_list_longer_than_the_report_names_is_compared_by_its_diges
     assert doc["not_graded"]["files_not_shown"] > 0
     assert _compare(report, root).code in (receiver_check.MATCH, receiver_check.LIMIT)
     (root / "d24" / "AGENTS.md").unlink()                              # past the names the report holds
-    result = _compare(report, root)
-    assert result.code == receiver_check.DIFFER and "not graded" in "\n".join(result.lines)
+    result = _compare(report, root)                                    # it may be a file gone or one a check made: not a match, and not called a difference
+    assert result.code == receiver_check.LIMIT and "not compared without --regrade" in "\n".join(result.lines)
+    repeated = receiver_check.compare(json.loads(report.read_text()), str(root), do_regrade=True)
+    assert repeated.code == receiver_check.DIFFER and "re-grade" in "\n".join(repeated.lines)
     _write(root, {"d24/AGENTS.md": "x\n"})
     assert _compare(report, root).code in (receiver_check.MATCH, receiver_check.LIMIT)
 

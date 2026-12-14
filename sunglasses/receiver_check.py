@@ -260,7 +260,7 @@ def read_lists(doc):
                 or item["why"] != _grade.NOT_GRADED_REASONS[item["reason"]][1]):
             raise ng_shape
         pairs.append((item["file"], item["reason"]))
-    if pairs != sorted(set(pairs)):
+    if pairs != _grade.not_graded_order(pairs):                         # the grade's own order: cut summaries first, then the rest sorted
         raise ng_shape
     shown_folders = len({n for n, r in pairs if r in _grade._FOLDER_REASONS})
     if out.ng_unshown == 0:
@@ -271,7 +271,7 @@ def read_lists(doc):
                  and shown_folders <= folders <= out.ng_count)
     if not agree:
         raise _Refuse("the report's not-graded list does not agree with the count written beside it")
-    if not out.ng_unshown and pairs_digest(pairs) != out.ng_digest:
+    if not out.ng_unshown and pairs_digest(sorted(pairs)) != out.ng_digest:
         raise _Refuse("the report's not-graded list does not agree with the digest written beside it")
     out.ng = pairs
     return out
@@ -332,6 +332,21 @@ def _run_made(pair, walk_pairs):
     if reason in _RUN_MADE:
         return True
     return reason == "read_in_part" and pair not in walk_pairs and (_grade.is_script(name) or _grade.is_config_file(name))
+
+
+def _order_key(pair):
+    """Where a pair stands in the grade's one order (`not_graded_order`): the cut summaries first, then the rest, each sorted."""
+    return (0 if pair[1] in _grade._CUT_REASONS else 1, pair)
+
+
+def _differs_in_the_shown_part(report_ng, here_set, run_made, pairs, lists):
+    """True when what the folder holds disagrees with the names a partly shown list does show: a shown entry the walk would write is not
+    here, an entry here sorts inside the shown part and is not in it, or here holds more names than the whole list counts."""
+    walk_shown = report_ng - set(run_made)
+    if walk_shown - here_set or _ng_total(pairs) > lists.ng_count:
+        return True
+    last_shown = max(map(_order_key, report_ng), default=None)
+    return last_shown is not None and any(_order_key(p) < last_shown for p in here_set - report_ng)
 
 
 def _row(status, name, text, details=()):
@@ -410,6 +425,13 @@ def compare_lists(lists, entries, pairs):
         rows.append(_row("limit", "not graded", f"{len(run_made)} file(s) the report lists as not graded because of what a check or the scan "
                          f"did were {NOT_COMPARED}; --regrade repeats it",
                          _pair_lines("made by a run", run_made, limit=10)))
+    elif lists.ng_unshown and not _differs_in_the_shown_part(report_ng, here_set, run_made, pairs, lists):
+        # The digest differs and the report names only the start of its list. What the folder holds agrees with every name the report
+        # shows, so the difference is in the part that is not shown: a file gone or new there, or an entry a check or the scan made.
+        # Which of those it is cannot be told without repeating the grade, so it is not called a match and not called a difference.
+        rows.append(_row("ok", "not graded", "the agent files left out that the report names are the same here, for the same reasons"))
+        rows.append(_row("limit", "not graded", f"the report names {len(report_ng)} of its {lists.ng_count} not-graded entries; "
+                         f"the rest differs from what is here, or was made by a check or the scan: {NOT_COMPARED}; --regrade repeats it"))
     else:
         details = []
         if not lists.ng_unshown:

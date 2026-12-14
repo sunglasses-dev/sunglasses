@@ -717,10 +717,17 @@ def _cut_count(name, reason):
     return 1
 
 
+def not_graded_order(entries):
+    """The one order the not-graded rows are written in, and the one a reader holds them to: the cut summaries first (a summary is never
+    pushed out of the list by the names before it), then the rest, each group in sorted order, no pair twice."""
+    unique = sorted(set(map(tuple, entries)))
+    return [e for e in unique if e[1] in _CUT_REASONS] + [e for e in unique if e[1] not in _CUT_REASONS]
+
+
 def _shown_not_graded(not_graded):
-    """The rows that are printed: the cut summaries first (a summary is never pushed out of the list by the names before it), then the rest.
+    """The rows that are printed, in the one order (`not_graded_order`).
     Returns (shown rows, how many NAMES the rows left out stand for)."""
-    ordered = [e for e in not_graded if e[1] in _CUT_REASONS] + [e for e in not_graded if e[1] not in _CUT_REASONS]
+    ordered = not_graded_order(not_graded)
     shown, hidden = ordered[:MAX_NOT_GRADED_SHOWN], ordered[MAX_NOT_GRADED_SHOWN:]
     return shown, sum(_cut_count(n, r) for n, r in hidden)
 
