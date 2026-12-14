@@ -31,7 +31,7 @@ _SERVER = {"command": "node", "args": ["server.js"]}
 # An empty list is a tool whose own pages describe no switch of this kind that we could confirm: it is named as one whose words are not known.
 SPELLINGS = {
     "aider": [(".aider.conf.yml", "yes-always: true\n")],
-    "amazon-q": [(".amazonq/default.json", _j({"mcpServers": {"s": _SERVER}, "allowedTools": ["*"]}))],
+    "amazon-q": [],        # its own pages document `allowedTools` in agent files under .amazonq/cli-agents/ and say that "*" alone is not allowed there
     "claude-code": [(".claude/settings.json", _j({"permissions": {"defaultMode": "bypassPermissions"}})),
                     (".claude/settings.json", _j({"permissions": {"allow": ["Bash(*)"]}}))],
     "claude-desktop": [],
