@@ -207,6 +207,7 @@
     "files_skipped": 0,
     "files_unreadable": 0,
     "files_with_findings": 0,
+    "findings_total": 0,
     "folders_not_entered": 0,
     "links_left_out": 0,
     "not_graded": 0,
