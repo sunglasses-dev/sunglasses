@@ -488,13 +488,12 @@ def _run_config_check(st_out, rel, data):
                 st_out.not_finished[key].add(rel)         # it broke on this file: not a pass, and nothing else is dropped
         st_out.not_graded.append((rel, "check_not_finished"))
         return
-    cut = False
     for key, lines in found.items():
         if st_out.checks.get(key) is None:
             continue                                      # a check this build does not have, or one that did not run
-        cut = _record_lines(st_out, key, rel, sorted(set(st_out.checks[key].get(rel, [])) | set(lines)), cap=_cc.MAX_LINES) or cut
-    if cut:
-        return                                            # named as read in part by _record_lines: the config check did not finish on this file
+        # A cut list of lines is recorded as a floor (cut_files); it says nothing about whether the reader finished the file,
+        # so the two checks below run whether or not a list was cut.
+        _record_lines(st_out, key, rel, sorted(set(st_out.checks[key].get(rel, [])) | set(lines)), cap=_cc.MAX_LINES)
     if _cc.read_in_part(data.decode("utf-8", errors="replace"), rel):
         st_out.not_graded.append((rel, "read_in_part"))   # a string or a nesting past what the reader follows: said, not silent
         st_out.skipped += 1
