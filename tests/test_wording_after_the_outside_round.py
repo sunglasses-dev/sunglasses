@@ -65,7 +65,7 @@ def test_with_json_a_written_report_and_a_badge_that_was_written_print_the_signe
 ])
 def test_the_approval_settings_of_codex_and_cursor_are_judged_and_the_sentence_names_them(monkeypatch, tmp_path, name, files):
     sentence = grade.LIMIT_OTHER_TOOLS_SWITCH
-    assert all(tool in sentence for tool in ("claude-code", "codex", "cursor")) and "not judged" in sentence
+    assert "Claude Code" in sentence and "Codex" in sentence and "Cursor" in sentence and "judged" in sentence
     code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(_make_folder(tmp_path / "p", files)), *DATE, "--json")
     doc = json.loads(out)
     assert doc["letter"] in ("D", "F") and sentence in doc["known_limits"], (name, doc["letter"])

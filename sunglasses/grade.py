@@ -73,6 +73,7 @@ import re
 from . import grade_checks as _gc
 from . import report_date
 from . import grade_provenance as _gp
+from . import grade_switch_tools as _gst
 from .grade_agent_locations import fold_name as _fold     # a name as a case-blind, form-blind file system reads it
 from .grade_checks import CHECK_KEYS, CHECKS     # every check that is on in this build; the grade reads the live switch
 
@@ -186,16 +187,7 @@ LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook fi
 LIMIT_TRAFFIC_ELSEWHERE = "Settings that send the model's traffic to another address, or switch the certificate check off, are not judged."
 LIMIT_MADE_UP_PASSWORD = ("A password written into a local tool server's environment block is found only when it has the shape of a known token; "
                           "a made-up password is not.")
-def _tools_whose_settings_are_read():
-    """The tools that have a settings file of a kind the config reader reads (JSON or TOML) in the locations table, in name order."""
-    from . import grade_agent_locations as _loc
-    names = sorted({row.tool for row in _loc.LOCATIONS
-                    if row.kind in ("settings", "mcp", "hooks", "approvals") and not row.is_dir and row.path.lower().endswith((".json", ".jsonc", ".toml"))})
-    return ", ".join(names)
-
-
-LIMIT_OTHER_TOOLS_SWITCH = ("The approval check reads the settings files of these tools and judges the key words it knows in them: "
-                            + _tools_whose_settings_are_read() + "; a switch that a tool spells with another word, or keeps in another place, is not judged.")
+LIMIT_OTHER_TOOLS_SWITCH = _gst.sentence()     # built from the locations table and the reader, never written by hand (grade_switch_tools)
 
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
