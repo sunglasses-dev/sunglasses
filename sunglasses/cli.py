@@ -4837,6 +4837,9 @@ def cmd_doctor(args, _run=None):
             detail = row.get("detail")
             colour = GREEN if row["state"] == _doc.WRAPPED else DIM
             line = f"    {colour}{row['state']:<10}{RESET} {name}  {DIM}({_where(row['source'])}){RESET}"
+            if row.get("version"):
+                # Read from the entry's own text in the file named here; nothing was started.
+                line += (f"  {DIM}{row['version']}  {_where(row['file'])}, key {row['key']}{RESET}")
             verdict = route_verdict.get((row["name"], row["source"]))
             if verdict:
                 vcolour = {"PASS": GREEN, "FAIL": RED}.get(verdict, YELLOW)
@@ -4844,6 +4847,8 @@ def cmd_doctor(args, _run=None):
             # An unreadable source is NAMED, never omitted: a file we could not
             # open must not become, in a reader's head, a file with nothing in it.
             print(line + (f"  {YELLOW}{detail}{RESET}" if detail else ""))
+        if any(row.get("version") for row in rendered["inventory"]):
+            print(f"  {DIM}The words above are read from the settings files only; none of your servers was started and no traffic was seen.{RESET}")
     else:
         print(f"  {DIM}No server entries found.{RESET}")
         # A first run has nothing wrapped, and the report alone does not say what to
@@ -4981,7 +4986,7 @@ def _print_agents(rows):
         for server in row["servers"]:
             via = f" {server['via']}" if server["via"] else ""
             print(f"      {DIM}{server['state']:<10}{RESET} {server['name']}  "
-                  f"{DIM}{server['transport']}{via}{RESET}")
+                  f"{DIM}{server['transport']}{via}  {server['version']}, key {server['key']}{RESET}")
     print()
 
 

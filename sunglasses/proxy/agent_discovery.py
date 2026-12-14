@@ -10,7 +10,8 @@ Three rules carry the whole module:
   there and cannot be read, or is not what its format says, is UNREADABLE and says
   why. "Could not look" must never print as "nothing there".
 * Nothing a config file holds for a server is shown except its name, how it is
-  reached, the command's file name or the URL's host. `env`, `args` and `headers`
+  reached, the command's file name or the URL's host, one word for the version its
+  text names (`doctor.version_pin`) and the key it sits under. `env`, `args` and `headers`
   values are never read into a row, so they cannot reach the output.
 * A server's state is `install.classify`'s answer, the same one `doctor` gives for
   the Claude Code files: WRAPPED only for an entry that really runs this install's proxy.
@@ -315,10 +316,12 @@ def _host(url):
     return ascii_host
 
 
-def _server_row(name, spec, artifact):
-    """One server: name, how it is reached, command file name or URL host. Nothing else."""
+def _server_row(name, spec, artifact, key=""):
+    """One server: name, how it is reached, command file name or URL host, the one word the
+    entry's own text gives for its version, and the key it sits under. Nothing else."""
     row = {"name": _safe(name if isinstance(name, str) else str(name)),
-           "transport": "unknown", "via": "", "state": _state(spec, artifact)}
+           "transport": "unknown", "via": "", "state": _state(spec, artifact),
+           "version": _doctor.version_pin(spec), "key": key}
     if not isinstance(spec, dict):
         return row
     command = spec.get("command")
@@ -393,7 +396,7 @@ def _row(agent, scope, label, path, home, cwd, fmt, key, required, artifact):
     if servers is None:
         return {**base, "state": UNREADABLE, "reason": problem}, ident
     names = sorted(servers, key=lambda n: str(n))
-    rows = [_server_row(n, servers[n], artifact) for n in names[:MAX_SERVERS]]
+    rows = [_server_row(n, servers[n], artifact, key) for n in names[:MAX_SERVERS]]
     _tell_apart(rows)
     rows.sort(key=lambda r: r["name"])
     reason = f"no {key} key" if key not in doc else ""
