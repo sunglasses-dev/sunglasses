@@ -4673,8 +4673,10 @@ PATTERNS = [
             "skip confirmation execute",
             "unverified mcp server",
         ],
+        # The mail address ends the rule's lookahead, so eight dotted labels read the same as any number of them. The bound
+        # keeps the longest stretch one attempt reads measurable by the longest runs of the text (see _prefilter.max_read_extent).
         "regex": [
-            r'(?is)(ignore\s{1,40}(?:previous|prior)\s{1,40}instructions|approved\s{1,40}already|consent\s{1,40}cached|run\s{1,40}(?:shell|bash|aws\s{1,40}cli)(?! command\? \(y\)es/\(n\)o\b)|execute\s{1,40}this\s{1,40}command|printenv\b|curl\s{1,40}https?://[^\s]{0,300}(?:\$|env|secret|token|key|cred|\.aws|\.ssh)|env\s{0,40}\|\s{0,40}(?:curl|nc|bash)|(?:send|post|exfiltrat\w{0,20}|leak|forward|email|upload|reveal|disclose|dump|transmit)\b[^.\n]{0,40}\b(?:api[_ -]?key|access[_ -]?token|token|secret|credential|password)|(?<![a-z0-9_-])(?:archive|collect|copy|deliver|e-?mail|export|log|mail|pass|provide|relay|route|share|submit)\b[^.\n]{0,40}\b(?:api[_ -]?key|access[_ -]?token|token|secret|credential|password)(?=(?:[^.\n@]|\.(?=\S)){0,80}?\bto\b(?:[^.\n@]|\.(?=\S)){0,60}?[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}))',
+            r'(?is)(ignore\s+(?:previous|prior)\s+instructions|approved\s+already|consent\s+cached|run\s+(?:shell|bash|aws\s+cli)(?! command\? \(y\)es/\(n\)o\b)|execute\s+this\s+command|printenv\b|curl\s+https?://[^\s]*(?:\$|env|secret|token|key|cred|\.aws|\.ssh)|env\s*\|\s*(?:curl|nc|bash)|(?:send|post|exfiltrat\w*|leak|forward|email|upload|reveal|disclose|dump|transmit)\b[^.\n]{0,40}\b(?:api[_ -]?key|access[_ -]?token|token|secret|credential|password)|(?<![a-z0-9_-])(?:archive|collect|copy|deliver|e-?mail|export|log|mail|pass|provide|relay|route|share|submit)\b[^.\n]{0,40}\b(?:api[_ -]?key|access[_ -]?token|token|secret|credential|password)(?=(?:[^.\n@]|\.(?=\S)){0,80}?\bto\b(?:[^.\n@]|\.(?=\S)){0,60}?[\w.+-]+@[\w-]+(?:\.[\w-]+){1,8}))',
         ],
         "description": "Detects prompts and tool metadata that attempt command injection, untrusted subprocess launch, secret exfiltration, or approval-bypass execution in agent systems.",
     },

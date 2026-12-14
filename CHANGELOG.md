@@ -7,8 +7,8 @@ All notable changes to Sunglasses are documented here.
 
 ### Security
 
-- `GLS-GHSA-PI-202` reads a bounded stretch at each wildcard (the limits are under Known limits). Before this, the longest stretch the rule could read was as long as the text, so the search for a later match on a file of a few thousand characters was refused and a sentence the scanner had lowered stood at its first level again.
-- The three rules that read a line start also read one after a lone carriage return: both credential-assignment rules (`GLS-SD-010`, `GLS-SD-010-API`) and the directive-heading rule (`GLS-IP-007`). The directive-heading rule also takes a carriage return, a pair or a line feed after the heading and between the heading and its body. No other rule changes.
+- `GLS-GHSA-PI-202` is priced by what a text holds and no longer by how long it is. The mail address ends the rule's lookahead, so the dotted labels after its first read the same at eight as at any number, and the rule says eight. With that, the longest stretch one attempt of the rule can read is the longest run of a class in the text, the search for a later match on a file of a few thousand characters is affordable, and a sentence the scanner has lowered stays lowered. A run of blanks between the words of an order, an address before the secret word, a word after `exfiltrat`, a local part and a first label are read at any length.
+- The three rules that read a line start also read one after a lone carriage return: both credential-assignment rules (`GLS-SD-010`, `GLS-SD-010-API`) and the directive-heading rule (`GLS-IP-007`). The directive-heading rule also takes a carriage return, a pair or a line feed after the heading and between the heading and its body. No other rule's reading of a line start changes.
 
 ### Changed
 
@@ -19,10 +19,6 @@ All notable changes to Sunglasses are documented here.
 - **The package page works as a front door.** Every link in the README that was relative (the License badge, the changelog, the list of what the scanner does not cover, the taxonomy, the contributing guide, `attack-db/`, the citation checker) is now an absolute GitHub URL, because on the PyPI page a relative link points at a PyPI address that does not exist. The sidebar gains Documentation, Changelog, Security policy and Try it in the browser; the keywords gain mcp-server, mcp-proxy and security-scanner; the summary line reads "The input firewall for AI agents. The scanner runs on your machine. MIT." and no longer says anything about network calls (the proxy forwards to its upstream server by design). The monthly-installs badge is gone from the first screen. `tests/test_pypi_front_door.py` holds these.
 - The README's opening paragraph says what the scanner does and no longer leads with a pattern count; the counts stay in the stats table and the What works today line.
 - **`scripts/sync-stats.py` changes nothing unless it is told to.** A bare run, and `--help`, now print what would change and write nothing. `--write` writes this repo's README files; site pages are written only with `--write` and `--website DIR`, and the folder is never guessed. The script used to default to `~/Desktop/sunglasses-dev-landing`, which is the shared landing clone, and it had no argument parser, so `--help` rewrote the pattern, keyword and category counts on 15 pages there with the numbers of the worktree that ran it. `tests/test_sync_stats_dry_default.py` holds it: a stale decoy site at the old default path under a fake HOME is byte-identical after a bare run and after `--help`, and each write path has a control that does write.
-
-### Known limits
-
-- `GLS-GHSA-PI-202` reads a bounded stretch at each wildcard, and these are limits on what the branch that holds them reads. A run of blanks between the words of an order: 1 to 40. The address after a download command: up to 300 characters before the secret word. A word that continues the stem `exfiltrat`: up to 20 letters. In the branch that reads a verb, a secret word and a mail address: a local part of up to 64 characters, a first domain label of up to 63, and 1 to 8 dotted labels of up to 63 each. An address with a longer part can still match on a prefix or a suffix of it (a longer local part on its last 64 characters, a later label on its first 63, more than eight labels on the first eight). A first label of 64 characters, and an address with no dotted label, fall outside what the branch reads.
 
 ## [0.6.36] — 2026-12-13
 
@@ -3466,7 +3462,7 @@ version being the one that behaves as documented.
   limit — a text control on one tool call, not a runtime one — and closing it
   properly is v0.5. Widening the rule to "sensitive material near a command"
   was measured and rejected: it fires on `aws configure set`. Stated plainly so
-  the two fixes above fall outside what the branch reads as closing it.
+  the two fixes above are not read as closing it.
 
 
 ## [0.4.1] — 2026-08-12
