@@ -15,14 +15,17 @@ from sunglasses import receiver_check                                           
 
 
 def _incomplete(*a):
+    """The repeat of a folder whose scan here stopped on one file for time: the grade as it came out, beside the grade with that file taken as finished."""
+    import copy
     mine = receiver_check._grade_here(*a)
+    finished = copy.deepcopy(mine)
     mine["scanned"] = dict(mine["scanned"], files_incomplete=1)
+    mine.finished_here = finished
     return mine
 
 
 def _bent(report, change):
     doc = json.loads(report.read_text())
-    doc["scanned"] = dict(doc["scanned"], files_incomplete=1)          # the report names the one file the scan did not finish, as this repeat does
     change(doc)
     return doc
 
@@ -31,10 +34,10 @@ def _compare(doc, root, grader):
     return receiver_check.compare(doc, str(root), do_regrade=True, grader=grader)
 
 
-def test_a_scan_member_that_differs_in_an_incomplete_repeat_is_a_limit(monkeypatch, tmp_path):
+def test_a_member_that_differs_in_an_incomplete_repeat_is_a_difference_when_the_report_does_not_hold_together(monkeypatch, tmp_path):
     root, report, fp = _make(monkeypatch, tmp_path, FILES)
     result = _compare(_bent(report, lambda d: d.update(score=d["score"] - 1)), root, _incomplete)
-    assert result.code == receiver_check.LIMIT and "did not finish every file" in "\n".join(result.lines)
+    assert result.code == receiver_check.DIFFER and "does not match" in "\n".join(result.lines)
 
 
 def test_a_complete_repeat_of_the_same_difference_is_a_difference(monkeypatch, tmp_path):

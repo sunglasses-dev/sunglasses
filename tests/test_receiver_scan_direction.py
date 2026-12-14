@@ -23,8 +23,12 @@ ORDERED = {
 
 
 def _incomplete(*a):
+    """The repeat of a folder whose scan here stopped on one file for time: the grade as it came out, beside the grade with that file taken as finished."""
+    import copy
     mine = receiver_check._grade_here(*a)
+    finished = copy.deepcopy(mine)
     mine["scanned"] = dict(mine["scanned"], files_incomplete=1)
+    mine.finished_here = finished
     return mine
 
 
@@ -34,7 +38,6 @@ def _verdict(monkeypatch, tmp_path, change):
     mine = receiver_check._grade_here(doc, str(root), [])
     assert mine["checks"] and any(r["state"] == "fail" for r in mine["checks"]), "CONTROL: a check fails on this folder"
     assert doc["score"] < 100 and doc["letter"] != "A", "CONTROL: the folder does not grade at the top"
-    doc["scanned"] = dict(doc["scanned"], files_incomplete=1)          # the report itself names one file the scan did not finish, as this repeat does
     change(doc)
     complete = receiver_check.compare(doc, str(root), do_regrade=True, grader=receiver_check._grade_here)
     partial = receiver_check.compare(doc, str(root), do_regrade=True, grader=_incomplete)
@@ -83,14 +86,43 @@ def test_a_member_the_scan_cannot_change_or_a_better_value_is_a_difference_in_a_
     assert partial.code == receiver_check.DIFFER and "does not match" in "\n".join(partial.lines), (partial.code, partial.lines)
 
 
-# Each of these says the same or more than this repeat found: what the rest of the folder could hold. A limit, exit 3, in a partial repeat only.
+def _holds_together(doc):
+    """Write the members that follow from the findings the way the grade writes them, from what the report itself now says."""
+    grade = receiver_check._grade
+    scores = [x["score"] for x in doc["sections"] if isinstance(x.get("score"), int)]
+    doc["score"] = (2 * sum(scores) + len(scores)) // (2 * len(scores))
+    banded = grade._band(doc["score"])
+    caps = [("failed_check", grade.CAP_CRITICAL)] if any(r["state"] == "fail" for r in doc["checks"]) else []
+    if sum(doc["scanned"][k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered")):
+        caps.append(("incomplete_scan", grade.CAP_INCOMPLETE))
+    caps.append((grade.CAP_WEAKEST, grade._band(min(scores))))
+    letter, capped_by = banded, None
+    for reason, ceiling in caps:
+        if grade._worse(letter, ceiling) != letter:
+            letter, capped_by = grade._worse(letter, ceiling), reason
+    shown = [(i["file"], i["reason"]) for i in doc["not_graded"]["files"]]
+    floor = (doc.get("rule_set_flags") or {}).get("fail_below")
+    doc.update(banded_letter=banded, letter=letter, capped_by=capped_by, cap_sentence=grade.CAP_SENTENCES.get(capped_by),
+               exit=grade.exit_facts({"scanned": doc["scanned"], "checks": doc["checks"], "letter": letter}, shown, floor))
+
+
+def _lower_the_sections(doc):
+    doc["sections"] = [dict(x, score=x["score"] - 7) if isinstance(x.get("score"), int) else x for x in doc["sections"]]
+    _holds_together(doc)
+
+
+def _one_more_finding(doc):
+    doc["scanned"] = dict(doc["scanned"], findings_total=doc["scanned"]["findings_total"] + 1, files_with_findings=doc["scanned"]["files_with_findings"] + 1)
+    doc["top_findings"] = doc["top_findings"] + [{"file": "extra.md", "line": 1, "id": "GLS-XX-001", "name": "A finding", "severity": "high", "section": "instructions_skills"}]
+    _holds_together(doc)
+
+
+# Each of these says the same or more than this repeat found, and holds together by this tool's own formula: what the rest of the folder could
+# hold. A limit, exit 3, in a partial repeat only. (The same member changed alone, so that the report no longer holds together, is below.)
 LIMITS = {
-    "the score lowered": lambda d: d.update(score=d["score"] - 1),
-    "the letter lowered": lambda d: d.update(letter=_worse(d["letter"])),
-    "a section's score lowered": lambda d: d.update(sections=[dict(x, score=x["score"] - 1) if isinstance(x.get("score"), int) else x for x in d["sections"]]),
-    "one more finding counted": lambda d: d.update(scanned=dict(d["scanned"], findings_total=d["scanned"]["findings_total"] + 1)),
-    "the score lowered and the digest, which follows it": lambda d: d.update(score=d["score"] - 1, input_digest="0" * 64),
-    "more files named as not finished": lambda d: d.update(scanned=dict(d["scanned"], files_incomplete=d["scanned"]["files_incomplete"] + 2)),
+    "the sections lowered and what follows written": _lower_the_sections,
+    "the sections lowered and the digest, which follows": lambda d: (_lower_the_sections(d), d.update(input_digest="0" * 64)),
+    "one more finding counted and listed": _one_more_finding,
 }
 
 
@@ -101,11 +133,29 @@ def test_a_value_the_rest_of_the_folder_could_hold_is_a_limit_only_in_a_partial_
     assert partial.code == receiver_check.LIMIT and "did not finish every file" in "\n".join(partial.lines), (partial.code, partial.lines)
 
 
+# The same members changed one by one: the report no longer holds together, so no unfinished scan explains it.
+NOT_TOGETHER = {
+    "the score lowered": lambda d: d.update(score=d["score"] - 1),
+    "the letter lowered": lambda d: d.update(letter=_worse(d["letter"])),
+    "a section's score lowered": lambda d: d.update(sections=[dict(x, score=x["score"] - 1) if isinstance(x.get("score"), int) else x for x in d["sections"]]),
+    "one more finding counted, none listed": lambda d: d.update(scanned=dict(d["scanned"], findings_total=d["scanned"]["findings_total"] + 1)),
+    "more files named as not finished, written to hold together (the other direction: the signer's own scan stopped)": lambda d: (
+        d.update(scanned=dict(d["scanned"], files_incomplete=d["scanned"]["files_incomplete"] + 2)), _holds_together(d)),
+    "more files named as not finished, the exit unchanged": lambda d: d.update(scanned=dict(d["scanned"], files_incomplete=d["scanned"]["files_incomplete"] + 2)),
+}
+
+
+@pytest.mark.parametrize("change", list(NOT_TOGETHER.values()), ids=list(NOT_TOGETHER))
+def test_a_report_that_does_not_hold_together_is_a_difference_in_a_partial_repeat(monkeypatch, tmp_path, change):
+    complete, partial = _verdict(monkeypatch, tmp_path, change)
+    assert complete.code == receiver_check.DIFFER and partial.code == receiver_check.DIFFER, (complete.lines, partial.lines)
+
+
 def test_a_limit_member_and_a_better_member_together_are_a_difference(monkeypatch, tmp_path):
     complete, partial = _verdict(monkeypatch, tmp_path, lambda d: d.update(score=d["score"] - 1, known_limits=d["known_limits"][1:]))
     assert partial.code == receiver_check.DIFFER, partial.lines
 
 
 def test_the_digest_alone_is_never_a_limit(monkeypatch, tmp_path):
-    complete, partial = _verdict(monkeypatch, tmp_path, lambda d: d.update(input_digest="0" * 64, scanned=dict(d["scanned"], files_incomplete=1)))
+    complete, partial = _verdict(monkeypatch, tmp_path, lambda d: d.update(input_digest="0" * 64))
     assert partial.code == receiver_check.DIFFER, partial.lines
