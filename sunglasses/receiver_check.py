@@ -588,10 +588,6 @@ def _grade_here(doc, root, patterns):
 _SCAN_FOUND = ("files_with_findings", "findings_total")
 
 
-def _is_count(value):
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def _letter_no_better(theirs, mine):
     return theirs in _grade.LETTER_ORDER and mine in _grade.LETTER_ORDER and _grade.LETTER_ORDER.index(theirs) >= _grade.LETTER_ORDER.index(mine)
 
