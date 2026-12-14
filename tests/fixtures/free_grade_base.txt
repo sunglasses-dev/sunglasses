@@ -18,7 +18,7 @@ Instruction-file checks
 
 How this was made
   Folder   This folder holds no git folder of its own: no commit is named.
-  Rules    rule data set d9cb0b5f8af0; formula 2
+  Rules    rule data set 13b481b51a5b; formula 2
   Flags    machine left out
   Date     {date_note}
 
@@ -41,4 +41,4 @@ What this letter does not cover
   - The grade says what the scan found in the files it read; it is not a statement that anything else is safe.
   - This machine's guard and signed log were not checked on this run; they never change the letter.
 
-Graded on 2026-12-15 (date entered by hand).  Input digest f25a5c8df299cb7dc9400ba4c90106b60f762af930b9f12ec04db2e9c9a49ce0
+Graded on 2026-12-15 (date entered by hand).  Input digest d3c51087aa7d52c6de7beef11a5327132dacfc9b7090e8199926c68769167776
