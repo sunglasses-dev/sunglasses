@@ -5615,32 +5615,66 @@ def _stream_gone(stream):
 
 
 def _write_all(stream, text):
-    """Write the whole string. A stream that takes only part of a write and says how many characters it took is given the rest, until all of it is
-    taken; one that takes nothing more is left alone, as a stream that cannot take the text always was."""
+    """Write the whole string and say whether all of it was taken. A stream that takes part of a write and says how many characters it took is
+    given the rest; one that raises an ordinary error for a request over its capacity is given smaller pieces (halved until one is taken, and
+    that size kept). What was taken is never sent again. A stream that takes nothing more ends this with False; a reader that is gone
+    (a closed pipe) is raised to the caller as before."""
+    size = len(text)
     while text:
-        taken = stream.write(text)
-        if not isinstance(taken, int) or isinstance(taken, bool) or taken >= len(text):
-            return                                  # a stream that does not say how much it took (None) is taken to have taken all
-        if taken <= 0:
-            return
+        piece = text[:size]
+        try:
+            taken = stream.write(piece)
+        except BrokenPipeError:
+            raise
+        except UnicodeEncodeError:
+            enc = getattr(stream, "encoding", None) or "ascii"
+            try:
+                safe = piece.encode(enc, "backslashreplace").decode(enc, "replace")
+                if not _write_all(stream, safe):
+                    return False
+            except BrokenPipeError:
+                raise
+            except Exception:
+                return False
+            text = text[len(piece):]
+            continue
+        except Exception:
+            if size <= 1:
+                return False                        # nothing smaller is left to try
+            size = max(1, size // 2)
+            continue
+        if isinstance(taken, int) and not isinstance(taken, bool):
+            if taken <= 0:
+                return False
+            taken = min(taken, len(piece))
+        else:
+            taken = len(piece)                      # a stream that does not say how much it took is taken to have taken all
         text = text[taken:]
+    return True
 
 
 def _emit(out, err):
-    """Write the two strings. A stream that cannot take them is left alone: the exit code still says what happened."""
+    """Write the two strings. A stream that cannot take them is left alone. Returns whether all of standard output was taken."""
+    whole = True
     for stream, text in ((sys.stdout, out), (sys.stderr, err)):
         if not text:
             continue
         try:
-            _write_all(stream, text)
+            taken_all = _write_all(stream, text)
         except BrokenPipeError:
             _stream_gone(stream)
+            taken_all = True                        # a reader that is gone never changed the exit, and still does not
         except Exception:
-            try:
-                safe = text.encode(getattr(stream, "encoding", None) or "ascii", "backslashreplace").decode(getattr(stream, "encoding", None) or "ascii", "replace")
-                _write_all(stream, safe)
+            try:                                    # a fault in the writing itself gets one more try, with the text made safe for the stream
+                enc = getattr(stream, "encoding", None) or "ascii"
+                taken_all = _write_all(stream, text.encode(enc, "backslashreplace").decode(enc, "replace"))
+            except BrokenPipeError:
+                _stream_gone(stream)
+                taken_all = True
             except Exception:
-                pass
+                taken_all = False
+        if stream is sys.stdout and not taken_all:
+            whole = False
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
@@ -5648,6 +5682,7 @@ def _emit(out, err):
             _stream_gone(stream)
         except Exception:
             pass
+    return whole
 
 
 def _guarded(command, word):
@@ -5783,9 +5818,21 @@ def cmd_grade(args):
     except Exception:                               # the words could not be put together: what was made says what was not written
         out, err = _fallback(args, pages, made)
     try:
-        _emit(out, err)
+        delivered = _emit(out, err)
     except Exception:                               # nothing could be printed: the exit code still says what happened
-        pass
+        delivered = False
+    if args.json and not delivered:
+        # With --json the exit is 0 only when the whole document was taken. Otherwise the short road: the small document, in as small pieces
+        # as the stream will take, and the exit that says something asked for was not delivered. A closed pipe (a reader that is gone) is
+        # the one case left as it was: it never changed the exit.
+        try:
+            lost = _lost_names(made) + ("output",)
+            short = {"short": _short_line(doc, facts), "code": facts["code"], "letter": str(doc["letter"])[:2], "score": doc["score"]}
+            out2, err2 = _short_output(args, short, lost)
+            _emit(out2, err2)
+        except Exception:
+            pass
+        return REPORT_NOT_WRITTEN
     if made.badge_not_written is not None or made.not_written is not None:
         return REPORT_NOT_WRITTEN
     return facts["code"]

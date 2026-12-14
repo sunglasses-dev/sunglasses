@@ -56,3 +56,96 @@ def test_a_stream_that_takes_only_a_short_write_still_gets_the_whole_json(monkey
         code = exc.code
     doc = json.loads(out.getvalue())                     # the whole document, not its first few characters
     assert doc["letter"] and (code or 0) in (0, 1, 3)
+
+
+class _RaisesOverCapacity:
+    """A stream that raises an ordinary write error for a request over its capacity and takes a shorter one."""
+    encoding = "utf-8"
+
+    def __init__(self, capacity):
+        self.capacity, self.pieces = capacity, []
+
+    def write(self, text):
+        if len(text) > self.capacity:
+            raise OSError(27, "too large for one write")
+        self.pieces.append(text)
+        return len(text)
+
+    def flush(self):
+        pass
+
+    def getvalue(self):
+        return "".join(self.pieces)
+
+
+class _TakesNothing:
+    """A stream that never takes anything: it raises, or says it took no characters."""
+    encoding = "utf-8"
+
+    def __init__(self, how):
+        self.how, self.pieces = how, []
+
+    def write(self, text):
+        if self.how == "raises":
+            raise OSError(5, "no space")
+        return 0
+
+    def flush(self):
+        pass
+
+    def getvalue(self):
+        return ""
+
+
+def _grade_into(monkeypatch, tmp_path, project, stdout, *extra):
+    monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(licence, "paid_state", lambda *a, **k: _locked())
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", str(project), *ARGS, *extra])
+    try:
+        return cli.main()
+    except SystemExit as exc:
+        return exc.code
+
+
+def test_a_stream_that_raises_over_its_capacity_gets_the_whole_json_in_smaller_pieces_and_the_grades_own_exit(monkeypatch, tmp_path, project):
+    base_out = io.StringIO()
+    base_code = _grade_into(monkeypatch, tmp_path, project, base_out, "--json")
+    assert json.loads(base_out.getvalue())["letter"]
+    for capacity in (4096, 300):
+        stream = _RaisesOverCapacity(capacity)
+        code = _grade_into(monkeypatch, tmp_path, project, stream, "--json")
+        assert stream.getvalue() == base_out.getvalue(), (capacity, len(stream.getvalue()), len(base_out.getvalue()))
+        assert code == base_code, (capacity, code, base_code)
+        assert max(len(p) for p in stream.pieces) <= capacity
+
+
+@pytest.mark.parametrize("how", ["raises", "zero"])
+def test_a_stream_that_takes_nothing_ends_a_json_run_with_a_non_zero_exit_and_the_page_for_a_person_keeps_its_exit(monkeypatch, tmp_path, project, how):
+    base_code = _grade_into(monkeypatch, tmp_path, project, io.StringIO())
+    assert _grade_into(monkeypatch, tmp_path, project, _TakesNothing(how)) == base_code        # the page for a person is left as it was
+    code = _grade_into(monkeypatch, tmp_path, project, _TakesNothing(how), "--json")
+    assert code not in (0, None) and code == 4, code
+
+
+def test_a_json_run_whose_stream_takes_everything_keeps_the_grades_own_exit(monkeypatch, tmp_path, project):
+    first, second = io.StringIO(), io.StringIO()
+    assert _grade_into(monkeypatch, tmp_path, project, first, "--json") == _grade_into(monkeypatch, tmp_path, project, second, "--json")
+    assert first.getvalue() == second.getvalue()
+
+
+class _ClosedPipe:
+    encoding = "utf-8"
+
+    def write(self, text):
+        raise BrokenPipeError(32, "closed")
+
+    def flush(self):
+        pass
+
+
+def test_a_reader_that_is_gone_does_not_change_the_exit_of_a_json_run(monkeypatch, tmp_path, project):
+    base_code = _grade_into(monkeypatch, tmp_path, project, io.StringIO(), "--json")
+    assert _grade_into(monkeypatch, tmp_path, project, _ClosedPipe(), "--json") == base_code
