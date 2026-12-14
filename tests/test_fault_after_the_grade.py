@@ -63,18 +63,30 @@ def _run_with(monkeypatch, tmp_path, project, kind, fault_at):
     real = REAL
 
     def wrapped(*a, **k):
-        mon = sys.monitoring                                    # a callback on every call the step's own code makes, built-ins included
-        TOOL = _free_tool(mon)
-        mon.register_callback(TOOL, mon.events.CALL, watch)
-        for code in CODES:
-            mon.set_local_events(TOOL, code, mon.events.CALL)
+        if hasattr(sys, "monitoring"):                          # 3.12 and later: a callback on every call the step's own code makes, built-ins included
+            mon = sys.monitoring
+            TOOL = _free_tool(mon)
+            mon.register_callback(TOOL, mon.events.CALL, lambda code, offset, callee, arg0: watch(code, offset, callee, arg0))
+            for code in CODES:
+                mon.set_local_events(TOOL, code, mon.events.CALL)
+            try:
+                return real(*a, **k)
+            finally:
+                for code in CODES:
+                    mon.set_local_events(TOOL, code, 0)
+                mon.register_callback(TOOL, mon.events.CALL, None)
+                mon.free_tool_id(TOOL)
+
+        def profile(frame, event, arg):                         # 3.9 to 3.11: a profile function sees a Python function entered from the step's code, and a built-in it calls
+            if event == "call" and frame.f_back is not None and frame.f_back.f_code in CODES:
+                watch(None, None, None, None)
+            elif event == "c_call" and frame.f_code in CODES:
+                watch(None, None, None, None)
+        sys.setprofile(profile)
         try:
             return real(*a, **k)
         finally:
-            for code in CODES:
-                mon.set_local_events(TOOL, code, 0)
-            mon.register_callback(TOOL, mon.events.CALL, None)
-            mon.free_tool_id(TOOL)
+            sys.setprofile(None)
     monkeypatch.setattr(cli, "_make_files", wrapped)
     code, out, err = _run(monkeypatch, tmp_path, _unlocked(), *argv)
     return seen["n"], code, out, err
