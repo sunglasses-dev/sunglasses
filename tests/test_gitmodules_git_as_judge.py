@@ -26,7 +26,7 @@ def _git_paths(tmp_path, text):
     if done.returncode not in (0, 1):
         return None
     out = done.stdout.decode("utf-8", "replace")
-    return sorted(piece.split("\n", 1)[1] if "\n" in piece else "" for piece in out.split("\0") if piece)
+    return sorted(v for v in (piece.split("\n", 1)[1] if "\n" in piece else "" for piece in out.split("\0") if piece) if v)
 
 
 def _agrees(tmp_path, text):
@@ -78,6 +78,22 @@ READ = [
     ('[submodule "s"]\n\tpath = "su\\tb"\n', ["su\tb"]),
     ('[submodule "s"]\n\tpath = su\\tb\n', ["su\tb"]),
     ('# note \\\n[submodule "s"]\n\tpath = sub\n', ["sub"]),
+    ('[submodule "s"]\n\tpath = ""\n', []),
+    ('[SubModule "s"]\n\tpath = sub\n', ['sub']),
+    ('[submodule  "s"]\n\tpath = sub\n', ['sub']),
+    ('[submodule.s]\n\tpath = sub\n', ['sub']),
+    ('[core]\n\tpath = sub\n', []),
+    ('[submodule "s"]\n\tpath\n', []),
+    ('[submodule "s"]\n\tpath = \n', []),
+    ('[core]\n\tpath = sub\n[submodule "s"]\n\tpath = real\n[remote "o"]\n\tpath = other\n', ['real']),
+    ('[submodule "s"]\n\tpath = real\n\turl = \n\tbranch\n[alias]\n\tx = \n', ['real']),
+    ('[submodule "s"]\n\tpath = sub\rx\n', ['sub\rx']),
+    ('[submodule "s"]\n\tpath = "sub\rx"\n', ['sub\rx']),
+    ('[submodule "s"]\n\tpath = "sub\r"\n', ['sub\r']),
+    ('[submodule "s"]\r\n\tpath = su\rb\r\n', ['su\rb']),
+    ('[submodule "s"]\n\tpath = sub\r\r\n', ['sub']),
+    ('[submodule ""]\n\tpath = sub\n', ['sub']),
+    ('[submodule "s"]\n\tpath = a\r \rb\n', ['a\r \rb']),
 ]
 
 # Forms outside the reader's forms: it names the file and reads no path from it.
@@ -85,23 +101,14 @@ UNSURE = [
     '[submodule "s"]\n\tpath = su\\142\n',
     '[submodule "s"]\n\tpath = "q\\163ub"\n',
     '[submodule "s"]\n\tpath = "a\n',
-    '[submodule "s"]\n\tpath = ""\n',
     '[submodule "s"] path = sub\n',
-    '[SubModule "s"]\n\tpath = sub\n',
-    '[submodule  "s"]\n\tpath = sub\n',
-    '[submodule.s]\n\tpath = sub\n',
-    '[core]\n\tpath = sub\n',
     '﻿[submodule "s"]\n\tpath = sub\n',
     '[submodule "s"]\n\tpath = sub\\\nb\n',
-    '[submodule "s"]\n\tpath = sub\rx\n',
     '[submodule "s"]\n\tpath = sub\x00\n',
-    '[submodule "s"]\n\tpath\n',
-    '[submodule "s"]\n\tpath = \n',
     '[submodule "s"]\n\t= sub\n',
     '[submodule "s"\n\tpath = sub\n',
     '[submodule "a\\b"]\n\tpath = sub\n',
     '[submodule "a"b"]\n\tpath = sub\n',
-    '[submodule ""]\n\tpath = sub\n',
     '\tpath = sub\n',
     '[submodule "s"]\n\tpath = sub \\\n',
 ]

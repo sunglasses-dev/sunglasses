@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sunglasses import grade, grade_inputs as gi  # noqa: E402
 from test_grade_agent_places import HONEST, _folder, _grade_cli  # noqa: E402
 
-REFUSED = '[core]\n\tpath = libs/a\n'                  # a section git reads and this reader does not take: the list is named, no path is read from it
+REFUSED = '[submodule "s"]\n\tpath = libs\\141\n'                  # a section git reads and this reader does not take: the list is named, no path is read from it
 PLAIN = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = https://example.invalid/a.git\n'
 SKIPPED_SENTENCE = grade.LIMIT_FILES_SKIPPED
 OLD_WORDS = "named and " + "not " + "re" + "ad"              # the words this round took out of the reason
@@ -29,7 +29,7 @@ def _doc_text(root):
 
 def test_the_cap_sentence_names_a_list_the_grade_is_unsure_of():
     sentence = grade.CAP_SENTENCES["not_graded"]
-    assert "a submodule list this grade is unsure of was named" in sentence and sentence.endswith("limits the letter to D.")
+    assert "a submodule list this grade is unsure of, or one that names a path it cannot follow, was named" in sentence and sentence.endswith("limits the letter to D.")
 
 
 def test_a_refused_list_alone_gives_d_exit_three_and_that_cap_sentence(tmp_path):
