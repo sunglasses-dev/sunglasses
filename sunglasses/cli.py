@@ -2554,51 +2554,57 @@ EXIT CODES
 
 def _tool_ran_once_ocr():
     """None when OCR ran once on a blank 16-pixel image through Pillow and pytesseract (the scan's own path); else
-    (what failed, what to do) in plain words. The image carries no text, so nothing here reads anyone's file."""
+    (what failed, what to do, the label for the closing count) in plain words. The image carries no text, so nothing
+    here reads anyone's file."""
+    reinstall = "Reinstall: pip install --force-reinstall 'sunglasses[image]'"
     try:
         from PIL import Image
         import pytesseract
     except ModuleNotFoundError as exc:
-        if (exc.name or "").split(".")[0] in ("PIL", "pytesseract"):
+        # not installed only when the module that was not found is the package itself; one it needs, or one inside it, is another case
+        if (exc.name or "") in ("PIL", "pytesseract"):
             return ("the Python side is not installed, so image text is not read",
-                    "Install: pip install 'sunglasses[image]'")
-        return (f"the Python side is installed but did not load ({exc.__class__.__name__})",
-                "Reinstall: pip install --force-reinstall 'sunglasses[image]'")
+                    "Install: pip install 'sunglasses[image]'", "Tesseract (Python side not installed)")
+        return (f"the Python side is installed but did not load ({exc.__class__.__name__})", reinstall,
+                "Tesseract (Python side does not load)")
     except Exception as exc:                      # an installed package whose library raises anything else on import
-        return (f"the Python side is installed but did not load ({exc.__class__.__name__})",
-                "Reinstall: pip install --force-reinstall 'sunglasses[image]'")
+        return (f"the Python side is installed but did not load ({exc.__class__.__name__})", reinstall,
+                "Tesseract (Python side does not load)")
+    hint = ("Check: tesseract --list-langs shows eng. If it does not, Linux: apt install tesseract-ocr-eng, "
+            "macOS: brew reinstall tesseract (it carries eng)")
     try:
         pytesseract.image_to_string(Image.new("L", (16, 16), 255), timeout=20)
     except Exception as exc:
-        # pytesseract reports its own timeout as a RuntimeError whose text names the timeout
-        if isinstance(exc, RuntimeError) and "timeout" in str(exc).lower():
-            why = "it did not answer in 20 seconds"
-        else:
-            why = f"it did not run ({exc.__class__.__name__})"
-        return (why,
-                "Check: tesseract --list-langs shows eng. If it does not, Linux: apt install tesseract-ocr-eng, "
-                "macOS: brew reinstall tesseract (it carries eng)")
+        name = exc.__class__.__name__
+        if exc.__class__ is RuntimeError and "process timeout" in str(exc).lower():     # pytesseract's own timeout error
+            return "it did not answer in 20 seconds", hint, "Tesseract (does not answer)"
+        if name == "TesseractError":                                                    # it ran and said what is wrong
+            text = str(getattr(exc, "message", "") or exc)
+            first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")[:80]
+            return f"it ran and returned an error: {first}" if first else "it ran and returned an error", hint, \
+                "Tesseract (returned an error)"
+        return f"it did not run ({name})", hint, "Tesseract (does not run)"
     return None
 
 
 def _ffmpeg_ran_once():
-    """(its version line, None) when `ffmpeg -version` answered, exited 0 and printed a line that starts with
-    "ffmpeg version" (on stdout or on stderr); else ("", why)."""
+    """(its version line, None, "") when `ffmpeg -version` exited 0 and printed a line that starts with "ffmpeg version "
+    anywhere in its output, standard output or standard error; else ("", why, the label for the closing count)."""
     try:
         result = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired:
-        return "", "it did not answer in 20 seconds"
+        return "", "it did not answer in 20 seconds", "FFmpeg (does not run)"
     except Exception as exc:
-        return "", f"it did not start ({exc.__class__.__name__})"
+        return "", f"it did not start ({exc.__class__.__name__})", "FFmpeg (does not run)"
     if result.returncode != 0:
-        return "", f"it exited {result.returncode} when asked for its version"
+        return "", f"it exited {result.returncode} when asked for its version", "FFmpeg (no version answer)"
     lines = [ln.strip() for ln in ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines() if ln.strip()]
     if not lines:
-        return "", "it printed no version"
-    first = lines[0].split(" Copyright")[0].strip()
-    if not first.lower().startswith("ffmpeg version"):
-        return "", "what it printed is not an ffmpeg version line"
-    return first, None
+        return "", "it printed no version", "FFmpeg (no version answer)"
+    for ln in lines:
+        if ln.lower().startswith("ffmpeg version "):
+            return ln.split(" Copyright")[0].strip(), None, ""
+    return "", "it ran but printed no ffmpeg version line", "FFmpeg (no version answer)"
 
 
 def cmd_check(args):
@@ -2628,7 +2634,7 @@ def cmd_check(args):
             print(f"  {YELLOW}✗{RESET} Tesseract (optional) {DIM}— found on the path, but {ran[0]}{RESET}")
             print(f"    {DIM}{ran[1]}{RESET}")
             all_good = False
-            missing.append("Tesseract (does not run)")
+            missing.append(ran[2])
     else:
         print(f"  {YELLOW}✗{RESET} Tesseract (optional) {DIM}— needed for image text scanning{RESET}")
         print(f"    {DIM}Install: brew install tesseract (Mac) or apt install tesseract-ocr (Linux){RESET}")
@@ -2636,16 +2642,17 @@ def cmd_check(args):
         missing.append("Tesseract")
 
     # Whisper: importing it loads its libraries, as the scan does before it starts a transcript, and the scan then
-    # calls load_model, so a module without it is not the package the scan needs.
+    # calls load_model, so the module must have one that can be called. Anything the import or the lookup raises is a cross.
     try:
         import whisper
+        loader = getattr(whisper, "load_model", None)
     except ModuleNotFoundError as exc:
         if (exc.name or "") == "whisper":
             print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— needed for audio/video scanning{RESET}")
             print(f"    {DIM}Install: pip install 'sunglasses[all]'{RESET}")
             all_good = False
             missing.append("Whisper")
-        else:                                     # whisper is there and a module it needs is not
+        else:                                     # whisper is there and a module it needs, or one inside it, is not
             print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— installed, but it did not load ({exc.__class__.__name__}){RESET}")
             print(f"    {DIM}Reinstall: pip install --force-reinstall 'sunglasses[all]'{RESET}")
             all_good = False
@@ -2656,24 +2663,24 @@ def cmd_check(args):
         all_good = False
         missing.append("Whisper (does not load)")
     else:
-        if hasattr(whisper, "load_model"):
+        if callable(loader):
             print(f"  {GREEN}✓{RESET} Whisper (audio transcription)")
         else:
-            print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— installed, but it has no load_model, so it is not the package the scan needs{RESET}")
+            print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— installed, but it has no load_model the scan can call{RESET}")
             print(f"    {DIM}Reinstall: pip install --force-reinstall 'sunglasses[all]'{RESET}")
             all_good = False
-            missing.append("Whisper (does not load)")
+            missing.append("Whisper (no load_model)")
 
     # FFmpeg: the scan runs `ffmpeg -version` first; a tick needs that command to answer and exit 0.
     if shutil.which("ffmpeg"):
-        version_line, why = _ffmpeg_ran_once()
+        version_line, why, label = _ffmpeg_ran_once()
         if why is None:
             print(f"  {GREEN}✓{RESET} FFmpeg ({DIM}{version_line}{RESET})")
         else:
             print(f"  {YELLOW}✗{RESET} FFmpeg (optional) {DIM}— found on the path, but {why}{RESET}")
             print(f"    {DIM}Reinstall: brew reinstall ffmpeg (Mac) or apt install --reinstall ffmpeg (Linux){RESET}")
             all_good = False
-            missing.append("FFmpeg (does not run)")
+            missing.append(label)
     else:
         print(f"  {YELLOW}✗{RESET} FFmpeg (optional) {DIM}— needed for audio/video scanning{RESET}")
         print(f"    {DIM}Install: brew install ffmpeg (Mac) or apt install ffmpeg (Linux){RESET}")
