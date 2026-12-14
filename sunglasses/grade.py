@@ -178,13 +178,15 @@ LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind tak
 LIMIT_SELF_APPROVED = "A list of tools that a skill or command file approves for itself in its own front matter is not looked at."
 LIMIT_NARROW_PERMISSIONS = ("A permission to run a shell, sudo or another command written in a narrower form than the widest ones, a switch that approves "
                             "every tool server of the project, and a hook that answers yes to every tool call are not judged.")
-LIMIT_FETCHED_TEXT = "A command in a hook is read for a download that is run and for a secret sent out, not for text that it fetches and hands to the agent."
+LIMIT_FETCHED_TEXT = ("A command in a hook is read for a download that is run and for a secret sent out, not for what the text it fetches and hands "
+                      "to the agent says; the scan may still note the fetch itself.")
 LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json) and plugin.json, are not looked at unless a path rule "
                       "names them; the same hook written in the settings file is read.")
 LIMIT_TRAFFIC_ELSEWHERE = "Settings that send the model's traffic to another address, or switch the certificate check off, are not judged."
 LIMIT_MADE_UP_PASSWORD = ("A password written into a local tool server's environment block is found only when it has the shape of a known token; "
                           "a made-up password is not.")
-LIMIT_OTHER_TOOLS_SWITCH = "A switch in another agent tool's own settings that approves tool calls without asking is not judged."
+LIMIT_OTHER_TOOLS_SWITCH = ("The approval settings of Claude Code, Codex and Cursor are judged; a switch in any other agent tool's own settings that "
+                            "approves tool calls without asking is not.")
 
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
@@ -1319,12 +1321,15 @@ def render_text(doc):
         # "To the end" is said only when no check broke or ran out of time on any file and no file was cut by size; else it is "at least one check
         # finished" or "not all of them to the end". A not-graded row we cannot see (the list is cut) may be a cut file, so it holds the claim back too.
         ng_rows = doc["not_graded"]
-        some_cut = any(e["reason"] == "read_in_part" for e in ng_rows["files"]) or bool(ng_rows["files_not_shown"])
+        cut_rows = [e["file"] for e in ng_rows["files"] if e["reason"] == "read_in_part"]
+        some_cut = any(section_of(n) == "instructions_skills" for n in cut_rows) or bool(ng_rows["files_not_shown"])
+        other_cut = any(section_of(n) != "instructions_skills" for n in cut_rows)      # a config file or a script cut by size: said of the config files
         lines.append((f"  At least one of the checks finished on {rc['instruction_files_finished']} instruction file(s) and skill(s) "
                       f"(the checks that did not finish are named below); " if some_unfinished else
                       f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s), but not all of them to the end (a file read only in part is named under Not graded); " if some_cut else
                       f"  {who} {rc['instruction_files_finished']} instruction file(s) and skill(s) to the end; ")
                      + f"the scan finished {rc['config_files_finished']} config file(s)."
+                     + (" A config file or script read only in part is named under Not graded." if other_cut else "")
                      + ("" if rc["instruction_files_finished"] == rc["instruction_files_read"] and rc["config_files_finished"] == rc["config_files_read"]
                         else f" Staged: {rc['instruction_files_read']} instruction file(s), {rc['config_files_read']} config file(s)."))
     lines.append("")

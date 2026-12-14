@@ -300,6 +300,8 @@ def read_patterns(doc):
             raise _Refuse("a left-out pattern in the report is not written the way the grade writes one")
         back = _from_display(text)
         if back is None:
+            if len(text) == _gp.MAX_EXCLUDE_CHARS:          # the grade cut a long pattern here, perhaps inside an escape: said in the true words
+                raise _Refuse("a left-out pattern in the report is longer than the report writes whole, so it cannot be repeated exactly")
             raise _Refuse("a left-out pattern in the report is not written the way the grade writes one")
         real.append(back)
     real = sorted(set(real))
