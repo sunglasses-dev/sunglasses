@@ -3,6 +3,8 @@ include LICENSE
 recursive-include attack-db *.json *.md
 recursive-include sunglasses *.py
 include sunglasses/receipts/WIRE_SPEC.md sunglasses/receipts/VECTORS.json
+# The sixty-seconds demo ships in the wheel and the sdist: `sunglasses sixty-seconds` runs it.
+include sunglasses/demo/sixty-seconds.sh
 # The receipts tests and the vector generator are source-tree tools: the tests
 # read the tree, and make_vectors.py fails on import from an installed wheel.
 prune sunglasses/receipts/tests

@@ -3,13 +3,17 @@ from setuptools import setup, find_packages
 setup(
     name="sunglasses",
     version="0.6.36",
-    description="The input firewall for AI agents. Local-first, no network calls by default, MIT.",
+    description="The input firewall for AI agents. The scanner runs on your machine. MIT.",
     long_description=open("README.md").read(),
     long_description_content_type="text/markdown",
     url="https://sunglasses.dev",
     author="AZ",
     author_email="contact@sunglasses.dev",
     project_urls={
+        "Documentation": "https://sunglasses.dev/documentations",
+        "Changelog": "https://github.com/sunglasses-dev/sunglasses/blob/main/CHANGELOG.md",
+        "Security policy": "https://github.com/sunglasses-dev/sunglasses/blob/main/SECURITY.md",
+        "Try it in the browser": "https://sunglasses.dev/try",
         "Source": "https://github.com/sunglasses-dev/sunglasses",
         "Threat Database": "https://github.com/sunglasses-dev/sunglasses/tree/main/attack-db",
         "Issues": "https://github.com/sunglasses-dev/sunglasses/issues",
@@ -17,8 +21,8 @@ setup(
     license="MIT",
     # Search terms for package indexes. Each one names something the package
     # does today: the MCP server, the Claude Code firewall hook, the scanner.
-    keywords=["prompt-injection", "mcp", "ai-agent-security", "llm-firewall",
-              "claude-code", "tool-poisoning"],
+    keywords=["prompt-injection", "mcp", "mcp-server", "mcp-proxy", "ai-agent-security",
+              "llm-firewall", "claude-code", "tool-poisoning", "security-scanner"],
     # tests/ carries no __init__.py today, so this changes nothing yet; it keeps
     # a future one from shipping the suite as a package (T9 ruling 47).
     packages=find_packages(exclude=["tests", "tests.*"]),
@@ -56,7 +60,7 @@ setup(
         # verify a fixture receipt without fetching either from GitHub (T9
         # ruling 47, rehearsal gap G1). Its tests and make_vectors.py are
         # pruned in MANIFEST.in (gap G2).
-        "sunglasses": ["receipts/WIRE_SPEC.md", "receipts/VECTORS.json"],
+        "sunglasses": ["receipts/WIRE_SPEC.md", "receipts/VECTORS.json", "demo/sixty-seconds.sh"],
     },
     entry_points={
         "console_scripts": [
@@ -84,6 +88,7 @@ setup(
         # and the shields.io pyversions badge can only report "3", which tells a
         # reader nothing about what is tested.
         "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3 :: Only",
         "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",

@@ -111,7 +111,8 @@ def test_classifier_docs_only_is_not_full(paths):
     ["docs/example.sh"],
     [".github/ISSUE_TEMPLATE/run.py"],               # review F1: non-template file type
     ["tests/repo_ladder_corpus/x/README.md"],        # protected markdown fixture
-    ["demo/sixty-seconds.sh"],                       # code strangers are told to run
+    ["demo/sixty-seconds.sh"],                       # the shim old READMEs point at
+    ["sunglasses/demo/sixty-seconds.sh"],            # code strangers are told to run
     [".github/CODEOWNERS"],                          # ownership policy = full review
     [".github/workflows/pattern-integrity.yml"],
     ["setup.py"], ["pyproject.toml"], ["verify_ai_citations.py"], ["stats/x.json"],

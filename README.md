@@ -4,12 +4,11 @@
 [![pattern-integrity](https://github.com/sunglasses-dev/sunglasses/actions/workflows/pattern-integrity.yml/badge.svg?branch=main&event=push)](https://github.com/sunglasses-dev/sunglasses/actions/workflows/pattern-integrity.yml)
 [![PyPI](https://img.shields.io/pypi/v/sunglasses)](https://pypi.org/project/sunglasses/)
 [![python 3.9 to 3.14](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](https://github.com/sunglasses-dev/sunglasses/blob/main/.github/workflows/pattern-integrity.yml)
-[![License: MIT](https://img.shields.io/pypi/l/sunglasses)](LICENSE)
+[![License: MIT](https://img.shields.io/pypi/l/sunglasses)](https://github.com/sunglasses-dev/sunglasses/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sunglasses-dev/sunglasses/badge)](https://scorecard.dev/viewer/?uri=github.com/sunglasses-dev/sunglasses)
-[![installs (incl. mirrors)](https://img.shields.io/pypi/dm/sunglasses?label=installs%20%28incl.%20mirrors%29)](https://pypistats.org/packages/sunglasses)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/sunglasses-dev/sunglasses)
 
-**Open source input firewall for AI agents, beta.** A local scanner checks text, code, PDFs, images, QR codes, audio and video with 1,499 patterns that carry a matcher (1,570 are listed) across 117 listed categories and reports findings and incomplete scans. When the scanner cannot read part of an input, it says so and exits 3; an incomplete scan is never reported as clean. A Claude Code hook blocks secret material in tool calls and the paths and hosts your policy lists, before a tool runs, best effort under its 10 second timeout.
+**Open source input firewall for AI agents, beta.** A local scanner checks text, code, PDFs, images, QR codes, audio and video, and reports what it found and what it could not inspect. When the scanner cannot read part of an input, it says so and exits 3; an incomplete scan is never reported as clean. A Claude Code hook blocks secret material in tool calls and the paths and hosts your policy lists, before a tool runs, best effort under its 10 second timeout.
 
 **What works today**
 - Scan text, files, PDFs, images and QR codes from the CLI or from Python
@@ -34,17 +33,17 @@ on that result.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 python -m pip install --upgrade sunglasses
-curl -fsSL -o sixty-seconds.sh https://raw.githubusercontent.com/sunglasses-dev/sunglasses/main/demo/sixty-seconds.sh && bash sixty-seconds.sh
+sunglasses sixty-seconds
 ```
 
 An activated virtualenv keeps the install and the `sunglasses` your shell resolves in the
-same environment, and `--upgrade` matters if you already have an older version. `curl -fsSL`
-fails on an HTTP error instead of saving the error page, so the script only runs if the
-download actually succeeded.
+same environment, and `--upgrade` matters if you already have an older version. The demo ships
+inside the package (0.6.37 and later), so nothing is downloaded from anywhere else, and it scans
+with the interpreter that runs the command, not with whichever `sunglasses` comes first on your PATH.
 
-The script writes three fixture files into a temp directory, and deliberately scans a fourth
+The demo writes three fixture files into a temp directory, and deliberately scans a fourth
 path that does not exist, five scanner invocations in total, because the archive is scanned
-twice (human output and JSON). The script's own commands execute; **scanned content stays
+twice (human output and JSON). The demo's own commands execute; **scanned content stays
 data** (it is never executed, and the ZIP is not extracted).
 
 Abbreviated output, recorded on 0.5.6. Finding rows 2-5 are omitted below; timings and
@@ -207,7 +206,7 @@ the rule, the bytes inspected and the rule ids that fired.
 The proxy reads a tool call and a tool result with the scanner's rules for those
 channels. A clean result is a confidence floor and not a guarantee, and no comparison
 with any other tool is claimed. See *Not claimed in this release* in
-[CHANGELOG.md](CHANGELOG.md).
+[CHANGELOG.md](https://github.com/sunglasses-dev/sunglasses/blob/main/CHANGELOG.md).
 
 Four exit statuses, deliberately different signals.
 
@@ -313,7 +312,7 @@ Most AI agent attacks don't look like attacks. They hide inside normal looking c
 SUNGLASSES is a free, open source input inspection layer. It does not sit invisibly in front of your agent and sanitise everything it reads (nothing does). It gives you three surfaces you invoke deliberately.
 
 - **`sunglasses scan`**, inspect a file, a repo or a string on demand, in CI or at the terminal. Reports what it found *and what it could not read*.
-- **The Claude Code firewall hook**, inspects tool calls before they run and can block them. It is best effort under load. The hook has a 10-second timeout, since v0.6.6 its optional pattern lane stops itself at 7 seconds and answers ask, and a default install (v0.6.10 and later) sets `onFailure: "block"` so a hook that times out or cannot start refuses the call on Claude Code 2.1.295 and later (`init --fail-open` opts out; see `KNOWN_VERSION_GAPS.md`).
+- **The Claude Code firewall hook**, inspects tool calls before they run and can block them. It is best effort under load. The hook has a 10-second timeout, since v0.6.6 its optional pattern lane stops itself at 7 seconds and answers ask, and a default install (v0.6.10 and later) sets `onFailure: "block"` so a hook that times out or cannot start refuses the call on Claude Code 2.1.295 and later (`init --fail-open` opts out; see [`KNOWN_VERSION_GAPS.md`](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md)).
 - **The MCP server**, exposes scanning to an agent as a tool it can call.
 
 It flags; it does not silently strip. Content it cannot inspect (an archive, an image whose OCR is unavailable, a file over the size cap) is reported as **not inspected**, never as clean. Inside opened files, coverage is per format; see the PDF note. A file whose first bytes match a binary format and whose every byte reads as text is also scanned as text. The format note stays and the answer stays incomplete.
@@ -433,7 +432,7 @@ OWASP Top 10 for LLM Applications (2025), MITRE ATLAS (2026.09) and NIST AI RMF 
 the same entries under the run's `taxonomies`, and each rule points at them through `relationships`.
 The mapping is by category, so it says which headings an attack of that kind is discussed under, not
 that one finding is a confirmed instance of a technique. The full table is in
-[`attack-db/TAXONOMY.md`](attack-db/TAXONOMY.md), with the source and version of each list.
+[`attack-db/TAXONOMY.md`](https://github.com/sunglasses-dev/sunglasses/blob/main/attack-db/TAXONOMY.md), with the source and version of each list.
 
 ### Exit codes
 
@@ -741,7 +740,7 @@ A deep scan of audio or video downloads the Whisper speech model (about 145 MB f
 
 SUNGLASSES detects file types automatically. If you try to scan audio or video without `--deep`, it tells you what to do instead of crashing.
 
-**Input size cap.** `engine.scan()` reads at most **1 MB** by default. On ordinary prose scan cost grows with input length, and some input shapes cost more than their length suggests (see [KNOWN_VERSION_GAPS.md](KNOWN_VERSION_GAPS.md), gap 4). An uncapped filter handed a 10 MB page stalls an agent for minutes, a denial of service an attacker triggers with a large *benign* document. A scan that hit the cap says so. `result.truncated` is `True` and `result.bytes_scanned` reports what was actually read, in the human output and in `--json`. Change it with `SunglassesEngine(max_scan_bytes=N)`, or pass `0` to disable it.
+**Input size cap.** `engine.scan()` reads at most **1 MB** by default. On ordinary prose scan cost grows with input length, and some input shapes cost more than their length suggests (see [KNOWN_VERSION_GAPS.md](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md), gap 4). An uncapped filter handed a 10 MB page stalls an agent for minutes, a denial of service an attacker triggers with a large *benign* document. A scan that hit the cap says so. `result.truncated` is `True` and `result.bytes_scanned` reports what was actually read, in the human output and in `--json`. Change it with `SunglassesEngine(max_scan_bytes=N)`, or pass `0` to disable it.
 
 **Exit codes.** `0` = read the whole input and found nothing that fails the scan (with `--fail-on` or `--baseline`, findings below the level or listed in the baseline are still reported). `1` = threat found (with `--fail-on` or `--baseline`, a finding below the level or listed in the baseline does not exit `1`; see above). `3` = part of the input could not be read (a PDF text layer without `sunglasses[media]`, say) and nothing was found in the rest. `3` exists because `0` is a claim. "I read it and it is clean" and "I could not open it and saw nothing" must not be the same signal to a CI job.
 
@@ -871,11 +870,11 @@ shipped patterns, counted from `sunglasses/patterns.py`.
 
 So a two pattern seed is not language coverage, and you should not deploy SUNGLASSES expecting
 equal coverage in languages other than English. Normalization runs before matching and is independent of language.
-Obfuscation coverage is tested per technique and is not complete; see `KNOWN_VERSION_GAPS.md`.
+Obfuscation coverage is tested per technique and is not complete; see [`KNOWN_VERSION_GAPS.md`](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md).
 
 Deepening this is a v0.6+ lane with controls for each language and false positive corpora for each language
 (a language you cannot measure separately is a language you cannot honestly claim). Community
-language contributions welcome; see `KNOWN_VERSION_GAPS.md` for the measured detail.
+language contributions welcome; see [`KNOWN_VERSION_GAPS.md`](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md) for the measured detail.
 
 ## What Works Today
 
@@ -903,7 +902,7 @@ language contributions welcome; see `KNOWN_VERSION_GAPS.md` for the measured det
 ## The Firewall, from detector to control (v0.4)
 
 Everything above this line *reports*. The firewall *stops*. It installs as a
-Claude Code `PreToolUse` hook and answers one question before every tool call (**best effort**, since the hook runs under a 10-second timeout; its optional pattern lane stops itself at 7 seconds and answers ask, and a default install sets `onFailure: "block"`, so a hook that still times out refuses the call on Claude Code 2.1.295 and later; see [KNOWN_VERSION_GAPS.md](KNOWN_VERSION_GAPS.md)).
+Claude Code `PreToolUse` hook and answers one question before every tool call (**best effort**, since the hook runs under a 10-second timeout; its optional pattern lane stops itself at 7 seconds and answers ask, and a default install sets `onFailure: "block"`, so a hook that still times out refuses the call on Claude Code 2.1.295 and later; see [KNOWN_VERSION_GAPS.md](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md)).
 **does this action violate a fact we can prove?**
 
 ```bash
@@ -1166,7 +1165,7 @@ Reading it a line at a time instead is a later change, not one this makes.
 
 A user agent is a claim. Anyone can type `ChatGPT-User` into a request header. We found 2,437 fake AI agent requests in one week of our own logs, probing for AI coding agent credential files ([full report](https://sunglasses.dev/reports/fake-ai-agents-credential-recon-august-2026)).
 
-[`verify_ai_citations.py`](verify_ai_citations.py) checks every claimed AI agent request in your access log against the IP ranges the vendors actually publish (OpenAI, Anthropic, DuckDuckGo, Perplexity). One file, stdlib only, no install.
+[`verify_ai_citations.py`](https://github.com/sunglasses-dev/sunglasses/blob/main/verify_ai_citations.py) checks every claimed AI agent request in your access log against the IP ranges the vendors actually publish (OpenAI, Anthropic, DuckDuckGo, Perplexity). One file, stdlib only, no install.
 
 ```bash
 python3 verify_ai_citations.py access.log            # combined/common log format
@@ -1361,12 +1360,12 @@ SUNGLASSES is risk reduction, not magic.
 
 We need attack patterns in every language. If you find a bypass, open an issue with reproducible input. We patch in public.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+See [CONTRIBUTING.md](https://github.com/sunglasses-dev/sunglasses/blob/main/CONTRIBUTING.md) for guidelines.
 See [sunglasses.dev/thesis](https://sunglasses.dev/thesis.html) for our security philosophy.
 
 ## License
 
-[MIT](LICENSE). Use it anywhere (personal, commercial, enterprise). See <https://sunglasses.dev/pricing> for what each plan is today.
+[MIT](https://github.com/sunglasses-dev/sunglasses/blob/main/LICENSE). Use it anywhere (personal, commercial, enterprise). See <https://sunglasses.dev/pricing> for what each plan is today.
 
 ## Report a wrong block or a miss
 
@@ -1379,5 +1378,5 @@ If something got through, use the [private report](https://github.com/sunglasses
 ## Links
 
 - **Website.** [sunglasses.dev](https://sunglasses.dev)
-- **Threat Database.** [`attack-db/`](attack-db/)
+- **Threat Database.** [`attack-db/`](https://github.com/sunglasses-dev/sunglasses/tree/main/attack-db/)
 - **Issues and reports.** [github.com/sunglasses-dev/sunglasses/issues](https://github.com/sunglasses-dev/sunglasses/issues)
