@@ -276,31 +276,53 @@ def test_a_cut_list_never_takes_a_file_stopped_here_as_finished_on_the_shown_row
     assert _compare(forged, root).code == receiver_check.DIFFER
 
 
-def test_a_report_that_names_no_version_is_said_to_name_none(monkeypatch, tmp_path):
+def test_a_report_that_names_no_version_this_tool_reads_is_said_to_name_none(monkeypatch, tmp_path):
     root, report = _made(monkeypatch, tmp_path, CLEAN)
     doc = json.loads(report.read_text())
-    for value in (None, 7, ""):
-        doc2 = dict(doc, tool_version=value)
-        text = "\n".join(_compare(doc2, root).lines)
-        assert "names no version" in text and "another version" not in text, text
-    text = "\n".join(_compare(dict(doc, tool_version="0.6.38\nfree text"), root).lines)
-    assert "an unknown version" in text and "free text" not in text, text
+    for value in (None, 7, "", "0.6.38\nfree text", __import__("sunglasses").__version__ + "\n", "any text the signer likes", "0.6." + "9" * 60, "1." * 40 + "1"):
+        text = "\n".join(_compare(dict(doc, tool_version=value), root).lines)
+        assert "names no version" in text and "another version" not in text and "free text" not in text and "99999999" not in text, (value, text)
+    text = "\n".join(_compare(dict(doc, tool_version="0.6.39"), root).lines)
+    assert "another version" in text and "report: 0.6.39" in text, text
     text = "\n".join(_compare(dict(doc, tool_version="0.6.38rc1"), root).lines)
     assert "report: 0.6.38rc1" in text, text
 
 
-def test_a_cut_list_of_files_stopped_on_both_machines_with_a_slower_scan_here_is_a_limit(monkeypatch, tmp_path):
-    """The signer's scan stopped on 27 files (the list is cut), the scan here stops on every one of 28: the report lies between the two grades."""
-    decl = {".claude/hooks/a%02d/run.bin" % i: DECLINED[".claude/skills/x/run.bin"] for i in range(26)}
-    root, report = _made(monkeypatch, tmp_path, dict(CLEAN, **LONG, **decl), ONE_LONG_FILE)
+def test_a_list_the_grade_could_not_have_written_is_not_a_cut_list(monkeypatch, tmp_path):
+    """A report that says its list is cut, with fewer rows than the grade shows before it cuts, gets no leeway: the number is the signer's own."""
+    root, report = _made(monkeypatch, tmp_path, FAILED)
     doc = json.loads(report.read_text())
-    assert doc["not_graded"]["files_not_shown"] > 0, "CONTROL: the list is cut"
+    forged = json.loads(report.read_text())
+    forged["not_graded"] = dict(forged["not_graded"], files_not_shown=4, count=forged["not_graded"]["count"] + 4)
+    forged["known_limits"] = forged["known_limits"][1:]
     _slow(monkeypatch, NO_FILE_FINISHES)
-    result = _compare(doc, root)
+    assert _compare(forged, root).code == receiver_check.DIFFER
+    assert not receiver_check._formula_holds(forged)
+    assert receiver_check._formula_holds(doc)
+
+
+# ---- a cut list and a stop here on a file the report does not list: the cap follows from the listing -----------------------------------------
+
+SMALL_HOOKS = {".claude/hooks/small.sh": "#!/bin/sh\n" + MILD + HIGH + "echo ok\n", ".claude/hooks/mid.sh": "#!/bin/sh\n" + LINE * 150 + "echo ok\n",
+               ".claude/settings.json": json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [
+                   {"type": "command", "command": ".claude/hooks/small.sh"}, {"type": "command", "command": ".claude/hooks/mid.sh"},
+                   {"type": "command", "command": ".claude/hooks/long.sh"}]}]}}) + "\n"}
+THE_CORNER = dict(CLEAN, **SMALL_HOOKS, **LONG, **_folder_of_agent_files(26))
+STOPS_THE_MIDDLE_ONE_TOO = ["--file-deadline", "0.05"]            # the long script stops on both machines, the middle one only where the deadline is this short
+
+
+def test_a_cut_list_one_file_stopped_on_both_machines_and_one_more_stopped_here_is_a_limit(monkeypatch, tmp_path):
+    """The folder is D by its weakest section (the hook findings), the signer's scan stopped on the long script (the cap that sets D is the
+    not-graded one), and the scan here stops on the middle script as well: with every stopped file taken out the cap is another one."""
+    root, report = _made(monkeypatch, tmp_path, THE_CORNER, ONE_LONG_FILE)
+    doc = json.loads(report.read_text())
+    assert doc["not_graded"]["files_not_shown"] > 0 and doc["letter"] == "D" and doc["capped_by"] == "not_graded", "CONTROL: a cut list, D, by the not-graded cap"
+    assert doc["banded_letter"] != "D" and doc["scanned"]["findings_total"] > 0, "CONTROL: the score bands better and the hook findings are in"
+    with monkeypatch.context() as m:
+        _slow(m, ONE_LONG_FILE)
+        assert _compare(doc, root).code in (receiver_check.MATCH, receiver_check.LIMIT), "CONTROL: the same stop here is not a difference"
+    with monkeypatch.context() as m:
+        _slow(m, STOPS_THE_MIDDLE_ONE_TOO)
+        result = _compare(doc, root)
     assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), result.lines
-    forged = json.loads(report.read_text())
-    forged["scanned"] = dict(forged["scanned"], files_scanned=forged["scanned"]["files_scanned"] + 3)       # a count the stop cannot change
-    assert _compare(forged, root).code == receiver_check.DIFFER
-    forged = json.loads(report.read_text())
-    forged["scanned"] = dict(forged["scanned"], files_incomplete=forged["scanned"]["files_incomplete"] + 5)   # more than this repeat stopped on
-    assert _compare(forged, root).code == receiver_check.DIFFER
+    assert "list of files not graded is cut" in "\n".join(result.lines), "the limit row says the report's list is cut"

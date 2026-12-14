@@ -506,6 +506,28 @@ def _same_rules(doc):
             and prov_flags["formula_version"] == _grade.FORMULA_VERSION and doc.get("formula_version") == _grade.FORMULA_VERSION)
 
 
+def _cut_list_the_grade_writes(listed):
+    """True when the report's not-graded list is a cut list the grade could have written: the shown rows are the first rows of a list the grade
+    cuts (its own `_shown_not_graded` is called on the shown rows plus names that sort after them, not copied), and at least one name is left out.
+    A report that says its list is cut with fewer rows than the grade shows before it cuts, or rows in another order, is not one."""
+    try:
+        shown = [(i["file"], i["reason"]) for i in listed["files"]]
+        if not shown or not _is_count(listed["files_not_shown"]) or listed["files_not_shown"] < 1:
+            return False
+        if any(not isinstance(n, str) or r not in _grade.NOT_GRADED_REASONS for n, r in shown):
+            return False
+        last = "\U0010ffff"
+        variants = [[(last, "unreadable")]]
+        if len(shown) < _grade.MAX_NOT_GRADED_SHOWN:                 # a name whose rows straddle the cut stays together below it
+            pad = _grade.MAX_NOT_GRADED_SHOWN + 1 - len(shown)
+            reasons = [r for r in sorted(_grade.NOT_GRADED_REASONS) if r not in _grade._CUT_REASONS]
+            if pad <= len(reasons):
+                variants.append([(last, r) for r in reasons[:pad]])
+        return any(list(_grade._shown_not_graded(shown + extra)[0]) == shown for extra in variants)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def _grade_here(doc, root, patterns):
     """This tool's own grade of `root`, made from the report's date, machine states and provenance (the grade is a pure function of them)."""
     from . import __version__
@@ -537,7 +559,7 @@ def _grade_here(doc, root, patterns):
         # The report names only the first rows of a cut list. A file stopped here that is not among them may be one the report lists past the cut,
         # so it is not taken as finished on the strength of the shown rows: every file stopped here is taken out for the second grade, and the
         # compare asks whether the report is either of the two or holds together between them.
-        cut_list = isinstance(doc.get("not_graded"), dict) and _is_count(doc["not_graded"].get("files_not_shown")) and doc["not_graded"]["files_not_shown"] > 0
+        cut_list = isinstance(doc.get("not_graded"), dict) and _cut_list_the_grade_writes(doc["not_graded"])
         if cut_list:
             timed = _inputs.time_made_skips(scan)
         # What this tool's own unfinished scan put into the grade (a file stopped at a time limit here) is a fact about this run, not about the
@@ -644,7 +666,8 @@ def _only_the_scan_could_say(key, theirs, mine):
 _FOLLOWS_THE_SCAN = "input_digest"
 # The members a file stopped here changes by being listed or not listed as not graded: the list, the counts, the limits sentence, the exit and
 # the digest. The letter and the cap follow from the report's own facts (`_formula_holds`).
-_THE_LISTING_CHANGES = frozenset({"not_graded", "scanned", "read_counts", "known_limits", "exit", "input_digest"})
+_THE_LISTING_CHANGES = frozenset({"not_graded", "scanned", "read_counts", "known_limits", "exit", "input_digest", "capped_by", "cap_sentence"})
+CUT_NOTE = "  the report's list of files not graded is cut, so its list, counts, limits sentence and exit member were not compared one by one"
 # What a finding moves: the letter and the score, the sections, the findings listed and counted. The cap, the exit, the limits sentence
 # and the banded letter follow from them, and are said only beside one of these (the limits sentences do not follow a finding).
 _FINDINGS_MEMBERS = ("letter", "score", "sections", "top_findings", "lowered", "orders")
@@ -684,6 +707,8 @@ def _formula_holds(doc):
         if any(r not in _grade.NOT_GRADED_REASONS for _n, r in shown):
             return False
         cut = ng["files_not_shown"] > 0
+        if cut and not _cut_list_the_grade_writes(ng):
+            return False                  # a list the grade could not have written
         if not cut and len(set(n for n, _r in shown)) != ng["count"] and not ng.get("count_at_least"):
             return False
         flags = doc["rule_set_flags"] if isinstance(doc.get("rule_set_flags"), dict) else {}
@@ -753,8 +778,9 @@ def regrade(doc, root, patterns, grader=_grade_here):
     finished_here = getattr(mine, "finished_here", None)
     base = mine if finished_here is None else finished_here
     differing = sorted(k for k in base if k not in doc or not _same_json(doc[k], base[k]))
+    cut_note = (CUT_NOTE,) if getattr(mine, "listing_unknown", False) else ()
     if not differing and not unknown:
-        return _row("limit", "re-grade", UNFINISHED, (f"  {said}",))
+        return _row("limit", "re-grade", UNFINISHED, (f"  {said}", *cut_note))
     if finished_here is not None and not unknown and differing:
         # A member is a limit only when it is one the unfinished part of the scan could change, and only in the direction it could change it;
         # every other member, and a report that says better than this repeat already found, is a difference. When the report found more than
@@ -773,7 +799,7 @@ def regrade(doc, root, patterns, grader=_grade_here):
         if (scan_says or any(k in listing for k in differing)) and all(k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in scan_says) \
                 and (not cut or "scanned" not in differing or _counts_between(doc.get("scanned"), mine["scanned"], base["scanned"])) \
                 and (not [k for k in follows if k != _FOLLOWS_THE_SCAN] or found_more) and _formula_holds(doc):
-            return _row("limit", "re-grade", UNFINISHED, (f"  {said}",))
+            return _row("limit", "re-grade", UNFINISHED, (f"  {said}", *cut_note))
     details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
     return _row("fail", "re-grade", "this tool's own grade of this folder does not give what the report says", details)
 
@@ -789,13 +815,13 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
     if made_by != __version__:
         # A version reads and records files in its own way, so a report of another version is not compared with a folder: an honest folder could
         # be called a difference. The report's own words about it stay; this is a limit, never a match and never a difference.
-        if not isinstance(made_by, str) or not made_by:
+        plain = isinstance(made_by, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:[A-Za-z][A-Za-z0-9.+-]{0,11})?", made_by)
+        if not plain:
             return Result(LIMIT, ["Nothing was compared: the report names no version of this tool that this tool reads, and a version reads and records files in its own way.",
                                   f"  report: names no version; here: {__version__}",
                                   "Ask the signer for a report made by this version, or check it with the version that made it."])
-        shown_version = made_by if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z][A-Za-z0-9.+-]{0,11})?", made_by) else "an unknown version"
         return Result(LIMIT, ["Nothing was compared: the report was made by another version of this tool, and a version reads and records files in its own way.",
-                              f"  report: {shown_version}; here: {__version__}",
+                              f"  report: {made_by}; here: {__version__}",
                               "Ask the signer for a report made by this version, or check it with the version that made it."])
     try:
         lists = read_lists(doc)
