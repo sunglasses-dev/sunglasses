@@ -219,6 +219,7 @@ def test_ctrl_c_is_one_line_and_no_traceback_and_leaves_nothing(monkeypatch, tmp
         real = cli._write_report_file
 
         def leave_a_temporary_then_stop(*a, **k):
+            cli._note_temporary(str(tmp_path), ".sunglasses-report-%d-x.tmp" % os.getpid())          # a writer notes its temporary, as the real ones do
             (tmp_path / (".sunglasses-report-%d-x.tmp" % os.getpid())).write_text("part")
             raise KeyboardInterrupt
         monkeypatch.setattr(cli, "_write_report_file", leave_a_temporary_then_stop)

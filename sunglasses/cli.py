@@ -5042,9 +5042,9 @@ def _write_badge(path, text, graded_folder=None):
     temporary = ".grade-badge-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex())
     made = False
     try:
+        _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_NOFOLLOW if sys.platform != "win32" else 0), 0o600, dir_fd=folder)
         made = True
-        _note_temporary(os.path.dirname(absolute), temporary)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         try:
@@ -5287,8 +5287,8 @@ def _write_report_file(path, paid, graded_folder=None):
             pass
 
     try:
+        _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=folder)
-        _note_temporary(os.path.dirname(absolute), temporary)
         try:
             try:
                 view = data
