@@ -517,10 +517,80 @@ def _grade_here(doc, root, patterns):
         return mine
 
 
-# The members of a grade that take their value from what the scan found: when the scan here did not finish, a difference in one of these
-# may be the unfinished scan and is said as a limit. Every other member is made from the folder alone and is compared as ever.
-_SCAN_MEMBERS = frozenset({"letter", "banded_letter", "score", "sections", "top_findings", "scanned", "capped_by", "cap_sentence", "lowered",
-                           "exit", "coverage", "known_limits", "input_digest", "orders", "checks", "not_graded", "read_counts"})
+# What an unfinished scan here can explain. A scan that stopped early can only have found LESS than the whole folder holds, so a
+# report that says the same or more than this repeat found may be right about the rest of the folder; a report that gives a better value (a better letter,
+# a higher score, fewer findings) is already a difference. Every other member is made from the folder alone and is compared as it stands.
+_SCAN_COUNTS = frozenset({"files_scanned", "files_finished", "files_incomplete", "files_skipped", "files_unreadable"})
+_SCAN_FOUND = ("files_with_findings", "findings_total")
+
+
+def _is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _letter_no_better(theirs, mine):
+    return theirs in _grade.LETTER_ORDER and mine in _grade.LETTER_ORDER and _grade.LETTER_ORDER.index(theirs) >= _grade.LETTER_ORDER.index(mine)
+
+
+def _only_the_scan_could_say(key, theirs, mine):
+    """True when the report's value for `key` differs from this repeat's only in the direction a scan that stopped early could explain."""
+    if key in ("letter", "banded_letter"):
+        return _letter_no_better(theirs, mine)
+    if key == "score":
+        return _is_count(theirs) and _is_count(mine) and theirs <= mine
+    if key == "top_findings":
+        return isinstance(theirs, list) and isinstance(mine, list) and all(any(_same_json(m, t) for t in theirs) for m in mine)
+    if key == "sections":
+        if not (isinstance(theirs, list) and isinstance(mine, list) and len(theirs) == len(mine)):
+            return False
+        for t, m in zip(theirs, mine):
+            if not (isinstance(t, dict) and isinstance(m, dict) and set(t) == set(m)):
+                return False
+            for k in t:
+                if k == "score" and _is_count(t[k]) and _is_count(m[k]):
+                    if t[k] > m[k]:
+                        return False
+                elif k == "findings" and _is_count(t[k]) and _is_count(m[k]):
+                    if t[k] < m[k]:
+                        return False
+                elif not _same_json(t[k], m[k]):
+                    return False
+        return True
+    if key == "scanned":
+        if not (isinstance(theirs, dict) and isinstance(mine, dict) and set(theirs) == set(mine)):
+            return False
+        for k in theirs:
+            if k in _SCAN_COUNTS:
+                if not (_is_count(theirs[k]) and _is_count(mine[k])):
+                    return False
+            elif k in _SCAN_FOUND:
+                if not (_is_count(theirs[k]) and _is_count(mine[k]) and theirs[k] >= mine[k]):
+                    return False
+            elif not _same_json(theirs[k], mine[k]):
+                return False
+        return True
+    if key in ("lowered", "orders"):
+        if not (isinstance(theirs, dict) and isinstance(mine, dict) and set(theirs) == set(mine)):
+            return False
+        for k in theirs:
+            if k == "count" or k == "in_instruction_files":
+                if not (_is_count(theirs[k]) and _is_count(mine[k]) and theirs[k] >= mine[k]):
+                    return False
+            elif k == "files":
+                if not (isinstance(theirs[k], list) and isinstance(mine[k], list)
+                        and all(any(_same_json(m, t) for t in theirs[k]) for m in mine[k])):
+                    return False
+            elif k == "files_not_shown":
+                if not (_is_count(theirs[k]) and _is_count(mine[k])):
+                    return False
+            elif not _same_json(theirs[k], mine[k]):
+                return False
+        return True
+    return False
+
+
+# The input digest follows the findings and the scan counts, so it differs whenever one of them does; it is no explanation of its own.
+_FOLLOWS_THE_SCAN = "input_digest"
 
 
 def regrade(doc, root, patterns, grader=_grade_here):
@@ -541,11 +611,12 @@ def regrade(doc, root, patterns, grader=_grade_here):
     if not differing and not unknown:
         return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the free grade writes; "
                     "the paid lists were not compared", (f"  {said}",))
-    if mine["scanned"]["files_incomplete"] and doc.get("letter") == mine["letter"] and not unknown \
-            and all(k in _SCAN_MEMBERS for k in differing):
-        # Only members that depend on what the scan found differ, and the scan here did not finish: that is a limit. A member that does not
-        # depend on the scan (a count of files read, the date, a member this tool does not write) is a difference whatever the scan did.
-        return _row("limit", "re-grade", "cannot repeat: the scan here did not finish every file", (f"  {said}",))
+    if mine["scanned"]["files_incomplete"] and not unknown and differing:
+        # The scan here did not finish every file. A member is a limit only when it is one the unfinished part of the scan could change, and
+        # only in the direction it could change it; every other member, and a report that says better than this repeat already found, is a difference.
+        scan_says = [k for k in differing if k != _FOLLOWS_THE_SCAN]
+        if scan_says and all(k in doc and _only_the_scan_could_say(k, doc[k], mine[k]) for k in scan_says):
+            return _row("limit", "re-grade", "cannot repeat: the scan here did not finish every file", (f"  {said}",))
     details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
     return _row("fail", "re-grade", "this tool's own grade of this folder does not give what the report says", details)
 
