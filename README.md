@@ -1229,7 +1229,7 @@ sunglasses doctor --json
 not yet prove that one of your wrapped routes mediates anything, and it says so on
 every run.** It reads your config, classifies each entry `WRAPPED` / `DIRECT` /
 `UNVERIFIED` against the recorded entry point and its digest, and names every
-source it could not open instead of omitting it. It then starts the proxy in
+source it could not open instead of omitting it. Each server line also carries one word read from the entry's own text (`version named`, `no version named`, `remote`, `local program` or `cannot tell`), the file and the key it sits under; no server of yours is started to learn it and no traffic is seen. An entry with a URL and no command is `remote`; one that holds a command and a URL is judged by its command. `local program` means a program on this machine is started and says nothing about what that program fetches; a shell or interpreter given code, a program that fetches what it runs, a program that runs a child command (`xargs`, `find -exec`, `ssh`), a program handed the name of a launcher and a command written as one string are `cannot tell`. It then starts the proxy in
 front of the bundled echo server, in a private temporary folder, and checks five
 things. The proxy answers `initialize`; the request bytes reach the server
 unchanged; a withheld reply has the documented shape; replies come back inside

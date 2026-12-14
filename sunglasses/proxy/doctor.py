@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -125,6 +126,453 @@ ConfigIOError = _install.ConfigIOError
 ConfigConflict = _install.ConfigConflict
 
 
+# ── what a settings entry says about the version it starts ───────────────
+#
+# Said ONLY from the entry's own text. Nothing is run, fetched or resolved, so a word here
+# is "the file names this", never "this is what ran" and never "this is safe". Nothing of the
+# arguments is ever shown: only one of these five words.
+PIN_NAMED = "version named"          # the command names an exact version (name@1.2.3, name==1.2.3)
+PIN_NOT_NAMED = "no version named"   # a package, with no version or with a range or a tag
+PIN_REMOTE = "remote"                # a URL and no command: the file holds no version, the host decides
+PIN_LOCAL = "local program"          # a program or script on this machine: no package to pin
+PIN_UNCLEAR = "cannot tell"          # a shape this reader does not judge
+
+# An exact version is checked against the whole grammar of its ecosystem, never by its first characters:
+# SemVer 2.0 for npm (a leading `v` is accepted) and the PEP 440 pattern for Python (epoch, release,
+# pre, post, dev, local). A text that looks exact but breaks the grammar (`1.2.3-alpha..1`, `1rc1rc2`)
+# is `cannot tell`; a range, a wildcard, a partial version or a tag is `no version named`.
+_SEMVER_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+_EXACT_NPM = re.compile(r"v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+                        r"(?:-" + _SEMVER_ID + r"(?:\." + _SEMVER_ID + r")*)?"
+                        r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z", re.ASCII)
+_EXACT_PY = re.compile(
+    r"v?(?:(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*"
+    r"(?:[-_.]?(?:alpha|a|beta|b|preview|pre|c|rc)[-_.]?[0-9]*)?"
+    r"(?:-[0-9]+|[-_.]?(?:post|rev|r)[-_.]?[0-9]*)?"
+    r"(?:[-_.]?dev[-_.]?[0-9]*)?)"
+    r"(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?\Z", re.IGNORECASE | re.ASCII)
+_NPM_PARTIAL = re.compile(r"[v=]?[0-9]+(?:\.(?:[0-9]+|[xX*])){0,2}\Z", re.ASCII)
+_NPM_LOOKS_EXACT = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+", re.ASCII)
+_NPM_LAUNCHERS = {"npx", "bunx", "pnpx"}
+_PY_LAUNCHERS = {"uvx"}
+_DOCKERS = {"docker", "podman"}
+
+
+def _program(command):
+    name = re.split(r"[\\/]", command.strip())[-1].lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+    return name
+
+
+# Each launcher's options, so that the package is the word the launcher takes as the package and not
+# the value of an option in front of it (`--cache cache@1.2.3 demo@latest`). An option not listed here,
+# and a lone short-option cluster, leave the package unknown: the word is `cannot tell`.
+_NPM_PACKAGE_FLAGS = {"-p", "--package"}
+_NPM_VALUE_FLAGS = {"--cache", "--userconfig", "--globalconfig", "--registry", "--prefix", "--loglevel",
+                    "--workspace", "-w", "--node-options", "--script-shell", "--otp", "--before", "--omit",
+                    "--include", "--cafile", "--proxy", "--https-proxy", "--noproxy", "--fetch-timeout",
+                    "--fetch-retries", "--shell", "--tag", "--install-strategy"}
+_NPM_BOOL_FLAGS = {"-y", "--yes", "-n", "--no", "--no-install", "--ignore-existing", "--offline",
+                   "--prefer-offline", "--prefer-online", "-q", "--quiet", "--silent", "--verbose", "--no-audit",
+                   "--no-fund", "--no-update-notifier", "-ws", "--workspaces", "--include-workspace-root",
+                   "--no-workspaces", "--legacy-peer-deps", "-f", "--force", "--"}
+_PY_PACKAGE_FLAGS = {"--from", "--spec"}
+_PY_VALUE_FLAGS = {"--with", "--with-requirements", "--with-editable", "--python", "-p", "--index", "--default-index",
+                   "--index-url", "-i", "--extra-index-url", "--find-links", "-f", "--constraint", "-c",
+                   "--override", "--env-file", "--directory", "--project", "--config-file", "--cache-dir",
+                   "--exclude-newer", "--refresh-package", "--reinstall-package", "--index-strategy",
+                   "--resolution", "--prerelease", "--link-mode", "--keyring-provider", "--pip-args",
+                   "--venv-args", "--color", "--python-preference", "--python-fetch"}
+_PY_BOOL_FLAGS = {"--isolated", "--no-cache", "-n", "--offline", "--refresh", "-q", "--quiet", "-v", "--verbose",
+                  "--no-progress", "--native-tls", "--no-config", "--no-managed-python", "--managed-python",
+                  "--system-site-packages", "--pypackages", "--reinstall", "--upgrade", "-U", "--no-python-downloads",
+                  "--"}
+
+
+_RUNS_A_STRING = object()                # what _first_package answers for `npx -c "cmd"` / `--call`
+_NPM_STRING_FLAGS = {"-c", "--call"}
+
+
+def _first_package(args, package_flags, value_flags, bool_flags, string_flags=frozenset()):
+    """The package a launcher is asked to run; None when the options in front of it cannot be read;
+    _RUNS_A_STRING when one of them hands the launcher a string to run instead. One walk over the
+    options answers all three, and a value that follows an option that takes one is skipped with it."""
+    i, found = 0, None
+    while i < len(args):
+        a = args[i]
+        if a in string_flags:
+            return _RUNS_A_STRING
+        if a in package_flags:
+            if i + 1 >= len(args):
+                return None
+            found = args[i + 1]                         # the walk goes on: a string option may still follow
+            i += 2
+            continue
+        if a.startswith("--") and "=" in a:
+            name, value = a.split("=", 1)
+            if name in string_flags:
+                return _RUNS_A_STRING
+            if name in package_flags:
+                found = value
+                i += 1
+                continue
+            if name in value_flags:
+                i += 1
+                continue
+            return None
+        if a in value_flags:
+            i += 2
+            continue
+        if a in bool_flags:
+            i += 1
+            continue
+        if a.startswith("-"):
+            return None
+        return found if found is not None else a
+    return found
+
+
+# Options of `docker run` / `podman run` that take a value, and the ones that do not. The image is the
+# first word that is neither an option nor an option's value; a digest anywhere else (an `-e` value, a
+# server argument after the image) says nothing about the image. An option not listed here ends the
+# search: the image cannot be found, so the word is `cannot tell`.
+_DOCKER_VALUE_FLAGS = {"-e", "--env", "--env-file", "-v", "--volume", "--mount", "-p", "--publish", "--name",
+                       "--network", "--net", "-w", "--workdir", "-u", "--user", "--entrypoint", "-l", "--label",
+                       "--platform", "--pull", "--add-host", "--cap-add", "--cap-drop", "--memory", "-m",
+                       "--cpus", "--hostname", "-h", "--restart", "--tmpfs", "--security-opt", "--userns"}
+_DOCKER_BOOL_FLAGS = {"-i", "-t", "-it", "-ti", "--interactive", "--tty", "--rm", "-d", "--detach", "--init",
+                      "--privileged", "--read-only", "--sig-proxy=false", "--quiet", "-q"}
+_IMG_HOST = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?::[0-9]+)?"
+_IMG_PART = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+# [host[:port]/]path[:tag]@sha256:<64 hex>, by the reference grammar of the image specification.
+_IMAGE_DIGEST = re.compile(r"(?:" + _IMG_HOST + r"/)?(?:" + _IMG_PART + r"/)*" + _IMG_PART
+                           + r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\Z")
+
+
+def _image_pin(args):
+    if args[:1] not in (["run"], ["create"]):
+        return PIN_UNCLEAR
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a in _DOCKER_VALUE_FLAGS:
+            i += 2
+            continue
+        if a in _DOCKER_BOOL_FLAGS or (a.startswith("--") and "=" in a and a.split("=", 1)[0] in _DOCKER_VALUE_FLAGS):
+            i += 1
+            continue
+        if a.startswith("-"):
+            return PIN_UNCLEAR
+        return PIN_NAMED if len(a) <= 400 and _IMAGE_DIGEST.match(a) else PIN_UNCLEAR
+    return PIN_UNCLEAR
+
+
+def _npm_spec_pin(spec):
+    if not spec.isascii() or "://" in spec or ":" in spec or spec.startswith((".", "/", "~")) or "\\" in spec \
+            or spec.count("/") > (1 if spec.startswith("@") else 0):
+        return PIN_UNCLEAR
+    at = spec.rfind("@")
+    if at <= 0:
+        return PIN_NOT_NAMED
+    version = spec[at + 1:]
+    if _EXACT_NPM.match(version):
+        return PIN_NAMED
+    if re.search(r"\s|\|\|", version):
+        return PIN_NOT_NAMED                                # a range
+    if _NPM_PARTIAL.match(version) and (len(version.split(".")) < 3 or re.search(r"[xX*]", version)):
+        return PIN_NOT_NAMED                                # a wildcard or a partial version
+    return PIN_UNCLEAR if _NPM_LOOKS_EXACT.match(version) else PIN_NOT_NAMED
+
+
+_PY_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9._,-]*\])?")
+
+
+def _py_spec_pin(spec):
+    if not spec.isascii() or "://" in spec or "/" in spec or "\\" in spec or spec.startswith((".", "~")) or " " in spec or ";" in spec:
+        return PIN_UNCLEAR
+    m = _PY_NAME.match(spec)
+    if not m:
+        return PIN_UNCLEAR
+    rest = spec[m.end():]
+    if not rest:
+        return PIN_NOT_NAMED
+    if "," in rest or rest.startswith((">", "<", "~=", "!=")):
+        return PIN_NOT_NAMED
+    for op in ("===", "==", "@"):
+        if rest.startswith(op):
+            version = rest[len(op):]
+            if op == "@" and version in ("latest",):
+                return PIN_NOT_NAMED
+            if op == "==" and version.endswith(".*"):
+                return PIN_NOT_NAMED
+            return PIN_NAMED if _EXACT_PY.match(version) else PIN_UNCLEAR
+    return PIN_UNCLEAR
+
+
+# Programs that start another program: `local program` would say the wrong thing about them, so the
+# list form is peeled (the words after the wrapper's own options are the program that runs) and an
+# inline string is `cannot tell`. A shell or an interpreter handed code on the command line, and a
+# program that fetches what it runs, are `cannot tell` unless a launcher row above judges them.
+_PLAIN_COMMAND = re.compile(r"[^\s\"'=;&|<>$`*?()]+\Z")
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh"}
+_POWERSHELLS = {"powershell", "pwsh"}
+_PLAIN_WRAPPERS = {"nohup", "exec", "command", "time", "setsid", "caffeinate", "doas"}
+_OPTION_WRAPPERS = {"nice", "ionice", "timeout", "arch", "stdbuf"}
+# Programs that dispatch to a child command given in their own arguments (`xargs echo`, `find -exec`): the
+# child is not modelled, so the word is `cannot tell`.
+_DISPATCHERS = {"xargs", "find", "parallel", "watch", "entr", "tmux", "screen", "systemd-run", "flock", "chroot",
+                "su", "runuser", "ssh", "busybox", "strace", "ltrace", "gdb", "lldb", "valgrind", "unshare",
+                "nsenter", "firejail", "bwrap", "proot", "script", "rlwrap", "winpty", "start", "runas", "sg",
+                "pkexec", "setpriv", "taskset", "chrt", "numactl", "kubectl", "nsjail", "cgexec", "at", "batch",
+                "fakeroot", "dumb-init", "tini", "cpulimit", "sshpass", "proxychains", "torsocks", "chronic",
+                "eatmydata", "unbuffer", "ts", "time-sensitive", "launchctl", "open", "osascript", "wine"}
+_FETCHERS = {"go", "nix", "nix-shell", "nix-env", "dotnet", "dnx", "docker-compose", "podman-compose", "cargo",
+             "gem", "bundle", "pip", "pip3", "poetry", "pdm", "hatch", "rye", "conda", "mamba", "brew",
+             "composer", "npm", "pnpm", "yarn", "bun", "deno", "uv", "pipx", "uvx"}
+_INLINE_OPTION = {
+    "node": re.compile(r"(-e|-p|-pe|--eval|--print)(=.*)?\Z"), "nodejs": re.compile(r"(-e|-p|-pe|--eval|--print)(=.*)?\Z"),
+    "python": re.compile(r"-[A-Za-z]*c\Z"), "py": re.compile(r"-[A-Za-z]*c\Z"), "pypy": re.compile(r"-[A-Za-z]*c\Z"),
+    "ruby": re.compile(r"-e\Z"), "perl": re.compile(r"-[eE]\Z"), "php": re.compile(r"-r\Z"),
+}
+_PY_LAUNCHER_MODULES = {"pipx", "uv", "pip", "ensurepip", "runpy", "venv", "virtualenv"}
+
+
+_ARCH_NAMES = {"-arm64", "-arm64e", "-x86_64", "-x86_64h", "-i386", "-ppc"}
+
+
+def _skip_wrapper_options(prog, args):
+    """Index of the first word after a wrapper's own switches, or None at a switch not listed here."""
+    i = 0
+    while i < len(args) and args[i].startswith("-") and args[i] != "--":
+        a = args[i]
+        if prog == "nice" and (a == "-n" or a == "--adjustment") and i + 1 < len(args):
+            i += 2
+        elif prog == "nice" and (re.match(r"-n-?[0-9]+\Z|--adjustment=-?[0-9]+\Z|-[0-9]+\Z", a)):
+            i += 1
+        elif prog == "ionice" and a in ("-c", "-n", "--class", "--classdata") and i + 1 < len(args):
+            i += 2
+        elif prog == "ionice" and a in ("-t", "--ignore"):
+            i += 1
+        elif prog == "timeout" and a in ("-s", "-k", "--signal", "--kill-after") and i + 1 < len(args):
+            i += 2
+        elif prog == "timeout" and (a in ("--preserve-status", "--foreground", "-v", "--verbose")
+                                   or re.match(r"--(signal|kill-after)=", a)):
+            i += 1
+        elif prog == "arch" and a in _ARCH_NAMES:
+            i += 1
+        elif prog == "stdbuf" and a in ("-i", "-o", "-e") and i + 1 < len(args):
+            i += 2
+        elif prog == "stdbuf" and re.match(r"-[ioe](L|0|[0-9]+[KMGkmg]?B?)\Z|--(input|output|error)=\S+\Z", a):
+            i += 1
+        else:
+            return None
+    if i < len(args) and args[i] == "--":
+        i += 1
+    if prog == "timeout":
+        i += 1                                            # the duration, which is not an option
+    return i
+
+
+def _peel(prog, args):
+    """(program, args) of what a wrapper starts, or None when the words after it are not a plain list."""
+    if prog == "sudo":
+        i = 0
+        while i < len(args) and args[i] in ("-E", "-n", "-H", "-S", "-b", "--"):
+            i += 1
+    elif prog in _PLAIN_WRAPPERS:
+        i = 0
+    elif prog in _OPTION_WRAPPERS:
+        i = _skip_wrapper_options(prog, args)
+        if i is None:
+            return None                                   # a switch this reader does not know
+    elif prog == "env":
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-i", "--ignore-environment", "-0"):
+                i += 1
+            elif a in ("-u", "--unset") and i + 1 < len(args):
+                i += 2
+            elif "=" in a and not a.startswith("-"):
+                i += 1
+            else:
+                break
+    elif prog == "cmd":
+        i = 0
+        while i < len(args) and args[i].lower() in ("/d", "/s", "/q", "/a", "/u", "/v:on", "/v:off"):
+            i += 1
+        if i >= len(args) or args[i].lower() not in ("/c", "/k"):
+            return None
+        rest = args[i + 1:]
+        if not rest or (len(rest) == 1 and re.search(r"\s", rest[0])):
+            return None                                   # one string: an inline command line
+        return rest[0], rest[1:]
+    elif prog == "wsl":
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-d", "--distribution", "-u", "--user", "--cd") and i + 1 < len(args):
+                i += 2
+            elif a in ("-e", "--exec", "--"):
+                i += 1
+            else:
+                break
+    else:
+        return None
+    if i < len(args) and not args[i].startswith("-"):
+        return args[i], args[i + 1:]
+    return None
+
+
+_WRAPPERS = {"sudo", "env", "cmd", "wsl"} | _PLAIN_WRAPPERS | _OPTION_WRAPPERS
+
+
+def _powershell_pin(args):
+    i = 0
+    while i < len(args):
+        a = args[i].lower()
+        if a in ("-nologo", "-noprofile", "-noninteractive", "-nol", "-nop", "-noni"):
+            i += 1
+        elif a in ("-executionpolicy", "-ep") and i + 1 < len(args):
+            i += 2
+        elif a == "-file" and i + 1 < len(args):
+            return PIN_LOCAL
+        elif not a.startswith(("-", "/")):
+            return PIN_LOCAL                              # a script path given first
+        else:
+            return PIN_UNCLEAR                            # -Command, -EncodedCommand, anything else
+    return PIN_UNCLEAR
+
+
+_INTERPRETER_VALUE_OPTIONS = {
+    "python": {"-W", "-X", "-Q", "--check-hash-based-pycs"}, "py": {"-W", "-X", "-Q"}, "pypy": {"-W", "-X", "-Q"},
+    "node": {"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions",
+             "--input-type", "--title", "--env-file", "--stack-size"},
+    "nodejs": {"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions",
+               "--input-type", "--title", "--env-file", "--stack-size"},
+    "ruby": {"-I", "-r", "-C", "-x", "-E", "-W"}, "perl": {"-I", "-M", "-m", "-C", "-x"}, "php": {"-c", "-d", "-z"},
+}
+_BOOLEAN_LONG = re.compile(r"--(no-|enable-|trace-|inspect|expose-gc\Z|experimental-(?!loader\Z))")
+_PY_SHORT_FLAGS = re.compile(r"-[BEIOPRSbdiqsuvxV3]+\Z|-3(\.[0-9]+)?\Z|-V:\S+\Z")
+
+
+def _inline_or_fetching_interpreter(prog, args):
+    """True when the interpreter was handed code, a module that starts another launcher, or options that
+    cannot be told apart from a script. Options that take a value are skipped with their value, so a
+    mode flag after them is still found; an unknown option followed by a word is ambiguous."""
+    pattern = _INLINE_OPTION.get(prog)
+    if pattern is None:
+        return False
+    value_options = _INTERPRETER_VALUE_OPTIONS.get(prog, set())
+    is_python = prog in ("python", "py", "pypy")
+    i, maybe_value = 0, False
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("-") or a == "-":
+            return maybe_value                            # the script: ambiguous only after an unknown option
+        if pattern.match(a):
+            return True
+        if is_python and a == "-m":
+            return i + 1 < len(args) and args[i + 1].split(".")[0] in _PY_LAUNCHER_MODULES
+        if a in value_options:
+            i += 2
+            maybe_value = False
+            continue
+        known = (is_python and _PY_SHORT_FLAGS.match(a)) or "=" in a or a == "--" or _BOOLEAN_LONG.match(a)
+        maybe_value = not known
+        i += 1
+    return False
+
+
+def _names_a_launcher(args):
+    """True when any word of any argument is the name of a launcher, wrapper, shell or fetching program."""
+    known = (_NPM_LAUNCHERS | _PY_LAUNCHERS | _DOCKERS | _WRAPPERS | _SHELLS | _POWERSHELLS | _FETCHERS
+             | {"npm", "pnpm", "yarn", "bun", "pipx", "uv", "deno", "docker", "podman"})
+    for a in args:
+        for word in a.split():
+            if _program(word) in known:
+                return True
+    return False
+
+
+def _judge(command, args, depth):
+    # The command is judged as written: a command with a space around it is not a plain name.
+    if depth > 4 or not isinstance(command, str) or not _PLAIN_COMMAND.match(command):
+        return PIN_UNCLEAR
+    prog = _program(command)
+    base = prog.rstrip("0123456789.") or prog               # python3.14 -> python, bash5 -> bash
+    if prog in _NPM_LAUNCHERS:
+        pkg = _first_package(args, _NPM_PACKAGE_FLAGS, _NPM_VALUE_FLAGS, _NPM_BOOL_FLAGS, _NPM_STRING_FLAGS)
+        return _npm_spec_pin(pkg) if isinstance(pkg, str) and pkg else PIN_UNCLEAR
+    if (prog == "npm" and args[:1] == ["exec"]) or (prog in ("pnpm", "yarn") and args[:1] == ["dlx"]) \
+            or (prog == "bun" and args[:1] == ["x"]):
+        pkg = _first_package(args[1:], _NPM_PACKAGE_FLAGS, _NPM_VALUE_FLAGS, _NPM_BOOL_FLAGS, _NPM_STRING_FLAGS)
+        return _npm_spec_pin(pkg) if isinstance(pkg, str) and pkg else PIN_UNCLEAR
+    if prog in _PY_LAUNCHERS or (prog == "uv" and args[:2] == ["tool", "run"]) \
+            or (prog == "pipx" and args[:1] == ["run"]):
+        rest = args[2:] if prog == "uv" else args[1:] if prog == "pipx" else args
+        pkg = _first_package(rest, _PY_PACKAGE_FLAGS, _PY_VALUE_FLAGS, _PY_BOOL_FLAGS)
+        return _py_spec_pin(pkg) if pkg else PIN_UNCLEAR
+    if prog in _DOCKERS:
+        return _image_pin(args)
+    if prog in _WRAPPERS:
+        inner = _peel(prog, args)
+        return _judge(inner[0], inner[1], depth + 1) if inner else PIN_UNCLEAR
+    if base in _SHELLS:
+        return PIN_LOCAL if args and not args[0].startswith("-") else PIN_UNCLEAR
+    if base in _POWERSHELLS:
+        return _powershell_pin(args)
+    if prog in _FETCHERS or prog in _DISPATCHERS or _inline_or_fetching_interpreter(base, args):
+        return PIN_UNCLEAR
+    if _names_a_launcher(args):
+        return PIN_UNCLEAR                                # a program we do not know, handed a launcher's name
+    return PIN_LOCAL
+
+
+def version_pin(spec):
+    """One of the five words above, read from one settings entry and nothing else.
+
+    A wrapped entry (it carries our marker and the installer's own start, `-m sunglasses.proxy --`) is judged by the server it wraps, because
+    that is the server the user chose. A URL says `remote`. The package launchers (npx, bunx, pnpx,
+    npm exec, pnpm dlx, yarn dlx, bun x, uvx, pipx run, uv tool run) say whether the package argument
+    names an exact version. A wrapper in front of a launcher (sudo, env, cmd /c, wsl and the like) is
+    peeled when the words after it are a plain list; a shell or an interpreter handed code, a program
+    that fetches what it runs, and a command written as one string are `cannot tell`. `local program`
+    is a path or plain program name that starts a program on this machine, and says nothing about what
+    that program fetches, and is not said of a program handed the name of a launcher. An entry with a
+    nonblank command is judged by its command even if it also holds a URL (the proxy and the agent list
+    read it the same way); a URL string that is blank says nothing. Never raises.
+    """
+    try:
+        if not isinstance(spec, dict):
+            return PIN_UNCLEAR
+        command, args = spec.get("command"), spec.get("args")
+        if not isinstance(command, str) or not command.strip():
+            for field_name in ("url", "httpUrl", "serverUrl"):
+                if isinstance(spec.get(field_name), str) and spec[field_name].strip():
+                    return PIN_REMOTE
+            return PIN_UNCLEAR
+        if args is None:
+            args = []
+        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+            return PIN_UNCLEAR                              # arguments that are not a list of words
+        if isinstance(spec.get(_install.MARKER), dict):
+            # Our own wrapper: the marker AND the exact start the installer writes (`-m sunglasses.proxy --`
+            # in one of the three accepted forms). A marker beside any other command is only a key.
+            for form in _install._accepted_launches():
+                if args[:len(form) + 1] == [*form, "--"]:
+                    inner = args[len(form) + 1:]
+                    if not inner:
+                        return PIN_UNCLEAR
+                    command, args = inner[0], inner[1:]
+                    break
+        return _judge(command, args, 0)
+    except Exception:
+        return PIN_UNCLEAR
+
+
 @dataclass
 class Entry:
     """One server in one source. `passed` defaults to False because nothing has
@@ -139,6 +587,11 @@ class Entry:
     result: str = NOT_RUN
     # "OLD" for a WRAPPED entry that still starts the proxy with the bare `-m` form.
     launch: str = ""
+    # What the entry's own text says about its version (one of the PIN_ words), the file it
+    # is in, and the key that holds it. Read from the file; nothing was started to learn them.
+    pin: str = ""
+    path: str = ""
+    key: str = ""
 
 
 @dataclass
@@ -391,7 +844,8 @@ def read_sources(sources=None, artifact=None, artifact_sha=None, hash_of=None):
             state = _install.classify(spec, artifact=artifact)
             entries.append(Entry(
                 name=name, source=label, state=state,
-                launch=_install.launch_form(spec) if state == WRAPPED and _install.launch_form(spec) == "OLD" else ""))
+                launch=_install.launch_form(spec) if state == WRAPPED and _install.launch_form(spec) == "OLD" else "",
+                pin=version_pin(spec), path=str(path), key="mcpServers"))
     return entries, unreadable
 
 
@@ -405,7 +859,8 @@ def aggregate(sources_readable, entries, unreadable=()) -> Outcome:
                     "result": e.result}
                    for e in entries if e.state == WRAPPED]
     inventory = [{"name": e.name, "source": e.source, "state": e.state,
-                  **({"launch": e.launch} if e.launch else {})}
+                  **({"launch": e.launch} if e.launch else {}),
+                  **({"version": e.pin, "file": e.path, "key": e.key} if e.pin else {})}
                  for e in entries]
     # An unreadable source is NAMED, never omitted. Omitting it is how a file
     # we could not open becomes, in a reader's head, a file with nothing in it.
