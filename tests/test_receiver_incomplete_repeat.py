@@ -22,6 +22,7 @@ def _incomplete(*a):
 
 def _bent(report, change):
     doc = json.loads(report.read_text())
+    doc["scanned"] = dict(doc["scanned"], files_incomplete=1)          # the report names the one file the scan did not finish, as this repeat does
     change(doc)
     return doc
 
