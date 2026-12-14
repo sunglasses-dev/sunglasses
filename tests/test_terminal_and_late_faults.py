@@ -82,7 +82,7 @@ def test_a_temporary_file_left_by_a_failed_cleanup_is_removed_and_the_report_is_
 
 @pytest.mark.parametrize("signal", [KeyboardInterrupt(), SystemExit(9)], ids=["interrupt", "exit"])
 @pytest.mark.parametrize("which", ["badge", "report"])
-def test_an_interrupt_or_an_exit_passes_through_and_leaves_no_part_of_a_file(monkeypatch, tmp_path, project, signal, which):
+def test_an_interrupt_ends_the_run_with_130_and_an_exit_passes_through_and_neither_leaves_part_of_a_file(monkeypatch, tmp_path, project, signal, which):
     keys.init(tmp_path / "home")
     target = tmp_path / ("g.svg" if which == "badge" else "report.json")
 
@@ -90,17 +90,14 @@ def test_an_interrupt_or_an_exit_passes_through_and_leaves_no_part_of_a_file(mon
         raise signal
     monkeypatch.setattr(cli, "_write_badge" if which == "badge" else "_write_report_file", stop)
     argv = [str(project), "--no-machine", "--date", "2026-12-15", "--" + which, str(target)]
-    try:
-        code, out, err = _run(monkeypatch, tmp_path, _unlocked(), *argv)
-    except KeyboardInterrupt:
-        code, out = "interrupt", ""
-    assert code in ("interrupt", 9) and out == "" and not target.exists()                 # nothing is printed, no part of a file is left
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), *argv)
+    assert code == (130 if isinstance(signal, KeyboardInterrupt) else 9) and out == "" and not target.exists()    # nothing is printed, no part of a file is left
     assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []
 
 
-def test_the_help_says_a_whole_file_is_never_called_not_written_and_what_an_interrupt_does(capsys):
+def test_the_help_says_a_whole_file_is_never_called_not_written_and_what_ctrl_c_does(capsys):
     with pytest.raises(SystemExit):
         sys.argv = ["sunglasses", "grade", "--help"]
         cli.main()
     text = " ".join(capsys.readouterr().out.split())
-    assert "one that is whole on disk is never called not written" in text and "An interrupt (Ctrl-C) or an exit asked for from outside ends the run at once" in text
+    assert "one that is whole on disk is never called not written" in text and "Ctrl-C ends the run with one line and no traceback, exit 130" in text
