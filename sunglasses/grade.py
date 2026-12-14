@@ -131,7 +131,9 @@ NOT_GRADED_REASONS = {
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
     "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
     "not_text": ("file", "opens with a UTF-16 or UTF-32 mark or holds NUL bytes, so it cannot be graded as text; it is named and not graded"),
-    "submodule_empty": ("folder", "an empty folder whose name appears in the submodule list file; a submodule that was not fetched leaves exactly this"),
+    "submodule_empty": ("folder", "a submodule named in .gitmodules whose folder holds no files here"),
+    "submodule_list_unsure": ("file", "a submodule list this grade does not read with certainty: it is not written in the form git itself writes, so it is named and not read"),
+    "submodule_empty_unsure": ("folder", "an empty folder, named because the submodule list beside it is a submodule list this grade does not read with certainty"),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
     "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
     "scanner_skip": ("file", "the scan declined it, read it only in part, or stopped on it at its time limit"),
@@ -707,7 +709,7 @@ def _date_words(doc):
 
 _CUT_REASONS = ("names_cut", "names_cut_listed")
 # The reasons whose name is a folder (or a submodule folder), not a file: the first line counts these as folders.
-_FOLDER_REASONS = ("excluded", "folder_link", "folder_unreadable", "submodule_empty", "link_left_out_name")
+_FOLDER_REASONS = ("excluded", "folder_link", "folder_unreadable", "submodule_empty", "submodule_empty_unsure", "link_left_out_name")
 
 
 def _cut_count(name, reason):

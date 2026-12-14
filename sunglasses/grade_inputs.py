@@ -719,23 +719,26 @@ def _is_not_text(data):
 
 
 _MAX_GITMODULES = 2 * 1024 * 1024       # the submodule list is read this far; a longer file is read in part, and said so
+_MAX_SUBMODULE_PATHS = 20_000           # paths read from the list; past it the list is read in part, and said so
 MAX_EMPTY_FOLDERS = 200_000             # empty folders remembered while the walk goes on; past it the list is read in part, and said so
 
-# The submodule list is NOT parsed: no path is read out of it, so no spelling of one can hide a folder and none can accuse another. A submodule that was
-# not fetched leaves an empty folder (or one that holds only its git link), and that is what the walk looks for. When the folder holds a submodule
-# list, an empty folder is named when its own name, folded to one case with every blank taken out, appears anywhere in the list's text folded the same
-# way; that can name more folders than the list does, never fewer. A list with a quote or a backslash outside the section lines git writes, or any
-# byte outside plain printable ASCII, tab and line ends, may spell a path in a way a plain search would not find, so for it every empty folder is named.
-_NOT_PLAIN_BYTE = re.compile(rb"[^\t\n\r -~]")
-_QUOTE_OR_BACKSLASH = re.compile(rb'["\\]')
-# The section line git writes itself puts the submodule's name in quotes; that quote is not a spelling of a path, so a line of exactly that shape
-# is set aside before the quote and backslash check (a name with a backslash or a second quote in it is not set aside).
-_SECTION_LINE = re.compile(rb'^[ \t]*\[submodule "[^"\\\r\n]*"\][ \t]*\r?$', re.M)
-
-
-def _squash(text):
-    """The text in one case with every blank taken out: what a folder name and the list's text are compared in."""
-    return "".join(text.casefold().split())
+# The submodule list is read by an allow-list: a file of plain printable ASCII, tab, line feed and carriage return + line feed, whose every line is one
+# of these, and nothing else is read at all:
+#   - a section line in the one form git writes, [submodule "name"] (the name holds no quote and no backslash), blanks or a comment after it;
+#   - a whole-line comment (a blank, then # or ;), blank lines;
+#   - key = value, where the value is plain (no quote, no backslash; a # or a ; ends it, blanks at both ends are not part of it) or is git's own
+#     quoted form (the whole value in double quotes, the only escapes \" and \\, every blank kept, a comment may follow the closing quote).
+# The paths of such a file are taken exactly as spelled. Any other file (a byte outside that range, a byte order mark, a quote or a backslash
+# anywhere else in a value, another section, a key with no value, an empty value, a line that ends in a backslash, a carriage return that does
+# not end its line) is not guessed at: the list is named as one this grade is unsure of, and then every empty folder the walk
+# meets is named with that same sentence. The reader is never taught more of git's grammar than this.
+_PLAIN_BYTES = re.compile(rb"[\t\n\r -~]*\Z")
+_SECTION_LINE = re.compile(r'[ \t]*\[submodule "[^"\\]+"\][ \t]*(?:[#;].*)?\Z')
+_KEY_LINE = re.compile(r"[ \t]*([A-Za-z][A-Za-z0-9-]*)[ \t]*=[ \t]*(.*)\Z")
+_COMMENT_LINE = re.compile(r"[ \t]*[#;]")
+_QUOTED_VALUE = re.compile(r'"((?:[^"\\]|\\["\\])*)"[ \t]*(?:[#;].*)?\Z')
+_PLAIN_VALUE = re.compile(r"([^\"\\#;]*)(?:[#;].*)?\Z")
+_ESCAPE = re.compile(r'\\(["\\])')
 
 
 def _is_empty_folder(here, dirs, files):
@@ -745,10 +748,71 @@ def _is_empty_folder(here, dirs, files):
     return not files or stat.S_ISREG(os.lstat(os.path.join(here, ".git")).st_mode)
 
 
+def _value(text):
+    """The value of a `key = value` line when it is in one of the two forms this reader takes, else None."""
+    if text.startswith('"'):
+        got = _QUOTED_VALUE.match(text)
+        return _ESCAPE.sub(r"\1", got.group(1)) if got and got.group(1) else None
+    got = _PLAIN_VALUE.match(text)
+    return got.group(1).strip(" \t") or None if got else None
+
+
+def _submodule_paths(text):
+    """(paths, state, cut) for the text of a `.gitmodules` file. `state` is "ok" when every line is in one of the forms above and `paths` holds
+    each `path` value of its submodule sections, as spelled; "unsure" when any line is in another form, and then `paths` is empty. `cut` is True
+    past the limit on how many paths are read."""
+    if not _PLAIN_BYTES.match(text.encode("utf-8", "replace")) or not text.isascii():
+        return [], "unsure", False
+    paths, in_submodule = [], False
+    for raw in text.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if "\r" in line or line.endswith("\\"):
+            return [], "unsure", False                      # a carriage return that does not end the line; a line that ends in a backslash
+        if not line.strip(" \t"):
+            continue
+        if _COMMENT_LINE.match(line):
+            continue
+        if _SECTION_LINE.match(line):
+            in_submodule = True
+            continue
+        key = _KEY_LINE.match(line)
+        value = _value(key.group(2)) if key else None
+        if key is None or value is None or not in_submodule:
+            return [], "unsure", False
+        if key.group(1).lower() == "path":
+            paths.append(value)
+            if len(paths) > _MAX_SUBMODULE_PATHS:
+                return paths[:_MAX_SUBMODULE_PATHS], "ok", True
+    return paths, "ok", False
+
+
+def _folder_state(root, parts):
+    """"empty" when the folder is not there, is not a folder, holds nothing, or holds nothing but a git entry (a submodule that was not
+    fetched leaves exactly this); "held" when it holds anything else; "skip" when a part of the way is a link or something cannot be looked at:
+    not looked at, never listed here."""
+    here = root
+    try:
+        for part in parts:
+            here = os.path.join(here, part)
+            try:
+                mode = os.lstat(here).st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                return "empty"
+            if stat.S_ISLNK(mode):
+                return "skip"
+            if not stat.S_ISDIR(mode):
+                return "empty"
+        return "held" if any(n != ".git" for n in os.listdir(here)) else "empty"
+    except OSError:
+        return "skip"
+
+
 def _name_unfetched_submodules(st_out, root, empties, too_many):
-    """When the folder holds a submodule list, name the empty folders the walk met that it may stand for (see above). The list itself is
-    named in the files read, with the hash of the bytes read, so a receiver sees it appear, vanish or change by name and hash. A list that cannot
-    be opened is named itself, so a list that could not be read is never taken for an empty one."""
+    """A submodule list in the folder: each path it names whose folder is not there, is not a folder, is empty or holds nothing but a git entry is
+    named by that path, wherever it sits, also under a name the walk leaves out. A list this grade is unsure of is named itself,
+    and then every empty folder the walk met is named. The list is also named in the files read, with the hash of the bytes read, so a receiver
+    sees it appear, vanish or change by name and hash. A list that cannot be opened is named itself, so a list that could not be read is never
+    taken for an empty one."""
     path = os.path.join(root, ".gitmodules")
     try:
         got = _read_bounded(path, _MAX_GITMODULES, partial=True)      # opened once, no link followed, never blocks, a plain file only
@@ -764,16 +828,30 @@ def _name_unfetched_submodules(st_out, root, empties, too_many):
         return
     data, _ident, truncated = got
     st_out.read_files.append((".gitmodules", "agent_configs", hashlib.sha256(data).hexdigest()))
-    if truncated or too_many:
+    if truncated:
+        data = data[:data.rfind(b"\n") + 1]                 # the last line of a file read in part may be cut in the middle
+    paths, state, cut = _submodule_paths(data.decode("utf-8", "replace"))
+    if state == "unsure":
+        st_out.not_graded.append((".gitmodules", "submodule_list_unsure"))
+        st_out.skipped += 1
+        if too_many:
+            st_out.not_graded.append((".gitmodules", "read_in_part"))
+            st_out.skipped += 1
+        for rel in empties:
+            st_out.not_graded.append((rel, "submodule_empty_unsure"))
+        return
+    if truncated or cut:
         st_out.not_graded.append((".gitmodules", "read_in_part"))
         st_out.skipped += 1
-    plain = (not (truncated or too_many) and not _NOT_PLAIN_BYTE.search(data)
-             and not _QUOTE_OR_BACKSLASH.search(_SECTION_LINE.sub(b"", data)))
-    squashed = _squash(data.decode("ascii")) if plain else ""
-    for rel in empties:
-        if plain and _squash(rel.rsplit("/", 1)[-1]) not in squashed:
+    seen = set()
+    for raw in paths:
+        parts = [p for p in raw.rstrip("/").split("/") if p not in ("", ".")]
+        rel = "/".join(parts)
+        if not parts or raw.startswith(("/", "\\")) or rel in seen or ".." in parts or "\x00" in rel:
             continue
-        st_out.not_graded.append((rel, "submodule_empty"))
+        seen.add(rel)
+        if _folder_state(root, parts) == "empty":
+            st_out.not_graded.append((rel, "submodule_empty"))
 
 
 # The few PYTHON* variables a child may keep: they change how text is decoded or written, never what is imported or run at start-up.
