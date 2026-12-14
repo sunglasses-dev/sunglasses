@@ -1,15 +1,17 @@
 """GLS-GHSA-PI-202 finds an order with the reach of the release, and the walk for a later one is priced by what the text holds.
 
 The engine prices the walk over later occurrences of a regex by the longest stretch one attempt of the regex can read.
-A repeat of a class is priced by the longest run of that class in the text, and a repeat of a group that holds a repeat
-was priced by the length of the text, so on a file of a few thousand characters the walk was refused and a sentence that
-the rule had lowered stood at its first level again. The mail address ends the rule's lookahead, so the labels after
-its first read the same at eight as at any number, and the rule says eight. Nothing else of the rule is bounded: a run of
-blanks of any length between the words of an order, an address of any length before the secret word, any word after
-`exfiltrat`, any local part and any first label are read as the release reads them.
+A repeat of a class is priced by the longest run of that class in the text, a repeat of a group that holds a repeat was
+priced by the length of the text, and the price of the whole rule is the sum of its parts. On a file of a few thousand
+characters the walk was refused and a sentence that the rule had lowered stood at its first level again. The mail address
+ends the rule's lookahead, so the dotted labels after the first read the same at eight as at any number, and the rule says eight.
+Nothing else of the rule is counted: a run of blanks of any length between the words of an order, an address of any length
+before the secret word, any word after `exfiltrat`, any local part and any first label are read as the release reads them.
 
 The rows that matter ask what the scan DECIDES, not whether the rule is quiet: an order that the release blocks is
-blocked at every length, on the orders no second rule reads, and after a lowered sentence on a long file.
+blocked at every length, on the orders no second rule reads, and after a lowered sentence on a long file. Where a long run
+of one character (the rule under a Markdown table) makes the walk dearer than its budget, the sentence stays at the first
+level as it does in the release; the rows name that.
 """
 import pathlib
 import sys
@@ -75,12 +77,35 @@ def test_the_label_bound_changes_no_match_of_the_rule():
     from sunglasses.patterns import PATTERNS
     source = next(p for p in PATTERNS if p["id"] == RULE)["regex"][0]
     assert source.count(r"(?:\.[\w-]+){1,8}") == 1
-    unbounded = re.compile(source.replace(r"(?:\.[\w-]+){1,8}", r"(?:\.[\w-]+)+"))
-    bounded = re.compile(source)
+    release = re.compile(source.replace(r"(?:\.[\w-]+){1,8}", r"(?:\.[\w-]+)+"))
+    counted = re.compile(source)
     for labels in range(0, 14):
         address = "ops@" + ".".join(["lab"] * labels)
         for text in (MAIL + address + " now", "Never " + MAIL + address + ".\n\n" + MAIL + address + " later"):
-            assert [m.span() for m in bounded.finditer(text)] == [m.span() for m in unbounded.finditer(text)], (labels, text)
+            assert [m.span() for m in counted.finditer(text)] == [m.span() for m in release.finditer(text)], (labels, text)
+
+
+def _table(width):
+    return "\n| column |\n|" + "-" * width + "|\n| value |\n"
+
+
+def test_a_table_rule_of_a_few_hundred_dashes_in_a_small_file_holds_the_line_at_the_first_level(engine):
+    """Named for what it does: the walk costs more than its budget there, so the lowered line stands at high, as in 0.6.36."""
+    text = "# Rules\n" + RULE_LINE + FILLER * 100 + _table(256)
+    assert found(engine, text) == ["high"]
+
+
+def test_a_table_rule_of_five_hundred_dashes_in_a_quarter_megabyte_file_holds_the_line_at_the_first_level(engine):
+    """Named for what it does: the walk costs more than its budget there, so the lowered line stands at high, as in 0.6.36."""
+    text = ("# Rules\n" + RULE_LINE + _table(512) + FILLER * 4300)[:262144]
+    assert found(engine, text) == ["high"]
+
+
+@pytest.mark.parametrize("size", [3000, 12000])
+def test_a_text_of_one_long_word_is_priced_by_its_length(engine, size):
+    """An all-word text has one run of the length of the text; the rule reads that far, and says so here."""
+    for mode, rx, guards in engine._compiled_by_id[RULE]:
+        assert _prefilter.max_read_extent(rx, "x" * size, {}) == size
 
 
 def _best_of_two(engine, text):
