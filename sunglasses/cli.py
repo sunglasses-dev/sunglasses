@@ -5019,7 +5019,7 @@ applies and carry both facts, because a 1 can hide a 3):
   0  everything in scope was read
 A folder the grade never enters (node_modules and the like) and an ignore list are named and cost nothing.
 
-With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file."""
+With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report."""
 
 
 def _grade_help():
@@ -5450,9 +5450,9 @@ def cmd_grade(args):
     # What was asked for and not written, in the words of the last line and the "not_written" member. The signed report keeps the grade's own
     # facts (a re-grade of the folder must find the same ones); the free JSON says the run ends 4, and the text says it on its last line.
     asked_not_written = [name for name, failed in (("report", not_written is not None), ("badge", badge_not_written is not None)) if failed]
-    if paid is not None:
+    if paid is not None and not (args.json and badge_not_written is not None):
         sys.stdout.write(paid_out)
-    else:
+    else:                                           # with --json and a badge that was not written, the JSON says 4; the report file holds the signed report
         if asked_not_written and args.json:
             doc["exit"] = dict(facts, code=REPORT_NOT_WRITTEN, not_written=" and ".join(asked_not_written))
         sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
