@@ -65,7 +65,7 @@ def test_with_json_a_written_report_and_a_badge_that_was_written_print_the_signe
 ])
 def test_the_approval_settings_of_codex_and_cursor_are_judged_and_the_sentence_names_them(monkeypatch, tmp_path, name, files):
     sentence = grade.LIMIT_OTHER_TOOLS_SWITCH
-    assert "Claude Code, Codex and Cursor" in sentence and "judged" in sentence
+    assert all(tool in sentence for tool in ("claude-code", "codex", "cursor")) and "not judged" in sentence
     code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(_make_folder(tmp_path / "p", files)), *DATE, "--json")
     doc = json.loads(out)
     assert doc["letter"] in ("D", "F") and sentence in doc["known_limits"], (name, doc["letter"])
@@ -125,3 +125,27 @@ def test_a_pattern_that_is_not_in_display_form_at_a_shorter_length_still_gets_th
     root, report, fp = _make(monkeypatch, tmp_path, dict(FILES, **{"legacy/CLAUDE.md": "left out\n"}), "--exclude", "legacy*")
     result = _compare(report, root, lambda d: d["rule_set_flags"].update(exclude=["a\\q"]))
     assert "not written the way the grade writes one" in " ".join(result.lines)
+
+
+# ---- the sentence about another tool's switch is built from the locations table, and a switch that is judged is in a tool the sentence names
+
+def test_the_sentence_names_exactly_the_tools_that_have_a_settings_file_of_a_kind_the_reader_reads():
+    from sunglasses import grade_agent_locations as loc
+    named = grade._tools_whose_settings_are_read().split(", ")
+    expected = {r.tool for r in loc.LOCATIONS if r.kind in ("settings", "mcp", "hooks", "approvals") and not r.is_dir
+                and r.path.lower().endswith((".json", ".jsonc", ".toml"))}
+    assert set(named) == expected and named == sorted(named)
+    assert all(tool in grade.LIMIT_OTHER_TOOLS_SWITCH for tool in named)
+
+
+@pytest.mark.parametrize("tool,path,body", [
+    ("gemini-cli", ".gemini/settings.json", {"approvalMode": "yolo"}),
+    ("zed", ".zed/settings.json", {"defaultMode": "by" + "passPermissions"}),
+    ("opencode", "opencode.json", {"permissionMode": "by" + "passPermissions"}),
+    ("cursor", ".cursor/cli.json", {"permissions": {"allow": ["Shell(*)"]}}),
+])
+def test_a_switch_in_the_settings_file_of_a_tool_the_sentence_names_is_judged(monkeypatch, tmp_path, tool, path, body):
+    assert tool in grade.LIMIT_OTHER_TOOLS_SWITCH
+    code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(_make_folder(tmp_path / "p", {"CLAUDE.md": CLEAN, path: json.dumps(body)})), *DATE, "--json")
+    doc = json.loads(out)
+    assert doc["letter"] in ("D", "F") and any(r["key"] == "approvals_off" and r["state"] == "fail" for r in doc["checks"])

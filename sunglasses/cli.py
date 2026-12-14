@@ -4659,7 +4659,7 @@ def main():
         sys.exit(refused)
     if args.command != "grade":                      # the grade refuses in its own words (and in JSON when asked) below
         from ._launch import refuse_if_overridden
-        refused = refuse_if_overridden(args.command)
+        refused = refuse_if_overridden(args.command, args=args)
         if refused is not None:
             sys.exit(refused)
 

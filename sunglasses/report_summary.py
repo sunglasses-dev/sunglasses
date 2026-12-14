@@ -49,6 +49,12 @@ def lines(doc) -> tuple:
         out.append("graded     " + _STATE_LINES[state])
     parts = []
     read = _count(_member(doc, "files_read").get("count"))
+    counts = doc.get("read_counts")
+    if isinstance(counts, dict):
+        # The grade's own count of the files it read: a file that was listed and named as not graded (a text it could not decode) is not in it.
+        staged = [_count(counts.get(k)) for k in ("instruction_files_read", "config_files_read")]
+        if None not in staged:
+            read = sum(staged)
     if read is not None:
         parts.append("%d file(s) read" % read)
     left = _count(_member(doc, "not_graded").get("count"))

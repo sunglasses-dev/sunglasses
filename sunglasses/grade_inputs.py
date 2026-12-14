@@ -66,7 +66,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "renamed")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "renamed", "aliases", "recorded", "cut_files")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -84,6 +84,9 @@ class Staged:
         self.inspected = 0          # instruction files on which at least one check finished
         self.finished_other = 0     # config files and scripts on which the config check or the script check finished
         self.renamed = {}           # {name in the staging copy: the file's real name}: a folder the scan's own walk skips is given another name there
+        self.aliases = {}           # {real folder path: the name it has in the staging copy}, for the folders just named
+        self.recorded = 0           # failing lines kept so far for the whole run (MAX_RECORDED_LINES)
+        self.cut_files = set()      # files whose failing lines were cut at a limit: each is named as read in part
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -153,28 +156,37 @@ def _read_bounded(source, limit, partial=False):
 # them is copied under another folder name, so the scan reads it, and the name is put back on whatever the scan says of it.
 _SCAN_SKIPS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", ".env", "vendor", "dist", "build", ".next", ".nuxt", "coverage",
                          ".tox", ".mypy_cache", ".pytest_cache", "egg-info"})
-_ALIAS_MARK = "~"
-
-
 def _scan_skips(name):
     return name in _SCAN_SKIPS or name.endswith(".egg-info")
 
 
-def staging_name(rel):
-    """The name a file is copied under for the scan: a folder name the scan skips gets a mark, nothing else changes."""
+def copy_name(dest, rel, root, aliases):
+    """The name a file is copied under in `dest`. A folder the scan's own walk skips by name gets a short name of ours instead (`~1`, `~2`, ...),
+    the same one for every file of that folder, and the real name is put back in the result through the table that comes with it. The alias is
+    never built from the real name, so a real name that is taken, or one that leaves no room to add to it, cannot get in the way; it is chosen
+    to differ from every name that stands beside that folder in the graded folder and from the other aliases beside it. `aliases` is
+    {real folder path: alias}, kept by the caller for the whole run."""
     parts = rel.split("/")
-    return "/".join([p + _ALIAS_MARK if _scan_skips(p) else p for p in parts[:-1]] + parts[-1:])
-
-
-def copy_name(dest, rel):
-    """The name a file is copied under in `dest`: staging_name(rel), and when that name is already taken (a real folder called build~ beside
-    build), one more mark on its last folder name, until a free one. Two files never share a copy, so a name maps back to one file."""
-    name, marks = staging_name(rel), 1
-    parts = name.split("/")
-    while os.path.lexists(os.path.join(dest, *name.split("/"))) and len(parts) > 1:
-        marks += 1
-        name = "/".join(parts[:-2] + [parts[-2].rstrip(_ALIAS_MARK) + _ALIAS_MARK * marks, parts[-1]])
-    return name
+    out = []
+    for i, part in enumerate(parts[:-1]):
+        if not _scan_skips(part):
+            out.append(part)
+            continue
+        real = "/".join(parts[:i + 1])
+        alias = aliases.get(real)
+        if alias is None:
+            parent = "/".join(parts[:i])
+            beside = {a for r, a in aliases.items() if r.rpartition("/")[0] == parent}
+            try:
+                beside.update(os.listdir(os.path.join(root, *parts[:i]) if i else root))
+            except OSError:
+                pass
+            n = 1
+            while "~%d" % n in beside:
+                n += 1
+            alias = aliases[real] = "~%d" % n
+        out.append(alias)
+    return "/".join(out + parts[-1:])
 
 
 def restore_names(doc, renamed):
@@ -216,6 +228,26 @@ def _inside(real, root_real):
     return real == root_real or real.startswith(root_real.rstrip(os.sep) + os.sep)
 
 
+MAX_RECORDED_LINES = 1_000_000          # failing lines kept for the whole run; past it a file's lines are cut and the file is named as read in part
+
+
+def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
+    """Keep a check's failing lines for one file. A list that reached its own limit, or that the run's budget cannot hold, is cut, and the file is
+    named as read in part, so a count printed beside the list is never one taken after a silent cut."""
+    from . import grade_checks as _gc
+    room = max(0, MAX_RECORDED_LINES - st_out.recorded)
+    cut = len(lines) >= (_gc.MAX_EVIDENCE if cap is None else cap) or len(lines) > room
+    lines = list(lines)[:room]
+    st_out.recorded += len(lines)
+    if cut and rel not in st_out.cut_files:
+        st_out.cut_files.add(rel)
+        st_out.not_graded.append((rel, "read_in_part"))
+        st_out.skipped += 1
+    if lines:
+        (st_out.notes if notes else st_out.checks)[key][rel] = lines
+    return cut
+
+
 def _run_checks(st_out, rel, data):
     from . import grade_checks as _gc
     left = CHECK_SECONDS_TOTAL - st_out.check_seconds
@@ -244,7 +276,7 @@ def _run_checks(st_out, rel, data):
         else:
             finished = True
             if lines:
-                st_out.checks[key][rel] = list(lines)
+                _record_lines(st_out, key, rel, lines)
     if finished:
         st_out.inspected += 1
     if timed_out:
@@ -261,7 +293,7 @@ def _run_checks(st_out, rel, data):
     text = data.decode("utf-8", errors="replace")
     for key, lines in _gc.run_notes(text, {k: v for k, v in results.items() if isinstance(v, list)}).items():
         if st_out.checks.get(key) is not None:
-            st_out.notes[key][rel] = lines
+            _record_lines(st_out, key, rel, lines, notes=True)
 
 
 _NOT_WALKED = frozenset({".git", "__pycache__"})
@@ -443,10 +475,13 @@ def _run_config_check(st_out, rel, data):
                 st_out.not_finished[key].add(rel)         # it broke on this file: not a pass, and nothing else is dropped
         st_out.not_graded.append((rel, "check_not_finished"))
         return
+    cut = False
     for key, lines in found.items():
         if st_out.checks.get(key) is None:
             continue                                      # a check this build does not have, or one that did not run
-        st_out.checks[key][rel] = sorted(set(st_out.checks[key].get(rel, [])) | set(lines))
+        cut = _record_lines(st_out, key, rel, sorted(set(st_out.checks[key].get(rel, [])) | set(lines)), cap=_cc.MAX_LINES) or cut
+    if cut:
+        return                                            # named as read in part by _record_lines: the config check did not finish on this file
     if _cc.read_in_part(data.decode("utf-8", errors="replace"), rel):
         st_out.not_graded.append((rel, "read_in_part"))   # a string or a nesting past what the reader follows: said, not silent
         st_out.skipped += 1
@@ -628,7 +663,7 @@ def stage_files(root, dest, exclude=(), observe_only=False):
                 if truncated:
                     left("too_large", "skipped")             # the scan reads no more than its own limit: not copied, listed
                 else:
-                    copy_as = copy_name(dest, rel)
+                    copy_as = copy_name(dest, rel, root, st_out.aliases)
                     try:
                         _write_new(os.path.join(dest, *copy_as.split("/")), data)
                         if copy_as != rel:
@@ -667,85 +702,47 @@ def _is_not_text(data):
 
 _MAX_GITMODULES = 2 * 1024 * 1024       # as large as an instruction file may be; past it the file is read in part, and said so
 _MAX_SUBMODULE_PATHS = 2000              # as many as the grade reads files; past it the list is read in part, and said so
-_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", "\\": "\\", '"': '"'}
 
 
-def _config_value(text):
-    """The value of a git config line: quoted and bare parts joined, escapes undone inside quotes, a comment (# or ;) outside quotes
-    ending it, the space around it trimmed."""
-    out, quoted, i = [], False, 0
-    while i < len(text):
-        c = text[i]
-        if quoted:
-            if c == "\\" and i + 1 < len(text):
-                out.append(_ESCAPES.get(text[i + 1], text[i + 1]))
-                i += 2
-                continue
-            if c == '"':
-                quoted = False
-            else:
-                out.append(c)
-        elif c == '"':
-            quoted = True
-        elif c in "#;":
-            break
-        else:
-            out.append(c)
-        i += 1
-    return "".join(out).strip()
-
-
-def _config_lines(text):
-    """The logical lines of a git config file: a line ends at a line feed, and one that ends in a backslash goes on to the next."""
-    pending = ""
-    if text.startswith("\ufeff"):
-        text = text[1:]                    # git skips one byte-order mark at the start of a config file
-    for raw in text.split("\n"):           # git ends a line at a line feed only: a form feed, a vertical tab or U+2028 stays inside the line
-        line = raw.rstrip("\r")
-        if line.endswith("\\") and (len(line) - len(line.rstrip("\\"))) % 2 == 1:
-            pending += line[:-1]
-            continue
-        yield pending + line
-        pending = ""
-    if pending:
-        yield pending
+# The one form of `.gitmodules` this reader accepts is the form git itself writes: a `[submodule "name"]` line, then indented `key = value` lines,
+# whole-line comments, blank lines; plain characters only; a line ends at a line feed (a carriage return only just before it). Anything else
+# (a quote or an escape in a value, a comment or a value that ends in a backslash, a key on the section line, another section, a byte order
+# mark, a character past the printable ASCII range) is a spelling git may read some other way than this reader does, so the file is named as a submodule
+# list this reader cannot vouch for, and the letter is capped. The reader is never taught more of git's grammar.
+_PLAIN_TEXT = re.compile(r"[\t\n\r -~]*\Z")
+_SUBMODULE_SECTION = re.compile(r'\[submodule "[ !#-\[\]-~]+"\]\Z')
+_PLAIN_KEY_LINE = re.compile(r"[ \t]*([A-Za-z][A-Za-z0-9-]*)[ \t]*=[ \t]*([!$-:<-\[\]-~](?:[ \t]*[!$-:<-\[\]-~])*)\Z")
+_COMMENT_LINE = re.compile(r"[ \t]*[#;]")
 
 
 def _submodule_paths(text):
-    """Every `path` value of a [submodule ...] section, read the way git reads a config file: section and key names in any case, any
-    spacing, a key on the section line, quoted values, comments, continued lines. Returns (paths, cut): `cut` is True past the limit."""
+    """(paths, state, cut) for the text of a `.gitmodules` file. `state` is "ok" when every line is in the form git itself writes and `paths`
+    holds each `path` value of its submodule sections; "unsure" when any line is in another form, and then `paths` is empty. `cut` is True
+    past the limit on how many paths are read."""
+    if not _PLAIN_TEXT.match(text):
+        return [], "unsure", False
     paths, in_submodule = [], False
-    for logical in _config_lines(text):
-        rest = logical.lstrip()
-        while rest:
-            if rest[0] in "#;":
-                break
-            if rest[0] == "[":
-                end, quoted, k = None, False, 1
-                while k < len(rest):
-                    ch = rest[k]
-                    if quoted and ch == "\\":
-                        k += 2
-                        continue
-                    if ch == '"':
-                        quoted = not quoted
-                    elif ch == "]" and not quoted:
-                        end = k
-                        break
-                    k += 1
-                if end is None:
-                    break
-                head = rest[1:end].strip().split('"', 1)[0].strip().split(".", 1)[0].strip().lower()
-                in_submodule = head == "submodule"
-                rest = rest[end + 1:].lstrip()
-                continue
-            name = re.match(r"([A-Za-z][A-Za-z0-9-]*)\s*(=)?", rest)
-            if name and in_submodule and name.group(2) and name.group(1).lower() == "path":
-                paths.append(_config_value(rest[name.end():]))
-                if len(paths) > _MAX_SUBMODULE_PATHS:
-                    return paths[:_MAX_SUBMODULE_PATHS], True
-            break
-    return paths, False
+    for raw in text.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if "\r" in line:
+            return [], "unsure", False                      # a carriage return that does not end the line
+        if not line.strip(" \t"):
+            continue
+        if _COMMENT_LINE.match(line):
+            if line.endswith("\\"):
+                return [], "unsure", False                  # a comment that ends in a backslash: whether the next line belongs to it is git's to say
+            continue
+        if _SUBMODULE_SECTION.match(line):
+            in_submodule = True
+            continue
+        key = _PLAIN_KEY_LINE.match(line)
+        if not key or not in_submodule:
+            return [], "unsure", False
+        if key.group(1).lower() == "path":
+            paths.append(key.group(2))
+            if len(paths) > _MAX_SUBMODULE_PATHS:
+                return paths[:_MAX_SUBMODULE_PATHS], "ok", True
+    return paths, "ok", False
 
 
 def _folder_state(root, parts):
@@ -788,7 +785,14 @@ def _name_missing_submodules(st_out, root):
         st_out.not_graded.append((".gitmodules", "not_text"))
         st_out.skipped += 1
         return
-    paths, cut = _submodule_paths(data.decode("utf-8", "replace"))
+    text = data.decode("utf-8", "replace")
+    if truncated:
+        text = text[:text.rfind("\n") + 1]                  # the last line of a file read in part may be cut in the middle
+    paths, state, cut = _submodule_paths(text)
+    if state == "unsure":
+        st_out.not_graded.append((".gitmodules", "submodule_list_unsure"))
+        st_out.skipped += 1
+        return
     if truncated or cut:
         st_out.not_graded.append((".gitmodules", "read_in_part"))
         st_out.skipped += 1

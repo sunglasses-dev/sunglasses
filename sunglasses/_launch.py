@@ -58,9 +58,18 @@ def refusal(platform=None, env=None):
             f"could not be run as ours; unset {EXECUTABLE_VARIABLE} and run the command again.")
 
 
-def refuse_if_overridden(command, stderr=None, platform=None, env=None):
-    """None when `command` may start children here, else EXIT_REFUSED after printing the one sentence."""
+def scan_starts_a_child(args):
+    """True when this `scan` reads a file, a folder or a repository, which it does through a child of ours; a scan of a text or of standard input
+    starts none, so the variable cannot change what it does."""
+    return bool(getattr(args, "directory", None) is not None or getattr(args, "repo", None) or getattr(args, "file", None) is not None)
+
+
+def refuse_if_overridden(command, stderr=None, platform=None, env=None, args=None):
+    """None when `command` may start children here, else EXIT_REFUSED after printing the one sentence. Given the parsed arguments, a `scan`
+    that starts no child is not refused: it answers as it did before the guard."""
     if command not in LAUNCHER_COMMANDS:
+        return None
+    if command == "scan" and args is not None and not scan_starts_a_child(args):
         return None
     sentence = refusal(platform, env)
     if sentence is None:

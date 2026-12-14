@@ -24,7 +24,7 @@ import json
 import re
 
 CONFIG_KEYS = ("approvals_off", "fetch_and_run", "secret_sent_out")
-MAX_LINES = 25
+MAX_LINES = 10_000                # failing lines kept for one file; a file that reaches it is named as read in part (grade_inputs)
 _MAX_COMMAND = 20000              # a command line longer than this is read to this length only
 
 _LITERAL = re.compile(r'"(?:[^"\\\n]|\\.)*"')
