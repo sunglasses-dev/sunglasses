@@ -53,7 +53,15 @@ def _stand_in(tmp_path):
     return marker, program
 
 
+def _starts_with(program):
+    """Some builds of the interpreter cannot start at all with the variable pointing at a stand-in; those cannot show the refusal."""
+    env = dict(os.environ, PYTHONEXECUTABLE=str(program))
+    return subprocess.run([sys.executable, "-c", "pass"], env=env, capture_output=True, timeout=60).returncode == 0
+
+
 def _run(args, env_extra, tmp_path):
+    if "PYTHONEXECUTABLE" in env_extra and not _starts_with(env_extra["PYTHONEXECUTABLE"]):
+        pytest.skip("this interpreter cannot start with PYTHONEXECUTABLE pointing at a stand-in")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=ROOT, **env_extra)
     return subprocess.run([sys.executable, "-B", "-m", "sunglasses", *args], capture_output=True, text=True, env=env, cwd=ROOT,
                           timeout=120, stdin=subprocess.DEVNULL)
