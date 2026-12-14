@@ -61,3 +61,15 @@ def test_an_unpinned_limit_is_not_called_a_match_and_an_unpinned_match_still_is(
     plain_root, plain_report, _fp = _make(monkeypatch, tmp_path / "second", FILES)
     code, out = _verify(monkeypatch, plain_report, _copy(plain_root, tmp_path, "plain"))
     assert code == 3 and "The folder matches, but the report's key was not pinned" in out
+
+
+def test_a_left_out_pattern_of_exactly_the_longest_shown_length_is_compared_by_its_digest(monkeypatch, tmp_path):
+    from sunglasses import grade_provenance
+    whole = "legacy" + "x" * (grade_provenance.MAX_EXCLUDE_CHARS - len("legacy"))        # written whole: exactly the longest shown length
+    assert len(whole) == grade_provenance.MAX_EXCLUDE_CHARS
+    root, report, fp = _make(monkeypatch, tmp_path, FILES, "--exclude", whole)
+    assert _compare(report, root).code in (receiver_check.MATCH, receiver_check.LIMIT)
+    (tmp_path / "other").mkdir()
+    longer, report2, fp2 = _make(monkeypatch, tmp_path / "other", FILES, "--exclude", whole + "y")   # cut when written: it cannot be repeated
+    result = _compare(report2, longer)
+    assert result.code == receiver_check.CANNOT and "longer than the report writes whole" in "\n".join(result.lines)

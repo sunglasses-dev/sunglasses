@@ -296,8 +296,8 @@ def read_patterns(doc):
         raise _Refuse("the report's left-out patterns do not agree with their count")
     real = []
     for text in shown_patterns:
-        if len(text) >= _gp.MAX_EXCLUDE_CHARS:
-            raise _Refuse("a left-out pattern in the report is longer than the report writes whole, so it cannot be repeated exactly")
+        if len(text) > _gp.MAX_EXCLUDE_CHARS:
+            raise _Refuse("a left-out pattern in the report is not written the way the grade writes one")
         back = _from_display(text)
         if back is None:
             raise _Refuse("a left-out pattern in the report is not written the way the grade writes one")
@@ -305,6 +305,9 @@ def read_patterns(doc):
     real = sorted(set(real))
     digest = hashlib.sha256(json.dumps(real, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
     if digest != flags["exclude_digest"] or len(real) != count:
+        # A pattern written at the full length may have been cut when it was written; the digest is what says it was not.
+        if any(len(text) == _gp.MAX_EXCLUDE_CHARS for text in shown_patterns):
+            raise _Refuse("a left-out pattern in the report is longer than the report writes whole, so it cannot be repeated exactly")
         raise _Refuse("the report's left-out patterns do not agree with the digest written beside them")
     return tuple(real)
 
