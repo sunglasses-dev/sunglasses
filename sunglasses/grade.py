@@ -134,6 +134,7 @@ NOT_GRADED_REASONS = {
     "not_text": ("file", "opens with a UTF-16 or UTF-32 mark or holds NUL bytes, so it cannot be graded as text; it is named and not graded"),
     "submodule_empty": ("folder", "a submodule named in .gitmodules: no folder with files stands at its path"),
     "submodule_list_unsure": ("file", "a submodule list this grade does not read with certainty: it is named and not relied on. To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."),
+    "submodule_path_unfollowed": ("file", "a submodule list that names a path this grade cannot follow (it is not valid text, starts with a slash, steps to a parent folder or names the folder itself): the other paths of the list are read, that one is named here and not followed. Git writes such a path as it is, so only changing the path clears it; a list left out with --exclude is still read."),
     "submodule_empty_unsure": ("folder", "an empty folder, named because the submodule list beside it is a submodule list this grade does not read with certainty. To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
     "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
@@ -167,7 +168,7 @@ CAP_SENTENCES = {
     "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
     "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
     "check_not_finished": "A check did not finish on a file it was given, which limits the letter to %s." % CAP_NOT_GRADED,
-    "not_graded": ("An agent file, folder or link was found and not graded, a submodule list this grade is unsure of was named, or a folder that a "
+    "not_graded": ("An agent file, folder or link was found and not graded, a submodule list this grade is unsure of, or one that names a path it cannot follow, was named, or a folder that a "
                    "submodule list names or may stand for holds no files (listed below), which limits the letter to %s." % CAP_NOT_GRADED),
     CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }

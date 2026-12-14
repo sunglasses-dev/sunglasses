@@ -107,7 +107,7 @@ def test_a_submodule_whose_folder_holds_nothing_here_is_named_and_one_that_holds
 def test_a_modules_file_that_names_a_way_up_or_an_absolute_path_names_itself_and_no_path(tmp_path_factory):
     modules = '[submodule "a"]\n\tpath = ../outside\n[submodule "b"]\n\tpath = /etc\n'
     code, doc = _grade(_tree(tmp_path_factory.mktemp("u"), {"CLAUDE.md": CLEAN, ".gitmodules": modules}), tmp_path_factory)
-    assert {e["file"]: e["reason"] for e in doc["not_graded"]["files"]} == {".gitmodules": "submodule_list_unsure"} and code == 3
+    assert {e["file"]: e["reason"] for e in doc["not_graded"]["files"]} == {".gitmodules": "submodule_path_unfollowed"} and code == 3
 
 
 def _in_process(not_graded):

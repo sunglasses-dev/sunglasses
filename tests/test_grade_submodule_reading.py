@@ -225,12 +225,7 @@ def test_the_reviewers_case_with_the_folder_empty_is_named_and_costs_the_letter(
     ("an escape", '[submodule "s"]\n\tpath = libs\\057a\n'),
     ("an octal escape inside quotes", '[submodule "s"]\n\tpath = "q\\163ub"\n'),
     ("a continued line", '[submodule "s"]\n\tpath = li\\\nbs/a\n'),
-    ("capitals in the section word", '[SUBMODULE "s"]\n\tpath = libs/a\n'),
-    ("blanks inside the section line", '[submodule   "s"]\n\tpath = libs/a\n'),
     ("a key on the section line", '[submodule "s"] path = libs/a\n'),
-    ("another section", '[core]\n\tpath = libs/a\n'),
-    ("a key with no value", '[submodule "s"]\n\tpath = libs/a\n\tignore\n'),
-    ("an empty value", '[submodule "s"]\n\tpath = libs/a\n\turl =\n'),
     ("an unclosed quote", '[submodule "s"]\n\tpath = "libs/a\n'),
     ("an escape git rejects", '[submodule "s"]\n\tpath = libs\\qa\n'),
     ("a section name with an escape git reads another way", '[submodule "a\\nb"]\n\tpath = libs/a\n'),
@@ -246,7 +241,6 @@ def test_a_list_outside_the_allow_list_is_named_and_names_every_empty_folder(tmp
 
 @pytest.mark.parametrize("how,raw", [
     ("a byte order mark", b"\xef\xbb\xbf" + PLAIN.encode()),
-    ("invalid UTF-8", PLAIN.encode().replace(b"libs/a", b"libs/\xe9", 1)),
     ("a NUL byte", PLAIN.encode() + b"\x00"),
     ("a file in UTF-16", b"\xff\xfe" + PLAIN.encode("utf-16-le")),
     ("a form feed", PLAIN.encode().replace(b"\n", b"\x0c\n", 1)),
@@ -349,7 +343,7 @@ def test_the_graded_folder_itself_is_never_named_as_empty_and_the_list_is(tmp_pa
     root.mkdir()
     (root / ".gitmodules").write_text('[submodule "s"]\n\tpath = .\n')
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
-    assert [n for n in staged.not_graded if n[1].startswith("submodule_")] == [(".gitmodules", "submodule_list_unsure")]
+    assert [n for n in staged.not_graded if n[1].startswith("submodule_")] == [(".gitmodules", "submodule_path_unfollowed")]
 
 
 # ---- a path this reader will not follow names the list, never nothing
@@ -363,17 +357,55 @@ def test_the_graded_folder_itself_is_never_named_as_empty_and_the_list_is(tmp_pa
     ("the folder itself with a slash", "./"),
     ("slashes only", "//"),
 ])
-def test_a_path_the_reader_will_not_follow_names_the_list_and_every_empty_folder(tmp_path, how, path):
+def test_a_path_the_reader_will_not_follow_names_the_list_with_its_own_reason_and_nothing_else(tmp_path, how, path):
     text = '[submodule "s"]\n\tpath = "%s"\n' % path.replace("\\", "\\\\")
     _root, named, _st = _staged(tmp_path, {}, empty=["libs/a", "logs"], text=text,
-                                reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure"))
-    assert sorted(named) == [(".gitmodules", "submodule_list_unsure"), ("libs/a", "submodule_empty_unsure"), ("logs", "submodule_empty_unsure")], how
+                                reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure", "submodule_path_unfollowed"))
+    assert named == [(".gitmodules", "submodule_path_unfollowed")], how
 
 
-def test_one_path_the_reader_will_not_follow_beside_a_good_one_names_the_list_and_no_path(tmp_path):
+def test_one_path_the_reader_will_not_follow_beside_a_good_one_names_the_list_and_still_reads_the_good_one(tmp_path):
     text = '[submodule "s"]\n\tpath = libs/a\n[submodule "t"]\n\tpath = ../up\n'
-    _root, named, _st = _staged(tmp_path, {}, text=text, reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure"))
-    assert named == [(".gitmodules", "submodule_list_unsure")]
+    _root, named, _st = _staged(tmp_path, {}, empty=["libs/a"], text=text,
+                                reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure", "submodule_path_unfollowed"))
+    assert sorted(named) == [(".gitmodules", "submodule_path_unfollowed"), ("libs/a", "submodule_empty")]
+
+
+# ---- forms git accepts that the first reader refused: read, and the paths are what git gives
+
+@pytest.mark.parametrize("how,text", [
+    ("capitals in the section word", '[SUBMODULE "s"]\n\tpath = libs/a\n'),
+    ("blanks inside the section line", '[submodule   "s"]\n\tpath = libs/a\n'),
+    ("the older section form", '[submodule.s]\n\tpath = libs/a\n'),
+    ("another section before and after", '[core]\n\tpath = x\n[submodule "s"]\n\tpath = libs/a\n[remote "o"]\n\tpath = y\n'),
+    ("a key with no value beside the path", '[submodule "s"]\n\tpath = libs/a\n\tignore\n'),
+    ("an empty value beside the path", '[submodule "s"]\n\tpath = libs/a\n\turl =\n'),
+])
+def test_a_form_git_accepts_is_read_and_names_only_the_empty_folder_the_list_names(tmp_path, how, text):
+    _root, named, _st = _staged(tmp_path, {}, empty=["libs/a", "logs"], text=text,
+                                reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure", "submodule_path_unfollowed"))
+    assert named == [("libs/a", "submodule_empty")], how
+
+
+def test_an_empty_or_valueless_path_names_nothing_and_the_list_is_read(tmp_path):
+    for text in ('[submodule "s"]\n\tpath =\n', '[submodule "s"]\n\tpath\n', '[submodule "s"]\n\tpath = ""\n'):
+        _root, named, _st = _staged(tmp_path / str(abs(hash(text))), {}, empty=["libs/a"], text=text,
+                                    reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure", "submodule_path_unfollowed"))
+        assert named == [], text
+
+
+def test_a_byte_that_is_not_utf8_in_a_value_that_is_not_a_path_is_passed_over(tmp_path):
+    raw = b'[submodule "s"]\n\tpath = libs/a\n\turl = ../\xe9\n\t# a note \xff\n'
+    _root, named, _st = _staged(tmp_path, {}, empty=["libs/a", "logs"], raw=raw,
+                                reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure", "submodule_path_unfollowed"))
+    assert named == [("libs/a", "submodule_empty")]
+
+
+def test_a_path_that_is_not_text_names_the_list_and_the_rest_of_it_is_read(tmp_path):
+    raw = b'[submodule "s"]\n\tpath = libs/\xe9\n[submodule "t"]\n\tpath = libs/a\n'
+    _root, named, _st = _staged(tmp_path, {}, empty=["libs/a", "logs"], raw=raw,
+                                reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure", "submodule_path_unfollowed"))
+    assert sorted(named) == [(".gitmodules", "submodule_path_unfollowed"), ("libs/a", "submodule_empty")]
 
 
 # ---- what stands at the path: a link to nothing, or to a file, leaves no folder with files there

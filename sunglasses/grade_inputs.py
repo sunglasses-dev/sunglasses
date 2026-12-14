@@ -721,22 +721,23 @@ _MAX_GITMODULES = 2 * 1024 * 1024       # the submodule list is read this far; a
 _MAX_SUBMODULE_PATHS = 20_000           # paths read from the list; past it the list is read in part, and said so
 MAX_EMPTY_FOLDERS = 200_000             # empty folders remembered while the walk goes on; past it the list is read in part, and said so
 
-# The submodule list is read the way git reads a config file, for the forms git itself writes. A file of valid UTF-8 without a NUL (a line feed or a
+# The submodule list is read the way git reads a config file, in every form git accepts that matters to a path. A file without a NUL (a line feed or a
 # carriage return plus line feed ends a line) whose every line is one of these, and nothing else is read at all:
-#   - a section line in the one form git writes, [submodule "name"] (in the name, a quote and a backslash are written \" and \\), blanks or a
-#     comment after it;
+#   - a section line, [name] or [name "subsection"] (in the subsection, a quote and a backslash are written \" and \\), blanks or a comment after it;
+#     a section called submodule, in any case, with a subsection, or the older [submodule.name], holds a submodule; any other section is passed over;
 #   - a whole-line comment (a blank, then # or ;), blank lines;
-#   - key = value, the value read as git reads it: a quote opens and closes a quoted part anywhere in it, a # or a ; outside quotes ends it, the
-#     blanks at its two ends go, and the escapes are \t \n \b \" \\ in or out of quotes.
-# The paths of such a file are taken exactly as git reads them. Any other file (invalid UTF-8, a NUL, a byte order mark, another
-# section form, a key with no value, an empty value, an escape git rejects, a quote left open, a value that goes on to the next line, a carriage
-# return that does not end its line) is not guessed at: the list is named as one this grade is unsure of, and then every empty folder the walk
-# meets is named with that same sentence. A path the reader cannot follow (it starts with a slash or a backslash, steps to a parent folder, is
-# empty or names the folder itself) names the list the same way, never nothing.
+#   - key = value or a key alone, the value read as git reads it: a quote opens and closes a quoted part anywhere in it, a # or a ; outside quotes
+#     ends it, the blanks at its two ends go, and the escapes are \t \n \b \" \\ in or out of quotes. A path with no value, or an empty one, names nothing.
+# The paths of such a file are taken exactly as git reads them; a path that is not valid UTF-8 is named with the list (its own sentence) and not followed. Any other file
+# (a NUL, a byte order mark, a section line in another form, a key before any section, an escape git rejects, a quote left open, a value that goes on
+# to the next line, a carriage return outside a value or a comment) is not guessed at: the list is named as one this grade is unsure of, and then every
+# empty folder the walk meets is named with that same sentence. A path the reader cannot follow (it is not valid text, starts with a slash or a backslash, steps
+# to a parent folder, or names the folder itself) names the list with a sentence of its own, never nothing, and the other paths of the list are still read.
 _BAD_CONTROL = re.compile(r"\x00")                    # git writes every other control character as it is (a backspace, an escape) and reads it back
-_SECTION_LINE = re.compile(r'[ \t]*\[submodule "(?:[^"\\\n]|\\["\\])+"\][ \t]*(?:[#;].*)?\Z')
-_KEY_LINE = re.compile(r"[ \t]*([A-Za-z][A-Za-z0-9-]*)[ \t]*=(.*)\Z", re.S)
+_SECTION_LINE = re.compile(r'[ \t]*\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\\n]|\\["\\])*)")?\][ \t]*(?:[#;].*)?\Z')
+_KEY_LINE = re.compile(r"[ \t]*([A-Za-z][A-Za-z0-9-]*)[ \t]*(?:=(.*)|[#;].*)?\Z", re.S)
 _COMMENT_LINE = re.compile(r"[ \t]*[#;]")
+_NOT_TEXT = re.compile("[\udc80-\udcff]")                    # a byte that is not valid UTF-8, as it is held after decoding with surrogateescape
 _ESCAPES = {"t": "\t", "b": "\b", "n": "\n", '"': '"', "\\": "\\"}
 
 
@@ -748,12 +749,12 @@ def _is_empty_folder(here, dirs, files):
 
 
 def _value(text):
-    """The value of a `key = value` line as git reads it, or None when git would reject the line or the value is empty."""
+    """The value of a `key = value` line as git reads it ("" when it is empty), or None when git would reject the line."""
     out, quote, space, i = [], False, "", 0
     while i < len(text):
         ch = text[i]
         i += 1
-        if ch in " \t" and not quote:
+        if ch in " \t\r" and not quote:                    # a carriage return inside a value is a blank to git, kept as written between two parts
             if out:
                 space += ch                                  # blanks between two parts of a value are kept as written, at its ends they go
             continue
@@ -771,32 +772,43 @@ def _value(text):
             quote = not quote
         else:
             out.append(ch)
-    return None if quote else "".join(out) or None
+    return None if quote else "".join(out)
 
 
 def _submodule_paths(text):
     """(paths, state, cut) for the text of a `.gitmodules` file. `state` is "ok" when every line is in one of the forms above and `paths` holds
-    each `path` value of its submodule sections, as git reads it; "unsure" when any line is in another form, and then `paths` is empty. `cut` is
-    True past the limit on how many paths are read."""
+    each `path` value of its submodule sections that names something, as git reads it; "unsure" when any line is in another form, and then `paths`
+    is empty. `cut` is True past the limit on how many paths are read."""
     if _BAD_CONTROL.search(text):
         return [], "unsure", False
-    paths, in_submodule = [], False
+    paths, in_submodule, in_section = [], False, False
     for raw in text.split("\n"):
         line = raw[:-1] if raw.endswith("\r") else raw
-        if "\r" in line:
-            return [], "unsure", False                      # a carriage return that does not end the line
         if not line.strip(" \t"):
             continue
         if _COMMENT_LINE.match(line):
             continue
-        if _SECTION_LINE.match(line):
-            in_submodule = True
+        section = _SECTION_LINE.match(line)
+        if section:
+            name, sub = section.group(1).lower(), section.group(2)
+            in_section = True
+            if sub is None and "." in name:                 # the older [section.subsection]
+                head, _dot, rest = name.partition(".")
+                if head == "submodule" and not rest:
+                    return [], "unsure", False
+                in_submodule = head == "submodule"
+            elif name == "submodule" and sub is not None:
+                in_submodule = True
+            else:
+                in_submodule = False                        # another kind of section is passed over
             continue
         key = _KEY_LINE.match(line)
-        value = _value(key.group(2)) if key else None
-        if key is None or value is None or not in_submodule:
+        if key is None or not in_section:
             return [], "unsure", False
-        if key.group(1).lower() == "path":
+        value = None if key.group(2) is None else _value(key.group(2))
+        if key.group(2) is not None and value is None:
+            return [], "unsure", False
+        if in_submodule and key.group(1).lower() == "path" and value:
             paths.append(value)
             if len(paths) > _MAX_SUBMODULE_PATHS:
                 return paths[:_MAX_SUBMODULE_PATHS], "ok", True
@@ -859,13 +871,12 @@ def _name_unfetched_submodules(st_out, root, empties, too_many):
     st_out.read_files.append((".gitmodules", "submodule_list", hashlib.sha256(data).hexdigest()))
     if truncated:
         data = data[:data.rfind(b"\n") + 1]                 # the last line of a file read in part may be cut in the middle
-    try:
-        paths, state, cut = _submodule_paths(data.decode("utf-8"))
-    except UnicodeDecodeError:
-        paths, state, cut = [], "unsure", False
-    followed = [_path_parts(raw) for raw in paths]
-    if state == "ok" and None in followed:
-        paths, state = [], "unsure"
+    paths, state, cut = _submodule_paths(data.decode("utf-8", "surrogateescape"))
+    # Only a path is held to being text and to being one that can be followed (a value that is not a path may hold any bytes). A path that is neither
+    # is named, and the list with it, with a sentence of its own: git writes such a path as it is, so git's own command would not clear it.
+    followed = [None if _NOT_TEXT.search(raw) else _path_parts(raw) for raw in paths]
+    unfollowed = state == "ok" and None in followed
+    followed = [parts for parts in followed if parts is not None]
     if state == "unsure":
         st_out.not_graded.append((".gitmodules", "submodule_list_unsure"))      # a file in scope that was read and is not relied on: listed and counted, never "skipped"
         if too_many:
@@ -874,6 +885,8 @@ def _name_unfetched_submodules(st_out, root, empties, too_many):
         for rel in empties:
             st_out.not_graded.append((rel, "submodule_empty_unsure"))
         return
+    if unfollowed:
+        st_out.not_graded.append((".gitmodules", "submodule_path_unfollowed"))    # the rest of the list is read; the path that cannot be followed is named, never dropped
     if truncated or cut:
         st_out.not_graded.append((".gitmodules", "read_in_part"))
         st_out.skipped += 1
