@@ -70,6 +70,13 @@ def read_in_part(text, path=""):
         return True
     if any(len(m.group()) > _MAX_COMMAND + 2 for m in _LITERAL.finditer(text)):
         return True
+    _clipped[0] = 0
+    try:
+        _read_toml(text) if (path and _is_toml(path)) else _read_json(text)
+    except Exception:
+        return False                # a file the reader cannot parse is said by the reader's own refusal, not here
+    if _clipped[0]:
+        return True
     depth, in_str, esc = 0, False, False
     for ch in text:
         if in_str:
@@ -90,8 +97,14 @@ def read_in_part(text, path=""):
     return False
 
 
+_clipped = [0]                    # how many command lines `_text` has cut since `read_in_part` last reset it
+
+
 def _text(command):
-    return command if len(command) <= _MAX_COMMAND else command[:_MAX_COMMAND]
+    if len(command) <= _MAX_COMMAND:
+        return command
+    _clipped[0] += 1                # a joined command (a command and its arguments) past the bound is read to the bound only
+    return command[:_MAX_COMMAND]
 
 
 _FETCH = re.compile(

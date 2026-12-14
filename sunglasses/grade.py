@@ -514,7 +514,7 @@ def _clean_scan(scan):
                     lowered[key] = (shown_file, checked_by_checks(path))     # counted and shown, takes nothing off and never caps
                 continue
             one = {"id": scan_text(f["id"]), "name": scan_text(_shown(f)), "severity": f["severity"],
-                   "category": scan_text(f["category"]), "file": shown_file, "section": section,
+                   "category": scan_text(f["category"]), "file": shown_file, "file_id": display_name(path), "section": section,
                    "line": f.get("line") if _is_int(f.get("line")) and f["line"] > 0 else None}
             held = seen.get(key)
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
@@ -729,7 +729,10 @@ def _shown_not_graded(not_graded):
     Returns (shown rows, how many NAMES the rows left out stand for)."""
     ordered = not_graded_order(not_graded)
     shown, hidden = ordered[:MAX_NOT_GRADED_SHOWN], ordered[MAX_NOT_GRADED_SHOWN:]
-    return shown, sum(_cut_count(n, r) for n, r in hidden)
+    shown_names = {n for n, _r in shown}
+    # A name is counted once, however many reasons it carries, and a name that is shown is not also left out.
+    return shown, (sum(_cut_count(n, r) for n, r in hidden if r in _CUT_REASONS)
+                   + len({n for n, r in hidden if r not in _CUT_REASONS and n not in shown_names}))
 
 
 def _names_not_listed(not_graded):
@@ -773,7 +776,7 @@ def _clean_orders(orders):
                     or not all(isinstance(row.get(k), str) and row[k] for k in ("id", "name", "category"))):
                 raise GradeInputError("an order has a field the grade does not know")
             out.append({"id": row["id"], "name": _shown(row), "severity": row["severity"], "category": row["category"],
-                        "file": display_name(name), "section": "instructions_skills", "line": row["line"], "order": True})
+                        "file": display_name(name), "file_id": display_name(name), "section": "instructions_skills", "line": row["line"], "order": True})
     return sorted(out, key=lambda f: (f["file"], f["line"], f["id"]))
 
 
@@ -912,7 +915,7 @@ def valid_date(date):
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
           files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None,
-          not_finished=None, inspected=None):
+          not_finished=None, inspected=None, finished_other=0):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -930,6 +933,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     not_finished  {check key: [files]}: the files a check was given and did not finish on; recorded for that file and check only,
              what the check found elsewhere stays, and the section keeps its place in the mean
     inspected  the number of instruction files on which at least one check finished; None means every staged instruction file
+    finished_other  the number of config files and scripts on which the config check or the script check finished
     """
     if not valid_date(date):
         raise GradeInputError("the date must be a real day written YYYY-MM-DD")
@@ -954,6 +958,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     not_finished = _clean_not_finished(not_finished)
     if inspected is not None and (not _is_int(inspected) or inspected < 0):
         raise GradeInputError("the inspected count must be a count")
+    if not _is_int(finished_other) or finished_other < 0:
+        raise GradeInputError("the finished count must be a count")
     notes = _clean_notes(notes)
     not_graded = _clean_not_graded(not_graded)
     files_read_full = _clean_files_read(files_read)
@@ -1023,7 +1029,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
             raise GradeInputError("nothing to grade: no agent-facing file was read; named and not graded: " +
                                   ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0]))
         raise GradeInputError("nothing to grade: no agent-facing file was read")
-    if staged is not None and sum(staged.values()) > 0 and scan_finished + inspected_instr == 0:
+    other_finished = 0 if staged is None else min(finished_other, staged["agent_configs"] + staged["mcp_servers"])
+    if staged is not None and sum(staged.values()) > 0 and scan_finished + inspected_instr + other_finished == 0:
         # A letter needs at least one file on which a check or the scan finished; staging a file is not reading it.
         named = ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0])
         raise GradeInputError("nothing to grade: no check or scan finished on any file it was given" + ((": " + named) if named else ""))
@@ -1148,7 +1155,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "scanned": {
             "files_scanned": files_scanned,
             "files_finished": scan_finished,
-            "files_with_findings": len({f["file"] for f in findings}),
+            "files_with_findings": len({f.get("file_id", f["file"]) for f in findings}),   # by the whole name: two long names that print alike are two files
             "files_incomplete": unfinished,
             "files_skipped": files_skipped,
             "links_left_out": links_left_out,
@@ -1300,7 +1307,7 @@ def render_text(doc):
     if rc is not None:
         n_on = len(_gc.enabled_checks())
         who = "The check reads" if n_on == 1 else f"The {_gc.count_word()} checks read"
-        some_unfinished = any(r["state"] == "not_finished" for r in doc["checks"])
+        some_unfinished = any(r["state"] == "not_finished" or (r.get("not_finished") or {}).get("count") for r in doc["checks"])
         # "To the end" is said only when no check broke or ran out of time on any file and no file was cut by size; else it is "at least one check
         # finished" or "not all of them to the end". A not-graded row we cannot see (the list is cut) may be a cut file, so it holds the claim back too.
         ng_rows = doc["not_graded"]
