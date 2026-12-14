@@ -69,17 +69,21 @@ READ = [
     ('[submodule "s"]\n\turl = ../s\n', []),
     ('', []),
     ('# only a comment\n', []),
+    ('[submodule "s"]\n\tpath = sub\x0c\n', ["sub\x0c"]),
+    ('[submodule "s"]\n\tpath = a\x08b\x1b\n', ["a\x08b\x1b"]),
+    ('[submodule "s"]\n\tpath = sub\xa0\n', ["sub\xa0"]),
+    ('[submodule "s"]\n\tpath = é\n', ["é"]),
+    ('[submodule "s"]\n\tpath = a"b"\n', ["ab"]),
+    ('[submodule "s"]\n\tpath = "a" "b"\n', ["a b"]),
+    ('[submodule "s"]\n\tpath = "su\\tb"\n', ["su\tb"]),
+    ('[submodule "s"]\n\tpath = su\\tb\n', ["su\tb"]),
+    ('# note \\\n[submodule "s"]\n\tpath = sub\n', ["sub"]),
 ]
 
-# Forms outside the allow-list: the reader names the file and reads no path from it.
+# Forms outside the reader's forms: it names the file and reads no path from it.
 UNSURE = [
-    '# note \\\n[submodule "s"]\n\tpath = sub\n',
-    '[submodule "s"]\n\tpath = su\\tb\n',
     '[submodule "s"]\n\tpath = su\\142\n',
-    '[submodule "s"]\n\tpath = "su\\tb"\n',
     '[submodule "s"]\n\tpath = "q\\163ub"\n',
-    '[submodule "s"]\n\tpath = "a" "b"\n',
-    '[submodule "s"]\n\tpath = a"b"\n',
     '[submodule "s"]\n\tpath = "a\n',
     '[submodule "s"]\n\tpath = ""\n',
     '[submodule "s"] path = sub\n',
@@ -90,9 +94,6 @@ UNSURE = [
     '﻿[submodule "s"]\n\tpath = sub\n',
     '[submodule "s"]\n\tpath = sub\\\nb\n',
     '[submodule "s"]\n\tpath = sub\rx\n',
-    '[submodule "s"]\n\tpath = sub\x0c\n',
-    '[submodule "s"]\n\tpath = sub \n',
-    '[submodule "s"]\n\tpath = é\n',
     '[submodule "s"]\n\tpath = sub\x00\n',
     '[submodule "s"]\n\tpath\n',
     '[submodule "s"]\n\tpath = \n',
@@ -161,3 +162,55 @@ def test_random_texts_with_odd_lines_never_make_the_reader_read_what_git_reads_a
     for seed in (26, 27, 28):
         for text in _texts(500, 0.15, seed):
             assert _agrees(tmp_path, text), repr(text)
+
+
+# ---- git as the writer: a list git itself wrote is taken whole, and the paths are the ones that were put in
+
+_ATOMS = ["a", "b", "z", "0", " ", "  ", "\t", "\n", "\b", '"', "\\", "#", ";", "é", "日本", " ", "'", "=", "[", "]", "/", ".", "-", "_", "$", "`"]
+
+
+def _written_by_git(tmp_path, entries):
+    """The text of a list git wrote (config -f, one submodule at a time), or None when git refused to write one of them."""
+    target = tmp_path / "written"
+    if target.exists():
+        target.unlink()
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    for name, path, url in entries:
+        for key, value in (("path", path), ("url", url)):
+            done = subprocess.run([GIT, "config", "-f", str(target), "submodule.%s.%s" % (name, key), value], capture_output=True, env=env, timeout=30)
+            if done.returncode != 0:
+                return None
+    return target.read_bytes().decode("utf-8")
+
+
+def _random_text(rng, low=1, high=7):
+    return "".join(rng.choice(_ATOMS) for _ in range(rng.randint(low, high)))
+
+
+def test_a_list_git_wrote_is_taken_whole_and_gives_the_paths_that_were_put_in(tmp_path):
+    rng = random.Random(28)
+    taken = 0
+    for _ in range(300):
+        entries = [(_random_text(rng), _random_text(rng, 1, 9), "https://example.invalid/" + _random_text(rng)) for _ in range(rng.randint(1, 3))]
+        entries = list({name: (name, path, url) for name, path, url in entries}.values())          # one submodule per name: a second write of a name replaces the first
+        text = _written_by_git(tmp_path, entries)
+        if text is None:
+            continue                                   # git refuses this spelling: no list to read
+        paths, state, cut = gi._submodule_paths(text)
+        wanted = sorted({p for _n, p, _u in entries if p.strip(" \t")})
+        if any(p.strip(" \t") == "" for _n, p, _u in entries):
+            continue
+        assert state == "ok" and not cut, (state, entries, text)
+        assert sorted(paths) == sorted(p for _n, p, _u in entries) == sorted(_git_paths(tmp_path, text)), (entries, text, paths)
+        taken += 1
+    assert taken > 100
+
+
+@pytest.mark.parametrize("value", ["a\tb", "a\nb", "a\bb", 'a"b', "a\\b", "a\\", "\\a", 'a"', ' a', 'a ', "a  b", "a # b", "a ; b", "é/日本", " a", "a\\\\b", '""', "\\\"\\"])
+def test_each_escape_git_writes_is_read_back_in_a_path_and_a_name(tmp_path, value):
+    entries = [(value.replace("\n", " "), value, "../s")]           # git does not write a name with a line feed in it
+    text = _written_by_git(tmp_path, entries)
+    assert text is not None
+    paths, state, _cut = gi._submodule_paths(text)
+    assert (paths, state) == ([value], "ok"), text
+    assert _git_paths(tmp_path, text) == [value]

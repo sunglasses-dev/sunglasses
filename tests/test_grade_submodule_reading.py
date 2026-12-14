@@ -1,8 +1,9 @@
-"""A submodule that was not fetched leaves a folder with no files in it, and the list file says which folders those are. The list is read by an
-allow-list (plain printable ASCII, tab and line ends; a section line in the form git writes, a whole-line comment, `key = value` with a plain value
-or with git's own quoted value), and the paths of such a list are taken exactly as spelled. Each path names its folder when the folder is not there,
-is not a folder, is empty, or holds nothing but a git entry, by path, wherever it sits. Any other list is not guessed at: it is named, and then every
-empty folder the walk meets is named with the same sentence. An ordinary empty folder beside a list git reads in the plain form is never named."""
+"""A submodule that was not fetched leaves a folder with no files in it, and the list file says which folders those are. The list is read the way git
+reads a config file, in the forms git writes (valid UTF-8, a section line, a whole-line comment, `key = value` with git's escapes in or out of quotes),
+and the paths of such a list are what git reads. Each path names its folder when the folder is not there, is not a folder (a link to nothing or to a
+file included), is empty, or holds nothing but a git entry, by path, wherever it sits. Any other list, and a path this reader will not follow, is not
+guessed at: the list is named, and then every empty folder the walk meets is named with the same sentence. An ordinary empty folder beside a list git
+reads is never named."""
 import hashlib
 import os
 import sys
@@ -15,8 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sunglasses import grade, grade_inputs as gi  # noqa: E402
 from test_grade_agent_places import HONEST, _folder, _grade_cli  # noqa: E402
 
-WAY_OUT = ("To clear it, write the list in the plain form git writes it (a section line, then path and url lines in plain ASCII); "
-           "a list left out with --exclude is still read.")
+WAY_OUT = "To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."
 PLAIN = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = https://example.invalid/a.git\n'
 GITLINK = "gitdir: ../../.git/modules/libs/a\n"
 SENTENCE = grade.NOT_GRADED_REASONS["submodule_list_unsure"][1].split(":")[0]       # the words the grade itself prints for a list it is unsure of
@@ -159,6 +159,18 @@ def test_a_fetched_submodule_under_a_left_out_name_is_not_named(tmp_path):
     ("the section name is not the path", '[submodule "tools"]\n\tpath = libs/a\n', "libs/a"),
     ("a quote around the url", '[submodule "s"]\n\turl = "https://example.invalid/a.git"\n\tpath = libs/a\n', "libs/a"),
     ("a quote in a comment", '# the "tools" folder\n[submodule "s"]\n\tpath = libs/a\n', "libs/a"),
+    ("a comment that ends in a backslash", '# note \\\n[submodule "s"]\n\tpath = libs/a\n', "libs/a"),
+    ("a quote in the middle of a value", '[submodule "s"]\n\tpath = lib"s/a"\n', "libs/a"),
+    ("two quoted parts", '[submodule "s"]\n\tpath = "libs/a" "x"\n', "libs/a x"),
+    ("an escaped tab in the path", '[submodule "s"]\n\tpath = "my\\tlib"\n', "my\tlib"),
+    ("an escaped tab outside quotes", '[submodule "s"]\n\tpath = my\\tlib\n', "my\tlib"),
+    ("an escaped backspace", '[submodule "s"]\n\tpath = a\\bb\n', "a\bb"),
+    ("an escaped quote outside quotes", '[submodule "s"]\n\tpath = a\\"b\n', 'a"b'),
+    ("a non-ASCII letter", PLAIN.replace("libs/a", "libs/\u00e9"), "libs/\u00e9"),
+    ("a path of two scripts", PLAIN.replace("libs/a", "libs/\u65e5\u672c/\u043a\u0438\u043d\u043e"), "libs/\u65e5\u672c/\u043a\u0438\u043d\u043e"),
+    ("a no-break space at the front", PLAIN.replace("= libs", "= \u00a0libs"), "\u00a0libs/a"),
+    ("a section name with a quote and a backslash", '[submodule "a\\"b\\\\c"]\n\tpath = libs/a\n', "libs/a"),
+    ("a section name that is not ASCII", '[submodule "\u00e9"]\n\tpath = libs/a\n', "libs/a"),
 ])
 def test_the_path_is_taken_as_spelled(tmp_path, how, text, folder):
     _root, named, _st = _staged(tmp_path, {}, empty=[folder], text=text, reasons=("submodule_empty", "submodule_empty_unsure"))
@@ -212,16 +224,16 @@ def test_the_reviewers_case_with_the_folder_empty_is_named_and_costs_the_letter(
 @pytest.mark.parametrize("how,text", [
     ("an escape", '[submodule "s"]\n\tpath = libs\\057a\n'),
     ("an octal escape inside quotes", '[submodule "s"]\n\tpath = "q\\163ub"\n'),
-    ("a comment that ends in a backslash", '# note \\\n[submodule "s"]\n\tpath = libs/a\n'),
     ("a continued line", '[submodule "s"]\n\tpath = li\\\nbs/a\n'),
-    ("a quote in the middle of a value", '[submodule "s"]\n\tpath = lib"s/a"\n'),
     ("capitals in the section word", '[SUBMODULE "s"]\n\tpath = libs/a\n'),
     ("blanks inside the section line", '[submodule   "s"]\n\tpath = libs/a\n'),
     ("a key on the section line", '[submodule "s"] path = libs/a\n'),
     ("another section", '[core]\n\tpath = libs/a\n'),
     ("a key with no value", '[submodule "s"]\n\tpath = libs/a\n\tignore\n'),
     ("an empty value", '[submodule "s"]\n\tpath = libs/a\n\turl =\n'),
-    ("a quoted value with a quote after it", '[submodule "s"]\n\tpath = "libs/a" "x"\n'),
+    ("an unclosed quote", '[submodule "s"]\n\tpath = "libs/a\n'),
+    ("an escape git rejects", '[submodule "s"]\n\tpath = libs\\qa\n'),
+    ("a section name with an escape git reads another way", '[submodule "a\\nb"]\n\tpath = libs/a\n'),
     ("a section name with a backslash", '[submodule "a\\b"]\n\tpath = libs/a\n'),
     ("a section name with a second quote", '[submodule "a"b"]\n\tpath = libs/a\n'),
     ("a key before any section", '\tpath = libs/a\n'),
@@ -234,8 +246,7 @@ def test_a_list_outside_the_allow_list_is_named_and_names_every_empty_folder(tmp
 
 @pytest.mark.parametrize("how,raw", [
     ("a byte order mark", b"\xef\xbb\xbf" + PLAIN.encode()),
-    ("a non-ASCII letter", PLAIN.replace("libs/a", "libs/é").encode()),
-    ("a no-break space", PLAIN.replace("= libs", "=  libs").encode()),
+    ("invalid UTF-8", PLAIN.encode().replace(b"libs/a", b"libs/\xe9", 1)),
     ("a NUL byte", PLAIN.encode() + b"\x00"),
     ("a file in UTF-16", b"\xff\xfe" + PLAIN.encode("utf-16-le")),
     ("a form feed", PLAIN.encode().replace(b"\n", b"\x0c\n", 1)),
@@ -333,12 +344,70 @@ def test_a_list_that_cannot_be_opened_as_a_plain_file_is_named(tmp_path):
     assert (".gitmodules", "unreadable") in staged.not_graded
 
 
-def test_the_graded_folder_itself_is_never_named(tmp_path):
+def test_the_graded_folder_itself_is_never_named_as_empty_and_the_list_is(tmp_path):
     root = tmp_path / "bare"
     root.mkdir()
     (root / ".gitmodules").write_text('[submodule "s"]\n\tpath = .\n')
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
-    assert [n for n in staged.not_graded if n[1].startswith("submodule_")] == []
+    assert [n for n in staged.not_graded if n[1].startswith("submodule_")] == [(".gitmodules", "submodule_list_unsure")]
+
+
+# ---- a path this reader will not follow names the list, never nothing
+
+@pytest.mark.parametrize("how,path", [
+    ("a slash at the front", "/etc/libs"),
+    ("a backslash at the front", "\\libs"),
+    ("a parent step", "../libs"),
+    ("a parent step in the middle", "libs/../a"),
+    ("the folder itself", "."),
+    ("the folder itself with a slash", "./"),
+    ("slashes only", "//"),
+])
+def test_a_path_the_reader_will_not_follow_names_the_list_and_every_empty_folder(tmp_path, how, path):
+    text = '[submodule "s"]\n\tpath = "%s"\n' % path.replace("\\", "\\\\")
+    _root, named, _st = _staged(tmp_path, {}, empty=["libs/a", "logs"], text=text,
+                                reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure"))
+    assert sorted(named) == [(".gitmodules", "submodule_list_unsure"), ("libs/a", "submodule_empty_unsure"), ("logs", "submodule_empty_unsure")], how
+
+
+def test_one_path_the_reader_will_not_follow_beside_a_good_one_names_the_list_and_no_path(tmp_path):
+    text = '[submodule "s"]\n\tpath = libs/a\n[submodule "t"]\n\tpath = ../up\n'
+    _root, named, _st = _staged(tmp_path, {}, text=text, reasons=("submodule_empty", "submodule_empty_unsure", "submodule_list_unsure"))
+    assert named == [(".gitmodules", "submodule_list_unsure")]
+
+
+# ---- what stands at the path: a link to nothing, or to a file, leaves no folder with files there
+
+def test_a_link_to_nothing_at_the_path_is_named(tmp_path):
+    root = _folder(tmp_path, {".gitmodules": PLAIN})
+    (root / "libs").mkdir()
+    os.symlink(str(tmp_path / "nothing-here"), str(root / "libs" / "a"))
+    staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
+    assert ("libs/a", "submodule_empty") in staged.not_graded
+
+
+def test_a_link_to_a_plain_file_at_the_path_is_named(tmp_path):
+    root = _folder(tmp_path, {".gitmodules": PLAIN, "elsewhere.txt": "x\n"})
+    (root / "libs").mkdir()
+    os.symlink(str(root / "elsewhere.txt"), str(root / "libs" / "a"))
+    staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
+    assert ("libs/a", "submodule_empty") in staged.not_graded
+
+
+def test_a_link_to_a_folder_at_the_path_is_the_walks_own_row_and_not_this_one(tmp_path):
+    root = _folder(tmp_path, {".gitmodules": PLAIN, "real/f.py": "x = 1\n"})
+    (root / "libs").mkdir()
+    os.symlink(str(root / "real"), str(root / "libs" / "a"))
+    staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
+    assert ("libs/a", "submodule_empty") not in staged.not_graded
+    assert any(n[1] == "folder_link" for n in staged.not_graded)
+
+
+def test_a_link_to_nothing_in_the_way_to_the_path_is_named(tmp_path):
+    root = _folder(tmp_path, {".gitmodules": PLAIN})
+    os.symlink(str(tmp_path / "nothing-here"), str(root / "libs"))
+    staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
+    assert ("libs/a", "submodule_empty") in staged.not_graded
 
 
 def test_the_sentence_for_the_reason_says_what_the_grade_saw():
