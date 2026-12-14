@@ -3221,6 +3221,7 @@ def cmd_verify(args):
     3 every check holds but you gave no fingerprint (who holds the key is not
     shown); 1 a check fails (or any limit with --strict); 2 the file cannot be
     read as a report."""
+    _escape_what_cannot_print()
     import sys as _sys
     from . import attest
     if getattr(args, "regrade", False) and getattr(args, "folder", None) is None:
@@ -5019,7 +5020,7 @@ applies and carry both facts, because a 1 can hide a 3):
   0  everything in scope was read
 A folder the grade never enters (node_modules and the like) and an ignore list are named and cost nothing.
 
-With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report."""
+With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report. A file is written whole or not at all, and one that is whole on disk is never called not written. An interrupt (Ctrl-C) or an exit asked for from outside ends the run at once: nothing more is printed, and no part of a file is left."""
 
 
 def _grade_help():
@@ -5347,47 +5348,76 @@ def _why(exc, what):
     return str(exc) if isinstance(exc, ReportRefused) else f"the {what} could not be written ({exc.__class__.__name__})"
 
 
+def _on_disk(path, data):
+    """True when `path` is a plain file that holds exactly `data`: what decides whether a file is written, whatever went wrong after it."""
+    try:
+        if data is None:
+            return False
+        made = os.lstat(path)
+        if not stat.S_ISREG(made.st_mode) or made.st_size != len(data):
+            return False
+        with open(path, "rb") as fh:
+            return fh.read(len(data) + 1) == data
+    except Exception:
+        return False
+
+
+def _remove_our_temporaries(*paths):
+    """After a fault: the temporary files this run made beside the files it was asked for are removed, so none is left behind."""
+    try:
+        mine = (".sunglasses-report-%d-" % os.getpid(), ".grade-badge-%d-" % os.getpid())
+        for path in paths:
+            if path is None:
+                continue
+            folder = os.path.dirname(path if os.path.isabs(path) else os.path.join(os.getcwd(), path))
+            for entry in os.listdir(folder):
+                if entry.endswith(".tmp") and entry.startswith(mine):
+                    try:
+                        os.unlink(os.path.join(folder, entry))
+                    except OSError:
+                        pass
+    except Exception:
+        pass
+
+
 def _lost(report, badge, exc):
-    """What the printing needs when the step that makes the files could not even start: every file that was asked for is not written."""
+    """What the printing needs when the step that makes the files could not even start: nothing was written, so every file asked for is not written."""
     made = _Made()
     if badge is not None:
         made.badge_not_written = f"the badge could not be written ({exc.__class__.__name__})"
     if report is not None:
         made.not_written = made.not_written_shown = f"the report could not be written ({exc.__class__.__name__})"
         made.paid_lines = [made.not_written]
-    from . import grade as _grade
-    made.last_line = _grade.not_written_words([name for name, text in (("report", made.not_written), ("badge", made.badge_not_written)) if text is not None])
+    made.last_line = "the grade was made and " + ("the report and the badge were" if report is not None and badge is not None
+                                                  else "the report was" if report is not None else "the badge was") + " not written."
     return made
 
 
-def _make_files(args, doc, report, badge, graded_id):
-    """Make the badge and the report that were asked for, after the grade is made. Whatever goes wrong in any call here, a capability the
-    system lacks included, the file asked for is "not written" with a reason, the command ends 4, and the free grade is printed in every case
-    (cmd_grade holds the one call that starts this step). A file that was written stays written: the words after it cannot turn it into
-    one that was not. The handlers below make no call that matters to the outcome beyond building their sentence."""
+def _make_files(args, doc, report, badge, graded_id, free_text=None):
+    """Make the badge and the report that were asked for, after the grade is made and its page is rendered. Whatever goes wrong in any call
+    here, a capability the system lacks included, a file that is not whole on disk is "not written" with a reason, the command ends 4, and the
+    free grade is printed in every case (cmd_grade holds the one call that starts this step). A file that is whole on disk is written, even
+    when a later step failed: what decides is a look at the disk. The handlers below make no call that matters beyond building their sentence."""
     made = _Made()
     from . import grade as _grade
+    badge_data = report_data = None
     try:
         if badge is not None:
             try:
-                _write_badge(badge, _grade.render_badge(doc), graded_folder=graded_id)
+                svg = _grade.render_badge(doc)
+                badge_data = svg.encode("utf-8")
+                _write_badge(badge, svg, graded_folder=graded_id)
+                made.badge_written = True
             except Exception as exc:
                 made.badge_not_written = _why(exc, "badge")
-            else:
-                made.badge_written = True
-                shown = os.path.basename(badge) if os.path.isabs(badge) else badge
-                made.badge_shown = _shown_or(shown, made.badge_shown)
-                try:
-                    made.readme_line = _grade.badge_markdown(doc, shown)          # the link text is the name as given, percent-encoded
-                except Exception:
-                    made.readme_line = None
         if report is not None:
             try:
                 # The licence and pack lookup, the paid document, the signing and the page are all inside this road.
                 made.paid, made.paid_lines = _paid_report(report, doc)
                 if made.paid is not None:
                     from . import paid_view as _paid_view
-                    made.paid_out = _report_text(made.paid) if args.json else _paid_view.render_text(made.paid, free_text=_grade.render_text(doc))
+                    made.paid_out = _report_text(made.paid) if args.json else _paid_view.render_text(
+                        made.paid, free_text=free_text if free_text is not None else _grade.render_text(doc))
             except Exception as exc:
                 made.paid, made.paid_lines, made.paid_out = None, [], None
                 made.not_written = f"the paid report could not be prepared ({exc.__class__.__name__})"
@@ -5395,36 +5425,125 @@ def _make_files(args, doc, report, badge, graded_id):
                 made.not_written = made.paid_lines[0] if made.paid_lines else "no paid report was made"
             elif made.not_written is None:
                 try:
+                    report_data = _report_text(made.paid).encode("utf-8")
                     _write_report_file(report, made.paid, graded_folder=graded_id)
+                    made.report_written = True
                 except Exception as exc:
                     made.not_written = _why(exc, "report")
-                    made.paid_lines = [made.not_written]
-                    made.paid = made.paid_out = None
-                else:
-                    made.report_written = True
-                    made.report_shown = _shown_or(report, made.report_shown)
-    except Exception as exc:                        # a fault the steps above did not name: what was not yet written is not written
+    except Exception as exc:                        # a fault the steps above did not name
         if badge is not None and not made.badge_written and made.badge_not_written is None:
             made.badge_not_written = f"the badge could not be written ({exc.__class__.__name__})"
         if report is not None and not made.report_written and made.not_written is None:
             made.not_written = f"the report could not be written ({exc.__class__.__name__})"
-        if report is not None and not made.report_written:
+    # Settled by a look at the disk: a file that is whole there is written, whatever failed after it; one that is not is not written.
+    try:
+        if badge is not None and not made.badge_written and _on_disk(badge, badge_data):
+            made.badge_written, made.badge_not_written = True, None
+        if report is not None and not made.report_written and made.not_written is not None and _on_disk(report, report_data):
+            made.report_written, made.not_written = True, None
+        _remove_our_temporaries(badge, report)         # none of this run's temporary files is left beside a file, whatever failed
+        if report is not None and not made.report_written and made.paid is not None:
             made.paid = made.paid_out = None
             made.paid_lines = [made.not_written]
+    except Exception:
+        pass                                        # what the steps above said stands
+    try:
+        if badge is not None and made.badge_written:
+            shown = os.path.basename(badge) if os.path.isabs(badge) else badge
+            made.badge_shown = _shown_or(shown, made.badge_shown)
+            try:
+                made.readme_line = _grade.badge_markdown(doc, shown)          # the link text is the name as given, percent-encoded
+            except Exception:
+                made.readme_line = None
+        if report is not None and made.report_written:
+            made.report_shown = _shown_or(report, made.report_shown)
+    except Exception:
+        pass                                        # the words for a file that is written stay the plain ones
+    lost_report, lost_badge = made.not_written is not None, made.badge_not_written is not None
+    made.last_line = "the grade was made and " + ("the report and the badge were" if lost_report and lost_badge
+                                                  else "the report was" if lost_report else "the badge was") + " not written."
     made.not_written_shown = made.not_written if made.not_written is not None else ""
-    made.last_line = "the grade was made and what was asked for was not written."
     try:
         if made.not_written is not None:
             made.not_written_shown = _shown_or(made.not_written, made.not_written_shown)
-        names = [name for name, failed in (("report", made.not_written is not None), ("badge", made.badge_not_written is not None)) if failed]
-        made.last_line = _grade.not_written_words(names) if names else ""
     except Exception:
-        pass                                        # the words above stand
+        pass
     return made
+
+
+def _free_pages(args, doc, facts, report, badge):
+    """The free grade's page, rendered BEFORE any file is made: the text, or the JSON for every set of files that could end up not written.
+    One string each, so what is left to do after the files is one write."""
+    from . import grade as _grade
+    if not args.json:
+        return {"text": _grade.render_text(doc)}
+    asked = [name for name, given in (("report", report), ("badge", badge)) if given is not None]
+    sets = [()] + [tuple(n for n in asked if n in picked) for picked in ({"report"}, {"badge"}, {"report", "badge"}) if picked <= set(asked)]
+    pages = {}
+    for names in sets:
+        pages[names] = _grade.render_json(doc if not names else dict(doc, exit=dict(facts, code=REPORT_NOT_WRITTEN, not_written=" and ".join(names))))
+    return {"json": pages}
+
+
+def _compose(args, pages, made):
+    """Everything the command prints, as two strings (standard output, standard error), from what is already made."""
+    out, err = [], []
+    lost = tuple(name for name, failed in (("report", made.not_written is not None), ("badge", made.badge_not_written is not None)) if failed)
+    if made.paid is not None and not (args.json and made.badge_not_written is not None):
+        out.append(made.paid_out)
+    elif args.json:
+        out.append(pages["json"][lost])             # with --json and a badge that was not written, the JSON says 4; the report file holds the signed report
+    else:
+        out.append(pages["text"])
+    where = err if args.json else out
+    if made.paid_lines and made.not_written is None:
+        where.append(("\n" if not args.json else "") + "\n".join(made.paid_lines)
+                     + (f"\nReport written to {made.report_shown}" if made.paid is not None else "") + "\n")
+    if made.badge_written:
+        if made.readme_line is not None:
+            where.append(("README line: " + made.readme_line if args.json else "\nBadge written to " + made.badge_shown + "\nREADME line: " + made.readme_line) + "\n")
+        elif not args.json:
+            out.append("\nBadge written to " + made.badge_shown + "\n")
+    if lost and not args.json:
+        out.append("Exit %d: %s\n" % (REPORT_NOT_WRITTEN, made.last_line))     # the grade's own first line keeps its facts; this last line wins
+    if made.badge_not_written is not None:
+        err.append(f"sunglasses grade: --badge was asked for and no badge was written (exit {REPORT_NOT_WRITTEN}): {made.badge_not_written}\n")
+    if made.not_written is not None:
+        err.append(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): {made.not_written_shown}\n")
+    return "".join(out), "".join(err)
+
+
+def _escape_what_cannot_print():
+    """A terminal that cannot show a character in a name gets that character written out instead of ending the command in a traceback."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except Exception:
+            pass
+
+
+def _emit(out, err):
+    """Write the two strings. A stream that cannot take them is left alone: the exit code still says what happened."""
+    for stream, text in ((sys.stdout, out), (sys.stderr, err)):
+        if not text:
+            continue
+        try:
+            stream.write(text)
+        except Exception:
+            try:
+                safe = text.encode(getattr(stream, "encoding", None) or "ascii", "backslashreplace").decode(getattr(stream, "encoding", None) or "ascii", "replace")
+                stream.write(safe)
+            except Exception:
+                pass
+    try:
+        sys.stdout.flush()
+    except Exception:
+        pass
 
 
 def cmd_grade(args):
     """`sunglasses grade`: collect inputs (grade_inputs), apply the formula (grade), print."""
+    _escape_what_cannot_print()
     import datetime
     import tempfile
     from . import __version__
@@ -5519,42 +5638,20 @@ def cmd_grade(args):
     # still ends 3. The exit and the facts behind it are in the document, so a reader of the JSON sees both.
     facts = _grade.exit_facts(doc, ng_pairs, floor)
     doc["exit"] = facts
-    # Everything from here that makes a file is one step that never raises: whatever goes wrong in it is "not written", and the grade is printed
-    # below in every case. The grade is made; no file can take it away.
+    # The page is rendered now, before any file is made; everything from here that makes a file is one step that never raises, and the
+    # printing is two strings written at the end. The grade is made; no file can take it away.
+    pages = _free_pages(args, doc, facts, report, badge)
     try:
-        made = _make_files(args, doc, report, badge, graded_id)
+        made = _make_files(args, doc, report, badge, graded_id, free_text=pages.get("text"))
     except Exception as exc:                        # the step could not even start: nothing was written
         made = _lost(report, badge, exc)
-    paid, paid_lines, not_written, badge_not_written = made.paid, made.paid_lines, made.not_written, made.badge_not_written
-    # What was asked for and not written, in the words of the last line and the "not_written" member. The signed report keeps the grade's own
-    # facts (a re-grade of the folder must find the same ones); the free JSON says the run ends 4, and the text says it on its last line.
-    asked_not_written = [name for name, failed in (("report", not_written is not None), ("badge", badge_not_written is not None)) if failed]
-    if paid is not None and not (args.json and badge_not_written is not None):
-        sys.stdout.write(made.paid_out)
-    else:                                           # with --json and a badge that was not written, the JSON says 4; the report file holds the signed report
-        if asked_not_written and args.json:
-            doc["exit"] = dict(facts, code=REPORT_NOT_WRITTEN, not_written=" and ".join(asked_not_written))
-        sys.stdout.write(_grade.render_json(doc) if args.json else _grade.render_text(doc))
-    if paid_lines and not_written is None:
-        print(("\n" if not args.json else "") + "\n".join(paid_lines) + (f"\nReport written to {made.report_shown}" if paid is not None else ""),
-              file=sys.stderr if args.json else sys.stdout)
-    if made.badge_written:
-        # One JSON document on stdout under --json, so the README line goes to stderr there.
-        if made.readme_line is not None:
-            print(("README line: " + made.readme_line) if args.json else ("\nBadge written to " + made.badge_shown + "\nREADME line: " + made.readme_line),
-                  file=sys.stderr if args.json else sys.stdout)
-        elif not args.json:
-            print("\nBadge written to " + made.badge_shown)
-    if asked_not_written and not args.json:
-        # The first line keeps the grade's own facts; this last line says what the run ends with, and it wins.
-        print("Exit %d: %s" % (REPORT_NOT_WRITTEN, made.last_line))
-    if badge_not_written is not None:
-        print(f"sunglasses grade: --badge was asked for and no badge was written (exit {REPORT_NOT_WRITTEN}): {badge_not_written}", file=sys.stderr)
-    if not_written is not None:
-        # The one thing asked for that was not delivered has its own exit code, so a script can tell it
-        # from a low grade (1) and from an incomplete scan (3).
-        print(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): {made.not_written_shown}", file=sys.stderr)
-    if badge_not_written is not None or not_written is not None:
+    try:
+        out, err = _compose(args, pages, made)
+    except Exception:                               # the words could not be put together: the grade's own page is still printed
+        out = pages["text"] if "text" in pages else pages["json"][()]
+        err = "sunglasses grade: the rest of the output could not be made.\n"
+    _emit(out, err)
+    if made.badge_not_written is not None or made.not_written is not None:
         return REPORT_NOT_WRITTEN
     return facts["code"]
 
