@@ -961,6 +961,8 @@ def _check_rows(checks, notes=None, checks_read=None, not_finished=None, cut_fil
                                       "files_not_shown": max(0, len(undone) - MAX_FILES_SHOWN)}})
         if any(f in cut_files for f in got):
             rows[-1]["lines_at_least"] = True    # a failing file that was read only in part: its count of lines is a floor, and says so
+        if any(f in cut_files for f in mine):
+            rows[-1]["note_lines_at_least"] = True    # the same for the note lines: a file whose lines the run cut at a limit has more than its kept lines, and the row says so
     return rows, failed, all_ran
 
 
@@ -1391,9 +1393,10 @@ def render_text(doc):
                 lines.append(f"           did not finish on {undone['count']} file(s): " + ", ".join(undone["files"]) + (f" and {more} more" if more > 0 else ""))
             if r.get("notes"):
                 what = NOTE_LABELS.get(r["key"], "a line worth a look")
+                floor = "at least " if r.get("note_lines_at_least") else ""
                 more = (f" and {r['notes_not_shown']} more file(s)" if r.get("notes_not_shown") else "") + \
-                       (f" ({r['note_lines_not_shown']} more line(s) not shown)" if r.get("note_lines_not_shown") else "")
-                lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}{more}")
+                       (f" ({floor}{r['note_lines_not_shown']} more line(s) not shown)" if r.get("note_lines_not_shown") else "")
+                lines.append(f"           note: {what}, {floor}{r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}{more}")
         lines.append("")
     if ng:
         lines.append(f"Not graded: {'at least ' if doc['not_graded'].get('count_at_least') else ''}{ng} (agent files and folders that were found and left out" + ("; see the cap above)" if doc["capped_by"] else ")"))

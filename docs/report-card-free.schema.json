@@ -1151,6 +1151,9 @@
         "note_lines_not_shown": {
           "type": "integer",
           "minimum": 0
+        },
+        "note_lines_at_least": {
+          "type": "boolean"
         }
       }
     },
@@ -1508,6 +1511,9 @@
         "lines_not_shown": {
           "type": "integer",
           "minimum": 0
+        },
+        "lines_at_least": {
+          "type": "boolean"
         }
       }
     }

@@ -127,6 +127,7 @@ def build(free_doc: dict, pack, *, findings_all=None, findings_total=None) -> di
         if row.get("notes") and fix is not None:      # a note with no row in the pack stays a free-view line
             note_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["notes"]),
                                "files_not_shown": row["notes_not_shown"], "lines_not_shown": row["note_lines_not_shown"],
+                               **({"lines_at_least": True} if row.get("note_lines_at_least") else {}),
                                "fix_key": key, "fix": copy.deepcopy(fix)})
 
     listed = [_finding(f, pack) for f in (findings_all or []) if isinstance(f, dict)]
