@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sunglasses import grade, grade_inputs as gi  # noqa: E402
 from test_grade_agent_places import HONEST, _folder, _grade_cli  # noqa: E402
 
+WAY_OUT = ("To clear it, write the list in the plain form git writes it (a section line, then path and url lines in plain ASCII); "
+           "a list left out with --exclude is still read.")
 PLAIN = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = https://example.invalid/a.git\n'
 GITLINK = "gitdir: ../../.git/modules/libs/a\n"
 SENTENCE = grade.NOT_GRADED_REASONS["submodule_list_unsure"][1].split(":")[0]       # the words the grade itself prints for a list it is unsure of
@@ -267,6 +269,7 @@ def test_the_sentence_of_both_unsure_reasons_is_the_one_sentence():
     for reason in ("submodule_list_unsure", "submodule_empty_unsure"):
         kind, words = grade.NOT_GRADED_REASONS[reason]
         assert SENTENCE in words, reason
+        assert WAY_OUT in words, reason                    # the owner's one way out is in the reason itself
     assert grade.NOT_GRADED_REASONS["submodule_list_unsure"][0] == "file"
     assert grade.NOT_GRADED_REASONS["submodule_empty_unsure"][0] == "folder"
     assert "appears in the submodule list file" not in " ".join(w for _k, w in grade.NOT_GRADED_REASONS.values())
