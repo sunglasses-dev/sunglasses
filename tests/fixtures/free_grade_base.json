@@ -187,6 +187,7 @@
   "read_counts": {
     "config_files_finished": 0,
     "config_files_read": 0,
+    "instruction_files_cut": 0,
     "instruction_files_finished": 1,
     "instruction_files_read": 1
   },
