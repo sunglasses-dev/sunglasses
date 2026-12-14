@@ -5,6 +5,10 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- `GLS-SD-010` leaves an empty template line alone: a name that is assigned nothing (the line ends at the equals sign, or only other names assigned nothing follow it) stays quiet. A name assigned any value, a pair of quotes, a continuation or a comment still fires, and so does a name whose next line is one value on its own.
+
 ## [0.6.37] — 2026-12-14
 
 This release adds no rule. It changes how three existing rules read a line start, and how `GLS-GHSA-PI-202` prices the search for a later match on a long file; the pattern count is that of 0.6.36.
