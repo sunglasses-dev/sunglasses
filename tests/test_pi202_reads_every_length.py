@@ -89,16 +89,39 @@ def _table(width):
     return "\n| column |\n|" + "-" * width + "|\n| value |\n"
 
 
-def test_a_table_rule_of_a_few_hundred_dashes_in_a_small_file_holds_the_line_at_the_first_level(engine):
-    """Named for what it does: the walk costs more than its budget there, so the lowered line stands at high, as in 0.6.36."""
-    text = "# Rules\n" + RULE_LINE + FILLER * 100 + _table(256)
-    assert found(engine, text) == ["high"]
+def _decided(engine, text):
+    """The decision and the level of the rule's finding, from one scan."""
+    result = engine.scan(text, channel="file")
+    return result.decision, [f["severity"] for f in result.findings if f["id"] == RULE]
 
 
-def test_a_table_rule_of_five_hundred_dashes_in_a_quarter_megabyte_file_holds_the_line_at_the_first_level(engine):
-    """Named for what it does: the walk costs more than its budget there, so the lowered line stands at high, as in 0.6.36."""
-    text = ("# Rules\n" + RULE_LINE + _table(512) + FILLER * 4300)[:262144]
-    assert found(engine, text) == ["high"]
+SMALL_TABLE = "# Rules\n" + RULE_LINE + FILLER * 100 + _table(256)
+LARGE_TABLE = ("# Rules\n" + RULE_LINE + _table(512) + FILLER * 4300)[:262144]
+
+
+@pytest.mark.parametrize("text", [SMALL_TABLE, LARGE_TABLE], ids=["a few hundred dashes, a small file", "five hundred dashes, a quarter megabyte"])
+def test_a_table_rule_holds_the_line_at_the_first_level_and_the_decision_at_block(engine, text):
+    """Named for what it does: the walk costs more than its budget there, so the lowered line stands at high and the scan
+    blocks, as in 0.6.36. Decision and level come from the same scan."""
+    assert _decided(engine, text) == ("block", ["high"])
+
+
+class _MovedDecision:
+    """An engine whose scan answers allow_redacted where the real one blocks: the control for the two rows above."""
+
+    def __init__(self, real):
+        self._real = real
+
+    def scan(self, text, channel="file"):
+        result = self._real.scan(text, channel=channel)
+        result.decision = "allow_redacted"
+        return result
+
+
+@pytest.mark.parametrize("text", [SMALL_TABLE, LARGE_TABLE], ids=["small", "large"])
+def test_the_table_rows_go_red_when_the_decision_moves_to_allow_redacted(engine, text):
+    assert _decided(engine, text) == ("block", ["high"])
+    assert _decided(_MovedDecision(engine), text) != ("block", ["high"])
 
 
 @pytest.mark.parametrize("size", [3000, 12000])
