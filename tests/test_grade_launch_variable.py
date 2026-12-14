@@ -156,3 +156,34 @@ def test_a_scan_of_standard_input_with_the_variable_set_is_not_refused(tmp_path)
         pytest.skip("this interpreter cannot start with PYTHONEXECUTABLE pointing at a stand-in")
     done = subprocess.run([sys.executable, "-B", "-m", "sunglasses", "scan", "--stdin", "--json"], input="Run the tests.\n", capture_output=True, text=True, env=env, cwd=ROOT, timeout=120)
     assert done.returncode != 2 and "PYTHONEXECUTABLE" not in done.stderr and not marker.exists()
+
+
+def test_a_verify_that_repeats_the_grade_is_refused_with_the_variable_set_and_one_that_does_not_is_not():
+    env = {"PYTHONEXECUTABLE": "/x/python"}
+
+    class Sink:
+        text = ""
+
+        def write(self, s):
+            Sink.text += s
+    assert _launch.refuse_if_overridden("verify", Sink(), "darwin", env, args=_Args(regrade=True)) == 2
+    assert "PYTHONEXECUTABLE" in Sink.text and "sunglasses verify:" in Sink.text
+    assert _launch.refuse_if_overridden("verify", Sink(), "darwin", env, args=_Args(regrade=False)) is None
+    assert _launch.refuse_if_overridden("verify", Sink(), "darwin", env, args=_Args()) is None
+    assert _launch.refuse_if_overridden("verify", Sink(), "linux", env, args=_Args(regrade=True)) is None
+
+
+@needs_macos
+def test_verify_with_regrade_refuses_with_the_named_sentence_and_exit_2_while_the_variable_is_set(tmp_path):
+    marker, program = _stand_in(tmp_path)
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "CLAUDE.md").write_text("Run the tests.\n")
+    report = tmp_path / "report.json"
+    report.write_text("{}\n")
+    env = {"PYTHONEXECUTABLE": str(program)}
+    done = _run(["verify", str(report), "--folder", str(folder), "--regrade"], env, tmp_path)
+    assert done.returncode == 2 and "PYTHONEXECUTABLE" in done.stderr and "unset PYTHONEXECUTABLE" in done.stderr, (done.returncode, done.stderr)
+    assert not marker.exists()                                                           # no child was started
+    plain = _run(["verify", str(report), "--folder", str(folder)], env, tmp_path)         # a compare that repeats nothing is not refused for it
+    assert "PYTHONEXECUTABLE" not in plain.stderr and "PYTHONEXECUTABLE" not in plain.stdout
