@@ -91,9 +91,9 @@ def test_roo_s_own_word_in_its_own_tool_server_file_is_judged(monkeypatch, tmp_p
     assert "Roo" in gst.sentence().split("It knows none")[0]
 
 
-def test_a_tool_with_no_switch_of_its_own_that_could_be_confirmed_is_named_as_one_whose_words_are_not_known():
+def test_a_tool_whose_own_pages_do_not_hold_a_switch_the_grade_judges_is_named_as_one_whose_words_are_not_known():
     known, not_known = gst.known_tools()
-    assert "windsurf" in not_known and "roo" in known
+    assert "windsurf" in not_known and "amazon-q" in not_known and "roo" in known
 
 
 @pytest.mark.parametrize("path,text,judged", [
