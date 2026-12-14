@@ -3293,7 +3293,8 @@ def _verify_folder(folder, raw, verdict, code, strict=False, do_regrade=False):
     for line in result.lines:
         print(f"  {colour}{printable(line)}{RESET if colour else ''}")
     if result.code in (receiver_check.MATCH, receiver_check.LIMIT) and not pinned:
-        print(f"  {YELLOW}The folder matches, but the report's key was not pinned, so who signed it is not shown. "
+        said = "The folder matches" if result.code == receiver_check.MATCH else "Nothing that was compared differs"
+        print(f"  {YELLOW}{said}, but the report's key was not pinned, so who signed it is not shown. "
               f"Pin the fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
     if result.code == receiver_check.MATCH:
         return code

@@ -90,7 +90,7 @@ def grade_cap():
     return grade.MAX_NOT_GRADED_SHOWN
 
 
-def test_a_long_list_that_names_the_check_made_file_is_a_limit_when_unchanged_and_a_difference_when_a_hidden_part_changes(monkeypatch, tmp_path):
+def test_a_long_list_that_names_the_check_made_file_is_a_limit_when_unchanged_a_limit_when_a_hidden_part_changes_and_a_difference_when_a_shown_one_does(monkeypatch, tmp_path):
     root, report, fp = _long_list(monkeypatch, tmp_path)
     doc = json.loads(report.read_text())
     assert doc["not_graded"]["files_not_shown"] > 0 and any(f["reason"] == "checks_stopped" for f in doc["not_graded"]["files"])
@@ -99,8 +99,11 @@ def test_a_long_list_that_names_the_check_made_file_is_a_limit_when_unchanged_an
     assert code == 3 and "does not match" not in out and "not compared without --regrade" in out
     changed = _copy(root, tmp_path, "changed")
     (changed / "d24" / "AGENTS.md").unlink()                                     # past the names the report holds
-    assert _verify(monkeypatch, report, changed, fp)[0] == 1
-    assert _verify(monkeypatch, report, changed, fp, "--regrade")[0] == 1
+    assert _verify(monkeypatch, report, changed, fp)[0] == 3                      # not a match, and not called a difference: the hidden part is not compared
+    assert _verify(monkeypatch, report, changed, fp, "--regrade")[0] == 1         # the repeated grade compares it whole
+    early = _copy(root, tmp_path, "early")
+    (early / "d00" / "AGENTS.md").unlink()                                       # inside the names the report shows
+    assert _verify(monkeypatch, report, early, fp)[0] == 1
 
 
 @pytest.mark.parametrize("reason", ["checks_stopped", "checks_timed_out", "check_not_finished", "scanner_skip"])
@@ -117,3 +120,15 @@ def test_every_reason_only_a_run_can_make_is_one_the_walk_does_not_compare(reaso
 ])
 def test_a_read_in_part_entry_is_one_only_a_run_can_make_for_a_script_or_a_configuration_file_the_walk_did_not_cut(name, reason, here, expected):
     assert receiver_check._run_made((name, reason), here) is expected
+
+
+def test_a_new_left_out_file_that_sorts_inside_the_names_the_report_shows_is_a_difference(monkeypatch, tmp_path):
+    root, report, fp = _long_list(monkeypatch, tmp_path)
+    changed = _copy(root, tmp_path, "changed")
+    (changed / "d00a").mkdir()
+    (changed / "d00a" / "AGENTS.md").write_text("x\n")                            # left out by the same pattern, and sorted among the shown names
+    assert _verify(monkeypatch, report, changed, fp)[0] == 1
+    late = _copy(root, tmp_path, "late")
+    (late / "d99").mkdir()
+    (late / "d99" / "AGENTS.md").write_text("x\n")                                # sorted past the shown names: not told apart from a hidden entry
+    assert _verify(monkeypatch, report, late, fp)[0] == 3
