@@ -5402,11 +5402,7 @@ def cmd_grade(args):
             except OSError as exc:
                 return refuse(f"the working folder for the scan could not be made or read ({exc.__class__.__name__})")
             machine = None if args.no_machine else _inputs.collect_machine()
-            doc = _grade.grade(scan, machine, date=date, tool_version=__version__,
-                               staged=staged.counts, files_skipped=staged.skipped, links_left_out=staged.links,
-                               files_unreadable=staged.unreadable, excluded=staged.excluded, checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read,
-                               not_graded=staged.not_graded, files_read=staged.read_files, orders=staged.orders,
-                               not_finished=staged.not_finished, inspected=staged.inspected, finished_other=staged.finished_other,
+            doc = _grade.grade(scan, machine, date=date, tool_version=__version__, **_inputs.grade_arguments(staged),
                                provenance=_prov.collect(root, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
                                                         fail_below=floor, no_machine=args.no_machine, from_scan=False,
                                                         date_by_hand=args.date is not None))
