@@ -811,7 +811,37 @@
             "report and badge"
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": 4
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "not_written"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "not_written"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 4
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "$defs": {
