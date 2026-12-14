@@ -31,7 +31,7 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 @pytest.fixture
 def pyzbar_mode(tmp_path, monkeypatch):
-    """set("ok" | "no_library" | "absent"): what `from pyzbar import pyzbar` does for the rest of the test."""
+    """set("ok" | "no_library" | "cannot_load" | "absent"): what `from pyzbar import pyzbar` does for the rest of the test."""
     def mine():
         return [k for k in sys.modules if k == "pyzbar" or k.startswith("pyzbar.")]
     saved = {k: sys.modules[k] for k in mine()}
@@ -45,9 +45,10 @@ def pyzbar_mode(tmp_path, monkeypatch):
         pkg = tmp_path / "pyzbar"
         pkg.mkdir(exist_ok=True)
         (pkg / "__init__.py").write_text("")
-        (pkg / "pyzbar.py").write_text(
-            "def decode(image):\n    return []\n" if mode == "ok"
-            else "raise ImportError('Unable to find zbar shared library')\n")
+        body = {"ok": "def decode(image):\n    return []\n",
+                "no_library": "raise ImportError('Unable to find zbar shared library')\n",
+                "cannot_load": "raise OSError('dlopen: incompatible architecture (have arm64, need x86_64)')\n"}[mode]
+        (pkg / "pyzbar.py").write_text(body)
         monkeypatch.syspath_prepend(str(tmp_path))
     yield set_mode
     for k in mine():
@@ -71,6 +72,14 @@ def test_check_does_not_tick_qr_codes_when_the_package_is_there_and_the_library_
     assert "✓ pyzbar" not in out
     assert "✗ zbar library" in out and "apt install libzbar0" in out and "brew install zbar" in out
     assert "DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib" in out
+    assert "zbar library" in out.split("optional extra")[-1], "the closing line must count it"
+
+
+def test_check_ends_with_its_summary_and_names_the_library_when_the_library_file_cannot_be_loaded(pyzbar_mode, capsys):
+    pyzbar_mode("cannot_load")
+    out = _check_output(capsys)
+    assert "✓ pyzbar" not in out
+    assert "✗ zbar library" in out and "apt install libzbar0" in out
     assert "zbar library" in out.split("optional extra")[-1], "the closing line must count it"
 
 
