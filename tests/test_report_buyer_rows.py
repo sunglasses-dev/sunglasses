@@ -52,7 +52,11 @@ def _doc(path):
 def test_asked_for_a_report_with_no_licence_the_free_output_is_byte_for_byte_the_free_grade(monkeypatch, tmp_path, project, mode):
     base = _run(monkeypatch, tmp_path, helper._locked(), "grade", str(project), *ARGS, *mode)
     asked = _run(monkeypatch, tmp_path, helper._locked(), "grade", str(project), *ARGS, *mode, "--report", str(tmp_path / "r.json"))
-    assert base[1] and asked[1] == base[1]                                 # every byte of the free grade, nothing added to it
+    if mode:       # the free JSON says 4 and which file, and nothing else of the grade moved
+        own, said = json.loads(base[1]), json.loads(asked[1])
+        assert said.pop("exit") == dict(own.pop("exit"), code=4, not_written="report") and said == own
+    else:          # every byte of the free grade, then the one last line
+        assert base[1] and asked[1] == base[1] + "Exit 4: the grade was made and the report was not written.\n"
     assert "No paid report written" in asked[2] and len(asked[2].strip().splitlines()) == 1     # one line, on standard error
     assert asked[0] == 4 and base[0] in (0, 1, 3) and not (tmp_path / "r.json").exists()
 

@@ -245,7 +245,7 @@
       "maxItems": 30,
       "items": {
         "type": "string",
-        "maxLength": 400,
+        "maxLength": 1000,
         "not": {
           "pattern": "[\\u0000-\\u001f\\u007f]"
         }

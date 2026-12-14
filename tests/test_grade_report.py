@@ -92,7 +92,7 @@ def test_without_a_licence_the_free_grade_prints_one_line_says_why_and_nothing_i
     assert "No paid report written: No licence is installed" in err and len(err.strip().splitlines()) == 1   # one line, on one stream
     assert "Fix instructions_skills" not in out and not report.exists()
     free = _run(monkeypatch, tmp_path, _locked(), str(project), "--no-machine", "--date", "2026-12-15")
-    assert out == free[1] and code == 4                           # the free view itself, byte for byte
+    assert out == free[1] + "Exit 4: the grade was made and the report was not written.\n" and code == 4      # the free view byte for byte, then the one last line
 
 
 def test_without_a_key_the_report_is_written_unsigned_with_the_plain_line(monkeypatch, tmp_path, project):
