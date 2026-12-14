@@ -2544,8 +2544,8 @@ def _run_scan(args):
 CHECK_HELP = """List what is installed. Core text scanning needs nothing else.
 
 Every ✗ is an OPTIONAL extra (image text, audio/video, QR codes) that is not
-installed. A missing extra is not a failure and `check` does not treat it as
-one.
+installed or not working. A cross is not a failure of `check`, which ends 0
+whenever it prints the list.
 
 EXIT CODES
   0  it ran and printed the list, whatever is or is not installed
@@ -2558,19 +2558,32 @@ def _tool_ran_once_ocr():
     try:
         from PIL import Image
         import pytesseract
-    except ImportError:
-        return ("the Python side is not installed, so image text is not read",
-                "Install: pip install sunglasses[image]")
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").split(".")[0] in ("PIL", "pytesseract"):
+            return ("the Python side is not installed, so image text is not read",
+                    "Install: pip install 'sunglasses[image]'")
+        return (f"the Python side is installed but did not load ({exc.__class__.__name__})",
+                "Reinstall: pip install --force-reinstall 'sunglasses[image]'")
+    except Exception as exc:                      # an installed package whose library raises anything else on import
+        return (f"the Python side is installed but did not load ({exc.__class__.__name__})",
+                "Reinstall: pip install --force-reinstall 'sunglasses[image]'")
     try:
         pytesseract.image_to_string(Image.new("L", (16, 16), 255), timeout=20)
     except Exception as exc:
-        return (f"it did not run ({exc.__class__.__name__})",
-                "Check: tesseract --version, and that the English language data is installed (tesseract-ocr-eng)")
+        # pytesseract reports its own timeout as a RuntimeError whose text names the timeout
+        if isinstance(exc, RuntimeError) and "timeout" in str(exc).lower():
+            why = "it did not answer in 20 seconds"
+        else:
+            why = f"it did not run ({exc.__class__.__name__})"
+        return (why,
+                "Check: tesseract --list-langs shows eng. If it does not, Linux: apt install tesseract-ocr-eng, "
+                "macOS: brew reinstall tesseract (it carries eng)")
     return None
 
 
 def _ffmpeg_ran_once():
-    """(first line of its version text, None) when `ffmpeg -version` answered and exited 0; else ("", why)."""
+    """(its version line, None) when `ffmpeg -version` answered, exited 0 and printed a line that starts with
+    "ffmpeg version" (on stdout or on stderr); else ("", why)."""
     try:
         result = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired:
@@ -2579,9 +2592,12 @@ def _ffmpeg_ran_once():
         return "", f"it did not start ({exc.__class__.__name__})"
     if result.returncode != 0:
         return "", f"it exited {result.returncode} when asked for its version"
-    first = (result.stdout or "").split("\n")[0].split(" Copyright")[0].strip()
-    if not first:
+    lines = [ln.strip() for ln in ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines() if ln.strip()]
+    if not lines:
         return "", "it printed no version"
+    first = lines[0].split(" Copyright")[0].strip()
+    if not first.lower().startswith("ffmpeg version"):
+        return "", "what it printed is not an ffmpeg version line"
     return first, None
 
 
@@ -2619,20 +2635,34 @@ def cmd_check(args):
         all_good = False
         missing.append("Tesseract")
 
-    # Whisper: importing it loads its libraries, as the scan does before it starts a transcript.
+    # Whisper: importing it loads its libraries, as the scan does before it starts a transcript, and the scan then
+    # calls load_model, so a module without it is not the package the scan needs.
     try:
         import whisper
-        print(f"  {GREEN}✓{RESET} Whisper (audio transcription)")
-    except ImportError:
-        print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— needed for audio/video scanning{RESET}")
-        print(f"    {DIM}Install: pip install sunglasses[all]{RESET}")
-        all_good = False
-        missing.append("Whisper")
+    except ModuleNotFoundError as exc:
+        if (exc.name or "") == "whisper":
+            print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— needed for audio/video scanning{RESET}")
+            print(f"    {DIM}Install: pip install 'sunglasses[all]'{RESET}")
+            all_good = False
+            missing.append("Whisper")
+        else:                                     # whisper is there and a module it needs is not
+            print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— installed, but it did not load ({exc.__class__.__name__}){RESET}")
+            print(f"    {DIM}Reinstall: pip install --force-reinstall 'sunglasses[all]'{RESET}")
+            all_good = False
+            missing.append("Whisper (does not load)")
     except Exception as exc:
         print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— installed, but it did not load ({exc.__class__.__name__}){RESET}")
-        print(f"    {DIM}Reinstall: pip install --force-reinstall sunglasses[all]{RESET}")
+        print(f"    {DIM}Reinstall: pip install --force-reinstall 'sunglasses[all]'{RESET}")
         all_good = False
         missing.append("Whisper (does not load)")
+    else:
+        if hasattr(whisper, "load_model"):
+            print(f"  {GREEN}✓{RESET} Whisper (audio transcription)")
+        else:
+            print(f"  {YELLOW}✗{RESET} Whisper (optional) {DIM}— installed, but it has no load_model, so it is not the package the scan needs{RESET}")
+            print(f"    {DIM}Reinstall: pip install --force-reinstall 'sunglasses[all]'{RESET}")
+            all_good = False
+            missing.append("Whisper (does not load)")
 
     # FFmpeg: the scan runs `ffmpeg -version` first; a tick needs that command to answer and exit 0.
     if shutil.which("ffmpeg"):
@@ -2672,10 +2702,10 @@ def cmd_check(args):
         print(f"  {GREEN}{BOLD}All systems ready.{RESET} FAST + DEEP scanning available.\n")
     else:
         count = len(missing)
-        print(f"  {YELLOW}{BOLD}{count} optional {'extra' if count == 1 else 'extras'} not installed "
+        print(f"  {YELLOW}{BOLD}{count} optional {'extra' if count == 1 else 'extras'} not installed or not working "
               f"({', '.join(missing)}).{RESET} Core text scanning is ready.")
         print(f"  {DIM}Core text scanning works without any extras.{RESET}")
-        print(f"  {DIM}Install missing tools to unlock image/audio/video/QR scanning.{RESET}\n")
+        print(f"  {DIM}Install or repair the tools above to unlock image/audio/video/QR scanning.{RESET}\n")
 
 
 def _warn_if_hook_interpreter_missing():

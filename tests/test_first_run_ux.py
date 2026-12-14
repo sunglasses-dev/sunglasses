@@ -76,7 +76,7 @@ def test_check_on_a_fresh_install_labels_every_cross_optional_and_counts_them(tm
     crosses = [line for line in out.splitlines() if "✗" in line]
     assert len(crosses) == 4, out
     assert all("(optional)" in line for line in crosses), crosses
-    assert "4 optional extras not installed (Tesseract, Whisper, FFmpeg, pyzbar)." in out
+    assert "4 optional extras not installed or not working (Tesseract, Whisper, FFmpeg, pyzbar)." in out
     assert "Core text scanning is ready." in out
     assert "Some optional features unavailable" not in out
     assert "All systems ready" not in out
@@ -97,12 +97,12 @@ def test_check_names_only_what_is_missing_and_uses_the_singular(tmp_path):
     _fake_tool(bin_dir, "ffmpeg", "echo 'ffmpeg version 9.9 Copyright'")
     mods = tmp_path / "mods"
     (mods / "whisper").mkdir(parents=True)
-    (mods / "whisper" / "__init__.py").write_text("")
+    (mods / "whisper" / "__init__.py").write_text("def load_model(name):\n    return None\n")
     _working_ocr(mods)
     proc = _run(tmp_path, ["check"], blocked="pyzbar", path_dirs=[bin_dir], pythonpath=[mods])
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     out = proc.stdout
-    assert "1 optional extra not installed (pyzbar)." in out
+    assert "1 optional extra not installed or not working (pyzbar)." in out
     assert [line for line in out.splitlines() if "✗" in line] == [
         line for line in out.splitlines() if "✗" in line and "pyzbar (optional)" in line]
     assert "extras not installed" not in out
@@ -115,7 +115,7 @@ def test_check_with_everything_present_has_no_optional_wording(tmp_path):
     mods = tmp_path / "mods"
     for name in ("whisper", "pyzbar"):
         (mods / name).mkdir(parents=True)
-        (mods / name / "__init__.py").write_text("")
+        (mods / name / "__init__.py").write_text("def load_model(name):\n    return None\n" if name == "whisper" else "")
     # check loads the module that loads the zbar library, as the scanner does, so a working pyzbar has that module
     (mods / "pyzbar" / "pyzbar.py").write_text("def decode(image):\n    return []\n")
     _working_ocr(mods)

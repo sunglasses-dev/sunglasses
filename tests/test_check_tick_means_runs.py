@@ -42,6 +42,10 @@ class Rig:
                     return subprocess.CompletedProcess(argv, 0, stdout=BANNER, stderr="")
                 if mode[0] == "exit":
                     return subprocess.CompletedProcess(argv, mode[1], stdout="", stderr="dyld: Library not loaded")
+                if mode[0] == "stderr":                                   # a real banner, printed on standard error
+                    return subprocess.CompletedProcess(argv, 0, stdout="", stderr=BANNER)
+                if mode[0] == "garbage":                                  # an answer that is not a version line
+                    return subprocess.CompletedProcess(argv, 0, stdout="setup incomplete\n", stderr="")
                 if mode[0] == "silent":
                     return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
                 if mode[0] == "gone":
@@ -70,13 +74,18 @@ class Rig:
         for k in [k for k in sys.modules if k == "whisper" or k.startswith("whisper.")]:
             self.mp.delitem(sys.modules, k)
         if mode == "ok":
-            self.mp.setitem(sys.modules, "whisper", self._module("whisper"))
+            self.mp.setitem(sys.modules, "whisper", self._module("whisper", load_model=lambda name: None))
         elif mode == "absent":
             self.mp.setitem(sys.modules, "whisper", None)
-        else:                                                           # "broken": the package is there and its library will not load
-            d = self.tmp / "whisper_broken"
+        elif mode == "no_load_model":                                   # a module of that name that is not the package the scan needs
+            self.mp.setitem(sys.modules, "whisper", self._module("whisper"))
+        else:                                                           # the package is there and its import raises
+            body = {"broken": "raise OSError('Library not loaded: libtorch.dylib')\n",
+                    "import_error": "raise ImportError('native library failed to load')\n",
+                    "transitive": "import a_module_whisper_needs_and_lacks\n"}[mode]
+            d = self.tmp / ("whisper_" + mode)
             d.mkdir(exist_ok=True)
-            (d / "whisper.py").write_text("raise OSError('Library not loaded: libtorch.dylib')\n")
+            (d / "whisper.py").write_text(body)
             self.mp.syspath_prepend(str(d))
 
     def set_ocr(self, mode):
@@ -87,6 +96,15 @@ class Rig:
         if mode == "python_side_absent":
             self.mp.setitem(sys.modules, "pytesseract", None)
             return
+        if mode in ("import_oserror", "import_error"):                  # installed, and its import raises
+            self.mp.delitem(sys.modules, "pytesseract", raising=False)
+            d = self.tmp / ("pytesseract_" + mode)
+            d.mkdir(exist_ok=True)
+            (d / "pytesseract.py").write_text(
+                "raise OSError('image library unavailable')\n" if mode == "import_oserror"
+                else "raise ImportError('library did not load')\n")
+            self.mp.syspath_prepend(str(d))
+            return
 
         def image_to_string(image, timeout=0):
             if mode == "ok":
@@ -95,6 +113,8 @@ class Rig:
                 raise RuntimeError("Error opening data file eng.traineddata")
             if mode == "exits":
                 raise RuntimeError("tesseract exited 1")
+            if mode == "timeout":
+                raise RuntimeError("Tesseract process timeout")
             raise AssertionError(mode)
         self.mp.setitem(sys.modules, "pytesseract", self._module("pytesseract", image_to_string=image_to_string))
 
@@ -121,6 +141,7 @@ def test_every_tool_fine_ticks_every_row_and_says_all_ready(rig, capsys):
     (("exit", 1), "it exited 1 when asked for its version"),
     (("exit", 134), "it exited 134 when asked for its version"),
     (("silent",), "it printed no version"),
+    (("garbage",), "what it printed is not an ffmpeg version line"),
     (("denied",), "it did not start (PermissionError)"),
     (("gone",), "it did not start (FileNotFoundError)"),
     (("slow",), "it did not answer in 20 seconds"),
@@ -131,6 +152,12 @@ def test_ffmpeg_on_the_path_that_does_not_run_is_not_ticked(rig, capsys, mode, w
     assert "✓ FFmpeg" not in out and "✗ FFmpeg (optional)" in out and words in out
     assert "All systems ready." not in out and "FFmpeg (does not run)" in out
     assert "✓ Tesseract" in out and "✓ Whisper" in out                    # only the broken tool changes
+
+
+def test_an_ffmpeg_banner_on_standard_error_is_a_tick_with_its_version(rig, capsys):
+    rig.ffmpeg = ("stderr",)
+    out = rig.check(capsys)
+    assert "✓ FFmpeg (ffmpeg version 9.9.9)" in out and "All systems ready." in out
 
 
 def test_ffmpeg_absent_still_says_install_it(rig, capsys):
@@ -144,7 +171,10 @@ def test_ffmpeg_absent_still_says_install_it(rig, capsys):
 @pytest.mark.parametrize("mode,words", [
     ("no_data", "it did not run (RuntimeError)"),
     ("exits", "it did not run (RuntimeError)"),
+    ("timeout", "it did not answer in 20 seconds"),
     ("python_side_absent", "the Python side is not installed"),
+    ("import_oserror", "the Python side is installed but did not load (OSError)"),
+    ("import_error", "the Python side is installed but did not load (ImportError)"),
 ])
 def test_tesseract_on_the_path_that_does_not_run_is_not_ticked(rig, capsys, mode, words):
     rig.set_ocr(mode)
@@ -152,6 +182,21 @@ def test_tesseract_on_the_path_that_does_not_run_is_not_ticked(rig, capsys, mode
     assert "✓ Tesseract" not in out and "✗ Tesseract (optional)" in out and words in out
     assert "Tesseract (does not run)" in out and "All systems ready." not in out
     assert "✓ FFmpeg" in out and "✓ Whisper" in out
+
+
+def test_the_tesseract_hint_names_each_platform_and_the_extras_are_quoted(rig, capsys):
+    rig.set_ocr("no_data")
+    out = rig.check(capsys)
+    assert "tesseract --list-langs shows eng" in out and "Linux: apt install tesseract-ocr-eng" in out
+    assert "macOS: brew reinstall tesseract" in out
+    rig.set_ocr("python_side_absent")
+    assert "pip install 'sunglasses[image]'" in rig.check(capsys)
+
+
+def test_a_tesseract_python_side_that_raises_on_import_does_not_stop_the_check(rig, capsys):
+    rig.set_ocr("import_oserror")
+    out = rig.check(capsys)                                                           # returns, so the command ends 0
+    assert "✗ Tesseract (optional)" in out and "✓ Whisper" in out and "✓ pyzbar" in out and "optional extra not installed or not working" in out
 
 
 def test_tesseract_absent_still_says_install_it(rig, capsys):
@@ -179,7 +224,30 @@ def test_whisper_whose_library_will_not_load_is_not_ticked_and_does_not_stop_the
 def test_whisper_absent_still_says_install_it(rig, capsys):
     rig.set_whisper("absent")
     out = rig.check(capsys)
-    assert "✗ Whisper (optional)" in out and "pip install sunglasses[all]" in out and "did not load" not in out
+    assert "✗ Whisper (optional)" in out and "pip install 'sunglasses[all]'" in out and "did not load" not in out
+
+
+@pytest.mark.parametrize("mode,klass", [("import_error", "ImportError"), ("transitive", "ModuleNotFoundError")])
+def test_an_installed_whisper_whose_import_fails_is_named_not_called_absent(rig, capsys, mode, klass):
+    rig.set_whisper(mode)
+    out = rig.check(capsys)
+    assert "installed, but it did not load (%s)" % klass in out and "Whisper (does not load)" in out
+    assert "needed for audio/video scanning" not in out and "✓ pyzbar" in out
+
+
+def test_a_module_called_whisper_without_load_model_is_not_ticked(rig, capsys):
+    rig.set_whisper("no_load_model")
+    out = rig.check(capsys)
+    assert "✓ Whisper" not in out and "it has no load_model" in out and "Whisper (does not load)" in out
+
+
+def test_the_help_and_the_closing_count_say_not_installed_or_not_working(rig, capsys):
+    help_text = " ".join(cli.CHECK_HELP.split())
+    assert "not installed or not working" in help_text and "ends 0" in help_text
+    rig.ffmpeg = ("exit", 1)
+    out = rig.check(capsys)
+    assert "1 optional extra not installed or not working (FFmpeg (does not run))." in out
+    assert "Install or repair the tools above" in out
 
 
 # -- all of them, and the closing line ------------------------------------------------------------------------------------
@@ -190,7 +258,7 @@ def test_every_tool_broken_at_once_lists_every_one_and_ticks_none(rig, capsys):
     rig.set_whisper("broken")
     out = rig.check(capsys)
     assert out.count("✓") == 2                                                        # the core line and pyzbar
-    assert "3 optional extras not installed" in out
+    assert "3 optional extras not installed or not working" in out
     for word in ("Tesseract (does not run)", "Whisper (does not load)", "FFmpeg (does not run)"):
         assert word in out
 
@@ -206,7 +274,9 @@ def _script(directory, name, body):
 @pytest.mark.skipif(sys.platform == "win32", reason="shell scripts stand in for the programs")
 @pytest.mark.parametrize("body,ticked", [
     ("echo 'ffmpeg version 8.8.8 Copyright (c) x'\nexit 0\n", True),
+    ("echo 'ffmpeg version 8.8.8 Copyright (c) x' >&2\nexit 0\n", True),
     ("echo 'dyld: Library not loaded: libavcodec.dylib' >&2\nexit 1\n", False),
+    ("echo 'setup incomplete'\nexit 0\n", False),
     ("exit 0\n", False),
 ])
 def test_a_real_program_on_the_path_is_ticked_only_when_it_answers(monkeypatch, tmp_path, capsys, body, ticked):
@@ -215,6 +285,8 @@ def test_a_real_program_on_the_path_is_ticked_only_when_it_answers(monkeypatch, 
     cli.cmd_check(argparse.Namespace())
     out = ANSI.sub("", capsys.readouterr().out)
     assert ("✓ FFmpeg" in out) is ticked
+    if ticked:
+        assert "✓ FFmpeg (ffmpeg version 8.8.8)" in out
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="shell scripts stand in for the programs")
@@ -226,3 +298,4 @@ def test_a_real_tesseract_that_exits_nonzero_is_not_ticked(monkeypatch, tmp_path
     cli.cmd_check(argparse.Namespace())
     out = ANSI.sub("", capsys.readouterr().out)
     assert "✓ Tesseract" not in out and "✗ Tesseract (optional)" in out and "found on the path, but" in out
+    assert "it did not run (TesseractError)" in out
