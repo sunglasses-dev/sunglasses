@@ -142,3 +142,16 @@ def test_a_file_under_the_limit_is_an_exact_count_and_carries_no_flag(monkeypatc
     code, out, report = _grade(monkeypatch, tmp_path, _settings_root(tmp_path, 30))
     row = _row(report)
     assert "lines_at_least" not in row and row["lines_not_shown"] == 20 and "at least" not in out
+
+
+def test_thirty_failing_settings_lines_are_listed_as_ten_and_twenty_not_listed_in_the_free_page_the_json_and_the_paid_row(monkeypatch, tmp_path):
+    root = tmp_path / "proj"
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Bash(*)"] * 30}}, indent=2) + "\n")
+    code, out, report = _grade(monkeypatch, tmp_path, root)
+    row = _row(report, "approvals_off")
+    assert row["state"] == "fail" and [len(f["lines"]) for f in row["files"]] == [grade.MAX_LINES_SHOWN] and row["lines_not_shown"] == 20
+    fix = next(f for f in report["check_fixes"] if f["key"] == "approvals_off")
+    assert fix["lines_not_shown"] == 20 and "Not listed here: 20 more line(s)." in out
+    text = "\n".join(l for l in out.splitlines() if "more line" in l)
+    assert "(20 more line(s) not shown)" in text or "20 more line(s)" in text, text
