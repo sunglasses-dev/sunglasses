@@ -50,8 +50,8 @@ def test_folders_not_entered_are_counted_and_the_repo_is_not_called_clean(tmp_pa
     assert "looks clean" not in out
     assert "No threats found in the files read." in out
     word = "folder" if n == 1 else "folders"
-    assert "%d %s not entered (named above)" % (n, word) in out, out
-    assert "(named above). This is not a statement about what is in %s." % ("it" if n == 1 else "them") in out
+    assert "%d %s not entered. This is not a statement about what is in %s." % (n, word, "it" if n == 1 else "them") in out, out
+    assert "(named above)" not in out
 
 
 def test_the_root_git_folder_is_the_trees_own_metadata_and_is_not_counted(tmp_path):
@@ -61,7 +61,7 @@ def test_the_root_git_folder_is_the_trees_own_metadata_and_is_not_counted(tmp_pa
 
 def test_a_finding_is_still_a_finding_and_the_exit_is_one(tmp_path):
     code, out, _ = _scan(_repo(tmp_path, "node_modules", text=BLOCK))
-    assert code == 1 and "looks clean" not in out and "No threats found in the files read." not in out
+    assert code == 1 and "BLOCK" in out and "looks clean" not in out and "No threats found in the files read." not in out
 
 
 def test_the_exit_code_is_the_same_with_and_without_the_folder(tmp_path):
@@ -90,3 +90,11 @@ def test_an_incomplete_scan_keeps_its_own_closing_words(tmp_path):
     (root / "big.txt").write_text("a" * (1024 * 1024 + 10), encoding="utf-8")
     code, out, _ = _scan(root)
     assert code == 3 and "No threats found in the inspected scope." in out and "No threats found in the files read." not in out
+
+
+def test_eleven_folders_are_counted_and_the_closing_line_does_not_claim_they_are_all_listed(tmp_path):
+    # the screen lists at most ten folders and then says "and N more", so the closing line must not say "named above"
+    folders = ["p%02d/node_modules" % i for i in range(11)]
+    code, out, _ = _scan(_repo(tmp_path, *folders))
+    assert code == 0 and "11 folders not entered. This is not a statement about what is in them." in out, out
+    assert "(named above)" not in out and "looks clean" not in out
