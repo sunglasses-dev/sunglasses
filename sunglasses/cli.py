@@ -4600,6 +4600,8 @@ def main():
              "every file that changed, is gone, or is a new agent file. Needs no licence; it is a compare, not a new grade: "
              "it does not run the grade's content checks and writes nothing. A large file is compared by the part the grade read. "
              "Exit 1 for a difference, 2 when the folder cannot be compared, 3 for a match with a limit. "
+             "Give a plain folder path that you own and that nothing is writing to: the folder is reached by the path you type, so a link in that "
+             "path, or a change made while it is compared, can give a result that is not about the folder you meant. "
              "Without --key-fp a match does not show who signed.")
     verify_parser.add_argument(
         "--regrade", action="store_true",
