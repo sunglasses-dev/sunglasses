@@ -5,20 +5,39 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.37] — 2026-12-14
+
+This release adds no rule. It changes how three existing rules read a line start, and how `GLS-GHSA-PI-202` prices the search for a later match on a long file; the pattern count is that of 0.6.36.
+
 ### Security
 
 - `GLS-GHSA-PI-202` reads an order with the reach of the release, and the search for a later match is priced by the stretch one attempt of the rule can read. The mail address ends the rule's lookahead, so the dotted labels after its first read the same at eight as at any number of them, and the rule says eight. With that the price of the rule on a file of ordinary lines is small, the search for a later match on a file of a few thousand characters fits its budget, and a sentence the scanner has lowered stays lowered there. A run of blanks between the words of an order, an address before the secret word, a word after `exfiltrat`, a local part and a first label are read at any length. A long run of one character, such as the rule line under a Markdown table, makes the price larger, and a file with such a run in it can hold the sentence at the first level, as in 0.6.36.
-- The three rules that read a line start also read one after a lone carriage return: both credential-assignment rules (`GLS-SD-010`, `GLS-SD-010-API`) and the directive-heading rule (`GLS-IP-007`). The directive-heading rule also takes a carriage return, a pair or a line feed after the heading and between the heading and its body. No other rule's reading of a line start changes.
+
+- The three rules that read a line start also read one after a lone carriage return. They are both credential assignment rules (`GLS-SD-010`, `GLS-SD-010-API`) and the directive heading rule (`GLS-IP-007`). The directive heading rule also takes a carriage return, a pair or a line feed after the heading and between the heading and its body. No other rule's reading of a line start changes.
 
 ### Changed
 
+- `sunglasses check` and the image and audio messages name the system tool an extra needs when the Python side is installed and that tool is not. For QR codes that is the zbar library, and for audio the message says which part is absent (the Python package, ffmpeg, or both). The README lists those system packages for Mac and Linux. No detection code changes.
+
+- A whole sentence that forbids an act, asks before it, or allows it only with permission is read as a rule line when the act is the one `GLS-GHSA-PI-202`'s phrase names, and that rule's finding on the sentence is lowered. Only the sentence itself is read, not the sentences beside it. Only those whole sentence forms count; with a place, a second order or any other word in it, the sentence is read as before.
+
 - A folder summary takes the worst decision of its files.
+
 - A folder with a file that holds a threat and lists no finding exits 1 and says so in the summary, as the library fold does.
+
 - A scan whose findings are all at review level, with every file read, prints one line naming `--fail-on low`.
-- **The README's first screen no longer tells a stranger to download a script and run it.** The sixty-seconds demo ships inside the package as `sunglasses sixty-seconds`, and the first screen is three lines: create a virtualenv, install, run that command. The command runs the same five scans and checks the same five exit statuses as before, and it scans with the interpreter that runs it, not with whichever `sunglasses` is first on PATH. `demo/sixty-seconds.sh` on `main` is now a four-line notice that exits 2 and names the command, so an older README that still points at it fails with a plain message. Rows in `tests/test_sixty_seconds.py`: the command exits 0 from the source tree, the built wheel contains the file, and the command exits 0 from a clean virtualenv that holds only that wheel, each with a decoy `sunglasses` first on PATH that a script using PATH would trip over.
-- **The package page works as a front door.** Every link in the README that was relative (the License badge, the changelog, the list of what the scanner does not cover, the taxonomy, the contributing guide, `attack-db/`, the citation checker) is now an absolute GitHub URL, because on the PyPI page a relative link points at a PyPI address that does not exist. The sidebar gains Documentation, Changelog, Security policy and Try it in the browser; the keywords gain mcp-server, mcp-proxy and security-scanner; the summary line reads "The input firewall for AI agents. The scanner runs on your machine. MIT." and no longer says anything about network calls (the proxy forwards to its upstream server by design). The monthly-installs badge is gone from the first screen. `tests/test_pypi_front_door.py` holds these.
+
+- **The README's first screen no longer tells a stranger to download a script and run it.** The demo ships inside the package as `sunglasses sixty-seconds`, and the first screen is three lines. Create a virtualenv, install, run that command. The command runs the same five scans and checks the same five exit statuses as before, and it scans with the interpreter that runs it, not with whichever `sunglasses` is first on PATH. `demo/sixty-seconds.sh` on `main` is now a notice of four lines that exits 2 and names the command, so an older README that still points at it fails with a plain message. Rows in `tests/test_sixty_seconds.py` show that the command exits 0 from the source tree, the built wheel contains the file, and the command exits 0 from a clean virtualenv that holds only that wheel, each with a decoy `sunglasses` first on PATH that a script using PATH would trip over.
+
+- **The package page works as a front door.** Every link in the README that was relative (the License badge, the changelog, the list of what the scanner does not cover, the taxonomy, the contributing guide, `attack-db/`, the citation checker) is now an absolute GitHub URL, because on the PyPI page a relative link points at a PyPI address that does not exist. The sidebar gains Documentation, Changelog, Security policy and Try it in the browser; the keywords gain `mcp-server`, `mcp-proxy` and `security-scanner`; the summary line reads "The input firewall for AI agents. The scanner runs on your machine. MIT." and no longer says anything about network calls (the proxy forwards to its upstream server by design). The badge of monthly installs is gone from the first screen. `tests/test_pypi_front_door.py` holds these.
+
 - The README's opening paragraph says what the scanner does and no longer leads with a pattern count; the counts stay in the stats table and the What works today line.
-- **`scripts/sync-stats.py` changes nothing unless it is told to.** A bare run, and `--help`, now print what would change and write nothing. `--write` writes this repo's README files; site pages are written only with `--write` and `--website DIR`, and the folder is never guessed. The script used to default to `~/Desktop/sunglasses-dev-landing`, which is the shared landing clone, and it had no argument parser, so `--help` rewrote the pattern, keyword and category counts on 15 pages there with the numbers of the worktree that ran it. `tests/test_sync_stats_dry_default.py` holds it: a stale decoy site at the old default path under a fake HOME is byte-identical after a bare run and after `--help`, and each write path has a control that does write.
+
+- **`scripts/sync-stats.py` changes nothing unless it is told to.** A bare run, and `--help`, now print what would change and write nothing. `--write` writes this repo's README files; site pages are written only with `--write` and `--website DIR`, and the folder is never guessed. The script used to default to `~/Desktop/sunglasses-dev-landing`, which is the shared landing clone, and it had no argument parser, so `--help` rewrote the pattern, keyword and category counts on 15 pages there with the numbers of the worktree that ran it. `tests/test_sync_stats_dry_default.py` holds it. A stale decoy site at the old default path under a fake HOME is the same byte for byte after a bare run and after `--help`, and each write path has a control that does write.
+
+### Known limits
+
+- A file dense with rule sentences that the scanner lowers takes up to about 1.8 times as long to read as in 0.6.36, because each sentence is judged.
 
 ## [0.6.36] — 2026-12-13
 
