@@ -319,6 +319,21 @@ def walk(root, exclude=()):
     return entries, pairs, staged
 
 
+# Reasons only a run can make: the checks (or the scan) ran on the file and stopped, ran out of time, broke, or cut a line. The receiver's
+# walk runs none of them, so it never writes these; they are compared only when the grade is repeated (--regrade).
+_RUN_MADE = frozenset(("scanner_skip", "checks_stopped", "checks_timed_out", "check_not_finished"))
+NOT_COMPARED = "not compared without --regrade"
+
+
+def _run_made(pair, walk_pairs):
+    """True for a not-graded entry of the report that only a run of the checks or the scan can make. A script or configuration file read
+    only in part is one when the receiver's own walk does not cut it too (the walk cuts a file only by size)."""
+    name, reason = pair
+    if reason in _RUN_MADE:
+        return True
+    return reason == "read_in_part" and pair not in walk_pairs and (_grade.is_script(name) or _grade.is_config_file(name))
+
+
 def _row(status, name, text, details=()):
     head = {"ok": "ok     ", "fail": "FAIL   ", "limit": "limit  "}[status]
     return status, [f"{head}{name}: {text}", *details]
@@ -382,16 +397,19 @@ def compare_lists(lists, entries, pairs):
     report_ng = set(lists.ng)
     here_set = set(pairs)
     ng_same = pairs_digest(pairs) == lists.ng_digest and _ng_total(pairs) == lists.ng_count
-    scan_skips = sorted(p for p in report_ng if p[1] == "scanner_skip")
-    core_report = report_ng - set(scan_skips)
-    core_same = scan_skips and (core_report <= here_set if lists.ng_unshown else core_report == here_set)
+    run_made = sorted(p for p in report_ng if _run_made(p, here_set))
+    # The walk's own entries and the run-made ones the report names, together, are the report's whole list: the digest and the count
+    # say so. A list partly shown whose hidden part holds more run-made entries cannot be told from a changed folder, and is not passed.
+    together = sorted(here_set | set(run_made))
+    walk_same = pairs_digest(together) == lists.ng_digest and _ng_total(together) == lists.ng_count
     if ng_same:
         rows.append(_row("ok", "not graded", f"the {lists.ng_count} agent file(s) or folder(s) left out are the same here, for the same reasons"))
-    elif core_same:
-        # The files the scan itself declined are known only to a run of the scan: this comparison does not start one.
+    elif walk_same and run_made:
+        # What a run of the checks or the scan wrote is known only to a run: this comparison starts none.
         rows.append(_row("ok", "not graded", "the agent files left out by the folder walk are the same here, for the same reasons"))
-        rows.append(_row("limit", "not graded", f"{len(scan_skips)} file(s) the report says the scan itself declined cannot be checked without "
-                         "repeating the scan; --regrade repeats it", _pair_lines("scan skips", scan_skips, limit=10)))
+        rows.append(_row("limit", "not graded", f"{len(run_made)} file(s) the report lists as not graded because of what a check or the scan "
+                         f"did were {NOT_COMPARED}; --regrade repeats it",
+                         _pair_lines("made by a run", run_made, limit=10)))
     else:
         details = []
         if not lists.ng_unshown:
@@ -467,7 +485,8 @@ def _grade_here(doc, root, patterns):
         mine = _grade.grade(scan, machine, date=date, tool_version=__version__, staged=staged.counts, files_skipped=staged.skipped,
                             links_left_out=staged.links, files_unreadable=staged.unreadable, excluded=staged.excluded,
                             checks=staged.checks, notes=staged.notes, checks_read=staged.checks_read, not_graded=staged.not_graded,
-                            files_read=staged.read_files, orders=staged.orders, provenance=prov)
+                            files_read=staged.read_files, orders=staged.orders, not_finished=staged.not_finished,
+                            inspected=staged.inspected, provenance=prov)
         # The command adds the exit and the facts behind it to the document it writes; the floor is the one the report's own flags name.
         flags = prov["rule_set_flags"] if isinstance(prov["rule_set_flags"], dict) else {}
         floor = flags.get("fail_below") if flags.get("fail_below") in _grade.LETTER_ORDER else None
@@ -476,8 +495,8 @@ def _grade_here(doc, root, patterns):
 
 
 def regrade(doc, root, patterns, grader=_grade_here):
-    """This tool's own grade of the folder, compared with the report: the letter, the score and every member the grade writes
-    (the input digest among them). A report made by another version or rule set cannot be repeated, and is said so, never matched."""
+    """This tool's own grade of the folder, compared with the report: the letter, the score and every member the free grade writes
+    (the input digest among them; the lists only a licence adds are not compared). A report made by another version or rule set cannot be repeated, and is said so, never matched."""
     try:
         if not _same_rules(doc):
             return _row("limit", "re-grade", "cannot repeat: the report names another version, rule set or formula than this tool's, "
@@ -491,7 +510,8 @@ def regrade(doc, root, patterns, grader=_grade_here):
     differing = sorted(k for k in mine if k not in doc or not _same_json(doc[k], mine[k]))
     unknown = sorted(k for k in doc if k not in mine and k not in _PAID_MEMBERS and k != _attest.MEMBER)
     if not differing and not unknown:
-        return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the grade writes", (f"  {said}",))
+        return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the free grade writes; "
+                    "the paid lists were not compared", (f"  {said}",))
     if mine["scanned"]["files_incomplete"] and doc.get("letter") == mine["letter"]:
         return _row("limit", "re-grade", "cannot repeat: the scan here did not finish every file", (f"  {said}",))
     details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
@@ -523,6 +543,9 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
     if do_regrade and not any(status == "fail" for status, _l in rows):
         rows.append(regrade(doc, root, patterns, grader=grader))
         repeated = rows[-1][0] == "ok"
+        if repeated:
+            # The grade was repeated whole, the not-graded list among its members: what the walk alone could not compare is compared now.
+            rows = [(st, ls) for st, ls in rows if not (st == "limit" and ls and NOT_COMPARED in ls[0])]
         lines = [line for _status, row_lines in rows for line in row_lines]
     statuses = {s for s, _l in rows}
     if "fail" in statuses:

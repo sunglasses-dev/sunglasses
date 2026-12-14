@@ -4511,7 +4511,8 @@ def main():
     verify_parser.add_argument(
         "--regrade", action="store_true",
         help="With --folder: also run this tool's own grade on the folder and compare the letter, the score and every member the "
-             "grade writes with the report. Runs the grade's checks and its scan on the folder, so it takes longer. A report made by "
+             "free grade writes with the report (the lists a licence adds are not compared), and the files the checks or the scan left "
+             "out, which cannot be compared without it. Runs the grade's checks and its scan on the folder, so it takes longer. A report made by "
              "another version or rule set cannot be repeated and is said so.")
     verify_parser.set_defaults(func=cmd_verify)
 
