@@ -506,6 +506,19 @@ def _same_rules(doc):
             and prov_flags["formula_version"] == _grade.FORMULA_VERSION and doc.get("formula_version") == _grade.FORMULA_VERSION)
 
 
+# The most distinct reasons one name can carry in the not-graded list, read from where the collector writes them. A file the walk leaves
+# out for one reason is written once and goes no further. A file that is read can then carry: the three that say a check did not finish
+# (stopped, timed out, broke: each by another check), read in part, too large for the scan, unreadable (the copy for the scan), and the scan's
+# own skip. That is seven. A submodule list carries at most two (unsure or an unfollowed path, with read in part). A cut that falls inside one
+# name's rows can only happen where that name's rows reach the cut, so the straddle case needs no more padding than this.
+_MOST_REASONS_ONE_NAME = 7
+
+
+def repeated_and_failed(rows, do_regrade):
+    """True when the difference was found by the repeated grade (the walk alone found none)."""
+    return bool(do_regrade and rows and rows[-1][0] == "fail" and not any(st == "fail" for st, _l in rows[:-1]))
+
+
 def _cut_list_the_grade_writes(listed):
     """True when the report's not-graded list is a cut list the grade could have written: the shown rows are the first rows of a list the grade
     cuts (its own `_shown_not_graded` is called on the shown rows plus names that sort after them, not copied), and at least one name is left out.
@@ -521,7 +534,7 @@ def _cut_list_the_grade_writes(listed):
         if len(shown) < _grade.MAX_NOT_GRADED_SHOWN:                 # a name whose rows straddle the cut stays together below it
             pad = _grade.MAX_NOT_GRADED_SHOWN + 1 - len(shown)
             reasons = [r for r in sorted(_grade.NOT_GRADED_REASONS) if r not in _grade._CUT_REASONS]
-            if pad <= len(reasons):
+            if pad <= min(len(reasons), _MOST_REASONS_ONE_NAME):
                 variants.append([(last, r) for r in reasons[:pad]])
         return any(list(_grade._shown_not_graded(shown + extra)[0]) == shown for extra in variants)
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -667,7 +680,21 @@ _FOLLOWS_THE_SCAN = "input_digest"
 # The members a file stopped here changes by being listed or not listed as not graded: the list, the counts, the limits sentence, the exit and
 # the digest. The letter and the cap follow from the report's own facts (`_formula_holds`).
 _THE_LISTING_CHANGES = frozenset({"not_graded", "scanned", "read_counts", "known_limits", "exit", "input_digest", "capped_by", "cap_sentence"})
-CUT_NOTE = "  the report's list of files not graded is cut, so its list, counts, limits sentence and exit member were not compared one by one"
+CUT_NOTE = ("  the report's list of files not graded is cut, so its list and what follows from the list (counts, cap, cap sentence, "
+            "limits sentence, exit member) were not compared one by one")
+_PLAIN_VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:(?:a|b|rc)[0-9]{1,6})?(?:\.post[0-9]{1,6})?(?:\.dev[0-9]{1,6})?")
+THIRD_POSSIBILITY = ("Or the report's own scan stopped on a file that the scan here finished: ask the signer to make the report again on a machine "
+                     "that finishes it.")
+
+
+def _scan_stopped_on_a_file_says(doc):
+    """True when the report itself says its own scan did not finish a file (a count above zero of unfinished files, or a file named for it)."""
+    try:
+        if _is_count(doc["scanned"].get("files_incomplete")) and doc["scanned"]["files_incomplete"] > 0:
+            return True
+        return any(isinstance(i, dict) and i.get("reason") == "scanner_skip" for i in doc["not_graded"]["files"])
+    except (KeyError, TypeError, AttributeError):
+        return False
 # What a finding moves: the letter and the score, the sections, the findings listed and counted. The cap, the exit, the limits sentence
 # and the banded letter follow from them, and are said only beside one of these (the limits sentences do not follow a finding).
 _FINDINGS_MEMBERS = ("letter", "score", "sections", "top_findings", "lowered", "orders")
@@ -815,7 +842,7 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
     if made_by != __version__:
         # A version reads and records files in its own way, so a report of another version is not compared with a folder: an honest folder could
         # be called a difference. The report's own words about it stay; this is a limit, never a match and never a difference.
-        plain = isinstance(made_by, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:[A-Za-z][A-Za-z0-9.+-]{0,11})?", made_by)
+        plain = isinstance(made_by, str) and _PLAIN_VERSION.fullmatch(made_by)
         if not plain:
             return Result(LIMIT, ["Nothing was compared: the report names no version of this tool that this tool reads, and a version reads and records files in its own way.",
                                   f"  report: names no version; here: {__version__}",
@@ -848,8 +875,9 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
         lines = [line for _status, row_lines in rows for line in row_lines]
     statuses = {s for s, _l in rows}
     if "fail" in statuses:
+        third = [THIRD_POSSIBILITY] if repeated_and_failed(rows, do_regrade) and _scan_stopped_on_a_file_says(doc) else []
         return Result(DIFFER, ["The folder does not match the report.", *lines,
-                               "This is not the folder the report describes, or it has changed since the report was made."])
+                               "This is not the folder the report describes, or it has changed since the report was made.", *third])
     cover = _coverage(entries)
     code = LIMIT if "limit" in statuses else MATCH
     head = "The folder matches the report." if code == MATCH else "Nothing that was compared differs; what could not be compared is named below."
