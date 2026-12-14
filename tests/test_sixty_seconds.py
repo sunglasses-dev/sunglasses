@@ -40,7 +40,7 @@ def _decoy_path(tmp_path):
 
 
 def _clean_env(tmp_path, **extra):
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "SUNGLASSES_DEMO_PYTHON")}
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PATH"] = _decoy_path(tmp_path)
     env.update(extra)
     return env

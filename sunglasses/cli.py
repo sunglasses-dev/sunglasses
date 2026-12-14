@@ -3966,12 +3966,9 @@ def cmd_sixty_seconds(args):
     if bash is None:
         print("SUNGLASSES: the sixty-seconds demo needs bash, which was not found on this machine.", file=sys.stderr)
         return 2
-    env = dict(os.environ)
-    env["SUNGLASSES_DEMO_PYTHON"] = sys.executable
     # The script runs in a temp directory, so name where this package lives: the same code that is running now.
     package_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    env["PYTHONPATH"] = package_parent + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    return subprocess.run([bash, script], env=env).returncode
+    return subprocess.run([bash, script, "--python", sys.executable, "--path", package_parent]).returncode
 
 
 def cmd_demo(args):

@@ -3,11 +3,12 @@
 # This script checks outcomes; exit 0 means the demonstration matched expectations.
 # Each displayed "scanner exit code" belongs to the scanner, including JSON output.
 set -euo pipefail
-# `sunglasses sixty-seconds` sets SUNGLASSES_DEMO_PYTHON to the interpreter that is running it, so the
-# demo scans with the same install and not with whichever `sunglasses` comes first on PATH. Run by hand,
-# the script uses the `sunglasses` and `python3` on PATH.
-if [[ -n "${SUNGLASSES_DEMO_PYTHON:-}" ]]; then
-    PY=$SUNGLASSES_DEMO_PYTHON
+# `sunglasses sixty-seconds` passes `--python <interpreter>` (the one that is running it) and `--path <folder>`
+# (where that install lives), so the demo scans with the same install and not with whichever `sunglasses`
+# comes first on PATH. Run by hand, the script uses the `sunglasses` and `python3` on PATH.
+if [[ "${1:-}" == "--python" && -n "${2:-}" && "${3:-}" == "--path" && -n "${4:-}" ]]; then
+    PY=$2
+    export PYTHONPATH="$4${PYTHONPATH:+:$PYTHONPATH}"
     sg() { "$PY" -m sunglasses "$@"; }
 else
     command -v sunglasses >/dev/null || { echo 'Install Sunglasses in your active environment first.' >&2; exit 2; }
