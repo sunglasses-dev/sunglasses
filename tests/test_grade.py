@@ -172,7 +172,7 @@ def test_the_coverage_line_names_what_was_read_and_what_has_no_file():
     one = {"agent_configs": 0, "instructions_skills": 2, "mcp_servers": 1}
     doc = _grade(CLEAN, None, staged=one)
     assert doc["coverage"] == {"read": ["Instruction files and skills", "MCP servers"], "not_present": ["Agent configs"], "not_checked": []}
-    assert doc["read_counts"] == {"instruction_files_read": 2, "instruction_files_finished": 2, "config_files_read": 1, "config_files_finished": 1}
+    assert doc["read_counts"] == {"instruction_files_read": 2, "instruction_files_finished": 2, "instruction_files_cut": 0, "config_files_read": 1, "config_files_finished": 1}
     text = grade.render_text(doc)
     assert "Coverage  read: instruction files and skills, mcp servers; no file: agent configs." in text
     assert "The five checks read 2 instruction file(s) and skill(s) to the end; the scan finished 1 config file(s)." in text
