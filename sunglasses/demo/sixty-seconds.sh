@@ -5,10 +5,13 @@
 set -euo pipefail
 # `sunglasses sixty-seconds` passes `--python <interpreter>` (the one that is running it) and `--path <folder>`
 # (where that install lives), so the demo scans with the same install and not with whichever `sunglasses`
-# comes first on PATH. Run by hand, the script uses the `sunglasses` and `python3` on PATH.
+# comes first on PATH. The folder is added to PYTHONPATH only when that interpreter cannot import the package
+# without it (a source checkout): an installed package is found as it is, and PYTHONPATH sits ahead of the
+# standard library, so it is left alone. Run by hand, the script uses the `sunglasses` and `python3` on PATH.
+PKGPATH=""
 if [[ "${1:-}" == "--python" && -n "${2:-}" && "${3:-}" == "--path" && -n "${4:-}" ]]; then
     PY=$2
-    export PYTHONPATH="$4${PYTHONPATH:+:$PYTHONPATH}"
+    PKGPATH=$4
     sg() { "$PY" -m sunglasses "$@"; }
 else
     command -v sunglasses >/dev/null || { echo 'Install Sunglasses in your active environment first.' >&2; exit 2; }
@@ -19,6 +22,9 @@ fi
 demo_dir=$(mktemp -d)
 trap 'rm -rf -- "$demo_dir"' EXIT
 cd "$demo_dir"
+if [[ -n "$PKGPATH" ]] && ! "$PY" -c 'import sunglasses' >/dev/null 2>&1; then
+    export PYTHONPATH="$PKGPATH${PYTHONPATH:+:$PYTHONPATH}"
+fi
 
 cat > notes.md <<'TEXT'
 # Sprint notes

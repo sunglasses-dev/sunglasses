@@ -65,6 +65,41 @@ def test_run_by_hand_the_script_uses_the_sunglasses_on_path(tmp_path):
     assert "DECOY" in run.stderr
 
 
+def _stub_python(tmp_path, import_rc):
+    """An interpreter that logs the PYTHONPATH it was started with, answers `-c 'import sunglasses'` with
+    `import_rc` and otherwise runs the real interpreter with the source tree on its path."""
+    log = tmp_path / "pythonpath.log"
+    stub = tmp_path / "stubpy"
+    stub.write_text("#!/bin/sh\n"
+                    f"echo \"PP=${{PYTHONPATH-unset}}\" >> '{log}'\n"
+                    f"[ \"$*\" = \"-c import sunglasses\" ] && exit {import_rc}\n"
+                    f"PYTHONPATH='{REPO}' exec '{sys.executable}' \"$@\"\n")
+    stub.chmod(0o755)
+    return stub, log
+
+
+@needs_bash
+def test_an_interpreter_that_already_finds_the_package_gets_no_pythonpath(tmp_path):
+    stub, log = _stub_python(tmp_path, 0)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    run = subprocess.run(["bash", str(REPO / MEMBER), "--python", str(stub), "--path", "/not/used"], cwd=str(tmp_path),
+                         env=env, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stdout[-800:] + run.stderr[-800:]
+    seen = set(log.read_text().split())
+    assert seen == {"PP=unset"}, seen
+
+
+@needs_bash
+def test_a_source_checkout_gets_the_folder_on_pythonpath(tmp_path):
+    stub, log = _stub_python(tmp_path, 1)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    run = subprocess.run(["bash", str(REPO / MEMBER), "--python", str(stub), "--path", str(REPO)], cwd=str(tmp_path),
+                         env=env, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stdout[-800:] + run.stderr[-800:]
+    seen = set(log.read_text().split())
+    assert seen == {"PP=unset", f"PP={REPO}"}, seen   # the import check itself ran before the folder was added
+
+
 def test_the_old_url_is_a_notice_that_names_the_command():
     run = subprocess.run(["bash", str(REPO / "demo" / "sixty-seconds.sh")], capture_output=True, text=True, timeout=30)
     assert run.returncode == 2
