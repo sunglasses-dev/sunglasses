@@ -1191,7 +1191,7 @@ def test_install_status_and_verify_open_no_connection_and_start_no_process(tmp_p
     from sunglasses import attest
     from sunglasses.receipts import keys as receipt_keys
     receipt_keys.init(tmp_path)
-    doc = attest.sign_report({"letter": "B", "score": 84, "findings_all": []}, tmp_path, date="2026-12-15",
+    doc = attest.sign_report({"letter": "B", "score": 84, "findings_all": [], "date": "2026-12-15"}, tmp_path, date="2026-12-15",
                              tool_version="0.6.36", formula_version=1)
     report = tmp_path / "report.json"
     report.write_text(json.dumps(doc))
@@ -1235,7 +1235,7 @@ def test_install_status_and_verify_with_a_real_signed_pack_open_no_connection_an
     from sunglasses import attest
     from sunglasses.receipts import keys as receipt_keys
     receipt_keys.init(tmp_path)
-    doc = attest.sign_report({"letter": "B", "score": 84, "findings_all": []}, tmp_path, date="2026-12-15",
+    doc = attest.sign_report({"letter": "B", "score": 84, "findings_all": [], "date": "2026-12-15"}, tmp_path, date="2026-12-15",
                              tool_version="0.6.36", formula_version=1)
     report = tmp_path / "report.json"
     report.write_text(json.dumps(doc))
