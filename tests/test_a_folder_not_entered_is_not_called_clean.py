@@ -22,6 +22,10 @@ def _scan(path, *flags):
     return cp.returncode, cp.stdout, cp.stderr
 
 
+def _last_line(out):
+    return [ln.strip() for ln in out.splitlines() if ln.strip()][-1]
+
+
 def _repo(tmp_path, *folders, text=CLEAN):
     (tmp_path / "NOTES.md").write_text(text, encoding="utf-8")
     for f in folders:
@@ -50,7 +54,7 @@ def test_folders_not_entered_are_counted_and_the_repo_is_not_called_clean(tmp_pa
     assert "looks clean" not in out
     assert "No threats found in the files read." in out
     word = "folder" if n == 1 else "folders"
-    assert "%d %s not entered. This is not a statement about what is in %s." % (n, word, "it" if n == 1 else "them") in out, out
+    assert _last_line(out) == "%d %s not entered. This is not a statement about what is in %s." % (n, word, "it" if n == 1 else "them"), out
     assert "(named above)" not in out
 
 
@@ -96,5 +100,6 @@ def test_eleven_folders_are_counted_and_the_closing_line_does_not_claim_they_are
     # the screen lists at most ten folders and then says "and N more", so the closing line must not say "named above"
     folders = ["p%02d/node_modules" % i for i in range(11)]
     code, out, _ = _scan(_repo(tmp_path, *folders))
-    assert code == 0 and "11 folders not entered. This is not a statement about what is in them." in out, out
+    assert code == 0 and _last_line(out) == "11 folders not entered. This is not a statement about what is in them.", out
     assert "(named above)" not in out and "looks clean" not in out
+    assert "named, not entered" not in out and "folders named" not in out      # the summary line does not claim all are listed

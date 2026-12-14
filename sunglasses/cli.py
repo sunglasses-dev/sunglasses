@@ -1590,7 +1590,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             print(f"    {DIM}... and {len(walker_skips) - 10} more{RESET}")
     print(f"  Not inspected:   {BOLD}{len(walker_skips) + len(partially_read)}{RESET} files, "
           f"{BOLD}{len(folder_gaps)}{RESET} folders  "
-          f"{DIM}(+ {n_dependency} dependency/VCS, {n_tool_cache} tool-cache folders named, "
+          f"{DIM}(+ {n_dependency} dependency/VCS, {n_tool_cache} tool-cache folders, "
           f"not entered){RESET}")
     print(f"  Total threats:   {BOLD}{printed_threats}{RESET}")
     print(f"  Decision:        {BOLD}{str(summary['decision']).upper()}{RESET}")
