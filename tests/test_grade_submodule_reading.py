@@ -17,7 +17,8 @@ from test_grade_agent_places import HONEST, _folder, _grade_cli  # noqa: E402
 
 PLAIN = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = https://example.invalid/a.git\n'
 GITLINK = "gitdir: ../../.git/modules/libs/a\n"
-SENTENCE = "a submodule list this grade does not read with certainty"
+SENTENCE = grade.NOT_GRADED_REASONS["submodule_list_unsure"][1].split(":")[0]       # the words the grade itself prints for a list it is unsure of
+assert SENTENCE.startswith("a submodule list this grade does")
 
 
 def _staged(tmp_path, files, empty=(), text=None, raw=None, reasons=("submodule_empty",)):
