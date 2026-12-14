@@ -93,7 +93,18 @@ def test_a_body_with_neither_member_is_the_clock_case(tmp_path):
     assert doc["attestation"]["statement"] == CASES[0][2] and _verify(doc).holds
 
 
-def test_the_sentence_must_carry_the_date_the_attestation_itself_names(tmp_path):
+def test_the_attested_date_must_be_the_date_the_report_itself_carries(tmp_path):
     doc = _sign(tmp_path, _body(False, False))
-    moved = _resigned(tmp_path, doc, date="2026-12-14")            # the attested date moves, the sentence keeps the old one
-    assert {c.name: c.code for c in _verify(moved).checks if not c.ok} == {"statement": "STATEMENT_CHANGED"}
+    moved = _resigned(tmp_path, doc, date="2026-12-14")            # the attested date moves; the sentence keeps the old one
+    assert {c.name: c.code for c in _verify(moved).checks if not c.ok} == {"statement": "STATEMENT_DATE"}
+    sentence = attest.statement_for_report("2026-12-14", _body(False, False))
+    both = _resigned(tmp_path, doc, statement=sentence, date="2026-12-14")      # the sentence follows the moved date: still another day than the grade's
+    assert {c.name: c.code for c in _verify(both).checks if not c.ok} == {"statement": "STATEMENT_DATE"}
+    assert not _verify(both).holds
+
+
+def test_the_signer_refuses_a_date_that_is_not_the_one_in_the_report(tmp_path):
+    keys.init(tmp_path)
+    with pytest.raises(attest.NotSignable):
+        attest.sign_report(_body(False, False), tmp_path, **{**KW, "date": "2026-12-14"})
+    assert attest.sign_report(_body(False, False), tmp_path, **KW)["attestation"]["date"] == "2026-12-15"

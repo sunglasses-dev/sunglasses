@@ -63,6 +63,7 @@ CODES = {
     "ATTESTATION_MISSING": "the report carries no attestation",
     "ATTESTATION_SHAPE": "the attestation has a missing, extra or malformed field",
     "STATEMENT_CHANGED": "the sentence is not the one this tool signs for this report",
+    "STATEMENT_DATE": "the date in the attestation is not the date the report itself carries",
     "DIGEST_MISMATCH": "the report's content does not match the digest written in the attestation",
     "SIGNATURE_INVALID": "the signature does not hold under the key in the file",
     "KEY_INCONSISTENT": "the fingerprint in the file is not the fingerprint of its key",
@@ -188,6 +189,8 @@ def sign_report(body: dict, home, *, date: str, tool_version: str, formula_versi
         raise NotSignable("the report must be an object with no attestation member")
     if not _valid_date(date):
         raise NotSignable("the date must be YYYY-MM-DD")
+    if "date" in body and body["date"] != date:                  # a grade's body always names its date: the two must agree
+        raise NotSignable("the date to sign is not the date the report itself carries")
     if not _plain_version(tool_version):
         raise NotSignable("the tool version is not a plain version string")
     if type(formula_version) is not int:
@@ -309,7 +312,9 @@ def verify_report(raw: bytes, *, key_fp=None) -> Verdict:
         return Verdict(tuple(rows), readable=True)
 
     checks = [Check("document", True, "FORMAT_OK")]
-    if block["statement"] == statement_for_report(block["date"], body):
+    if "date" in body and body["date"] != block["date"]:
+        checks.append(Check("statement", False, "STATEMENT_DATE"))
+    elif block["statement"] == statement_for_report(block["date"], body):
         checks.append(Check("statement", True, "STATEMENT_OK"))
     else:
         checks.append(Check("statement", False, "STATEMENT_CHANGED"))
