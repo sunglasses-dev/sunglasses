@@ -73,11 +73,52 @@ def test_a_temporary_file_left_by_a_failed_cleanup_is_removed_and_the_report_is_
 
     def leave_a_temporary(path, paid, graded_folder=None):
         real(path, paid, graded_folder=graded_folder)
-        (tmp_path / (".sunglasses-report-%d-0123456789ab.tmp" % os.getpid())).write_text("part")
+        name = ".sunglasses-report-%d-0123456789ab.tmp" % os.getpid()
+        (tmp_path / name).write_text("part")
+        cli._note_temporary(str(tmp_path), name)       # a temporary this run made and did not remove
         raise RuntimeError("cleanup failed")
     monkeypatch.setattr(cli, "_write_report_file", leave_a_temporary)
     code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--report", str(report))
     assert report.exists() and sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".tmp") == []
+
+
+def _neighbours(folder):
+    """Files someone else made that fit the pattern this run's temporaries have, this process number included."""
+    names = [".sunglasses-report-%d-aaaaaaaaaaaa.tmp" % os.getpid(), ".grade-badge-%d-bbbbbbbbbbbb.tmp" % os.getpid()]
+    for name in names:
+        (folder / name).write_text("not ours")
+    return names
+
+
+@pytest.mark.parametrize("fault", [False, True], ids=["success", "fault"])
+@pytest.mark.parametrize("which", ["badge", "report"])
+def test_a_file_of_the_same_pattern_that_someone_else_made_survives_a_run_on_success_and_on_fault(monkeypatch, tmp_path, project, which, fault):
+    keys.init(tmp_path / "home")
+    target = tmp_path / ("g.svg" if which == "badge" else "report.json")
+    neighbours = _neighbours(tmp_path)
+    if fault:
+        name = "_write_badge" if which == "badge" else "_write_report_file"
+        monkeypatch.setattr(cli, name, _write_whole_then_fail(getattr(cli, name), RuntimeError("closing failed")))
+    argv = [str(project), "--no-machine", "--date", "2026-12-15", "--" + which, str(target)]
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), *argv)
+    assert target.exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".tmp") == sorted(neighbours)
+    assert all((tmp_path / n).read_text() == "not ours" for n in neighbours)
+
+
+def test_a_neighbour_of_the_same_pattern_survives_an_interrupt_while_our_own_temporary_goes(monkeypatch, tmp_path, project):
+    keys.init(tmp_path / "home")
+    target = tmp_path / "report.json"
+    neighbours = _neighbours(tmp_path)
+    ours = ".sunglasses-report-%d-0123456789ab.tmp" % os.getpid()
+
+    def stop(*args, **kwargs):
+        (tmp_path / ours).write_text("part")
+        cli._note_temporary(str(tmp_path), ours)
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(cli, "_write_report_file", stop)
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--report", str(target))
+    assert code == 130 and sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".tmp") == sorted(neighbours)
 
 
 @pytest.mark.parametrize("signal", [KeyboardInterrupt(), SystemExit(9)], ids=["interrupt", "exit"])

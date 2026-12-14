@@ -5044,6 +5044,7 @@ def _write_badge(path, text, graded_folder=None):
     try:
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_NOFOLLOW if sys.platform != "win32" else 0), 0o600, dir_fd=folder)
         made = True
+        _note_temporary(os.path.dirname(absolute), temporary)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         try:
@@ -5287,6 +5288,7 @@ def _write_report_file(path, paid, graded_folder=None):
 
     try:
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=folder)
+        _note_temporary(os.path.dirname(absolute), temporary)
         try:
             try:
                 view = data
@@ -5364,22 +5366,25 @@ def _on_disk(path, data):
         return False
 
 
-def _remove_our_temporaries(*paths):
-    """After a fault: the temporary files this run made beside the files it was asked for are removed, so none is left behind."""
-    try:
-        mine = (".sunglasses-report-%d-" % os.getpid(), ".grade-badge-%d-" % os.getpid())
-        for path in paths:
-            if path is None:
-                continue
-            folder = os.path.dirname(path if os.path.isabs(path) else os.path.join(os.getcwd(), path))
-            for entry in os.listdir(folder):
-                if entry.endswith(".tmp") and entry.startswith(mine):
-                    try:
-                        os.unlink(os.path.join(folder, entry))
-                    except OSError:
-                        pass
-    except Exception:
-        pass
+_OUR_TEMPORARIES = []        # (folder, name) of each temporary file this run made, noted the moment the file was made
+
+
+def _note_temporary(folder, name):
+    """Remember one temporary file this run made, by its folder and exact name."""
+    _OUR_TEMPORARIES.append((folder, name))
+
+
+def _remove_our_temporaries():
+    """After a fault, or at the end of a run: the temporary files this run made are removed, so none is left behind.
+
+    Only the exact files the writers noted are touched. A file in the same folder that merely looks like ours (the same
+    pattern, even the same process number) was made by someone else and stays."""
+    while _OUR_TEMPORARIES:
+        folder, name = _OUR_TEMPORARIES.pop()
+        try:
+            os.unlink(os.path.join(folder, name))
+        except OSError:
+            pass
 
 
 def _lost(report, badge, exc):
@@ -5443,7 +5448,7 @@ def _make_files(args, doc, report, badge, graded_id, free_text=None):
             made.badge_written, made.badge_not_written = True, None
         if report is not None and not made.report_written and made.not_written is not None and _on_disk(report, report_data):
             made.report_written, made.not_written = True, None
-        _remove_our_temporaries(badge, report)         # none of this run's temporary files is left beside a file, whatever failed
+        _remove_our_temporaries()         # none of this run's temporary files is left beside a file, whatever failed
         if report is not None and not made.report_written and made.paid is not None:
             made.paid = made.paid_out = None
             made.paid_lines = [made.not_written]
@@ -5633,7 +5638,7 @@ def _guarded(command, word):
         try:
             code = command(args)
         except KeyboardInterrupt:
-            _remove_our_temporaries(getattr(args, "report", None), getattr(args, "badge", None))
+            _remove_our_temporaries()
             try:
                 sys.stderr.write(f"sunglasses {word}: interrupted; the run ended where it was and no part of a file was left.\n")
             except Exception:
