@@ -241,7 +241,7 @@ def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
     st_out.recorded += len(lines)
     if cut and rel not in st_out.cut_files:
         st_out.cut_files.add(rel)
-        st_out.not_graded.append((rel, "read_in_part"))
+        st_out.not_graded.append((rel, "lines_cut"))        # the file itself was read to the end; only the list of its failing lines is cut
         st_out.skipped += 1
     if lines:
         (st_out.notes if notes else st_out.checks)[key][rel] = lines
@@ -827,7 +827,7 @@ def _name_unfetched_submodules(st_out, root, empties, too_many):
         st_out.skipped += 1
         return
     data, _ident, truncated = got
-    st_out.read_files.append((".gitmodules", "agent_configs", hashlib.sha256(data).hexdigest()))
+    st_out.read_files.append((".gitmodules", "submodule_list", hashlib.sha256(data).hexdigest()))
     if truncated:
         data = data[:data.rfind(b"\n") + 1]                 # the last line of a file read in part may be cut in the middle
     paths, state, cut = _submodule_paths(data.decode("utf-8", "replace"))

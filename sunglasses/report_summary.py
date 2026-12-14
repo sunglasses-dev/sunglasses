@@ -57,7 +57,7 @@ def lines(doc) -> tuple:
         parts.append("%d file(s) read" % listed)                  # a report with no read counts: the list is all there is
     left = _count(_member(doc, "not_graded").get("count"))
     if left is not None:
-        parts.append("%d agent file(s) not graded" % left)
+        parts.append("%s%d agent file(s) not graded" % ("at least " if _member(doc, "not_graded").get("count_at_least") is True else "", left))
     listed = doc.get("findings_all")
     unlisted = _count(doc.get("findings_not_shown"))
     if isinstance(listed, list) and unlisted is not None and len(listed) <= _BOUND:

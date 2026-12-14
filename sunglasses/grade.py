@@ -88,6 +88,7 @@ SECTIONS = (
     ("mcp_servers", "MCP servers"),
 )
 FILE_SECTIONS = tuple(key for key, _name in SECTIONS)
+FILE_READ_SECTIONS = FILE_SECTIONS + ("submodule_list",)      # the sections a file read can carry: the submodule list is read for its paths and belongs to none of the three
 SECTION_NAMES = dict(SECTIONS)
 
 # The folders the collector does not enter; the fixed limits sentence is built from this same list.
@@ -112,6 +113,7 @@ CAP_WEAKEST = "weakest_section"
 NOT_GRADED_REASONS = {
     "too_large": ("file", "larger than the limit the grade reads"),
     "read_in_part": ("file", "read only in part: it is larger than the limit, or a line or string in it is longer than the reader reads"),
+    "lines_cut": ("file", "read to the end; it has more failing lines than are listed"),
     "past_file_limit": ("file", "past the limit on how many files are read"),
     "past_size_budget": ("file", "past the limit on how much is read in all"),
     "unreadable": ("file", "could not be opened or read in full"),
@@ -166,7 +168,8 @@ CAP_SENTENCES = {
     "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
     "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
     "check_not_finished": "A check did not finish on a file it was given, which limits the letter to %s." % CAP_NOT_GRADED,
-    "not_graded": "An agent file, folder or link was found and not graded (listed below), which limits the letter to %s." % CAP_NOT_GRADED,
+    "not_graded": ("An agent file, folder or link was found and not graded, or a folder that a submodule list names or may stand for holds no files "
+                   "(listed below), which limits the letter to %s." % CAP_NOT_GRADED),
     CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }
 
@@ -554,7 +557,7 @@ def _clean_files_read(files_read):
             name, section, sha = entry
         except (TypeError, ValueError):
             raise GradeInputError("a file read is not (name, section, sha256)")
-        if not isinstance(name, str) or not name or _bad_path(name) or section not in FILE_SECTIONS \
+        if not isinstance(name, str) or not name or _bad_path(name) or section not in FILE_READ_SECTIONS \
                 or not isinstance(sha, str) or not _SHA256.match(sha):
             raise GradeInputError("a file read has a name, section or hash the grade does not accept")
         out.append({"file": display_name(name), "sha256": sha, "section": section})
@@ -745,6 +748,14 @@ def _shown_not_graded(not_graded):
     # A name is counted once, however many reasons it carries, and a name that is shown is not also left out.
     return shown, (sum(_cut_count(n, r) for n, r in hidden if r in _CUT_REASONS)
                    + len({n for n, r in hidden if r not in _CUT_REASONS and n not in shown_names}))
+
+
+def _names_at_least(not_graded):
+    """True when a cut pair says "at least": the walk stopped counting, so the count of names left out is a floor."""
+    for name, reason in not_graded:
+        if reason in _CUT_REASONS and name.endswith(" more agent files, not named)") and re.search(r"\(at least [0-9]+ more agent files, not named\)\Z", name):
+            return True
+    return False
 
 
 def _names_not_listed(not_graded):
@@ -995,7 +1006,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     order_findings = _clean_orders(orders)
     findings = findings + order_findings                  # priced in the instruction section below, named with file and line
     check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read, not_finished,
-                                                        {n for n, r in not_graded if r in ("read_in_part", "too_large")})
+                                                        {n for n, r in not_graded if r in ("read_in_part", "too_large", "lines_cut")})
     unfinished_checks = sum(1 for r in check_rows if r["state"] == "not_finished")
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
@@ -1158,6 +1169,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         "machine": machine_doc,
         "top_findings": top,
         "not_graded": {"count": len({n for n, _r in not_graded}) + _names_not_listed(not_graded),
+                       **({"count_at_least": True} if _names_at_least(not_graded) else {}),
                        "folders": len({n for n, r in not_graded if r in _FOLDER_REASONS}),
                        "files": [{"file": n, "reason": r, "why": NOT_GRADED_REASONS[r][1]} for n, r in _shown_not_graded(not_graded)[0]],
                        "files_not_shown": _shown_not_graded(not_graded)[1],
@@ -1291,7 +1303,7 @@ def render_text(doc):
     ng = doc["not_graded"]["count"]
     low = doc["lowered"]["in_instruction_files"]
     lines = [f"Sunglasses grade  {doc['letter']}  ({doc['score']} of 100)   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
-             (f"   {ng - doc['not_graded']['folders']} file(s) not graded" if ng - doc["not_graded"]["folders"] else "") +
+             (f"   {'at least ' if doc['not_graded'].get('count_at_least') else ''}{ng - doc['not_graded']['folders']} file(s) not graded" if ng - doc["not_graded"]["folders"] else "") +
              (f"   {doc['not_graded']['folders']} folder(s) left out" if doc["not_graded"]["folders"] else "") +
              (f"   {low} lowered finding(s) in instruction files, listed below" if low else "") +
              (_exit_words(doc["exit"]) if doc.get("exit") else "")]
@@ -1368,7 +1380,7 @@ def render_text(doc):
                 lines.append(f"           note: {what}, {r['note_lines']} line(s) (the letter does not move): {_where(r['notes'])}{more}")
         lines.append("")
     if ng:
-        lines.append(f"Not graded: {ng} (agent files and folders that were found and left out" + ("; see the cap above)" if doc["capped_by"] else ")"))
+        lines.append(f"Not graded: {'at least ' if doc['not_graded'].get('count_at_least') else ''}{ng} (agent files and folders that were found and left out" + ("; see the cap above)" if doc["capped_by"] else ")"))
         for e in doc["not_graded"]["files"]:
             lines.append(f"  {e['file']}  ({e['why']})")
         if doc["not_graded"]["files_not_shown"]:

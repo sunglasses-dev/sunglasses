@@ -387,7 +387,8 @@
                     "enum": [
                       "agent_configs",
                       "instructions_skills",
-                      "mcp_servers"
+                      "mcp_servers",
+                      "submodule_list"
                     ]
                   },
                   "sha256": {
@@ -413,6 +414,9 @@
         "count": {
           "type": "integer",
           "minimum": 0
+        },
+        "count_at_least": {
+          "type": "boolean"
         },
         "files_not_shown": {
           "type": "integer",
@@ -441,6 +445,7 @@
                 "enum": [
                   "too_large",
                   "read_in_part",
+                  "lines_cut",
                   "past_file_limit",
                   "past_size_budget",
                   "unreadable",

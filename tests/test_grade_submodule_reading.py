@@ -276,13 +276,13 @@ def test_the_sentence_of_both_unsure_reasons_is_the_one_sentence():
 
 def test_the_list_is_named_among_the_files_read_with_the_hash_of_its_bytes(tmp_path):
     _root, _named, staged = _staged(tmp_path, {}, text=PLAIN)
-    assert (".gitmodules", "agent_configs", hashlib.sha256(PLAIN.encode()).hexdigest()) in staged.read_files
+    assert (".gitmodules", "submodule_list", hashlib.sha256(PLAIN.encode()).hexdigest()) in staged.read_files
 
 
 def test_the_hash_is_of_the_bytes_read_for_a_list_outside_the_allow_list_too(tmp_path):
     raw = b"\xef\xbb\xbf" + PLAIN.encode()
     _root, _named, staged = _staged(tmp_path, {}, raw=raw)
-    assert (".gitmodules", "agent_configs", hashlib.sha256(raw).hexdigest()) in staged.read_files
+    assert (".gitmodules", "submodule_list", hashlib.sha256(raw).hexdigest()) in staged.read_files
 
 
 def test_a_list_longer_than_the_grade_reads_is_said_to_be_read_in_part_and_the_paths_before_the_cut_are_named(tmp_path, monkeypatch):

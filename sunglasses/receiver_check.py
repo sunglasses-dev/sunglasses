@@ -230,7 +230,7 @@ def read_lists(doc):
     entries, seen = [], set()
     for item in shown_files:
         if (not isinstance(item, dict) or set(item) != {"file", "section", "sha256"} or not _plain_name(item["file"])
-                or item["section"] not in _grade.FILE_SECTIONS or not (isinstance(item["sha256"], str) and _SHA256.match(item["sha256"]))
+                or item["section"] not in _grade.FILE_READ_SECTIONS or not (isinstance(item["sha256"], str) and _SHA256.match(item["sha256"]))
                 or item["file"] in seen):
             raise shape
         seen.add(item["file"])
