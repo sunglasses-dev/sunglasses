@@ -685,6 +685,40 @@ def exit_facts(doc, not_graded, floor):
     return {"code": code, "floor": floor, "below_floor": below, "incomplete": bool(incomplete), "left_out_by_flag": bool(by_flag)}
 
 
+def not_graded_by_kind(not_graded):
+    """The not-graded names that cost the letter: (the named agent files, the folders), by the kind of their reason."""
+    return ([e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "file"], [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "folder"])
+
+
+def letter_and_cap(scored, critical, failed_check, not_graded_costs, flagged, check_not_finished):
+    """The score, the letter the score bands to, the letter after the caps and the cap that set it, from the facts the grade has at this step:
+    the scored sections' scores, whether a critical finding stands, whether a check failed, whether any not-graded name costs the letter,
+    how many things were left out or not finished, and whether a check did not finish. The receiver calls this with the same facts read from a
+    report, so the grade and the receiver cannot drift."""
+    total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
+    banded = _band(total)
+    letter = banded
+    caps = []
+    if critical:
+        caps.append(("critical_finding", CAP_CRITICAL))
+    if failed_check:
+        caps.append(("failed_check", CAP_CRITICAL))
+    if not_graded_costs:
+        caps.append(("not_graded", CAP_NOT_GRADED))
+    if flagged:
+        caps.append(("incomplete_scan", CAP_INCOMPLETE))
+    if check_not_finished:
+        caps.append(("check_not_finished", CAP_NOT_GRADED))
+    # Nothing a section does not hold can lift it: the letter is never better than the weakest scored section.
+    caps.append((CAP_WEAKEST, _band(min(scored))))
+    capped_by = None
+    for reason, ceiling in caps:
+        lowered = _worse(letter, ceiling)
+        if lowered != letter:
+            letter, capped_by = lowered, reason
+    return total, banded, letter, capped_by
+
+
 def not_written_words(names):
     """The last line of a grade that was made and whose report or badge was not written: what the run ends with. `names` is a list of
     "report" and "badge"."""
@@ -992,8 +1026,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     not_graded = _clean_not_graded(not_graded)
     files_read_full = _clean_files_read(files_read)
     provenance = _clean_provenance(provenance)
-    not_graded_files = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "file"]
-    not_graded_left = [e for e in not_graded if NOT_GRADED_REASONS[e[1]][0] == "folder"]
+    not_graded_files, not_graded_left = not_graded_by_kind(not_graded)
     # Each of these is something that was not looked at. They cap the letter alike and each has its own sentence.
     flagged = unfinished + files_skipped + links_left_out + files_unreadable + folders_not_entered_n + len(not_graded_left)
 
@@ -1063,28 +1096,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         # A letter needs at least one file on which a check or the scan finished; staging a file is not reading it.
         named = ", ".join(display_name(n) for n, _r in _shown_not_graded(not_graded)[0])
         raise GradeInputError("nothing to grade: no check or scan finished on any file it was given" + ((": " + named) if named else ""))
-    total = (2 * sum(scored) + len(scored)) // (2 * len(scored))
-    letter = _band(total)
-    banded = letter
-
-    caps = []
-    if any(f["severity"] == "critical" for f in findings):
-        caps.append(("critical_finding", CAP_CRITICAL))
-    if failed_checks:
-        caps.append(("failed_check", CAP_CRITICAL))
-    if not_graded_files or not_graded_left:
-        caps.append(("not_graded", CAP_NOT_GRADED))
-    if flagged:
-        caps.append(("incomplete_scan", CAP_INCOMPLETE))
-    if unfinished_checks:
-        caps.append(("check_not_finished", CAP_NOT_GRADED))
-    # Nothing a section does not hold can lift it: the letter is never better than the weakest scored section.
-    caps.append((CAP_WEAKEST, _band(min(scored))))
-    capped_by = None
-    for reason, ceiling in caps:
-        lowered = _worse(letter, ceiling)
-        if lowered != letter:
-            letter, capped_by = lowered, reason
+    total, banded, letter, capped_by = letter_and_cap(scored, any(f["severity"] == "critical" for f in findings), bool(failed_checks),
+                                                       bool(not_graded_files or not_graded_left), flagged, bool(unfinished_checks))
 
     limits = list(_known_limits())
     if machine is None:

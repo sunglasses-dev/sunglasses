@@ -129,3 +129,37 @@ def test_the_formula_holds_for_the_real_grade_of_every_honest_folder_under_every
     assert not broken, broken
     # the spread is wide enough to mean something: several letters, several caps, several exit codes
     assert len({s[0] for s in seen}) >= 3 and len({s[1] for s in seen}) >= 4 and len({s[2] for s in seen}) >= 3, sorted(seen, key=str)
+
+
+# ---- one honest report for every reason a name can be left out, each in a folder that grades A before the cut -------------------------------------
+
+def _clean_grade(not_graded, floor=None):
+    """The grade's own output (no folder, no command) for a clean scan with a not-graded list, with the exit member the command adds."""
+    import test_grade as g
+    doc = g._grade(g._scan(), not_graded=not_graded)
+    doc["rule_set_flags"] = {"fail_below": floor}
+    doc["exit"] = grade.exit_facts(doc, not_graded, floor)
+    return doc
+
+
+@pytest.mark.parametrize("floor", [None, "A", "B"], ids=["no floor", "floor A", "floor B"])
+@pytest.mark.parametrize("reason", sorted(grade.NOT_GRADED_REASONS))
+def test_the_formula_holds_for_the_grade_of_a_clean_folder_with_any_one_reason_left_out(reason, floor):
+    doc = _clean_grade([("x.md", reason)], floor)
+    assert receiver_check._formula_holds(doc), (reason, doc["letter"], doc["capped_by"], doc["exit"])
+
+
+@pytest.mark.parametrize("floor", [None, "A", "B"], ids=["no floor", "floor A", "floor B"])
+@pytest.mark.parametrize("reason", sorted(grade.NOT_GRADED_REASONS))
+def test_the_formula_holds_for_a_cut_list_of_one_reason_and_of_one_reason_beside_a_cheap_one(reason, floor):
+    many = [(f"d{i:02d}/x.md", reason) for i in range(grade.MAX_NOT_GRADED_SHOWN + 6)]
+    assert receiver_check._formula_holds(_clean_grade(many, floor)), reason
+    mixed = [("a.md", "left_out_folder")] * 0 + [(f"a{i:02d}/x.md", "left_out_folder") for i in range(grade.MAX_NOT_GRADED_SHOWN)] + [("z/x.md", reason)]
+    assert receiver_check._formula_holds(_clean_grade(mixed, floor)), reason
+
+
+def test_a_false_cap_would_change_the_letter_of_these_clean_folders():
+    """The control for the rows above: a clean folder grades A, and a cap that costs is what moves it, so a formula that capped on a
+    reason that costs nothing would have been caught as a letter that differs."""
+    assert _clean_grade([("node_modules", "left_out_folder")])["letter"] == "A"
+    assert _clean_grade([("x.md", "unreadable")])["letter"] == "D"
