@@ -89,11 +89,11 @@ def test_two_reasons_on_one_hidden_name_count_once():
     assert hidden == 1
 
 
-def test_a_name_that_is_shown_is_not_also_counted_as_left_out():
+def test_a_name_with_two_rows_at_the_cut_is_wholly_left_out_and_counted_once():
     n = grade.MAX_NOT_GRADED_SHOWN
     rows = [("a%04d.md" % i, "read_in_part") for i in range(n - 1)] + [("m.md", "read_in_part"), ("m.md", "not_text")]
     shown, hidden = grade._shown_not_graded(sorted(rows))
-    assert hidden == 0
+    assert hidden == 1 and all(name != "m.md" for name, _r in shown)
 
 
 def test_a3_a_command_and_arguments_joined_past_the_bound_are_read_in_part():
