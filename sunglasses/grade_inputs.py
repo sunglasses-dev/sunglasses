@@ -454,6 +454,15 @@ def _run_config_check(st_out, rel, data):
         st_out.finished_other += 1                        # the config check finished on this file
 
 
+def grade_arguments(staged):
+    """The keyword arguments `grade.grade` takes from a staged folder, in one place: the grade command and the receiver's repeat both call it, so an
+    input added to the grade cannot reach one caller and not the other."""
+    return {"staged": staged.counts, "files_skipped": staged.skipped, "links_left_out": staged.links, "files_unreadable": staged.unreadable,
+            "excluded": staged.excluded, "checks": staged.checks, "notes": staged.notes, "checks_read": staged.checks_read,
+            "not_graded": staged.not_graded, "files_read": staged.read_files, "orders": staged.orders, "not_finished": staged.not_finished,
+            "inspected": staged.inspected, "finished_other": staged.finished_other}
+
+
 def stage_files(root, dest, exclude=(), observe_only=False):
     """Copy the files the path rules name from `root` into `dest`; returns a Staged.
 
