@@ -709,6 +709,27 @@ def _formula_holds(doc):
         return False
 
 
+def _counts_between(theirs, kept, taken_out):
+    """The counts of a report whose cut list hides which of the files stopped here it lists. `kept` is the grade with every one of those files
+    left in the list, `taken_out` the grade with every one of them taken out: the report's counts of unfinished and not-graded files lie between
+    them, its count of finished files too, and what the scan found is at least what the repeat found; every other count is the same."""
+    if not isinstance(theirs, dict) or set(theirs) != set(kept):
+        return False
+    for key, value in theirs.items():
+        if not _is_count(value):
+            return False
+        low, high = sorted((kept[key], taken_out[key]))
+        if key in ("files_incomplete", "not_graded", "files_finished"):
+            if not low <= value <= high:
+                return False
+        elif key in _SCAN_FOUND:
+            if value < taken_out[key]:
+                return False
+        elif value != taken_out[key]:
+            return False
+    return True
+
+
 def regrade(doc, root, patterns, grader=_grade_here):
     """This tool's own grade of the folder, compared with the report: the letter, the score and every member the free grade writes
     (the input digest among them; the lists only a licence adds are not compared). A report made by another version or rule set cannot be repeated, and is said so, never matched."""
@@ -740,7 +761,8 @@ def regrade(doc, root, patterns, grader=_grade_here):
         # this repeat, what follows from the findings is held to this tool's own formula over the report's own facts, never skipped.
         # With a cut list the report does not say which of the files stopped here it lists past the cut: the members that listing changes are
         # not judged by direction then (the report must hold together, below), and the counts are judged as before.
-        listing = _THE_LISTING_CHANGES - {"scanned"} if getattr(mine, "listing_unknown", False) else frozenset()
+        cut = getattr(mine, "listing_unknown", False)
+        listing = _THE_LISTING_CHANGES if cut else frozenset()
         scan_says = [k for k in differing if k != _FOLLOWS_THE_SCAN and k not in _FOLLOWS_THE_FINDINGS and k not in listing]
         follows = [k for k in differing if (k in _FOLLOWS_THE_FINDINGS or k == _FOLLOWS_THE_SCAN) and k not in listing]
         found_more = any(k in _FINDINGS_MEMBERS and k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in differing) \
@@ -749,6 +771,7 @@ def regrade(doc, root, patterns, grader=_grade_here):
         # Every excuse needs a report that holds together by this tool's own formula: one that says worse than here may not do it in a way the
         # grade could not have written. A digest that differs only follows the rest.
         if (scan_says or any(k in listing for k in differing)) and all(k in doc and _only_the_scan_could_say(k, doc[k], base[k]) for k in scan_says) \
+                and (not cut or "scanned" not in differing or _counts_between(doc.get("scanned"), mine["scanned"], base["scanned"])) \
                 and (not [k for k in follows if k != _FOLLOWS_THE_SCAN] or found_more) and _formula_holds(doc):
             return _row("limit", "re-grade", UNFINISHED, (f"  {said}",))
     details = [f"  {said}"] + [f"  member differs: {k}" for k in differing[:40]] + [f"  member this tool does not write: {len(unknown)}" for _ in unknown[:1]]
