@@ -895,7 +895,8 @@ def _writable_name(name: str) -> bool:
     break among them), made of characters that encode."""
     if not name or name in (".", "..", WRITTEN_FILE) or "/" in name or len(name) > 255:
         return False
-    return all(31 < ord(ch) != 127 and not 0xD800 <= ord(ch) <= 0xDFFF for ch in name)
+    return all(31 < ord(ch) != 127 and not 0x80 <= ord(ch) <= 0x9F and ch not in "\u2028\u2029" and not 0xD800 <= ord(ch) <= 0xDFFF
+               for ch in name)
 
 
 def _listed_names(fd: int):
@@ -918,8 +919,8 @@ def _listed_names(fd: int):
     for name in names:
         if not _writable_name(name):
             return None
-    if sum(1 for n in names if n == LICENCE_FILE) > 1 or sum(1 for n in names if n.endswith(PACK_SUFFIX)) > 1:
-        return None
+    if sum(1 for n in names if n == LICENCE_FILE) != 1 or sum(1 for n in names if n.endswith(PACK_SUFFIX)) > 1:
+        return None                           # a generation of ours always lists its licence; a list without it is not ours
     if any(n != LICENCE_FILE and not n.endswith(PACK_SUFFIX) for n in names):
         return None                           # a name this program never writes: the list is not ours
     return names
