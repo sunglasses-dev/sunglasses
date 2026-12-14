@@ -19,6 +19,7 @@ Nothing here reads a key, a token or a file's content into the grade.
 """
 from __future__ import annotations
 
+import errno
 import fnmatch
 import hashlib
 import json
@@ -822,6 +823,10 @@ def _folder_state(root, parts):
                 mode = os.lstat(here).st_mode
             except (FileNotFoundError, NotADirectoryError):
                 return "empty"
+            except OSError as exc:
+                if exc.errno == errno.ENAMETOOLONG:
+                    return "empty"                              # a name no folder can have: nothing stands at the path
+                raise
             if stat.S_ISLNK(mode):
                 return "skip" if os.path.isdir(here) else "empty"      # a link to a folder is the walk's own row; a link to nothing or to a file leaves nothing at the path
             if not stat.S_ISDIR(mode):
@@ -862,8 +867,7 @@ def _name_unfetched_submodules(st_out, root, empties, too_many):
     if state == "ok" and None in followed:
         paths, state = [], "unsure"
     if state == "unsure":
-        st_out.not_graded.append((".gitmodules", "submodule_list_unsure"))
-        st_out.skipped += 1
+        st_out.not_graded.append((".gitmodules", "submodule_list_unsure"))      # a file in scope that was read and is not relied on: listed and counted, never "skipped"
         if too_many:
             st_out.not_graded.append((".gitmodules", "read_in_part"))
             st_out.skipped += 1
@@ -880,7 +884,7 @@ def _name_unfetched_submodules(st_out, root, empties, too_many):
             continue
         seen.add(rel)
         if _folder_state(root, parts) == "empty":
-            st_out.not_graded.append((rel, "submodule_empty"))
+            st_out.not_graded.append((_grade.capped(rel, _grade.MAX_SHOWN_PATH), "submodule_empty"))        # a path no folder can have is printed cut, as other long names are
 
 
 # The few PYTHON* variables a child may keep: they change how text is decoded or written, never what is imported or run at start-up.

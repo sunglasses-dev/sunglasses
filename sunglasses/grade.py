@@ -112,7 +112,7 @@ CAP_WEAKEST = "weakest_section"
 # (a dependency folder often carries agent files of its own).
 NOT_GRADED_REASONS = {
     "too_large": ("file", "larger than the limit the grade reads"),
-    "read_in_part": ("file", "read only in part: it is larger than the limit, or a line or string in it is longer than the reader reads"),
+    "read_in_part": ("file", "read only in part: it is larger than the limit, a line or string in it is longer than the reader reads, or it names more paths than the reader takes"),
     "past_file_limit": ("file", "past the limit on how many files are read"),
     "past_size_budget": ("file", "past the limit on how much is read in all"),
     "unreadable": ("file", "could not be opened or read in full"),
@@ -132,8 +132,8 @@ NOT_GRADED_REASONS = {
     "ignore_list": ("listed", "an ignore list for an agent tool; it holds no instructions and is not graded"),
     "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
     "not_text": ("file", "opens with a UTF-16 or UTF-32 mark or holds NUL bytes, so it cannot be graded as text; it is named and not graded"),
-    "submodule_empty": ("folder", "a submodule named in .gitmodules whose folder holds no files here"),
-    "submodule_list_unsure": ("file", "a submodule list this grade does not read with certainty: it is named and not read. To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."),
+    "submodule_empty": ("folder", "a submodule named in .gitmodules: no folder with files stands at its path"),
+    "submodule_list_unsure": ("file", "a submodule list this grade does not read with certainty: it is named and not relied on. To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."),
     "submodule_empty_unsure": ("folder", "an empty folder, named because the submodule list beside it is a submodule list this grade does not read with certainty. To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."),
     "names_cut": ("file", "more agent files than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
     "names_cut_listed": ("listed", "more agent files in a folder the grade never enters than the list names one by one; how many more is written in the name, and the count stops at 200,000 (the name then says at least)"),
@@ -167,8 +167,8 @@ CAP_SENTENCES = {
     "failed_check": "A failed check limits the letter to %s." % CAP_CRITICAL,
     "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
     "check_not_finished": "A check did not finish on a file it was given, which limits the letter to %s." % CAP_NOT_GRADED,
-    "not_graded": ("An agent file, folder or link was found and not graded, or a folder that a submodule list names or may stand for holds no files "
-                   "(listed below), which limits the letter to %s." % CAP_NOT_GRADED),
+    "not_graded": ("An agent file, folder or link was found and not graded, a submodule list this grade is unsure of was named, or a folder that a "
+                   "submodule list names or may stand for holds no files (listed below), which limits the letter to %s." % CAP_NOT_GRADED),
     CAP_WEAKEST: "The letter is no better than the weakest section, whatever the mean says.",
 }
 
@@ -190,6 +190,8 @@ LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook fi
 LIMIT_TRAFFIC_ELSEWHERE = "Settings that send the model's traffic to another address, or switch the certificate check off, are not judged."
 LIMIT_MADE_UP_PASSWORD = ("A password written into a local tool server's environment block is found only when it has the shape of a known token; "
                           "a made-up password is not.")
+LIMIT_SUBMODULES = ("A submodule folder that holds only stray files is taken as fetched, and a submodule list that git reads from another place (a "
+                    "setting made outside the folder) is not seen; only the list in the folder is read.")
 LIMIT_OTHER_TOOLS_SWITCH = _gst.sentence()     # built from the locations table and the reader, never written by hand (grade_switch_tools)
 
 KNOWN_LIMITS = (
@@ -214,6 +216,7 @@ KNOWN_LIMITS = (
     LIMIT_TRAFFIC_ELSEWHERE,
     LIMIT_MADE_UP_PASSWORD,
     LIMIT_OTHER_TOOLS_SWITCH,
+    LIMIT_SUBMODULES,
     "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )
