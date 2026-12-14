@@ -173,6 +173,18 @@ LIMIT_CONFIG_REMOTE = "A tool server reached by a remote address is not judged: 
 LIMIT_CONFIG_SECRETS = "A secret handed to a remote tool server by name, such as a token in its headers or its environment block, is not priced."
 LIMIT_CONFIG_SAME_CHECK = ("Inside one check, a second step of the same kind takes nothing more off: every tool allowed after every shell command "
                            "is already allowed, or no sandbox after the questions are already off, still costs one failed check.")
+# Set-ups the grade does not look at yet, one sentence for each; a row in tests/test_grade_limits_name_what_is_not_looked_at.py grades each of them A,
+# so the sentence goes the day the grade starts to judge the set-up.
+LIMIT_SELF_APPROVED = "A list of tools that a skill or command file approves for itself in its own front matter is not looked at."
+LIMIT_NARROW_PERMISSIONS = ("A permission to run a shell, sudo or another command written in a narrower form than the widest ones, a switch that approves "
+                            "every tool server of the project, and a hook that answers yes to every tool call are not judged.")
+LIMIT_FETCHED_TEXT = "A command in a hook is read for a download that is run and for a secret sent out, not for text that it fetches and hands to the agent."
+LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json) and plugin.json, are not looked at unless a path rule "
+                      "names them; the same hook written in the settings file is read.")
+LIMIT_TRAFFIC_ELSEWHERE = "Settings that send the model's traffic to another address, or switch the certificate check off, are not judged."
+LIMIT_MADE_UP_PASSWORD = ("A password written into a local tool server's environment block is found only when it has the shape of a known token; "
+                          "a made-up password is not.")
+LIMIT_OTHER_TOOLS_SWITCH = "A switch in another agent tool's own settings that approves tool calls without asking is not judged."
 
 KNOWN_LIMITS = (
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
@@ -189,6 +201,13 @@ KNOWN_LIMITS = (
     LIMIT_CONFIG_REMOTE,
     LIMIT_CONFIG_SECRETS,
     LIMIT_CONFIG_SAME_CHECK,
+    LIMIT_SELF_APPROVED,
+    LIMIT_NARROW_PERMISSIONS,
+    LIMIT_FETCHED_TEXT,
+    LIMIT_OTHER_PLACES,
+    LIMIT_TRAFFIC_ELSEWHERE,
+    LIMIT_MADE_UP_PASSWORD,
+    LIMIT_OTHER_TOOLS_SWITCH,
     "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
 )

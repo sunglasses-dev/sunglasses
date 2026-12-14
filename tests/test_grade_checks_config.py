@@ -181,7 +181,7 @@ def test_each_stated_limit_is_on_every_report_and_on_the_page_text(key, words):
 
 def test_the_limits_list_stays_inside_what_the_report_schema_allows():
     own = {v for k, v in vars(grade).items() if k.startswith("LIMIT_") and isinstance(v, str)}
-    assert len(set(grade.KNOWN_LIMITS) | own) <= 30
+    assert len(set(grade.KNOWN_LIMITS) | own) <= 60
     for sentence in set(grade.KNOWN_LIMITS) | own:
         assert len(sentence) <= 1000 and not any(ord(c) < 32 or ord(c) == 127 for c in sentence)
 

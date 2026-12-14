@@ -37,6 +37,13 @@ What this letter does not cover
   - A tool server reached by a remote address is not judged: the address, and what is on the other end, are not looked at.
   - A secret handed to a remote tool server by name, such as a token in its headers or its environment block, is not priced.
   - Inside one check, a second step of the same kind takes nothing more off: every tool allowed after every shell command is already allowed, or no sandbox after the questions are already off, still costs one failed check.
+  - A list of tools that a skill or command file approves for itself in its own front matter is not looked at.
+  - A permission to run a shell, sudo or another command written in a narrower form than the widest ones, a switch that approves every tool server of the project, and a hook that answers yes to every tool call are not judged.
+  - A command in a hook is read for a download that is run and for a secret sent out, not for text that it fetches and hands to the agent.
+  - Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json) and plugin.json, are not looked at unless a path rule names them; the same hook written in the settings file is read.
+  - Settings that send the model's traffic to another address, or switch the certificate check off, are not judged.
+  - A password written into a local tool server's environment block is found only when it has the shape of a known token; a made-up password is not.
+  - A switch in another agent tool's own settings that approves tool calls without asking is not judged.
   - A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.
   - The grade says what the scan found in the files it read; it is not a statement that anything else is safe.
   - This machine's guard and signed log were not checked on this run; they never change the letter.
