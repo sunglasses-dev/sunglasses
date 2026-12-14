@@ -200,4 +200,4 @@ def test_under_commands_agents_and_rules_the_name_rule_is_off_at_any_depth(tmp_p
 
 def test_the_limits_sentence_names_the_skill_exception(tmp_path):
     line = next(l for l in grade.KNOWN_LIMITS if l.startswith("Folders named"))
-    assert "a skill's installed packages" in line and "are not read" in line
+    assert "a skill's installed packages" in line and "inside a skill's own folder) are left out" in line
