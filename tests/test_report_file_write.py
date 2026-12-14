@@ -139,7 +139,7 @@ def test_a_folder_that_takes_no_hard_links_gets_no_report_and_the_final_name_is_
     with pytest.raises(cli.ReportRefused) as caught:
         cli._write_report_file(str(target), PAID)
     monkeypatch.undo()
-    assert "report.json" not in opened and "no hard links" in str(caught.value)       # the final name was never opened
+    assert "report.json" not in opened and "hard links" in str(caught.value) and "did not allow the report to be linked into place" in str(caught.value)       # the final name was never opened
     assert _left(tmp_path) == []                                                       # nothing was left behind
 
 
@@ -281,10 +281,37 @@ def test_a_real_folder_reached_through_dots_and_a_loop_of_links_is_handled(tmp_p
     assert "too many links" in str(caught.value)
 
 
-def test_a_graded_folder_that_cannot_be_looked_at_leaves_the_link_rule_to_the_rest_and_still_writes_a_real_folder(tmp_path):
+def test_a_graded_folder_that_cannot_be_looked_at_publishes_nothing(tmp_path):
     (tmp_path / "out").mkdir()
-    cli._write_report_file(str(tmp_path / "out" / "report.json"), PAID, graded_folder=str(tmp_path / "gone"))
-    assert _left(tmp_path / "out") == ["report.json"]
+    with pytest.raises(cli.ReportRefused) as caught:
+        cli._write_report_file(str(tmp_path / "out" / "report.json"), PAID, graded_folder=str(tmp_path / "gone"))
+    assert "can no longer be looked up" in str(caught.value) and _left(tmp_path / "out") == []
+    with pytest.raises(cli.ReportRefused):
+        cli._write_badge(str(tmp_path / "out" / "g.svg"), "<svg/>", graded_folder=str(tmp_path / "gone"))
+    assert _left(tmp_path / "out") == []
+
+
+def test_the_identity_taken_when_the_folder_was_graded_is_what_decides_whether_a_link_is_inside_it(tmp_path):
+    graded = tmp_path / "graded"
+    (graded / "out").mkdir(parents=True)
+    held = os.stat(graded)
+    identity = (held.st_dev, held.st_ino)
+    (tmp_path / "real").mkdir()
+    (graded / "link").symlink_to(tmp_path / "real")
+    with pytest.raises(cli.ReportRefused):                       # a link inside the graded folder, decided by the identity alone
+        cli._write_report_file(str(graded / "link" / "report.json"), PAID, graded_folder=identity)
+    cli._write_report_file(str(graded / "out" / "report.json"), PAID, graded_folder=identity)
+    assert _left(graded / "out") == ["report.json"]
+
+
+def test_the_command_hands_the_writers_the_identity_it_took_at_grading_and_a_saved_scan_hands_none(tmp_path, monkeypatch):
+    root = _graded(tmp_path)
+    seen = []
+    real = cli._write_report_file
+    monkeypatch.setattr(cli, "_write_report_file", lambda path, paid, graded_folder=None: (seen.append(graded_folder), real(path, paid, graded_folder=graded_folder))[1])
+    code, _, _ = _command(monkeypatch, tmp_path, "grade", str(root), "--no-machine", "--date", "2026-12-15", "--report", str(tmp_path / "r.json"))
+    held = os.stat(root)
+    assert code in (0, 1, 3) and seen == [(held.st_dev, held.st_ino)]
 
 
 def _graded(tmp_path):
@@ -346,7 +373,7 @@ def test_a_report_that_could_not_be_written_after_the_grade_was_made_exits_4_wit
 
 
 @pytest.mark.parametrize("code,words", [
-    (errno.EPERM, "takes no hard links"), (errno.ENOTSUP, "takes no hard links"), (errno.ENOSPC, "disk is full"),
+    (errno.EPERM, "did not allow the report to be linked into place"), (errno.ENOTSUP, "takes no hard links"), (errno.ENOSPC, "disk is full"),
     (errno.EDQUOT, "disk is full"), (errno.EACCES, "cannot be written to"), (errno.EROFS, "cannot be written to"),
     (errno.EIO, "could not be published here (EIO)"), (None, "(unknown cause)")])
 def test_the_last_step_of_publishing_says_what_the_system_said_and_not_always_that_there_are_no_hard_links(monkeypatch, tmp_path, code, words):
@@ -358,3 +385,68 @@ def test_the_last_step_of_publishing_says_what_the_system_said_and_not_always_th
     assert words in str(caught.value) and list(tmp_path.iterdir()) == []
     others = [w for w in ("takes no hard links", "disk is full", "cannot be written to") if w != words]
     assert not any(w in str(caught.value) for w in others)
+    if code == errno.EPERM:                         # the system does not say which of two causes it was, and the words do not say either
+        assert "can mean" in str(caught.value) and "permitted" in str(caught.value)
+
+
+# ---- whatever goes wrong in preparing the paid report, the free grade is printed and the run ends 4
+
+def _free_first(out):
+    return out.startswith("Sunglasses grade")
+
+
+@pytest.mark.parametrize("breaks", ["lookup_os_error", "lookup_other_error", "build_key_error", "build_os_error", "page_error"])
+@pytest.mark.parametrize("mode", [[], ["--json"]], ids=["text", "json"])
+def test_an_error_in_preparing_the_paid_report_still_prints_the_free_grade_and_ends_4(tmp_path, monkeypatch, breaks, mode):
+    if breaks == "page_error" and mode:
+        pytest.skip("the JSON output has no page to build")
+    from sunglasses import licence, paid_view
+    root = _graded(tmp_path)
+    report = tmp_path / "r.json"
+
+    def boom(exc):
+        def raiser(*a, **k):
+            raise exc
+        return raiser
+    if breaks == "lookup_os_error":
+        monkeypatch.setattr(licence, "paid_state", boom(PermissionError(errno.EACCES, "denied")))
+    elif breaks == "lookup_other_error":
+        monkeypatch.setattr(licence, "paid_state", boom(ValueError("bad")))
+    elif breaks == "build_key_error":
+        monkeypatch.setattr(paid_view, "build", boom(KeyError("k")))
+    elif breaks == "build_os_error":
+        monkeypatch.setattr(paid_view, "build", boom(OSError(errno.EIO, "io")))
+    else:
+        monkeypatch.setattr(paid_view, "render_text", boom(RuntimeError("page")))
+    run = _command_keeping if breaks.startswith("lookup") else _command
+    code, out, err = run(monkeypatch, tmp_path, "grade", str(root), "--no-machine", "--date", "2026-12-15", "--report", str(report), *mode)
+    assert code == 4 and not report.exists()
+    if mode:
+        doc = json.loads(out)
+        assert doc["letter"] and doc["exit"]["code"] == 4 and doc["exit"]["not_written"] == "report"
+    else:
+        assert _free_first(out) and out.rstrip().splitlines()[-1] == "Exit 4: the grade was made and the report was not written."
+    assert "the paid report could not be prepared" in err and err.count("exit 4") == 1
+
+
+def _command_keeping(monkeypatch, tmp_path, *argv):
+    """The command with whatever the row broke left in place (the licence lookup is not replaced)."""
+    import io
+    import sys
+    monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path / "home"))
+    out, err = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr(sys, "argv", ["sunglasses", *argv])
+    try:
+        code = cli.main()
+    except SystemExit as exc:
+        code = exc.code
+    return code or 0, out.getvalue(), err.getvalue()
+
+
+def test_an_error_while_writing_that_is_not_a_system_error_still_prints_the_free_grade_and_ends_4(tmp_path, monkeypatch):
+    root = _graded(tmp_path)
+    monkeypatch.setattr(cli, "_write_report_file", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    code, out, err = _command(monkeypatch, tmp_path, "grade", str(root), "--no-machine", "--date", "2026-12-15", "--report", str(tmp_path / "r.json"))
+    assert code == 4 and _free_first(out) and "the report could not be written (RuntimeError)" in err

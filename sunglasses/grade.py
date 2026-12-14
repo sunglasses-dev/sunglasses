@@ -648,7 +648,7 @@ _CUT_NAME = re.compile(r"\((?:at least )?([0-9]+) more agent files, not named\)\
 # because the letter already carries them. A cut list inside a left-out folder is the same folder, still left out by the flag.
 _LEFT_BY_FLAG = ("excluded", "excluded_file", "names_cut")
 # Reasons that cost nothing and change no exit: an ignore list and a folder the grade never enters. (A submodule folder with no files
-# here is listed and costs nothing in the letter, but it is something in scope that went unread, so the exit says so.)
+# here is listed and limits the letter like any other agent file that was not graded, and the exit says so.)
 _COSTS_NOTHING = ("ignore_list", "left_out_folder", "names_cut_listed", "link_left_out_name")
 
 
