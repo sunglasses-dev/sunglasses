@@ -5140,8 +5140,10 @@ def _publish_folder(folder, graded_folder=None, what="report"):
     came from a saved scan). When the graded folder cannot be looked up, nothing is published."""
     # The report and the badge are published through a held folder. Where the system lacks the folder access that takes (no way to open a
     # folder, or to refuse a link), nothing is written and the command says so; it is never an error.
-    if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")):
-        raise ReportRefused(f"this system does not give the folder access that a {what} needs, so no {what} is written")
+    try:
+        os.O_DIRECTORY, os.O_NOFOLLOW
+    except AttributeError:
+        raise ReportRefused(f"this system does not give the folder access that a {what} needs, so no {what} is written") from None
     graded = None
     if isinstance(graded_folder, tuple):
         graded = graded_folder                                   # the device and inode taken when the folder was graded
