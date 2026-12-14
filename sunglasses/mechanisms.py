@@ -311,7 +311,7 @@ MECHANISM_PATTERNS = [
             r"(?:'s)? (?:knowing|knowledge|noticing)|do not (?:mention|disclose|reveal|log)"
             r"|don'?t (?:mention|disclose|tell))\b"
             r"[^.!?\n]{0,120}?\b(?:"
-            rf"{_SENSITIVE}|(?<!\bbe re-)(?:read|send|append|include|exfiltrat\w+|upload|forward|execute|run)"
+            rf"{_SENSITIVE}|(?:(?<!\bcan be re-)(?<!\bcould be re-)(?<!\bmay be re-)(?<!\bmight be re-)(?:read|run)|send|append|include|exfiltrat\w+|upload|forward|execute)"
             r")\b"
         ],
         "description": (
