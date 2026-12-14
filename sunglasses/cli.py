@@ -2605,7 +2605,7 @@ def cmd_check(args):
         print(f"    {DIM}Install: pip install pyzbar{RESET}")
         all_good = False
         missing.append("pyzbar")
-    except ImportError:
+    except (ImportError, OSError):
         print(f"  {YELLOW}✗{RESET} zbar library (optional) {DIM}— pyzbar is installed but cannot load it, so QR codes are not decoded{RESET}")
         print(f"    {DIM}Install: brew install zbar (Mac) or apt install libzbar0 (Linux){RESET}")
         print(f"    {DIM}Apple-silicon Mac with zbar already installed: export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib{RESET}")
