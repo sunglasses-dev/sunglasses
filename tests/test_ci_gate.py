@@ -63,10 +63,10 @@ CANONICAL_DECIDE_RUN = 'if [ "$EVENT" != "pull_request" ]; then\n  echo "full=tr
 # legs carry the `full_matrix` marker. A pull request that cannot have changed a
 # renderer (classify's `lane` step says quick=true) deselects that marker; every
 # other event keeps the bare command.
-# 3.12 is the slowest interpreter, so it is split four ways and the rest two.
+# Every interpreter is split four ways (2026-12-13; before that 3.12 ran four and the rest two).
 # The env expression and these numbers are one fact written twice; the check in
 # check_workflow ties the legs to them.
-SHARD_ENV = "${{ matrix.shard }}/${{ matrix.python-version == '3.12' && 4 || 2 }}"
+SHARD_ENV = "${{ matrix.shard }}/4"
 # The fast job is split the same way, four parts on one interpreter. Same rule:
 # the env expression and these numbers are one fact written twice.
 FAST_SHARD_ENV = "${{ matrix.shard }}/4"
@@ -78,9 +78,8 @@ FAST_SHARDS = ["1", "2", "3", "4"]
 ALL_PYTHONS = ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
 PYTHONS_AXIS = "${{ fromJSON(needs.classify.outputs.pythons) }}"
 PYTHONS_OUTPUT = "${{ steps.versions.outputs.pythons }}"
-SHARD_PARTS = {"3.12": 4}
-SHARD_PARTS_DEFAULT = 2
-SHARD_INCLUDE = [{"python-version": "3.12", "shard": "3"}, {"python-version": "3.12", "shard": "4"}]
+SHARD_PARTS_DEFAULT = 4
+SHARD_AXIS = ["1", "2", "3", "4"]
 INTEGRITY_SUITE_CMD = ("pytest -q -rfEs --durations=0 "
                        "${{ needs.classify.outputs.quick == 'true' && '-m \"not full_matrix\"' || '' }}")
 
@@ -312,12 +311,10 @@ def check_workflow(doc) -> list[str]:
     if set(strat.keys()) - {"fail-fast", "matrix"} or strat.get("fail-fast") is not False:
         p.append(f"integrity strategy keys/fail-fast changed: {strat}")
     matrix = strat.get("matrix") or {}
-    if set(matrix.keys()) != {"python-version", "shard", "include"}:
-        p.append(f"integrity matrix has extra keys (exclude?): {sorted(matrix.keys())}")
-    if matrix.get("shard") != ["1", "2"]:
+    if set(matrix.keys()) != {"python-version", "shard"}:
+        p.append(f"integrity matrix has extra keys (include/exclude?): {sorted(matrix.keys())}")
+    if matrix.get("shard") != SHARD_AXIS:
         p.append(f"integrity shard axis changed: {matrix.get('shard')}")
-    if matrix.get("include") != SHARD_INCLUDE:
-        p.append(f"integrity matrix include must be exactly the extra 3.12 parts {SHARD_INCLUDE}: got {matrix.get('include')}")
     suite_steps = [s for s in integrity.get("steps", []) if s.get("run", "").strip() == INTEGRITY_SUITE_CMD]
     if len(suite_steps) != 1 or suite_steps[0].get("env") != {"CI_SHARD": SHARD_ENV}:
         p.append(f"the integrity full-suite step must carry exactly env CI_SHARD: {SHARD_ENV} (the parts together are the suite)")
@@ -326,7 +323,7 @@ def check_workflow(doc) -> list[str]:
         # 1..n for the n that interpreter's CI_SHARD names. A leg left out, or an
         # extra one, drops tests or runs them twice.
         for ver in ALL_PYTHONS:
-            parts = SHARD_PARTS.get(ver, SHARD_PARTS_DEFAULT)
+            parts = SHARD_PARTS_DEFAULT
             have = sorted(set(matrix.get("shard") or [])
                           | {i["shard"] for i in matrix.get("include") or [] if i.get("python-version") == ver})
             if have != [str(k) for k in range(1, parts + 1)]:
@@ -585,23 +582,23 @@ def _integrity_matrix(d):
     return d["jobs"]["integrity"]["strategy"]["matrix"]
 
 
-def test_control_a_312_part_is_dropped():
+def test_control_a_part_is_dropped():
     # four parts named by CI_SHARD, three legs: a quarter of the suite runs nowhere
-    def m(d): _integrity_matrix(d)["include"].pop()
+    def m(d): _integrity_matrix(d)["shard"].pop()
     assert check_workflow(_mutate(m))
 
 
-def test_control_a_312_part_is_added_twice():
-    def m(d): _integrity_matrix(d)["include"].append({"python-version": "3.12", "shard": "2"})
+def test_control_a_part_is_added():
+    def m(d): _integrity_matrix(d)["shard"].append("5")
     assert check_workflow(_mutate(m))
 
 
-def test_control_another_interpreter_gets_an_extra_part():
-    def m(d): _integrity_matrix(d)["include"].append({"python-version": "3.11", "shard": "3"})
+def test_control_one_interpreter_gets_an_extra_part_through_include():
+    def m(d): _integrity_matrix(d)["include"] = [{"python-version": "3.11", "shard": "5"}]
     assert check_workflow(_mutate(m))
 
 
-def test_control_the_suite_step_splits_312_in_two_again():
+def test_control_the_suite_step_splits_every_interpreter_in_two_again():
     def m(d):
         for s in d["jobs"]["integrity"]["steps"]:
             if s.get("run", "").strip() == INTEGRITY_SUITE_CMD:
@@ -609,11 +606,11 @@ def test_control_the_suite_step_splits_312_in_two_again():
     assert check_workflow(_mutate(m))
 
 
-def test_control_the_suite_step_splits_every_interpreter_in_four():
+def test_control_the_suite_step_splits_312_in_four_and_the_rest_in_two():
     def m(d):
         for s in d["jobs"]["integrity"]["steps"]:
             if s.get("run", "").strip() == INTEGRITY_SUITE_CMD:
-                s["env"] = {"CI_SHARD": "${{ matrix.shard }}/4"}
+                s["env"] = {"CI_SHARD": "${{ matrix.shard }}/${{ matrix.python-version == '3.12' && 4 || 2 }}"}
     assert check_workflow(_mutate(m))
 
 
@@ -1286,10 +1283,10 @@ def test_the_interpreter_lane_is_wired_and_fails_closed(tmp_path):
 
 
 def test_the_one_interpreter_run_cannot_certify_a_release():
-    """scripts/require_release_certification.py wants twelve matrix legs; 3.12 alone is four."""
+    """scripts/require_release_certification.py wants twenty-four matrix legs; 3.12 alone is four."""
     cert = importlib.util.spec_from_file_location("rrc", ROOT / "scripts" / "require_release_certification.py")
     mod = importlib.util.module_from_spec(cert); cert.loader.exec_module(mod)
-    one_run_legs = len([v for v in ("3.12",)]) * len(["1", "2"]) + 2      # shards 1 and 2, plus the two extra 3.12 parts
+    one_run_legs = len([v for v in ("3.12",)]) * len(SHARD_AXIS)      # one interpreter, four parts
     assert one_run_legs < mod.REQUIRED_MATRIX_LEGS
 
 

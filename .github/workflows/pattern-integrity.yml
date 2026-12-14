@@ -46,7 +46,7 @@ name: pattern-integrity
 # workflow, the scripts, the packaging files, pytest.ini, the shard helper, the gate test or the
 # package's __init__ keeps all six, and so does every push to main, tag, schedule and manual run. The
 # six therefore still run on main after every merge, and the release gate counts them on the release
-# commit's own run (twelve matrix legs), so a one-interpreter run can never certify a release.
+# commit's own run (twenty-four matrix legs), so a one-interpreter run can never certify a release.
 # Documentation and the two generated stats files keep the existing docs lane (fast parts only).
 # The release ship stays bound to the main-branch run of this workflow:
 # SHIP_MANUAL "WATCH CI TO GREEN" waits on it after the scanner merge.
@@ -171,7 +171,7 @@ jobs:
       # NUL-separated and turned into lines, so a path with a non-ASCII character or a quote is matched as written, the
       # exit status stays the change list's own, and grep runs in the C locale so a byte that is not valid UTF-8 still
       # falls inside a bracket in the pattern. The release gate
-      # (scripts/require_release_certification.py) counts twelve matrix legs on the release commit's own
+      # (scripts/require_release_certification.py) counts twenty-four matrix legs on the release commit's own
       # run, so a one-interpreter pull request run can never certify a release. Fail closed: anything
       # but a clean "no match" is all six.
       - name: Decide which interpreters a pull request must run (fail-closed)
@@ -473,15 +473,12 @@ jobs:
         # Each interpreter runs the full suite as jobs that together are
         # exactly the suite (tests/ci_shard.py), because the slowest
         # interpreter's single job outgrew GitHub's six-hour job limit.
-        # Two parts each; 3.12 runs four, the two extra parts added below,
-        # because its parts are the longest jobs in the run and every pull
-        # request waits for the slowest one.
-        shard: ["1", "2"]
-        include:
-          - python-version: "3.12"
-            shard: "3"
-          - python-version: "3.12"
-            shard: "4"
+        # Four parts each, on every interpreter (2026-12-13). Two parts had made the
+        # parts of the older interpreters the longest jobs of a full run (3.9 at
+        # 107 minutes in run 48848113238), and every release waits for the slowest
+        # one; four parts roughly halve that wait. The release gate counts the
+        # parts: six interpreters, four each.
+        shard: ["1", "2", "3", "4"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -683,7 +680,7 @@ jobs:
         # which is the difference between a suspicion and a fix. The cost is
         # log lines on a job that already runs for over two hours.
         env:
-          CI_SHARD: ${{ matrix.shard }}/${{ matrix.python-version == '3.12' && 4 || 2 }}
+          CI_SHARD: ${{ matrix.shard }}/4
         run: pytest -q -rfEs --durations=0 ${{ needs.classify.outputs.quick == 'true' && '-m "not full_matrix"' || '' }}
 
   coverage:

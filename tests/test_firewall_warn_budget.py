@@ -804,9 +804,12 @@ def test_real_hook_one_mebibyte_answers_inside_the_harness_timeout(tmp_path):
     The measured failure: warn lane on, ~1 MiB base64, 11-13 s, killed at 10 s.
     Now: exit 0, a terminal ask, wall time under `_HOOK_TIMEOUT`, no orphan."""
     import base64
-    import os
+    import hashlib
     (tmp_path / "warn-lane").touch()
-    blob = base64.b64encode(os.urandom(786432)).decode()
+    # The same bytes on every run: a blob drawn fresh each time is a different input
+    # each time, and a red run could not be repeated. SHA-256 of a counter, 768 KiB.
+    raw = b"".join(hashlib.sha256(i.to_bytes(4, "big")).digest() for i in range(24576))
+    blob = base64.b64encode(raw).decode()
     stdin = _call("echo " + blob)
     t0 = time.perf_counter()
     proc = subprocess.run(
@@ -817,7 +820,11 @@ def test_real_hook_one_mebibyte_answers_inside_the_harness_timeout(tmp_path):
     wall = time.perf_counter() - t0
     assert proc.returncode == 0, proc.stderr
     hso = json.loads(proc.stdout)["hookSpecificOutput"]
-    assert hso["permissionDecision"] == "ask"
+    # On a failure say WHICH rule answered and why, and how long it took: a bare
+    # 'deny == ask' left a red run on CI with nothing to read.
+    assert hso["permissionDecision"] == "ask", (
+        f"{hso['permissionDecision']!r} after {wall:.2f}s: "
+        f"{(hso.get('permissionDecisionReason') or '')[:300]!r}")
     assert wall < firewall._HOOK_TIMEOUT, f"{wall:.1f}s"
     recs = _receipts(tmp_path)
     assert recs[-1]["kind"] == "decision"

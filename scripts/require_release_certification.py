@@ -35,7 +35,7 @@ WORKFLOW = "pattern-integrity"
 # `integrity` is a matrix, so its legs are matched by prefix.
 REQUIRED_EXACT = {"classify", "coverage", "certify"}
 REQUIRED_MATRIX_PREFIX = "integrity"
-REQUIRED_MATRIX_LEGS = 12         # 3.9 through 3.14, two shards each
+REQUIRED_MATRIX_LEGS = 24         # 3.9 through 3.14, four shards each
 # `fast` is the suite in four parts, `fast (1)` to `fast (4)`. A bare `fast`
 # does not satisfy this: a run from before the split cannot stand in for one
 # with all four parts, and a missing part is a quarter of the suite not run.
