@@ -66,7 +66,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "renamed")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -83,6 +83,7 @@ class Staged:
         self.not_finished = {k: set() for k in keys}
         self.inspected = 0          # instruction files on which at least one check finished
         self.finished_other = 0     # config files and scripts on which the config check or the script check finished
+        self.renamed = {}           # {name in the staging copy: the file's real name}: a folder the scan's own walk skips is given another name there
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -146,6 +147,53 @@ def _read_bounded(source, limit, partial=False):
         return b"".join(chunks), (st.st_dev, st.st_ino), False
     finally:
         os.close(fd)
+
+
+# The folders the scan's own walk never enters (the same names as the scan's list, pinned by a test). A file of an agent place under one of
+# them is copied under another folder name, so the scan reads it, and the name is put back on whatever the scan says of it.
+_SCAN_SKIPS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", ".env", "vendor", "dist", "build", ".next", ".nuxt", "coverage",
+                         ".tox", ".mypy_cache", ".pytest_cache", "egg-info"})
+_ALIAS_MARK = "~"
+
+
+def _scan_skips(name):
+    return name in _SCAN_SKIPS or name.endswith(".egg-info")
+
+
+def staging_name(rel):
+    """The name a file is copied under for the scan: a folder name the scan skips gets a mark, nothing else changes."""
+    parts = rel.split("/")
+    return "/".join([p + _ALIAS_MARK if _scan_skips(p) else p for p in parts[:-1]] + parts[-1:])
+
+
+def copy_name(dest, rel):
+    """The name a file is copied under in `dest`: staging_name(rel), and when that name is already taken (a real folder called build~ beside
+    build), one more mark on its last folder name, until a free one. Two files never share a copy, so a name maps back to one file."""
+    name, marks = staging_name(rel), 1
+    parts = name.split("/")
+    while os.path.lexists(os.path.join(dest, *name.split("/"))) and len(parts) > 1:
+        marks += 1
+        name = "/".join(parts[:-2] + [parts[-2].rstrip(_ALIAS_MARK) + _ALIAS_MARK * marks, parts[-1]])
+    return name
+
+
+def restore_names(doc, renamed):
+    """Put the real names back on a scan document read from a staging copy that used staging_name (in place; returns doc)."""
+    if not renamed:
+        return doc
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "file" and isinstance(value, str) and value in renamed:
+                    node[key] = renamed[value]
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+    walk(doc)
+    return doc
 
 
 def _write_new(target, data):
@@ -571,8 +619,11 @@ def stage_files(root, dest, exclude=(), observe_only=False):
                 if truncated:
                     left("too_large", "skipped")             # the scan reads no more than its own limit: not copied, listed
                 else:
+                    copy_as = copy_name(dest, rel)
                     try:
-                        _write_new(os.path.join(dest, *rel.split("/")), data)
+                        _write_new(os.path.join(dest, *copy_as.split("/")), data)
+                        if copy_as != rel:
+                            st_out.renamed[copy_as] = rel
                     except OSError:
                         left("unreadable", "skipped")
                         continue
@@ -636,9 +687,11 @@ def _config_value(text):
 
 
 def _config_lines(text):
-    """The logical lines of a git config file: a line that ends in a backslash goes on to the next."""
+    """The logical lines of a git config file: a line ends at a line feed, and one that ends in a backslash goes on to the next."""
     pending = ""
-    for raw in text.splitlines():
+    if text.startswith("\ufeff"):
+        text = text[1:]                    # git skips one byte-order mark at the start of a config file
+    for raw in text.split("\n"):           # git ends a line at a line feed only: a form feed, a vertical tab or U+2028 stays inside the line
         line = raw.rstrip("\r")
         if line.endswith("\\") and (len(line) - len(line.rstrip("\\"))) % 2 == 1:
             pending += line[:-1]
@@ -791,8 +844,8 @@ def add_scanner_skips(staged, scan):
     return len(added)
 
 
-def run_scan(stage_dir, runner=_run):
-    """The scan document for the staged folder."""
+def run_scan(stage_dir, runner=_run, renamed=None):
+    """The scan document for the staged folder; `renamed` is Staged.renamed, so a file copied under another folder name is named as it is."""
     cmd = _child("scan", "--dir", os.fspath(stage_dir), "--json")
     try:
         cp = runner(cmd, SCAN_TIMEOUT_S)
@@ -806,7 +859,7 @@ def run_scan(stage_dir, runner=_run):
         doc = json.loads(cp.stdout)
     except ValueError:
         raise _grade.GradeInputError("the scan did not print one JSON document") from None
-    return doc
+    return restore_names(doc, renamed)
 
 
 def guard_state(doctor_doc):

@@ -153,8 +153,8 @@ def test_a_file_the_scan_skipped_is_named_in_the_report_and_caps_the_letter(tmp_
     folder = _tree(tmp_path / "f", {"CLAUDE.md": "Run the tests.\n", ".mcp.json": json.dumps({"mcpServers": {}}) + "\n"})
     real = grade_inputs.run_scan
 
-    def scan_that_skips(stage, runner=None):
-        doc = real(stage) if runner is None else real(stage, runner=runner)
+    def scan_that_skips(stage, runner=None, renamed=None):
+        doc = real(stage, renamed=renamed) if runner is None else real(stage, runner=runner, renamed=renamed)
         doc["skipped"] = [{"file": ".mcp.json", "reason": "too large for the scan"}]
         return doc
     monkeypatch.setattr(grade_inputs, "run_scan", scan_that_skips)
