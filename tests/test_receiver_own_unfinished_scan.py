@@ -149,3 +149,57 @@ def test_what_follows_a_finding_is_said_only_beside_a_finding(monkeypatch, tmp_p
     _slow(monkeypatch, NO_FILE_FINISHES)
     partial = _compare(doc, root)
     assert partial.code == receiver_check.DIFFER, partial.lines
+
+
+# ---- what follows from the findings is held to this tool's own formula, and the excuse needs a file stopped for time HERE ----------------
+
+FORGERIES = {
+    "the cap sentence replaced by a sentence of the signer's": lambda d: d.update(cap_sentence="This folder was checked and is safe to install."),
+    "the cap sentence taken out": lambda d: d.update(cap_sentence=None),
+    "the cap taken out": lambda d: d.update(capped_by=None),
+    "another cap named": lambda d: d.update(capped_by="not_graded", cap_sentence=receiver_check._grade.CAP_SENTENCES["not_graded"]),
+    "the banded letter set to F": lambda d: d.update(banded_letter="F"),
+    "a banded letter that is no letter": lambda d: d.update(banded_letter="AA"),
+    "the exit code another number": lambda d: d.update(exit=dict(d["exit"], code=3, incomplete=True)),
+    "the exit member saying a floor of A was asked and met": lambda d: d.update(exit=dict(d["exit"], floor="A", below_floor=False)),
+    "the exit member replaced by a sentence": lambda d: d.update(exit="nothing went unread"),
+}
+
+
+def _one_point_less(doc):
+    doc["score"] -= 1
+
+
+@pytest.mark.parametrize("forge", list(FORGERIES.values()), ids=list(FORGERIES))
+@pytest.mark.parametrize("folder, args", [(FAILED, NO_FILE_FINISHES), (dict(FAILED, **DECLINED), None)], ids=["a file stopped for time here", "no file stopped here"])
+def test_a_signer_who_says_one_point_less_and_rewrites_what_follows_gets_a_difference(monkeypatch, tmp_path, forge, folder, args):
+    root, report = _made(monkeypatch, tmp_path, folder)
+    doc = json.loads(report.read_text())
+    _one_point_less(doc)
+    forge(doc)
+    if args:
+        _slow(monkeypatch, args)
+    result = _compare(doc, root)
+    assert result.code == receiver_check.DIFFER and "does not match" in "\n".join(result.lines), (result.code, result.lines)
+
+
+def test_one_point_less_alone_is_a_difference_wherever_a_file_was_stopped(monkeypatch, tmp_path):
+    root, report = _made(monkeypatch, tmp_path, FAILED)
+    doc = json.loads(report.read_text())
+    _one_point_less(doc)
+    _slow(monkeypatch, NO_FILE_FINISHES)
+    assert _compare(doc, root).code == receiver_check.DIFFER                               # the score no longer follows from the sections
+
+
+@pytest.mark.parametrize("files", [CLEAN, FAILED, RICH, dict(FAILED, **DECLINED)], ids=["clean", "failed check", "findings and an order", "a declined file"])
+def test_the_formula_holds_for_every_report_this_tool_writes(monkeypatch, tmp_path, files):
+    root, report = _made(monkeypatch, tmp_path, files)
+    assert receiver_check._formula_holds(json.loads(report.read_text()))
+
+
+def test_the_page_says_a_grade_ran_when_its_scan_stopped(monkeypatch, tmp_path):
+    root, report = _made(monkeypatch, tmp_path, FAILED)
+    doc = json.loads(report.read_text())
+    _slow(monkeypatch, NO_FILE_FINISHES)
+    lines = "\n".join(_compare(doc, root).lines)
+    assert "A grade was run here and its scan did not finish every file" in lines and "This check graded nothing" not in lines, lines
