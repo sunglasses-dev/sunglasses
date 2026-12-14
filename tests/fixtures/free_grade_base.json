@@ -159,6 +159,7 @@
     "Settings that send the model's traffic to another address, or switch the certificate check off, are not judged.",
     "A password written into a local tool server's environment block is found only when it has the shape of a known token; a made-up password is not.",
     "A switch that approves tool calls without asking is judged by its key word in any JSON settings or tool server file the grade reads, whichever tool the file belongs to. A TOML file is read for Codex's key words only. A YAML file is read for no switch. It knows key words written for Amazon Q, Claude Code, Codex, Cursor, Gemini CLI and Roo. It knows none written for aider, Claude Desktop, Cline, Continue, Copilot, Grok Build, opencode, VS Code, Windsurf and Zed, so a switch written their way is not judged.",
+    "A submodule folder that holds only stray files is taken as fetched, and a submodule list that git reads from another place (a setting made outside the folder) is not seen; only the list in the folder is read.",
     "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
     "This machine's guard and signed log were not checked on this run; they never change the letter."

@@ -412,4 +412,4 @@ def test_a_link_to_nothing_in_the_way_to_the_path_is_named(tmp_path):
 
 def test_the_sentence_for_the_reason_says_what_the_grade_saw():
     kind, words = grade.NOT_GRADED_REASONS["submodule_empty"]
-    assert kind == "folder" and words == "a submodule named in .gitmodules whose folder holds no files here"
+    assert kind == "folder" and words == "a submodule named in .gitmodules: no folder with files stands at its path"
