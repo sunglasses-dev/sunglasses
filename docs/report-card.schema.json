@@ -200,6 +200,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "instruction_files_cut": {
+          "type": "integer",
+          "minimum": 0
+        },
         "config_files_finished": {
           "type": "integer",
           "minimum": 0
@@ -521,7 +525,6 @@
                   "ignore_list",
                   "pointer_text",
                   "submodule_empty",
-                  "submodule_list_unsure",
                   "check_not_finished",
                   "names_cut",
                   "scanner_skip",
@@ -1201,6 +1204,9 @@
           "type": "integer",
           "minimum": 0
         },
+        "lines_at_least": {
+          "type": "boolean"
+        },
         "notes_not_shown": {
           "type": "integer",
           "minimum": 0
@@ -1264,6 +1270,9 @@
         "lines_not_shown": {
           "type": "integer",
           "minimum": 0
+        },
+        "lines_at_least": {
+          "type": "boolean"
         }
       }
     },

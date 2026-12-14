@@ -82,27 +82,6 @@ def test_a_hostile_agent_file_under_a_skipped_name_is_found_and_named_by_its_rea
     assert all("~" not in f["file"] for f in doc["top_findings"])
 
 
-def _read(text):
-    return gi._submodule_paths(text)[:2]
-
-
-BASE = '[submodule "%s"]\n\tpath = sub\n\turl = https://example.invalid/x.git\n'
-
-
-def test_a_gitmodules_that_opens_with_a_byte_order_mark_is_named_unsure():
-    assert _read("\ufeff" + BASE % "a") == ([], "unsure")
-
-
-@pytest.mark.parametrize("mark", ["\x0c", "\x0b", "\r", "\x1c", "\x85", "\u2028", "\u00a0"])
-def test_a_character_git_keeps_and_a_plain_reader_would_trim_makes_the_list_named_unsure(mark):
-    assert _read(BASE % ("a" + mark + "b")) == ([], "unsure")
-
-
-def test_a_gitmodules_with_plain_line_feeds_and_carriage_returns_still_reads_each_line():
-    assert _read((BASE % "a").replace("\n", "\r\n")) == (["sub"], "ok")
-    assert _read(BASE % "a" + BASE % "b") == (["sub", "sub"], "ok")
-
-
 def _stage_and_scan(files):
     import tempfile
     root, dest = tempfile.mkdtemp(), tempfile.mkdtemp()

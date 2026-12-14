@@ -166,7 +166,7 @@ def test_a_submodule_path_with_a_linked_part_is_not_looked_at(tmp_path_factory):
     code, doc = _grade(folder, tmp_path_factory)
     assert [(e["file"], e["reason"]) for e in doc["not_graded"]["files"]] == [("mods", "folder_link")]       # the link is named; the path through it is not looked at
     other = _tree(tmp_path_factory.mktemp("mid2"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = mods/sub\n'})
-    os.makedirs(os.path.join(other, "mods"))                                    # control: the same path with real folders is listed
+    os.makedirs(os.path.join(other, "mods", "sub"))                             # control: the same path with real folders is listed
     _, doc2 = _grade(other, tmp_path_factory)
     assert [e["file"] for e in doc2["not_graded"]["files"]] == ["mods/sub"]
 

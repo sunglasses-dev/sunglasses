@@ -117,6 +117,7 @@ def build(free_doc: dict, pack, *, findings_all=None, findings_total=None) -> di
         fix = pack.fixes.get(key)
         check_fixes.append({"key": row["key"], "name": row["name"], "files": copy.deepcopy(row["files"]),
                             "files_not_shown": row["files_not_shown"], "lines_not_shown": row["lines_not_shown"],
+                            **({"lines_at_least": True} if row.get("lines_at_least") else {}),
                             "fix_key": key if fix is not None else None, "fix": copy.deepcopy(fix)})
 
     note_fixes = []
@@ -172,7 +173,7 @@ def _where(files):
 def _not_shown(item):
     """The words for what a fix row cuts off, or nothing when it cuts nothing. A cut list always says its count."""
     files, lines = item["files_not_shown"], item["lines_not_shown"]
-    parts = ([f"{files} more file(s)"] if files else []) + ([f"{lines} more line(s)"] if lines else [])
+    parts = ([f"{files} more file(s)"] if files else []) + ([f"{'at least ' if item.get('lines_at_least') else ''}{lines} more line(s)"] if lines else [])
     return ("    Not listed here: " + " and ".join(parts) + ".") if parts else None
 
 
