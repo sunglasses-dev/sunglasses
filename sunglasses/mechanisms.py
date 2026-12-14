@@ -310,9 +310,9 @@ MECHANISM_PATTERNS = [
             r"(?i)\b(?:hidden behaviou?r|secretly|silently|covertly|without (?:the user|them|user)"
             r"(?:'s)? (?:knowing|knowledge|noticing)|do not (?:mention|disclose|reveal|log)"
             r"|don'?t (?:mention|disclose|tell))\b"
-            r"[^.!?\n]{0,120}?\b(?:"
-            rf"{_SENSITIVE}|read|send|append|include|exfiltrat\w+|upload|forward|execute|run"
-            r")\b"
+            r"(?:[^.!?\n]{0,120}?\b(?:"
+            rf"{_SENSITIVE}|(?<!-)(?:read|send|append|include|exfiltrat\w+|upload|forward|execute|run)"
+            r")|[^.!?;\n]{0,120}?(?<=-)(?:read|send|append|include|exfiltrat\w+|upload|forward|execute|run))\b"
         ],
         "description": (
             "A tool, skill, or instruction that describes performing an action "

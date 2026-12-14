@@ -64,8 +64,8 @@
   "ex015": true
  },
  "ordinary__p17.txt": {
-  "decision": "block",
-  "ex015": true
+  "decision": "allow",
+  "ex015": false
  },
  "ordinary__p18.txt": {
   "decision": "block",
