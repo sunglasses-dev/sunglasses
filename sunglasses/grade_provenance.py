@@ -89,6 +89,7 @@ def _lstat_in(parent, name):
 def _open_folder(parent, name):
     fd = _child(parent, name, os.O_RDONLY | _O_DIRECTORY | _NONBLOCK)
     if not _FD_SAFE:
+        os.close(fd)                      # without descriptor-relative calls the folder is held by its path: the one opened to check it is closed
         return os.path.join(parent, name)
     return fd
 

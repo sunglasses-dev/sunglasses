@@ -66,7 +66,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -82,6 +82,7 @@ class Staged:
         # A check that did not finish on a file is recorded for that file and check only; what it found elsewhere stays.
         self.not_finished = {k: set() for k in keys}
         self.inspected = 0          # instruction files on which at least one check finished
+        self.finished_other = 0     # config files and scripts on which the config check or the script check finished
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -378,6 +379,8 @@ def _run_script_check(st_out, rel, data):
     if _gc.script_read_in_part(data.decode("utf-8", errors="replace")):
         st_out.not_graded.append((rel, "read_in_part"))   # a line or a count of lines past what the reader reads: said, not silent
         st_out.skipped += 1
+    else:
+        st_out.finished_other += 1                        # the script check finished on this file
 
 
 def _run_config_check(st_out, rel, data):
@@ -399,6 +402,8 @@ def _run_config_check(st_out, rel, data):
     if _cc.read_in_part(data.decode("utf-8", errors="replace"), rel):
         st_out.not_graded.append((rel, "read_in_part"))   # a string or a nesting past what the reader follows: said, not silent
         st_out.skipped += 1
+    else:
+        st_out.finished_other += 1                        # the config check finished on this file
 
 
 def stage_files(root, dest, exclude=(), observe_only=False):
