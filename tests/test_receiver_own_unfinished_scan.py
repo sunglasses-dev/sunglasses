@@ -284,8 +284,12 @@ def test_a_report_that_names_no_version_this_tool_reads_is_said_to_name_none(mon
         assert "names no version" in text and "another version" not in text and "free text" not in text and "99999999" not in text, (value, text)
     text = "\n".join(_compare(dict(doc, tool_version="0.6.39"), root).lines)
     assert "another version" in text and "report: 0.6.39" in text, text
-    text = "\n".join(_compare(dict(doc, tool_version="0.6.38rc1"), root).lines)
-    assert "report: 0.6.38rc1" in text, text
+    for value in ("0.6.38rc1", "0.6.38a2", "0.6.38b10", "0.6.38.post3", "0.6.38.dev4", "0.6.38rc1.post2.dev3", "1.2.3.4"):
+        text = "\n".join(_compare(dict(doc, tool_version=value), root).lines)
+        assert f"report: {value};" in text and "names no version" not in text, (value, text)
+    for value in ("0.6.38abcdefghijkl", "0.6.38-x", "0.6.38+local", "0.6.38rc", "0.6.38.post", "0.6.38rc1x", "0.6.38.dev1.dev2", "0.6.38final", "0.6.38.1.2.3"):
+        text = "\n".join(_compare(dict(doc, tool_version=value), root).lines)
+        assert "names no version" in text and value[4:] not in text.split("here:")[0].replace("0.6.38;", ""), (value, text)
 
 
 def test_a_list_the_grade_could_not_have_written_is_not_a_cut_list(monkeypatch, tmp_path):
@@ -325,4 +329,25 @@ def test_a_cut_list_one_file_stopped_on_both_machines_and_one_more_stopped_here_
         _slow(m, STOPS_THE_MIDDLE_ONE_TOO)
         result = _compare(doc, root)
     assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), result.lines
-    assert "list of files not graded is cut" in "\n".join(result.lines), "the limit row says the report's list is cut"
+    note = [ln for ln in result.lines if "list of files not graded is cut" in ln]
+    assert note and all(w in note[0] for w in ("counts", "cap", "cap sentence", "limits sentence", "exit member")), "the limit row says what was not compared: %s" % result.lines
+
+
+def test_a_report_whose_own_scan_stopped_on_a_file_that_the_scan_here_finishes_is_told_the_third_possibility(monkeypatch, tmp_path):
+    """The signer's scan stopped on every file; the scan here finishes the small ones: a difference (exit 1), and the page names the third true
+    possibility. An honest report whose scan finished never shows the line."""
+    root, report = _made(monkeypatch, tmp_path, dict(CLEAN, **LONG), NO_FILE_FINISHES)
+    doc = json.loads(report.read_text())
+    assert doc["scanned"]["files_incomplete"] > 0, "CONTROL: the report says its scan did not finish a file"
+    with monkeypatch.context() as m:
+        _slow(m, ONE_LONG_FILE)
+        result = _compare(doc, root)
+    if result.code != receiver_check.DIFFER:
+        pytest.skip("the scan here did not finish what the signer's stopped on")
+    assert result.code == receiver_check.DIFFER and receiver_check.THIRD_POSSIBILITY in result.lines, result.lines
+    (tmp_path / "h").mkdir()
+    honest_root, honest_report = _made(monkeypatch, tmp_path / "h", dict(CLEAN, **LONG))
+    honest = json.loads(honest_report.read_text())
+    changed = dict(honest, letter="A" if honest["letter"] != "A" else "B")
+    result = _compare(changed, honest_root)
+    assert result.code == receiver_check.DIFFER and receiver_check.THIRD_POSSIBILITY not in result.lines, result.lines

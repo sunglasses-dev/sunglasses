@@ -163,3 +163,61 @@ def test_a_false_cap_would_change_the_letter_of_these_clean_folders():
     reason that costs nothing would have been caught as a letter that differs."""
     assert _clean_grade([("node_modules", "left_out_folder")])["letter"] == "A"
     assert _clean_grade([("x.md", "unreadable")])["letter"] == "D"
+
+
+# ---- the cut rule: which shown parts of a list could the grade have written ------------------------------------------------------------------
+
+def _the_grade_shows(rows):
+    shown, hidden = grade._shown_not_graded(rows)
+    return [{"file": n, "reason": r} for n, r in shown], hidden
+
+
+def test_a_cut_list_the_grade_wrote_is_accepted_and_one_it_could_not_have_written_is_not():
+    one_each = [(f"n{i:02d}.md", "unreadable") for i in range(25)]
+    files, hidden = _the_grade_shows(one_each)
+    assert hidden > 0 and receiver_check._cut_list_the_grade_writes({"files": files, "files_not_shown": hidden})
+    # a name whose rows straddle the cut stays together below it: fewer rows are shown, and the grade wrote that
+    many = [(f"a{i:02d}.md", "unreadable") for i in range(15)] + [("b.md", r) for r in ("checks_stopped", "read_in_part", "scanner_skip", "too_large", "link_broken", "not_text")] + [("c.md", "unreadable")]
+    files, hidden = _the_grade_shows(many)
+    assert 15 <= len(files) < grade.MAX_NOT_GRADED_SHOWN and receiver_check._cut_list_the_grade_writes({"files": files, "files_not_shown": hidden}), (len(files), hidden)
+    # fewer rows than any name can pad to the cut, with names said to be left out: a list the grade could not have written
+    for shown_rows in (5, 10, 13):
+        short = [{"file": f"a{i:02d}.md", "reason": "unreadable"} for i in range(shown_rows)]
+        assert not receiver_check._cut_list_the_grade_writes({"files": short, "files_not_shown": 3}), shown_rows
+    # rows in another order than the grade writes them in
+    assert not receiver_check._cut_list_the_grade_writes({"files": list(reversed(_the_grade_shows(one_each)[0])), "files_not_shown": 5})
+    assert not receiver_check._cut_list_the_grade_writes({"files": [], "files_not_shown": 5})
+    assert not receiver_check._cut_list_the_grade_writes({"files": _the_grade_shows(one_each)[0], "files_not_shown": 0})
+
+
+def test_no_honest_cut_list_is_refused():
+    import random
+    rng = random.Random(30)
+    reasons = [r for r in sorted(grade.NOT_GRADED_REASONS) if r not in grade._CUT_REASONS]
+    checked = cut = 0
+    for _ in range(1500):
+        rows = []
+        for i in range(rng.randrange(1, 70)):                                   # a name carries up to the most reasons the collector gives one name
+            rows += [(f"d{i:02d}/x.md", r) for r in rng.sample(reasons, rng.randrange(1, grade_most() + 1))]
+        files, hidden = _the_grade_shows(rows)
+        if hidden:
+            cut += 1
+            assert receiver_check._cut_list_the_grade_writes({"files": files, "files_not_shown": hidden}), (len(files), hidden)
+        checked += 1
+    assert cut > 200, cut
+
+
+def grade_most():
+    return receiver_check._MOST_REASONS_ONE_NAME
+
+
+def test_a_name_carrying_every_reason_the_collector_can_give_one_file_straddles_the_cut_and_is_accepted():
+    seven = [("z.md", r) for r in ("checks_stopped", "checks_timed_out", "check_not_finished", "read_in_part", "too_large", "unreadable", "scanner_skip")]
+    assert len(seven) == receiver_check._MOST_REASONS_ONE_NAME
+    rows = [(f"a{i:02d}.md", "unreadable") for i in range(14)] + seven            # 14 names, then a name whose seven rows reach past the 20th
+    files, hidden = _the_grade_shows(rows)
+    assert 14 <= len(files) < grade.MAX_NOT_GRADED_SHOWN and hidden == 1, (len(files), hidden)
+    assert receiver_check._cut_list_the_grade_writes({"files": files, "files_not_shown": hidden})
+    # five rows shown and three names said to be left out: no name carries sixteen rows
+    five = [{"file": f"a{i}.md", "reason": "unreadable"} for i in range(5)]
+    assert not receiver_check._cut_list_the_grade_writes({"files": five, "files_not_shown": 3})
