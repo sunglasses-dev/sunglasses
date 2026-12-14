@@ -500,7 +500,7 @@ def test_a_list_that_names_a_file_this_program_never_writes_is_not_used_and_the_
     assert any("left in place" in line for line in result.lines), result.lines
 
 
-@pytest.mark.parametrize("listed", ["licence.json\nlicence.json\n", "a.sgpack\nb.sgpack\n", "licence.json\nb.sgpack\nc.sgpack\n", "notes.txt\n"])
+@pytest.mark.parametrize("listed", ["licence.json\nlicence.json\n", "a.sgpack\nb.sgpack\n", "licence.json\nb.sgpack\nc.sgpack\n", "notes.txt\n", "a.sgpack\n"])
 def test_a_list_that_is_not_one_licence_and_at_most_one_pack_is_not_used(tmp_path, home, vendor, listed):
     old = _two_installs(tmp_path, home, vendor)
     (old / licence.WRITTEN_FILE).write_text(listed)
@@ -612,7 +612,7 @@ def test_a_failed_sync_then_a_cleanup_that_raises_still_tells_the_buyer_about_th
 
 # ---- a name with a line break cannot be listed, so it is refused ------------------------------------------------------------
 
-@pytest.mark.parametrize("name", ["two\nlines.sgpack", "a\rb.sgpack", "tab\there.sgpack"])
+@pytest.mark.parametrize("name", ["two\nlines.sgpack", "a\rb.sgpack", "tab\there.sgpack", "next\u0085line.sgpack", "line\u2028sep.sgpack", "para\u2029sep.sgpack", "c1\u009fcontrol.sgpack"])
 def test_a_kept_pack_whose_name_cannot_be_written_in_the_list_refuses_the_install_and_changes_nothing(tmp_path, home, vendor, name):
     live = _with_pack(tmp_path, home, vendor)
     (live / "kept.sgpack").rename(live / name)
