@@ -117,10 +117,11 @@ def sync_readme(stats):
         # the DECLARED count leads, the pre-screen index (stats["keywords"]) appears
         # only where the row says "index holds", and the excluded count is their
         # difference, so the row cannot contradict itself after a sync.
-        # The patterns cell is the number that carry a matcher, with the listed total
-        # beside it; the old bare-number form is still read, so a stale one is rewritten.
-        (r'\| Patterns \| [\d,]+(?: carry a matcher \([\d,]+ listed\))? \|',
-         f'| Patterns | {stats["patterns"]:,} carry a matcher ({stats["listed_patterns"]:,} listed) |'),
+        # The patterns cell says the listed total first and the number that carry a matcher second,
+        # never one of them alone. The two older forms (a bare number, and "N carry a matcher (M listed)")
+        # are still read, so a stale one is rewritten.
+        (r'\| Patterns \| [\d,]+(?: carry a matcher \([\d,]+ listed\)| patterns listed, [\d,]+ with a matcher)? \|',
+         f'| Patterns | {stats["listed_patterns"]:,} patterns listed, {stats["patterns"]:,} with a matcher |'),
         (r'\| Keywords \| [\d,]+ unique declared \([\d,]+ entries across all patterns\); '
          r'the prescreen index holds [\d,]+ \([\d,]+ generic keywords',
          f'| Keywords | {stats["keywords_declared"]:,} unique declared '
@@ -139,9 +140,9 @@ def sync_readme(stats):
         # it was from #147 until this pattern was fixed. It leads with the index count,
         # the number version.json and `sunglasses info` publish, and names the declared
         # count beside it, so the line never reads as a second "keywords" figure.
-        (r'\*\*Text scanning\.\*\* [\d,]+ patterns(?: that carry a matcher \([\d,]+ listed\))?, [\d,]+ indexed keywords '
-         r'\([\d,]+ declared\), [\d,]+ (?:attack|listed) categories',
-         f'**Text scanning.** {stats["patterns"]:,} patterns that carry a matcher ({stats["listed_patterns"]:,} listed), '
+        (r'\*\*Text scanning\.\*\* [\d,]+ patterns(?: that carry a matcher \([\d,]+ listed\)| listed, [\d,]+ with a matcher)?, '
+         r'[\d,]+ indexed keywords \([\d,]+ declared\), [\d,]+ (?:attack|listed) categories',
+         f'**Text scanning.** {stats["listed_patterns"]:,} patterns listed, {stats["patterns"]:,} with a matcher, '
          f'{stats["keywords"]:,} indexed keywords '
          f'({stats["keywords_declared"]:,} declared), {stats["categories"]:,} listed categories'),
     ]

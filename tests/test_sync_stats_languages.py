@@ -29,11 +29,11 @@ def test_get_real_stats_carries_the_generated_language_count():
     assert stats["dedicated_pattern_languages"] == recorded["dedicated_pattern_languages"]
 
 
-TEXT_LINE = "- \u2705 **Text scanning.** {} patterns that carry a matcher ({} listed), {} indexed keywords ({} declared), {} listed categories (English first, see [Language coverage](#language-coverage-measured))"
+TEXT_LINE = "- \u2705 **Text scanning.** {} patterns listed, {} with a matcher, {} indexed keywords ({} declared), {} listed categories (English first, see [Language coverage](#language-coverage-measured))"
 
 
 def _expected_line(stats):
-    return TEXT_LINE.format(f'{stats["patterns"]:,}', f'{stats["listed_patterns"]:,}', f'{stats["keywords"]:,}',
+    return TEXT_LINE.format(f'{stats["listed_patterns"]:,}', f'{stats["patterns"]:,}', f'{stats["keywords"]:,}',
                             f'{stats["keywords_declared"]:,}', f'{stats["categories"]:,}')
 
 
@@ -71,7 +71,7 @@ KEYWORDS_ROW = ("| Keywords | {} unique declared ({} entries across all patterns
 
 def _expected_table(stats):
     d, e, i = stats["keywords_declared"], stats["keyword_entries"], stats["keywords"]
-    return [f'| Patterns | {stats["patterns"]:,} carry a matcher ({stats["listed_patterns"]:,} listed) |',
+    return [f'| Patterns | {stats["listed_patterns"]:,} patterns listed, {stats["patterns"]:,} with a matcher |',
             KEYWORDS_ROW.format(f"{d:,}", f"{e:,}", f"{i:,}", f"{d - i:,}"),
             f'| Attack categories | {stats["categories"]:,} listed |']
 
@@ -125,10 +125,32 @@ def test_sync_readme_leaves_the_real_split_sentences_alone_and_hits_each_once(tm
     (tmp_path / "attack-db").mkdir()
     real = (ROOT / "README.md").read_text()
     real_db = (ROOT / "attack-db" / "README.md").read_text()
-    assert real.count("patterns that carry a matcher (") >= 1 and real.count("carry neither.") == 1
+    assert real.count(" patterns listed, ") >= 1 and real.count("carry neither.") == 1
     (tmp_path / "README.md").write_text(real)
     (tmp_path / "attack-db" / "README.md").write_text(real_db)
     monkeypatch.setattr(sync, "REPO_ROOT", tmp_path)
     assert sync.sync_readme(stats) is False
     assert (tmp_path / "README.md").read_text() == real
     assert (tmp_path / "attack-db" / "README.md").read_text() == real_db
+
+
+def test_the_previous_wording_and_a_stale_new_wording_are_both_rewritten_to_the_pair(tmp_path, monkeypatch):
+    """A README written before the pair form (the matcher number first, the listed total in brackets) and one that
+    already has the pair form with old numbers must both come out as the listed total first, then the matcher number,
+    in the table cell and in the What Works Today line. The listed total is never alone and never second."""
+    sync = _load(ROOT / "scripts" / "sync-stats.py", "sync_stats_under_test_pair_order")
+    stats = {**sync.get_real_stats(), "patterns": 1499, "listed_patterns": 1570}
+    old_cell = "| Patterns | 1,400 carry a matcher (1,480 listed) |"
+    old_line = ("- ✅ **Text scanning.** 1,400 patterns that carry a matcher (1,480 listed), 6,000 indexed keywords "
+                "(6,100 declared), 110 listed categories (English first)")
+    stale_pair_cell = "| Patterns | 1,480 patterns listed, 1,400 with a matcher |"
+    stale_pair_line = ("- ✅ **Text scanning.** 1,480 patterns listed, 1,400 with a matcher, 6,000 indexed keywords "
+                       "(6,100 declared), 110 listed categories (English first)")
+    for cell, line in ((old_cell, old_line), (stale_pair_cell, stale_pair_line)):
+        (tmp_path / "README.md").write_text(f"{cell}\n{line}\n")
+        monkeypatch.setattr(sync, "REPO_ROOT", tmp_path)
+        assert sync.sync_readme(stats) is True
+        out = (tmp_path / "README.md").read_text().splitlines()
+        assert out[0] == "| Patterns | 1,570 patterns listed, 1,499 with a matcher |"
+        assert out[1].startswith("- ✅ **Text scanning.** 1,570 patterns listed, 1,499 with a matcher, ")
+        assert "carry a matcher" not in "\n".join(out)
