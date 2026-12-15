@@ -118,6 +118,11 @@ def test_no_policy_does_not_read_like_a_policy_that_found_nothing(tmp_path):
     assert none_rec.get("policy_state") != read_rec.get("policy_state")
 
 
+def _readme_and_firewall_page():
+    """The README and the page its firewall section moved to, word for word (docs/firewall.md)."""
+    return (REPO / "README.md").read_text(encoding="utf-8") + "\n" + (REPO / "docs" / "firewall.md").read_text(encoding="utf-8")
+
+
 def _readme_lines():
     return (REPO / "README.md").read_text(encoding="utf-8").splitlines()
 
@@ -136,7 +141,7 @@ def test_readme_opening_line_does_not_promise_credential_leaks_it_cannot_see():
 
 def test_readme_still_says_a_fresh_install_adds_no_path_or_host_rule_it_was_not_asked_for():
     """The secret check runs with no configuration, so the README may not say nothing is enforced."""
-    text = re.sub(r"\s+", " ", (REPO / "README.md").read_text(encoding="utf-8"))
+    text = re.sub(r"\s+", " ", _readme_and_firewall_page())
     assert "a fresh install still adds no path or host rule you did not ask for" in text
     assert "and no path or host rule is enforced" in text
     assert "and nothing is enforced" not in text
@@ -288,7 +293,7 @@ def test_the_receipt_view_stays_quiet_for_a_call_a_policy_checked(tmp_path):
 
 
 def test_readme_says_init_and_receipts_name_the_policy_state():
-    text = re.sub(r"\s+", " ", (REPO / "README.md").read_text(encoding="utf-8"))
+    text = re.sub(r"\s+", " ", _readme_and_firewall_page())
     assert "sunglasses init` prints one line with the state of the policy file and its path" in text
     assert "`sunglasses receipts` marks each call whose receipt records that it ran with no policy" in text
 

@@ -25,7 +25,8 @@ _spec.loader.exec_module(fill_slots)
 
 STATS_PATH = REPO / "stats" / "current.json"
 FILE_STATS = json.loads(STATS_PATH.read_text(encoding="utf-8"))
-README = (REPO / "README.md").read_text(encoding="utf-8")
+# The firewall section of the README (the hook speed lines) sits in docs/firewall.md, word for word.
+README = (REPO / "README.md").read_text(encoding="utf-8") + "\n" + (REPO / "docs" / "firewall.md").read_text(encoding="utf-8")
 
 HOOK = {
     "hook_lane_off_min_ms": 31.8,
