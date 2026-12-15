@@ -4647,6 +4647,7 @@ def main():
     install_parser.add_argument("name", help="The mcpServers key to wrap")
     install_parser.add_argument(
         "--config", help="Config file to edit (default: ./.mcp.json)")
+    _add_client_arguments(install_parser)
     install_parser.add_argument(
         "argv", nargs="*",
         help="Upstream command after `--`, when the entry does not exist yet")
@@ -4658,6 +4659,7 @@ def main():
     uninstall_parser.add_argument("name", help="The mcpServers key to restore")
     uninstall_parser.add_argument(
         "--config", help="Config file to edit (default: ./.mcp.json)")
+    _add_client_arguments(uninstall_parser)
     uninstall_parser.set_defaults(func=cmd_uninstall)
 
     doctor_parser = subparsers.add_parser(
@@ -4792,6 +4794,23 @@ def cmd_report(args):
         print(report)
 
 
+def _add_client_arguments(parser):
+    from .install_clients import CLIENTS, SCOPES
+    parser.add_argument(
+        "--client", choices=CLIENTS,
+        help="Edit the MCP config file of this client instead of ./.mcp.json (not with --config)")
+    parser.add_argument(
+        "--scope", choices=SCOPES,
+        help="With --client: project (the default where the client has a project file) or user (the file in your home folder)")
+
+
+def _client_flags(args):
+    """The flags that name the same file again, for an undo hint: empty when the file is the default one."""
+    client = getattr(args, "client", None)
+    scope = getattr(args, "scope", None)
+    return (f" --client {client}" if client else "") + (f" --scope {scope}" if client and scope else "")
+
+
 def _install_config_path(args):
     """The default target is the project `.mcp.json` in the working directory.
 
@@ -4807,6 +4826,23 @@ def _install_config_path(args):
     with CFG unset is the everyday shape of it.
     """
     import pathlib as _pl
+    client = getattr(args, "client", None)
+    scope = getattr(args, "scope", None)
+    if client is None and scope is not None:
+        print(f"\n  {RED}SUNGLASSES refused{RESET} — --scope names a file only together with --client")
+        print(f"  {DIM}add --client <name>, or name the file with --config{RESET}\n")
+        sys.exit(2)
+    if client is not None:
+        if args.config is not None:
+            print(f"\n  {RED}SUNGLASSES refused{RESET} — --client and --config both name the file to edit")
+            print(f"  {DIM}give one of them{RESET}\n")
+            sys.exit(2)
+        from .install_clients import ClientTargetRefused, client_config_path
+        try:
+            return client_config_path(client, scope)
+        except ClientTargetRefused as e:
+            print(f"\n  {RED}SUNGLASSES refused{RESET} — {_shown_message(e)}\n")
+            sys.exit(2)
     if args.config is not None and not args.config.strip():
         print(f"\n  {RED}SUNGLASSES refused{RESET} — --config was given an "
               f"empty value; it names no file")
@@ -4835,7 +4871,7 @@ def cmd_install(args):
                                       home=install_records_home())
             print(f"\n  {GREEN}Re-wrapped {args.name!r}{RESET} in {_where(target)} "
                   f"{DIM}(the proxy now starts without the current folder on Python's import path){RESET}")
-            print(f"  {DIM}Undo with: sunglasses uninstall {args.name}{RESET}\n")
+            print(f"  {DIM}Undo with: sunglasses uninstall {args.name}{_client_flags(args)}{RESET}\n")
             sys.exit(0)
         _inst.install(target, args.name, artifact=artifact,
                       home=install_records_home(), argv=args.argv or None)
@@ -4858,7 +4894,7 @@ def cmd_install(args):
         print(f"  {DIM}target: {_where(target)}{RESET}\n")
         sys.exit(2)
     print(f"\n  {GREEN}Wrapped {args.name!r}{RESET} in {_where(target)}")
-    print(f"  {DIM}Undo with: sunglasses uninstall {args.name}{RESET}")
+    print(f"  {DIM}Undo with: sunglasses uninstall {args.name}{_client_flags(args)}{RESET}")
 
     # WHAT HAPPENS NEXT, because without it the first thing the user sees is a
     # server that answers nothing and no way to find out why. Every call through
