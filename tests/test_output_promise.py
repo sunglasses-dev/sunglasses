@@ -110,7 +110,7 @@ def _grade_into(monkeypatch, tmp_path, project, stdout, *extra):
         return exc.code
 
 
-def test_a_stream_that_raises_over_its_capacity_gets_the_whole_json_in_smaller_pieces_and_the_grades_own_exit(monkeypatch, tmp_path, project):
+def test_a_stream_that_raises_over_its_capacity_gets_the_whole_json_in_smaller_pieces_and_the_run_ends_4(monkeypatch, tmp_path, project):
     base_out = io.StringIO()
     base_code = _grade_into(monkeypatch, tmp_path, project, base_out, "--json")
     assert json.loads(base_out.getvalue())["letter"]
@@ -118,7 +118,7 @@ def test_a_stream_that_raises_over_its_capacity_gets_the_whole_json_in_smaller_p
         stream = _RaisesOverCapacity(capacity)
         code = _grade_into(monkeypatch, tmp_path, project, stream, "--json")
         assert stream.getvalue() == base_out.getvalue(), (capacity, len(stream.getvalue()), len(base_out.getvalue()))
-        assert code == base_code, (capacity, code, base_code)
+        assert code == 4, (capacity, code)                                    # a write raised: with --json the run does not end 0 or with the grade's code
         assert max(len(p) for p in stream.pieces) <= capacity
 
 
@@ -184,16 +184,15 @@ def _plain_error(taken):
 
 
 @pytest.mark.parametrize("fraction", [0.5, 0.9])
-def test_a_stream_that_takes_part_and_raises_BlockingIOError_gets_each_character_once(monkeypatch, tmp_path, project, fraction):
+def test_a_stream_that_takes_part_and_raises_BlockingIOError_gets_nothing_more_and_a_json_run_ends_4(monkeypatch, tmp_path, project, fraction):
     base_out = io.StringIO()
     base_code = _grade_into(monkeypatch, tmp_path, project, base_out, "--json")
     stream = _TakesPartThenRaises(4096, _blocking, fraction)
     code = _grade_into(monkeypatch, tmp_path, project, stream, "--json")
-    assert stream.getvalue() == base_out.getvalue()                    # not the first half twice
-    assert code == base_code
+    assert base_out.getvalue().startswith(stream.getvalue())           # nothing sent twice, nothing wrong: what is there is the start of the document
+    assert code == 4, (code, base_code)
 
 
-@pytest.mark.xfail(strict=True, reason="a plain OSError after a part was taken does not say how much was taken; the text cannot be told from a repeat")
 def test_a_stream_that_takes_part_and_raises_a_plain_error_is_never_called_whole_with_a_wrong_document(monkeypatch, tmp_path, project):
     stream = _TakesPartThenRaises(4096, _plain_error)
     code = _grade_into(monkeypatch, tmp_path, project, stream, "--json")

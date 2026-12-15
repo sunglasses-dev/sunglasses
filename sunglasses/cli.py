@@ -5637,25 +5637,13 @@ def _stream_gone(stream):
         pass
 
 
-def _characters_in(piece, said, stream):
-    """How many characters of `piece` a count of `said` means. A text stream that has an encoding sits on a buffer, and the count a blocking write
-    reports is the number of BYTES of the buffer it took, so the characters are the whole ones inside that many bytes of the encoded piece; a stream
-    without an encoding counts characters. A count that cannot be read this way is returned as it is."""
-    encoding = getattr(stream, "encoding", None)
-    if not isinstance(encoding, str):
-        return said
-    try:
-        data = piece.encode(encoding, "replace")
-        return len(data[:said].decode(encoding, "ignore")) if said <= len(data) else 0
-    except Exception:
-        return said
-
-
-def _write_all(stream, text):
+def _write_all(stream, text, raised=None):
     """Write the whole string and say whether all of it was taken. A stream that takes part of a write and says how many characters it took is
-    given the rest; one that raises an ordinary error for a request over its capacity is given smaller pieces (halved until one is taken, and
-    that size kept). What was taken is never sent again. A stream that takes nothing more ends this with False; a reader that is gone
-    (a closed pipe) is raised to the caller as before."""
+    given the rest. A write that raises an ordinary error is given smaller pieces (halved until one is taken, and that size kept); what was
+    taken is never sent again. A write that raises BlockingIOError ends the sending to that stream: the error carries a count whose unit is not
+    known here, so nothing more is sent and no count is read. Every error a write raised is appended to `raised` when it is given, so the caller
+    can tell a delivery that went by without an error from one that did not. A stream that takes nothing more ends this with False; a reader
+    that is gone (a closed pipe) is raised to the caller as before."""
     size = len(text)
     while text:
         piece = text[:size]
@@ -5667,7 +5655,7 @@ def _write_all(stream, text):
             enc = getattr(stream, "encoding", None) or "ascii"
             try:
                 safe = piece.encode(enc, "backslashreplace").decode(enc, "replace")
-                if not _write_all(stream, safe):
+                if not _write_all(stream, safe, raised):
                     return False
             except BrokenPipeError:
                 raise
@@ -5676,13 +5664,10 @@ def _write_all(stream, text):
             text = text[len(piece):]
             continue
         except Exception as fault:
-            # A write that raises BlockingIOError says how many characters it took before it raised: those are kept and never sent again.
-            said = getattr(fault, "characters_written", None) if isinstance(fault, BlockingIOError) else None
-            if isinstance(said, int) and not isinstance(said, bool) and said > 0:
-                said = _characters_in(piece, said, stream)
-                if 0 < said <= len(piece):
-                    text = text[said:]
-                    continue
+            if raised is not None:
+                raised.append(fault)
+            if isinstance(fault, BlockingIOError):
+                return False                        # nothing more is sent to a stream that blocked: no count is read
             if size <= 1:
                 return False                        # nothing smaller is left to try
             size = max(1, size // 2)
@@ -5697,23 +5682,25 @@ def _write_all(stream, text):
     return True
 
 
-def _emit(out, err):
-    """Write the two strings. A stream that cannot take them is left alone. Returns whether all of standard output was taken."""
+def _emit(out, err, raised=None):
+    """Write the two strings. A stream that cannot take them is left alone. Returns whether all of standard output was taken; the errors that
+    writes to standard output raised are appended to `raised` when it is given."""
     whole = True
     for stream, text in ((sys.stdout, out), (sys.stderr, err)):
         if not text:
             continue
         if stream is None:
             continue                                # a standard stream closed before the start (>&-) is a reader that is gone, like a closed pipe: the exit is never changed by it
+        mine = raised if stream is sys.stdout else None
         try:
-            taken_all = _write_all(stream, text)
+            taken_all = _write_all(stream, text, mine)
         except BrokenPipeError:
             _stream_gone(stream)
             taken_all = True                        # a reader that is gone never changed the exit, and still does not
         except Exception:
             try:                                    # a fault in the writing itself gets one more try, with the text made safe for the stream
                 enc = getattr(stream, "encoding", None) or "ascii"
-                taken_all = _write_all(stream, text.encode(enc, "backslashreplace").decode(enc, "replace"))
+                taken_all = _write_all(stream, text.encode(enc, "backslashreplace").decode(enc, "replace"), mine)
             except BrokenPipeError:
                 _stream_gone(stream)
                 taken_all = True
@@ -5863,19 +5850,24 @@ def cmd_grade(args):
         out, err = _compose(args, pages, made)
     except Exception:                               # the words could not be put together: what was made says what was not written
         out, err = _fallback(args, pages, made)
+    raised = []
     try:
-        delivered = _emit(out, err)
+        delivered = _emit(out, err, raised)
     except Exception:                               # nothing could be printed: the exit code still says what happened
         delivered = False
-    if args.json and not delivered:
-        # With --json the exit is 0 only when the whole document was taken. Otherwise the short road: the small document, in as small pieces
-        # as the stream will take, and the exit that says something asked for was not delivered. A closed pipe (a reader that is gone) is
-        # the one case left as it was: it never changed the exit.
+    if args.json and (raised or not delivered):
+        # With --json the exit is 0 only when no write raised and the whole document was taken. A write that raised ends the sending and standard
+        # error says so; a stream that took nothing more without raising gets the small document of a page that was not made. Either way the exit
+        # is 4. A closed pipe (a reader that is gone) is the one case left as it was: it never changed the exit.
         try:
-            lost = _lost_names(made) + ("output",)
-            short = {"short": _short_line(doc, facts), "code": facts["code"], "letter": str(doc["letter"])[:2], "score": doc["score"]}
-            out2, err2 = _short_output(args, short, lost)
-            _emit(out2, err2)
+            if raised:
+                # Nothing more is sent to a stream that raised: the document on it may not be whole, and anything added would make it less so.
+                _emit("", f"sunglasses grade: the output stream raised an error while the document was written, so the document on it may not be whole "
+                          f"(exit {REPORT_NOT_WRITTEN}).\n")
+            else:
+                lost = _lost_names(made) + ("output",)
+                short = {"short": _short_line(doc, facts), "code": facts["code"], "letter": str(doc["letter"])[:2], "score": doc["score"]}
+                _emit(*_short_output(args, short, lost))
         except Exception:
             pass
         return REPORT_NOT_WRITTEN
