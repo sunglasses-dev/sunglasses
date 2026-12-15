@@ -260,7 +260,9 @@ def test_init_rejects_an_unknown_on_error_word(tmp_path):
 # 7. the README says what this does, and leaves the unattended host behaviour as not measured
 def test_readme_describes_the_secret_lane_down_answer():
     from pathlib import Path
-    text = " ".join((Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8").split())
+    # The firewall section of the README sits in docs/firewall.md, word for word, so the page is read with it.
+    root = Path(__file__).parent.parent
+    text = " ".join(((root / "README.md").read_text(encoding="utf-8") + "\n" + (root / "docs" / "firewall.md").read_text(encoding="utf-8")).split())
     assert "the secret check itself raising an exception on an outbound call" in text
     assert "the question says the secret check was down" in text
     assert "nobody can answer the question" not in text
