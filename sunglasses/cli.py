@@ -4873,8 +4873,10 @@ def cmd_install(args):
                   f"{DIM}(the proxy now starts without the current folder on Python's import path){RESET}")
             print(f"  {DIM}Undo with: sunglasses uninstall {args.name}{_client_flags(args)}{RESET}\n")
             sys.exit(0)
+        from .install_clients import MARKER_IN_ENV
         _inst.install(target, args.name, artifact=artifact,
-                      home=install_records_home(), argv=args.argv or None)
+                      home=install_records_home(), argv=args.argv or None,
+                      marker_in="env" if getattr(args, "client", None) in MARKER_IN_ENV else "key")
     except _inst.ArtifactUnresolved as e:
         print(f"\n  {RED}SUNGLASSES install refused{RESET} — {_shown_message(e)}")
         print(f"  {DIM}target: {_where(target)}{RESET}\n")

@@ -558,7 +558,7 @@ def version_pin(spec):
             args = []
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
             return PIN_UNCLEAR                              # arguments that are not a list of words
-        if isinstance(spec.get(_install.MARKER), dict):
+        if isinstance(_install.marker_of(spec), dict):
             # Our own wrapper: the marker AND the exact start the installer writes (`-m sunglasses.proxy --`
             # in one of the three accepted forms). A marker beside any other command is only a key.
             for form in _install._accepted_launches():

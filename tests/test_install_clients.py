@@ -117,3 +117,38 @@ def test_the_default_file_is_still_the_project_mcp_json(tmp_path):
     assert json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]["probe"] != ENTRY
     assert "--client" not in done.stdout.split("Undo with:")[1].splitlines()[0]
     assert set(CLIENTS) == {"cursor", "windsurf", "gemini-cli", "claude-desktop"}
+
+
+def _entry_after_install(tmp_path, client):
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    want = client_config_path(client, None, home=home, cwd=proj)
+    _write(want, {"mcpServers": {"probe": {**ENTRY, "env": {"A": "1"}}}})
+    done = _run(["install", "probe", "--client", client], proj, home)
+    assert done.returncode == 0, done.stderr[-300:] + done.stdout[-300:]
+    return json.loads(want.read_text())["mcpServers"]["probe"], proj, home
+
+
+def test_gemini_cli_gets_no_entry_key_it_does_not_know(tmp_path):
+    # Gemini CLI 0.59.0 prints "Unrecognized key(s): x-sunglasses" for an extra key in an entry: the marker rides in env there.
+    from sunglasses import install
+    entry, proj, home = _entry_after_install(tmp_path, "gemini-cli")
+    assert set(entry) == {"command", "args", "env"}
+    assert entry["env"]["A"] == "1" and install.MARKER_ENV in entry["env"]
+    assert install.has_marker(entry) and isinstance(install.marker_of(entry), dict)
+    assert install.classify(entry, artifact=install.resolve_artifact()) == "WRAPPED"
+    again = _run(["install", "probe", "--client", "gemini-cli"], proj, home)
+    assert again.returncode == 2 and "already wrapped" in again.stdout
+
+
+@pytest.mark.parametrize("client", ["cursor", "windsurf"])
+def test_the_other_clients_keep_the_marker_where_it_always_was(tmp_path, client):
+    from sunglasses import install
+    entry, proj, home = _entry_after_install(tmp_path, client)
+    assert install.MARKER in entry and install.MARKER_ENV not in entry["env"]
+
+
+def test_a_marker_that_is_not_json_in_env_is_a_marker_that_vouches_for_nothing():
+    from sunglasses import install
+    entry = {"command": "python3", "args": [], "env": {install.MARKER_ENV: "not json"}}
+    assert install.has_marker(entry) and install.classify(entry, artifact=install.resolve_artifact()) == "DIRECT"

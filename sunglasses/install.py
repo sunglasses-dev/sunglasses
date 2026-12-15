@@ -57,6 +57,35 @@ import time
 from . import _launch
 
 MARKER = "x-sunglasses"
+# A client that checks its config against a fixed list of keys flags an entry key it does not know (Gemini CLI 0.59.0 prints
+# "Unrecognized key(s): x-sunglasses"). For that client the marker rides in the entry's env, which every client accepts, under
+# this name, as the same JSON text. Everything that reads a marker reads it through marker_of and has_marker.
+MARKER_ENV = "SUNGLASSES_WRAPPER"
+MARKER_PLACES = ("key", "env")
+
+
+def has_marker(entry):
+    """True when the entry carries our marker, in either place, whatever it holds."""
+    if not isinstance(entry, dict):
+        return False
+    env = entry.get("env")
+    return MARKER in entry or (isinstance(env, dict) and MARKER_ENV in env)
+
+
+def marker_of(entry):
+    """What the entry's marker holds: the dict, or whatever else stands there (None when there is no marker)."""
+    if not isinstance(entry, dict):
+        return None
+    if MARKER in entry:
+        return entry[MARKER]
+    env = entry.get("env")
+    if isinstance(env, dict) and MARKER_ENV in env:
+        value = env[MARKER_ENV]
+        try:
+            return json.loads(value) if isinstance(value, str) else value
+        except ValueError:
+            return value
+    return None
 
 # THE LAUNCH FORM. `-m sunglasses.proxy`, never the artifact's path.
 #
@@ -2531,7 +2560,7 @@ def classify(entry, *, artifact):
     """
     if not isinstance(entry, dict):
         return "UNVERIFIED"
-    meta = entry.get(MARKER)
+    meta = marker_of(entry)
     if not isinstance(meta, dict):
         return "DIRECT"
     try:
@@ -2654,7 +2683,7 @@ def _refuse_symlinked_config(target):
     return True
 
 
-def install(config_path, name, *, artifact, home, argv=None):
+def install(config_path, name, *, artifact, home, argv=None, marker_in="key"):
     """Wrap one entry. Validates everything, then mutates recoverably.
 
     The whole transaction runs under one lock on the target, not just the
@@ -2674,7 +2703,7 @@ def install(config_path, name, *, artifact, home, argv=None):
         _refuse_case_alias(home, name)
         with _locked_for(config_path, _lock_path(home, config_path)):
             return _install_locked(config_path, name, artifact=artifact, home=home,
-                                   argv=argv)
+                                   argv=argv, marker_in=marker_in)
 
 
 def launch_form(entry):
@@ -2693,9 +2722,19 @@ def has_old_launch_wrapper(config_path, name, *, artifact):
         entry = _servers(_parse(_read_bytes(target), target), target).get(name)
     except (OSError, ConfigIOError, ConfigConflict):
         return False
-    return (isinstance(entry, dict) and MARKER in entry
+    return (isinstance(entry, dict) and has_marker(entry)
             and classify(entry, artifact=artifact) == "WRAPPED"
             and launch_form(entry) == "OLD")
+
+
+def marker_place(config_path, name):
+    """Where the wrapper of `name` keeps its marker: "env" when it is in the entry's env, else "key"."""
+    try:
+        target = pathlib.Path(config_path)
+        entry = _servers(_parse(_read_bytes(target), target), target).get(name)
+    except (OSError, ConfigIOError, ConfigConflict):
+        return "key"
+    return "key" if not isinstance(entry, dict) or MARKER in entry or not has_marker(entry) else "env"
 
 
 def rewrite_launch_form(config_path, name, *, artifact, home):
@@ -2705,9 +2744,10 @@ def rewrite_launch_form(config_path, name, *, artifact, home):
     the error says so."""
     if not has_old_launch_wrapper(config_path, name, artifact=artifact):
         raise ConfigConflict(f"{name!r} is not a wrapper in the earlier launch form; nothing to rewrite")
+    place = marker_place(config_path, name)
     uninstall(config_path, name, home=home)
     try:
-        return install(config_path, name, artifact=artifact, home=home)
+        return install(config_path, name, artifact=artifact, home=home, marker_in=place)
     except (ConfigConflict, ConfigIOError) as e:
         raise ConfigConflict(
             f"the earlier wrapper for {name!r} was taken out and the original entry restored, but the "
@@ -2715,7 +2755,9 @@ def rewrite_launch_form(config_path, name, *, artifact, home):
         ) from e
 
 
-def _install_locked(config_path, name, *, artifact, home, argv=None):
+def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="key"):
+    if marker_in not in MARKER_PLACES:
+        raise ConfigIOError(f"the marker goes in {' or '.join(MARKER_PLACES)}, not {marker_in!r}")
     artifact = pathlib.Path(artifact)
     try:
         digest = _digest_file(artifact)
@@ -2743,7 +2785,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None):
 
         # Any marker at all stops us, verified or not (C2-REPEAT, C2-DRIFT).
         existing = servers.get(name)
-        if isinstance(existing, dict) and MARKER in existing:
+        if isinstance(existing, dict) and has_marker(existing):
             if classify(existing, artifact=artifact) == "WRAPPED":
                 raise ConfigConflict(
                     f"{name!r} is already wrapped in {target}; nothing to do")
@@ -2771,8 +2813,14 @@ def _install_locked(config_path, name, *, artifact, home, argv=None):
         wrapper["command"] = sys.executable
         wrapper["args"] = [*launch_args(), "--", original_entry["command"],
                            *(original_entry.get("args") or [])]
-        wrapper[MARKER] = {"artifact": resolved, "sha256": digest,
-                           "command": sys.executable}
+        meta = {"artifact": resolved, "sha256": digest, "command": sys.executable}
+        if marker_in == "env":
+            env = wrapper.get("env", {})
+            if not isinstance(env, dict):
+                raise ConfigIOError(f"{target}: the env of {name!r} is not an object")
+            wrapper["env"] = {**env, MARKER_ENV: json.dumps(meta, sort_keys=True)}
+        else:
+            wrapper[MARKER] = meta
         servers[name] = wrapper
         return (original_entry, entry_existed, wrapper,
                 (json.dumps(doc, indent=2, allow_nan=False) + "\n").encode("utf-8"))

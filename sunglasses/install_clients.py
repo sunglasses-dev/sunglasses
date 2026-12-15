@@ -10,6 +10,8 @@ import pathlib
 import sys
 
 CLIENTS = ("cursor", "windsurf", "gemini-cli", "claude-desktop")
+# Clients that flag an entry key they do not know. For these install keeps its marker in the entry's env (install.MARKER_ENV).
+MARKER_IN_ENV = frozenset({"gemini-cli"})
 SCOPES = ("project", "user")
 
 
