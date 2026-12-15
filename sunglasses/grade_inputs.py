@@ -240,8 +240,8 @@ def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
     room = max(0, MAX_RECORDED_LINES - st_out.recorded)
     cut = len(lines) >= (_gc.MAX_EVIDENCE if cap is None else cap) or len(lines) > max(room, 1)      # cut only when a line is really dropped: one line and no room loses nothing
     # The fact that a check failed on a file is not a line to be rationed: a file a check failed on keeps at least its first line whatever the budget says,
-    # so a check whose only failing files come after the budget is spent still reads FAIL (the file is named as read in part, its count of lines is a floor).
-    # The most this adds past the budget is one line per file read.
+    # so a check whose only failing files come after the budget is spent still reads FAIL. The list is a floor only when a line was really dropped (`cut` above).
+    # The most this adds past the budget is one line per non-empty list of lines, that is one per check per file: three checks that failed on one file keep three lines.
     lines = list(lines)[:max(room, 1)]
     st_out.recorded += len(lines)
     if cut:
