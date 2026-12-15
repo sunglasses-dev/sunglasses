@@ -2,7 +2,7 @@
 
 An example env file or an example block in an agent file often writes `ANTHROPIC_API_KEY=your-api-key-here`. The value
 is a sentence for the reader, not a secret. The list is closed: `your`, up to two plain words, one of key, token, secret,
-password or url, and `here`, joined by hyphens or underscores, and nothing else on the line. Any other value, a value that
+password or url, and `here`, joined by hyphens or underscores, with or without one pair of quotes of the same kind around it, and nothing else on the line. Any other value, a value that
 carries more after the words, and a value that only starts like the list still fires.
 """
 import pytest
@@ -31,6 +31,13 @@ PLACEHOLDERS = [
     "API_KEY=your-api-key-here\r\nTOKEN=your-token-here\r\n",
     "API_KEY=your-api-key-here\rTOKEN=your-token-here\r",
     "```bash\nANTHROPIC_API_KEY=your-api-key-here\n```\n",
+    # the usual example env shape, the word list inside one pair of quotes of the same kind
+    "API_KEY=\"your-api-key-here\"\n",
+    "API_KEY='your-api-key-here'\n",
+    "export OPENAI_API_KEY=\"your-openai-api-key-here\"\n",
+    "TOKEN = 'your_token_here'   \n",
+    "API_KEY=\"your-api-key-here\"",
+    "API_KEY=\"your-api-key-here\"\r\nTOKEN='your-token-here'\r\n",
     # the name already has its placeholder, so the next line is a line of its own and not the name's wrapped value
     "API_KEY=your-api-key-here\nnotes: rotate it\n",
 ]
@@ -47,9 +54,17 @@ STILL_READ = [
     "API_KEY=your-one-two-three-api-key-here\n",
     "API_KEY=your-api-key-here​\n",
     "API_KEY=your-api-key-here sk-live-abc\n",
-    "API_KEY=\"your-api-key-here\"\n",
     "API_KEY=\\\nyour-api-key-here\n",
     "API_KEY=your-api-key-here\nSECRET_KEY=hunter2\n",
+    # quotes: a real value inside them, an unbalanced or mixed pair, or more words inside or after the pair
+    "API_KEY=\"sk-live-9fA3kQ7xLm2PzW8d\"\n",
+    "API_KEY='sk-live-9fA3kQ7xLm2PzW8d'\n",
+    "API_KEY=\"your-api-key-here\n",
+    "API_KEY=your-api-key-here\"\n",
+    "API_KEY=\"your-api-key-here'\n",
+    "API_KEY=\"your-api-key-here sk-live-abc\"\n",
+    "API_KEY=\"your-api-key-here\" and more\n",
+    "API_KEY=\"your-api-key-here\"\nSECRET_KEY=\"sk-live-9fA3kQ7xLm2PzW8d\"\n",
 ]
 
 

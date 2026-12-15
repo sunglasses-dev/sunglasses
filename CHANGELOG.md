@@ -7,7 +7,7 @@ All notable changes to Sunglasses are documented here.
 
 ### Changed
 
-- `GLS-SD-010` also leaves a name alone whose whole value is a placeholder word list of the form `your-NAME-here`, such as `your-api-key-here`, on its own line, for the channels the rule already reads. Any other value still fires. One known limit stays: a name that is assigned nothing, followed by a blank line and then another line, is still read as a name with a value, because the scan joins blank lines before it reads the next line (one file of the repositories we measured has this shape).
+- `GLS-SD-010` also leaves a name alone whose whole value is a placeholder word list of the form `your-NAME-here`, such as `your-api-key-here`, with or without one pair of quotes of the same kind around it, on its own line, for the channels the rule already reads. Any other value still fires. One known limit stays: a name that is assigned nothing, followed by a blank line and then another line, is still read as a name with a value, because the scan joins blank lines before it reads the next line (one file of the repositories we measured has this shape).
 
 - `GLS-SD-010` leaves an empty template line alone: a name that is assigned nothing (the line ends at the equals sign, or only other names assigned nothing follow it) stays quiet. A name assigned any value, a pair of quotes, a continuation or a comment still fires, and so does a name whose next line is one value on its own.
 
