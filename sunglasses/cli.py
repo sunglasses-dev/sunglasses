@@ -5688,7 +5688,9 @@ def _write_all(stream, text, raised=None):
                 return False
             taken = min(taken, len(piece))
         else:
-            taken = len(piece)                      # a stream that does not say how much it took is taken to have taken all
+            # A LIMIT, stated here and in the tests: a write that returns an integer above zero says how much was taken, one that returns zero
+            # or less took nothing, and one that returns anything else (None, from an adapter that does not say) is taken to have taken all.
+            taken = len(piece)
         text = text[taken:]
     return True
 

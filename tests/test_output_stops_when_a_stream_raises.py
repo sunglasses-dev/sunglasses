@@ -293,3 +293,61 @@ def test_a_json_document_that_needs_no_letter_outside_ascii_ends_with_the_grades
     stream = _StrictAscii()
     code, err = _run(monkeypatch, tmp_path, root, stream, "--json", "--report", str(tmp_path / "report.json"))
     assert code == base_code and stream.got.isascii() and json.loads(stream.got)["letter"] and SENTENCE not in err
+
+
+# What a write may return, and what that establishes: an integer above zero is the count taken (the rest is sent again); None is a stream that
+# does not say, taken as delivered, a LIMIT for adapters that return nothing; zero or below is nothing taken. One row per kind of stream.
+class _ReturnsNone:
+    encoding = "utf-8"
+
+    def __init__(self):
+        self.got = ""
+
+    def write(self, text):
+        self.got += text
+
+    def flush(self):
+        pass
+
+
+class _ReturnsCountOfAtMost:
+    encoding = "utf-8"
+
+    def __init__(self, most):
+        self.most, self.got = most, ""
+
+    def write(self, text):
+        self.got += text[:self.most]
+        return len(text[:self.most])
+
+    def flush(self):
+        pass
+
+
+class _ReturnsNegative:
+    encoding = "utf-8"
+
+    def write(self, text):
+        return -1
+
+    def flush(self):
+        pass
+
+
+def _text_wrapper():
+    return io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True)
+
+
+@pytest.mark.parametrize("make, delivers", [
+    (io.StringIO, True), (_text_wrapper, True), (_ReturnsNone, True), (lambda: _ReturnsCountOfAtMost(700), True),
+    (_TakesNothingAndSaysSo, False), (_ReturnsNegative, False)],
+    ids=["StringIO", "TextIOWrapper", "returns_None_taken_as_delivered", "count_of_at_most_700", "returns_0", "returns_negative"])
+def test_which_results_of_a_write_establish_delivery(monkeypatch, tmp_path, accented, make, delivers):
+    whole, base_code = _healthy(monkeypatch, tmp_path, accented, "--json")
+    stream = make()
+    code, err = _run(monkeypatch, tmp_path, accented, stream, "--json")
+    if delivers:
+        got = stream.getvalue() if hasattr(stream, "getvalue") else (stream.got if hasattr(stream, "got") else stream.buffer.getvalue().decode("utf-8"))
+        assert code == base_code and got == whole and "not delivered" not in err and SENTENCE not in err
+    else:
+        assert code == 4 and "not delivered" in err and err.count("exit 4") == 1
