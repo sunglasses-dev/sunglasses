@@ -1,0 +1,1521 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sunglasses Report Card, free JSON",
+  "description": "What `sunglasses grade PATH --json` prints: the same document as the paid file without the members only the paid file has (paid_format, pack, check_fixes, note_fixes, findings_all, findings_not_shown, guidance, attestation, unsigned). It is derived from report-card.schema.json and a test keeps the two in step. Every object is closed; no matched-text field is copied; names and ids come from the scan as given (control characters spelled out, cut at 200 characters).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "grade_format",
+    "letter",
+    "score",
+    "banded_letter",
+    "capped_by",
+    "cap_sentence",
+    "sections",
+    "coverage",
+    "read_counts",
+    "machine",
+    "top_findings",
+    "lowered",
+    "known_limits",
+    "checks",
+    "scanned",
+    "tool_version",
+    "date",
+    "date_zone",
+    "formula_version",
+    "input_digest",
+    "files_read",
+    "not_graded",
+    "graded_folder",
+    "rule_set_digest",
+    "rule_set_flags",
+    "date_given_by_hand"
+  ],
+  "properties": {
+    "grade_format": {
+      "const": 1
+    },
+    "letter": {
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "F"
+      ]
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "banded_letter": {
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "F"
+      ]
+    },
+    "capped_by": {
+      "enum": [
+        "critical_finding",
+        "failed_check",
+        "incomplete_scan",
+        "check_not_finished",
+        "not_graded",
+        "weakest_section",
+        null
+      ]
+    },
+    "cap_sentence": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 300
+    },
+    "sections": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/section_row"
+      },
+      "minItems": 3,
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "const": "agent_configs"
+              }
+            }
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "const": "instructions_skills"
+              }
+            }
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "const": "mcp_servers"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "read",
+        "not_present",
+        "not_checked"
+      ],
+      "properties": {
+        "read": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 80,
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          }
+        },
+        "not_present": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 80,
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          }
+        },
+        "not_checked": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "maxLength": 80,
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          }
+        }
+      }
+    },
+    "read_counts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "instruction_files_read",
+        "config_files_read"
+      ],
+      "properties": {
+        "instruction_files_read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "config_files_read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "instruction_files_finished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "instruction_files_cut": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "config_files_finished": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "machine": {
+      "$ref": "#/$defs/machine"
+    },
+    "top_findings": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/top_finding"
+      }
+    },
+    "lowered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "files",
+        "files_not_shown",
+        "in_instruction_files"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "in_instruction_files": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "known_limits": {
+      "type": "array",
+      "maxItems": 60,
+      "items": {
+        "type": "string",
+        "maxLength": 1000,
+        "not": {
+          "pattern": "[\\u0000-\\u001f\\u007f]"
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/check_row"
+      }
+    },
+    "scanned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files_scanned",
+        "files_with_findings",
+        "files_incomplete",
+        "files_skipped",
+        "links_left_out",
+        "files_unreadable",
+        "folders_not_entered",
+        "not_graded"
+      ],
+      "properties": {
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_with_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "findings_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_incomplete": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "links_left_out": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_unreadable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "folders_not_entered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_graded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_finished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "patterns_that_left_something_out": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "tool_version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z.+-]{1,32}$"
+    },
+    "date": {
+      "$ref": "#/$defs/date"
+    },
+    "date_zone": {
+      "enum": [
+        "UTC"
+      ]
+    },
+    "formula_version": {
+      "type": "integer"
+    },
+    "input_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "files_read": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "digest",
+            "files",
+            "files_not_shown"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "files_not_shown": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 4096,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "file",
+                  "section",
+                  "sha256"
+                ],
+                "properties": {
+                  "file": {
+                    "$ref": "#/$defs/path"
+                  },
+                  "section": {
+                    "enum": [
+                      "agent_configs",
+                      "instructions_skills",
+                      "mcp_servers",
+                      "submodule_list"
+                    ]
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "not_graded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "files",
+        "files_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "count_at_least": {
+          "type": "boolean"
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "folders": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "reason",
+              "why"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "reason": {
+                "enum": [
+                  "too_large",
+                  "read_in_part",
+                  "past_file_limit",
+                  "past_size_budget",
+                  "unreadable",
+                  "changed_while_read",
+                  "link_outside",
+                  "link_broken",
+                  "link_left_out_folder",
+                  "checks_stopped",
+                  "checks_timed_out",
+                  "folder_link",
+                  "folder_unreadable",
+                  "excluded",
+                  "left_out_folder",
+                  "excluded_file",
+                  "ignore_list",
+                  "pointer_text",
+                  "submodule_empty",
+                  "submodule_list_unsure",
+                  "submodule_path_unfollowed",
+                  "submodule_empty_unsure",
+                  "check_not_finished",
+                  "names_cut",
+                  "scanner_skip",
+                  "names_cut_listed",
+                  "not_text",
+                  "link_left_out_name"
+                ]
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 300,
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
+              }
+            }
+          }
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "graded_folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "commit",
+        "commit_dirty",
+        "words"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "git",
+            "not_a_git_folder",
+            "unavailable",
+            "no_folder"
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          ]
+        },
+        "commit_dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "words": {
+          "enum": [
+            "A git folder with no commit yet.",
+            "A git folder.",
+            "Graded from a saved scan document: no folder was read, so no commit is named.",
+            "Not a git folder: no commit is named.",
+            "Not looked up: git did not answer.",
+            "Not looked up: git is not installed on this machine.",
+            "Not looked up: the git folder could not be opened.",
+            "Not looked up: the git settings in this folder name a program, and a folder's own programs are never run.",
+            "The folder's HEAD file names this commit; the files were not compared with it.",
+            "The folder's HEAD file names a branch that has no commit yet; the files were not compared with anything.",
+            "This folder holds no git folder of its own: no commit is named.",
+            "Not looked up: .git here is a file or a link, not a folder (a worktree or a submodule checkout does not name its commit in this version).",
+            "Not looked up: the git folder points at shared settings in another folder.",
+            "Not looked up: a folder here holds files laid out like the inside of a git folder.",
+            "Not looked up: the git folder could not be opened as plain files.",
+            "The folder's git files were looked at; no commit could be read from them, and the files were not compared with anything."
+          ]
+        }
+      }
+    },
+    "rule_set_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rule_set_flags": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "formula_version",
+        "exclude",
+        "exclude_count",
+        "exclude_digest",
+        "fail_below",
+        "no_machine",
+        "from_scan"
+      ],
+      "properties": {
+        "formula_version": {
+          "type": "integer"
+        },
+        "exclude": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 600,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]*$"
+          }
+        },
+        "exclude_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exclude_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "fail_below": {
+          "enum": [
+            null,
+            "A",
+            "B",
+            "C",
+            "D",
+            "F"
+          ]
+        },
+        "no_machine": {
+          "type": "boolean"
+        },
+        "from_scan": {
+          "type": "boolean"
+        }
+      }
+    },
+    "date_given_by_hand": {
+      "type": "boolean"
+    },
+    "orders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "files",
+        "files_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "line",
+              "id",
+              "name",
+              "severity"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "line": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "severity": {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low",
+                  "info"
+                ]
+              }
+            }
+          }
+        },
+        "priced": {
+          "type": "boolean"
+        }
+      }
+    },
+    "exit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "floor",
+        "below_floor",
+        "incomplete",
+        "left_out_by_flag"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            0,
+            1,
+            3,
+            4
+          ]
+        },
+        "floor": {
+          "enum": [
+            "A",
+            "B",
+            "C",
+            "D",
+            "F",
+            null
+          ]
+        },
+        "below_floor": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "left_out_by_flag": {
+          "type": "boolean"
+        },
+        "not_written": {
+          "enum": [
+            "report",
+            "badge",
+            "report and badge"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": 4
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "not_written"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "not_written"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 4
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16384,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "lines": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "fileref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "lines"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/path"
+        },
+        "lines": {
+          "$ref": "#/$defs/lines"
+        }
+      }
+    },
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "framework",
+        "id",
+        "name"
+      ],
+      "properties": {
+        "framework": {
+          "enum": [
+            "owasp_llm_top10",
+            "mitre_atlas",
+            "nist_ai"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 16384,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 16384,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        }
+      }
+    },
+    "scan_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "framework",
+        "id",
+        "name"
+      ],
+      "properties": {
+        "framework": {
+          "enum": [
+            "owasp_llm_top10",
+            "mitre_atlas",
+            "nist_ai"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        }
+      }
+    },
+    "fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "why",
+        "steps",
+        "check",
+        "verified_on",
+        "refs"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "why": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "type": "string",
+            "maxLength": 16384
+          }
+        },
+        "check": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "verified_on": {
+          "$ref": "#/$defs/date"
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        }
+      }
+    },
+    "fix_or_null": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/fix"
+        }
+      ]
+    },
+    "top_finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "severity",
+        "category",
+        "section",
+        "file"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "section": {
+          "enum": [
+            "agent_configs",
+            "instructions_skills",
+            "mcp_servers"
+          ]
+        },
+        "file": {
+          "$ref": "#/$defs/path"
+        }
+      }
+    },
+    "full_finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "severity",
+        "category",
+        "section",
+        "file",
+        "line",
+        "fix_key",
+        "fix",
+        "refs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "section": {
+          "enum": [
+            "agent_configs",
+            "instructions_skills",
+            "mcp_servers"
+          ]
+        },
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/path"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "fix_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16384
+        },
+        "fix": {
+          "$ref": "#/$defs/fix_or_null"
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "$ref": "#/$defs/scan_ref"
+          }
+        }
+      }
+    },
+    "check_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "state",
+        "files",
+        "notes",
+        "note_lines",
+        "files_not_shown",
+        "lines_not_shown",
+        "notes_not_shown",
+        "note_lines_not_shown"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "hidden_text",
+            "secret_sent_out",
+            "fetch_and_run",
+            "approvals_off",
+            "writes_other_agent_config"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "state": {
+          "enum": [
+            "pass",
+            "fail",
+            "not_run",
+            "no_file",
+            "not_finished"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "note_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_finished": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "files",
+            "files_not_shown"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "$ref": "#/$defs/path"
+              }
+            },
+            "files_not_shown": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_at_least": {
+          "type": "boolean"
+        },
+        "notes_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "note_lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "note_lines_at_least": {
+          "type": "boolean"
+        }
+      }
+    },
+    "check_fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "files",
+        "fix_key",
+        "fix",
+        "files_not_shown",
+        "lines_not_shown"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "hidden_text",
+            "secret_sent_out",
+            "fetch_and_run",
+            "approvals_off",
+            "writes_other_agent_config"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "fix_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16384
+        },
+        "fix": {
+          "$ref": "#/$defs/fix_or_null"
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_at_least": {
+          "type": "boolean"
+        }
+      }
+    },
+    "machine": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "runtime_guard",
+        "evidence"
+      ],
+      "properties": {
+        "runtime_guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "line",
+            "command",
+            "command_kind"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "verified",
+                "unverified",
+                "none",
+                "not_present",
+                "route_unknown",
+                "unchecked"
+              ]
+            },
+            "line": {
+              "type": "string",
+              "maxLength": 400,
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 120
+            },
+            "command_kind": {
+              "enum": [
+                "see",
+                "change",
+                null
+              ]
+            }
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "line",
+            "command",
+            "command_kind"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "verified",
+                "limit",
+                "no_log",
+                "broken",
+                "unchecked"
+              ]
+            },
+            "line": {
+              "type": "string",
+              "maxLength": 400,
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 120
+            },
+            "command_kind": {
+              "enum": [
+                "see",
+                "change",
+                null
+              ]
+            }
+          }
+        }
+      }
+    },
+    "guidance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "section",
+        "state",
+        "fix_key",
+        "fix"
+      ],
+      "properties": {
+        "section": {
+          "enum": [
+            "runtime_guard",
+            "evidence"
+          ]
+        },
+        "state": {
+          "enum": [
+            "verified",
+            "unverified",
+            "none",
+            "not_present",
+            "route_unknown",
+            "unchecked",
+            "limit",
+            "no_log",
+            "broken",
+            "unchecked"
+          ]
+        },
+        "fix_key": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "fix": {
+          "$ref": "#/$defs/fix"
+        }
+      }
+    },
+    "section_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "state",
+        "score",
+        "max",
+        "findings"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "agent_configs",
+            "instructions_skills",
+            "mcp_servers"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "state": {
+          "enum": [
+            "scored",
+            "not_present",
+            "not_checked"
+          ]
+        },
+        "score": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attestation_format",
+        "statement",
+        "date",
+        "tool_version",
+        "formula_version",
+        "report_digest",
+        "licence_ref",
+        "signer_fp",
+        "public_key",
+        "signature"
+      ],
+      "properties": {
+        "attestation_format": {
+          "const": 1
+        },
+        "statement": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^(Result of an automated scan on [0-9]{4}-[0-9]{2}-[0-9]{2} UTC\\.|Graded on [0-9]{4}-[0-9]{2}-[0-9]{2} \\(date entered by hand\\)\\.|Graded on [0-9]{4}-[0-9]{2}-[0-9]{2} from a saved scan; when the scan ran is not known\\.|Graded on [0-9]{4}-[0-9]{2}-[0-9]{2} \\(date entered by hand\\), from a saved scan; when the scan ran is not known\\.)$"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "tool_version": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z.+-]{1,32}$"
+        },
+        "formula_version": {
+          "type": "integer"
+        },
+        "report_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "licence_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "signer_fp": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{128}$"
+        }
+      }
+    },
+    "note_fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "files",
+        "fix_key",
+        "fix",
+        "files_not_shown",
+        "lines_not_shown"
+      ],
+      "properties": {
+        "key": {
+          "enum": [
+            "fetch_and_run",
+            "approvals_off"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/fileref"
+          }
+        },
+        "fix_key": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "fix": {
+          "$ref": "#/$defs/fix"
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_at_least": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

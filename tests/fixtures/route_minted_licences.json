@@ -1,0 +1,29 @@
+{
+ "note": "licences made by the worker's own mintLicence with a throwaway seed (route code, not the scanner)",
+ "public_hex": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+ "fingerprint": "fb34b0096f6924e659640c7daa64413551bf60da1524927ff84a59ff9909b1ba",
+ "issued": "2026-12-17",
+ "expires": "2027-12-17",
+ "cases": [
+  {
+   "label": "a non-English org",
+   "org_sent": "Müller & Söhne Straße 東京 Москва",
+   "text": "{\n  \"v\": 1,\n  \"licence_id\": \"P-00000000-0000-4000-8000-000000000000\",\n  \"org\": \"Müller & Söhne Straße 東京 Москва\",\n  \"plan\": \"report-card-annual\",\n  \"issued\": \"2026-12-17\",\n  \"expires\": \"2027-12-17\",\n  \"key_id\": \"fb34b0096f6924e659640c7daa64413551bf60da1524927ff84a59ff9909b1ba\",\n  \"signature\": \"9d6b1ab74b1dbf7f046d2d349cd8553f6db78d668717d5c3146a2eb22a7374781605087d8f1111869b42968772b7f2b7d5f0021d2b481f5d4439ec2cd2d37f04\"\n}\n"
+  },
+  {
+   "label": "an org with both kinds of quote marks and a backslash",
+   "org_sent": "Bob's \"Best\" Shop \\ Co",
+   "text": "{\n  \"v\": 1,\n  \"licence_id\": \"P-00000000-0000-4000-8000-000000000001\",\n  \"org\": \"Bob's \\\"Best\\\" Shop \\\\ Co\",\n  \"plan\": \"report-card-annual\",\n  \"issued\": \"2026-12-17\",\n  \"expires\": \"2027-12-17\",\n  \"key_id\": \"fb34b0096f6924e659640c7daa64413551bf60da1524927ff84a59ff9909b1ba\",\n  \"signature\": \"2aa524703f59f43b2567f21543b9a3e14f770f55f5fccc8498da44f05db676a7196d8777ffa15b1c8c979191d80ca77199e0f55ecd9e307119df56c7ead88808\"\n}\n"
+  },
+  {
+   "label": "an org of exactly 120 characters",
+   "org_sent": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+   "text": "{\n  \"v\": 1,\n  \"licence_id\": \"P-00000000-0000-4000-8000-000000000002\",\n  \"org\": \"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字\",\n  \"plan\": \"report-card-annual\",\n  \"issued\": \"2026-12-17\",\n  \"expires\": \"2027-12-17\",\n  \"key_id\": \"fb34b0096f6924e659640c7daa64413551bf60da1524927ff84a59ff9909b1ba\",\n  \"signature\": \"7764c18e7c384658cded296669efe807272046dbce6669bae7f479f0124ac207baa455eff365ba26c6df223a84269d11632e3a9716496b51b0f86a59b0b2c007\"\n}\n"
+  },
+  {
+   "label": "an org the route cuts at 120 characters",
+   "org_sent": "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+   "text": "{\n  \"v\": 1,\n  \"licence_id\": \"P-00000000-0000-4000-8000-000000000003\",\n  \"org\": \"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ\",\n  \"plan\": \"report-card-annual\",\n  \"issued\": \"2026-12-17\",\n  \"expires\": \"2027-12-17\",\n  \"key_id\": \"fb34b0096f6924e659640c7daa64413551bf60da1524927ff84a59ff9909b1ba\",\n  \"signature\": \"091293ceeee82886f9159317d33de0a61cda8a317126996a45b37fb6e9b186e7560efad4c107536edcf07af65caac0dfc6353be841d020d6b5a2d9098ce54400\"\n}\n"
+  }
+ ]
+}

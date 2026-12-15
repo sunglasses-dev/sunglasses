@@ -281,7 +281,21 @@ def test_a_child_finds_an_uninstalled_checkout_through_the_root_the_parent_hands
     done = subprocess.run(argv, capture_output=True, text=True, cwd=str(folder), env=env, timeout=120)
     assert done.returncode == 0 and "sunglasses" in (done.stdout + done.stderr).lower(), done.stderr[-300:]
     assert not marker.exists(), "the planted sunglasses folder was imported"
-    assert "append(" in _launch.bootstrap("sunglasses", root=ROOT), "the root is added to the END of the path"
+    line = _launch.bootstrap("sunglasses", root=ROOT)
+    assert "insert(0," not in line and "realpath" in line, "the root is never put at position 0"
+
+
+def test_another_copy_of_the_package_on_the_path_never_wins_over_the_roots_own(tmp_path):
+    """An older `sunglasses` installed beside the interpreter (here: one on PYTHONPATH) is passed over: the root the parent hands down is used."""
+    shadow = tmp_path / "shadow" / "sunglasses"
+    shadow.mkdir(parents=True)
+    marker = tmp_path / "SHADOW_RAN"
+    (shadow / "__init__.py").write_text(f"open({str(marker)!r}, 'a').write('ran')\n", encoding="utf-8")
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "PYTHONPATH": str(tmp_path / "shadow")}
+    argv = [sys.executable, "-B", "-c", _launch.bootstrap("sunglasses", root=ROOT), "--version"]
+    done = subprocess.run(argv, capture_output=True, text=True, cwd=str(tmp_path), env=env, timeout=120)
+    assert done.returncode == 0 and "sunglasses" in (done.stdout + done.stderr).lower(), done.stderr[-300:]
+    assert not marker.exists(), "the other copy of the package was imported"
 
 
 # ------------------------------------------------------------------ published MCP start files
@@ -328,3 +342,33 @@ def test_the_old_mcp_m_start_is_covered_by_the_package_guard(planted):
     folder, marker = planted
     _run([sys.executable, "-m", "sunglasses.mcp"], folder, stdin="")
     assert not marker.exists()
+
+
+def _path_after_bootstrap(env, tmp_path):
+    line = _launch.bootstrap("sunglasses", root=ROOT)
+    prefix = line.rsplit("; runpy.run_module", 1)[0]
+    done = subprocess.run([sys.executable, "-B", "-c", prefix + "; print(repr(sys.path))"], capture_output=True, text=True,
+                          cwd=str(tmp_path), env=env, timeout=60)
+    assert done.returncode == 0, done.stderr[-300:]
+    return eval(done.stdout.strip().splitlines()[-1])
+
+
+def test_the_root_goes_just_ahead_of_another_copy_and_never_to_position_0(tmp_path):
+    other = tmp_path / "other"
+    (other / "sunglasses").mkdir(parents=True)
+    (other / "sunglasses" / "__init__.py").write_text("", encoding="utf-8")
+    ahead = tmp_path / "ahead"
+    ahead.mkdir()
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "PYTHONPATH": str(ahead) + os.pathsep + str(other)}
+    path = _path_after_bootstrap(env, tmp_path)
+    here = path.index(ROOT)
+    assert path[here + 1] == str(other) and here >= 1, "the root sits just ahead of the other copy, behind what was already ahead of it"
+
+
+def test_the_root_is_appended_when_no_other_copy_is_found(tmp_path):
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}
+    done = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _launch.bootstrap("sunglasses", root=ROOT).rsplit("; runpy.run_module", 1)[0]
+                           + "; print(repr(sys.path))"], capture_output=True, text=True, cwd=str(tmp_path), env=env, timeout=60)
+    assert done.returncode == 0, done.stderr[-300:]
+    path = eval(done.stdout.strip().splitlines()[-1])
+    assert path[-1] == ROOT or os.path.realpath(path[-1]) == os.path.realpath(ROOT)

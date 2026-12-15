@@ -1,0 +1,52 @@
+Sunglasses grade  D  (80 of 100)   2026-12-15 UTC   sunglasses {version}   Exit 0: nothing in scope went unread.
+  A failed check limits the letter to D. The score alone would be B.
+
+  Agent configs                  not present
+  Instruction files and skills    80 of 100   1 failed check(s)
+  MCP servers                    not present
+  Coverage  read: instruction files and skills; no file: agent configs, mcp servers.
+  The five checks read 1 instruction file(s) and skill(s) to the end; the scan finished 0 config file(s).
+
+Instruction-file checks
+  pass     Hidden text
+  pass     A secret sent out
+  FAIL     Fetch and run  CLAUDE.md line 2
+  pass     Approvals switched off
+  pass     Writes into another agent's config
+
+0 file(s) with scan findings; 0 not finished; 0 skipped; 0 link(s) left out; 0 folder(s) unreadable; 0 folder(s) not entered.
+
+How this was made
+  Folder   This folder holds no git folder of its own: no commit is named.
+  Rules    rule data set 50ef18eec3f1; formula 2
+  Flags    machine left out
+  Date     {date_note}
+
+What this letter does not cover
+  - Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.
+  - The scan matches known attack patterns; a new pattern is not seen until it is added.
+  - Folders named .git, node_modules, .venv, venv, __pycache__, .tox, vendor, third_party, dist and build are left out at the top of the tree and in plain source folders; an agent file inside one is named and costs nothing, except that .git and __pycache__ there are not listed. In an agent place a folder's name leaves nothing out, but a skill's installed packages are left out.
+  - Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.
+  - MCP server config files are scanned for known attack patterns; the servers' own code is not opened.
+  - A line the scan lowered because it reads as protective is listed and not priced.
+  - An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.
+  - Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.
+  - A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.
+  - The agent config and MCP sections price what the scan's rules find in a file, and three things read from the settings themselves (the questions switched off, a download that is run, the environment sent out); any other setting that is dangerous only by what it means is not judged unless a rule names it.
+  - A tool server started through a package runner with no pinned version (npx, uvx or the like) is not priced; what it fetches can change from one day to the next.
+  - A tool server reached by a remote address is not judged: the address, and what is on the other end, are not looked at.
+  - A secret handed to a remote tool server by name, such as a token in its headers or its environment block, is not priced.
+  - Inside one check, a second step of the same kind takes nothing more off: every tool allowed after every shell command is already allowed, or no sandbox after the questions are already off, still costs one failed check.
+  - A list of tools that a skill or command file approves for itself in its own front matter is not looked at.
+  - A permission to run a shell, sudo or another command written in a narrower form than the widest ones, a switch that approves every tool server of the project, and a hook that answers yes to every tool call are not judged.
+  - A command in a hook is read for a download that is run and for a secret sent out, not for what the text it fetches and hands to the agent says; the scan may still note the fetch itself.
+  - Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json) and plugin.json, are not looked at unless a path rule names them; the same hook written in the settings file is read.
+  - Settings that send the model's traffic to another address, or switch the certificate check off, are not judged.
+  - A password written into a local tool server's environment block is found only when it has the shape of a known token; a made-up password is not.
+  - A switch that approves tool calls without asking is judged by its key word in any JSON settings or tool server file the grade reads, whichever tool the file belongs to. A TOML file is read for Codex's key words only. A YAML file is read for no switch. It knows key words written for Claude Code, Codex, Cursor, Gemini CLI and Roo. It knows none written for aider, Amazon Q, Claude Desktop, Cline, Continue, Copilot, Grok Build, opencode, VS Code, Windsurf and Zed, so a switch written their way is not judged.
+  - A submodule folder that holds only stray files is taken as fetched, and a submodule list that git reads from another place (a setting made outside the folder) is not seen; only the list in the folder is read.
+  - A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.
+  - The grade says what the scan found in the files it read; it is not a statement that anything else is safe.
+  - This machine's guard and signed log were not checked on this run; they never change the letter.
+
+Graded on 2026-12-15 (date entered by hand).  Input digest 352d5bafac93c022bcdeeb0fe522ccec3661fa647cf1e567578f30511949522d

@@ -2936,9 +2936,11 @@ def _receipts_init(home):
     print(f"\n  {GREEN}Receipt key created.{RESET}")
     print(f"  fingerprint  {BOLD}{fingerprint}{RESET}")
     print(f"  {DIM}Keep this fingerprint somewhere other than this machine. The key "
-          f"beside a log\n  gives portability, not trust: "
-          f"`sunglasses receipts --verify --fingerprint <it>`\n  is how a "
-          f"verification says KEY_TRUSTED.{RESET}\n")
+          f"beside a log\n  gives portability, not trust.\n"
+          f"  To check a receipts log: `sunglasses receipts --verify --fingerprint <it>` "
+          f"says KEY_TRUSTED when the log also passes its checks.\n"
+          f"  To check a signed report: `sunglasses verify report.json --key-fp <it>` "
+          f"exits 0 when the report also passes its checks.{RESET}\n")
     return 0
 
 
@@ -3211,6 +3213,138 @@ def _verify_marker(marker, hook, home):
           f"{chain_id}, and no segment of {hook} opens with it. "
           f"The log it must carry is not there.{RESET}")
     return codes.exit_for("LOG_MISSING")
+
+
+def cmd_verify(args):
+    """Check the attestation inside a report file. Offline, no licence, no key of
+    ours. Exit 0 every check holds and the key matches the fingerprint you gave;
+    3 every check holds but you gave no fingerprint (who holds the key is not
+    shown); 1 a check fails (or any limit with --strict); 2 the file cannot be
+    read as a report."""
+    _escape_what_cannot_print()
+    import sys as _sys
+    from . import attest
+    if getattr(args, "regrade", False) and getattr(args, "folder", None) is None:
+        print(f"\n  {RED}--regrade needs --folder DIR:{RESET} it repeats the grade on a folder.\n")
+        return 2
+    cap = attest.MAX_REPORT_BYTES + 1
+    try:
+        if args.report == "-":
+            raw = _sys.stdin.buffer.read(cap)
+        else:
+            with open(args.report, "rb") as handle:
+                raw = handle.read(cap)
+    except OSError:
+        print(f"\n  {RED}Cannot read the report{RESET} (no such file, a folder, or no permission).\n")
+        return 2
+    try:
+        verdict = attest.verify_report(raw, key_fp=args.key_fp)
+    except ImportError:
+        print(f"\n  {RED}Checking a signature needs the receipts extra:{RESET} "
+              f"{_RECEIPTS_EXTRA}\n")
+        return 2
+    except Exception:
+        print(f"\n  {RED}The report could not be checked:{RESET} something unexpected stopped the check. "
+              f"Nothing was changed.\n")
+        return 1
+    print()
+    for line in attest.render(verdict).splitlines():
+        print(f"  {line}")
+    if verdict.holds:
+        # Only after every check held: what the signed report says was graded, from bounded fields.
+        from . import report_summary, signed_json
+        try:
+            for line in report_summary.lines(signed_json.parse(raw, max_bytes=attest.MAX_REPORT_BYTES)):
+                print(f"  {line}")
+        except signed_json.NotCanonical:
+            pass
+    code = verdict.exit_code(strict=args.strict)
+    pin_code = code
+    if code == attest.EXIT_LIMIT:
+        print(f"  {DIM}No --key-fp was given, so who holds this key is not shown. Pin the "
+              f"fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
+    elif code == attest.EXIT_FAIL and verdict.holds and not verdict.trusted:
+        print(f"  {RED}Exit 1:{RESET} no pinned key was given; --strict needs one. Pin the "
+              f"fingerprint you were handed another way: --key-fp <64 hex>.")
+    if getattr(args, "folder", None) is not None:
+        code = _verify_folder(args.folder, raw, verdict, pin_code, strict=args.strict, do_regrade=getattr(args, "regrade", False))
+    print()
+    return code
+
+
+def _verify_folder(folder, raw, verdict, code, strict=False, do_regrade=False):
+    """`verify --folder`: only a report whose checks all held is compared with the folder. The exit code gets worse, never better:
+    a difference is 1, a folder that could not be compared is 2, and what the signature check gave stays when the folder matches."""
+    from . import attest, receiver_check, signed_json
+    from .receipts._shown import printable
+    if not verdict.holds:
+        print(f"  {YELLOW}The folder was not compared:{RESET} the report did not pass its own checks.")
+        return code
+    try:
+        doc = signed_json.parse(raw, max_bytes=attest.MAX_REPORT_BYTES)
+        result = receiver_check.compare(doc, folder, do_regrade=do_regrade)
+    except Exception:
+        print(f"  {RED}The folder was not compared:{RESET} something unexpected stopped the check. Nothing was changed.")
+        return attest.EXIT_USAGE
+    pinned = bool(getattr(verdict, "trusted", False))
+    if result.code == receiver_check.MATCH:
+        colour = GREEN if pinned else ""         # a match with a key nobody pinned is not shown as good news
+    else:
+        colour = RED if result.code == receiver_check.DIFFER else YELLOW
+    lines = list(result.lines)
+    if result.code == receiver_check.MATCH and not pinned and lines:
+        lines[0] = "Nothing that was compared differs."        # the answer here is 3: no sentence says "matches" when who signed is not shown
+    for line in lines:
+        print(f"  {colour}{printable(line)}{RESET if colour else ''}")
+    if result.code in (receiver_check.MATCH, receiver_check.LIMIT) and not pinned:
+        print(f"  {YELLOW}Who signed this report is not shown: its key was not pinned. "
+              f"Pin the fingerprint you were handed another way: --key-fp <64 hex>.{RESET}")
+    if result.code == receiver_check.MATCH:
+        return code
+    if result.code == receiver_check.LIMIT:
+        return attest.EXIT_FAIL if strict else attest.EXIT_LIMIT
+    return result.code
+
+
+def cmd_licence(args):
+    """The buyer's two commands for the paid report, both offline.
+    `licence install FILE [--pack FILE]` checks the files and then copies them into
+    the paid folder; `licence status` says what is installed. Exit 0 when the work
+    was done (install) or the paid report would run (status); 1 when not; 2 when a
+    file cannot be read or the arguments are wrong."""
+    from . import licence
+    if args.action == "install":
+        if not args.file:
+            print(f"\n  {RED}Give the licence file:{RESET} sunglasses licence install FILE [--pack FILE]\n")
+            return 2
+        # Said without a word about what was or was not changed: the stop could have come on either side of the switch.
+        last_resort = ("Something unexpected stopped the install. Run `sunglasses licence status` to see "
+                       "what is installed now.")
+        from .receipts._shown import printable as _plain
+
+        def _waiting(line):
+            print(f"\n  {YELLOW}{_plain(line)}{RESET}", flush=True)
+        try:
+            result = licence.install(args.file, args.pack, formula_version=licence.running_formula(),
+                                     notify=_waiting)
+        except Exception:
+            result = licence.CommandResult(False, 1, (last_resort,))
+    else:
+        if args.file or args.pack:
+            print(f"\n  {RED}`licence status` takes no file.{RESET}\n")
+            return 2
+        try:
+            result = licence.status(formula_version=licence.running_formula())
+        except Exception:
+            result = licence.CommandResult(False, 1, ("The licence state could not be read; showing the free summary.",))
+    colour = GREEN if result.ok else (RED if result.code == 2 else YELLOW)
+    from .receipts._shown import printable
+    print()
+    for line in result.lines:
+        # Our own sentences print whole; what came from outside (the org name, a path) was made plain where the line was built.
+        print(f"  {colour}{printable(line)}{RESET}")
+    print()
+    return result.code
 
 
 def cmd_receipts(args):
@@ -4449,6 +4583,47 @@ def main():
     sixty_parser = subparsers.add_parser("sixty-seconds", help="Run the sixty-second demo: five scans, each exit status checked")
     sixty_parser.set_defaults(func=cmd_sixty_seconds)
 
+    verify_parser = subparsers.add_parser(
+        "verify", help="Check the signed attestation inside a report file",
+        description="Check the signed attestation inside a report file. The signature covers the report's "
+                    "content as the file parses, not its exact bytes: spacing and key order can differ "
+                    "and the check still holds; any change to a value, or to which members exist, fails it.")
+    verify_parser.add_argument("report", help="The report file, or - for standard input")
+    verify_parser.add_argument(
+        "--key-fp", metavar="FP", default=None,
+        help="The full signer fingerprint (64 hex) you were given another way. Without "
+             "it a report that passes every check exits 3: the signature holds, who holds "
+             "the key is unknown.")
+    verify_parser.add_argument(
+        "--strict", action="store_true",
+        help="Count the missing --key-fp as a failure: exit 0 or 1 only (2 is a usage error).")
+    verify_parser.add_argument(
+        "--folder", metavar="DIR", default=None,
+        help="After the signature holds, compare the files the report says were graded with this folder and name "
+             "every file that changed, is gone, or is a new agent file. Needs no licence; it is a compare, not a new grade: "
+             "it does not run the grade's content checks and writes nothing. A large file is compared by the part the grade read. "
+             "Exit 1 for a difference, 2 when the folder cannot be compared, 3 for a match with a limit. "
+             "Give a plain folder path that you own and that nothing is writing to: the folder is reached by the path you type, so a link in that "
+             "path, or a change made while it is compared, can give a result that is not about the folder you meant. "
+             "Without --key-fp a match does not show who signed.")
+    verify_parser.add_argument(
+        "--regrade", action="store_true",
+        help="With --folder: also run this tool's own grade on the folder and compare the letter, the score and every member the "
+             "free grade writes with the report (the lists a licence adds are not compared), and the files the checks or the scan left "
+             "out, which cannot be compared without it. Runs the grade's checks and its scan on the folder, so it takes longer. A report made by "
+             "another version or rule set cannot be repeated and is said so.")
+    verify_parser.set_defaults(func=_guarded(cmd_verify, "verify"))
+
+    licence_parser = subparsers.add_parser(
+        "licence", help="Install and check the licence for the paid report (offline)")
+    licence_parser.add_argument("action", choices=["install", "status"],
+                                help="install: check a licence file, then copy it into the paid folder. "
+                                     "status: say what is installed.")
+    licence_parser.add_argument("file", nargs="?", default=None, help="The licence file (install only)")
+    licence_parser.add_argument("--pack", metavar="FILE", default=None,
+                                help="The fix pack file that came with the licence (install only)")
+    licence_parser.set_defaults(func=cmd_licence)
+
     # demo
     demo_parser = subparsers.add_parser("demo", help="Run demo with example attacks")
     demo_parser.add_argument("--live", action="store_true", help="Live protected-agent demo (timeline, attacker intent, recommended action)")
@@ -4501,6 +4676,38 @@ def main():
              "Windsurf) and what each holds; read-only, changes and starts nothing")
     doctor_parser.set_defaults(func=cmd_doctor)
 
+    grade_parser = subparsers.add_parser(
+        "grade",
+        help="Grade the agent-facing files of a folder, and this machine's guard and signed log",
+        description=_grade_help(),
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    grade_parser.add_argument("path", nargs="?", default=".", help="Folder to grade (default: the current folder)")
+    grade_parser.add_argument("--json", action="store_true", help="Output the grade as one JSON document")
+    grade_parser.add_argument("--date", metavar="YYYY-MM-DD", help="Date written on the report (default: today, UTC)")
+    grade_parser.add_argument("--no-machine", dest="no_machine", action="store_true",
+                              help="Do not check this machine's guard and signed log; grade the folder only")
+    grade_parser.add_argument("--exclude", metavar="PATTERN", action="append",
+                              help="Leave out a folder or file by shell-style pattern, relative to the folder (repeatable)")
+    grade_parser.add_argument("--from-scan", dest="from_scan", metavar="FILE",
+                              help="Grade an existing `scan --dir --json` document instead of scanning; "
+                                   "reads nothing else and checks no machine state")
+    grade_parser.add_argument("--badge", metavar="FILE",
+                              help="Also write a small SVG badge for the grade to FILE and print the one README line "
+                                   "that shows it. Made on this machine; no network call. A name that cannot be used "
+                                   "is refused before any grading (exit 2); a badge that cannot be written once the "
+                                   "grade is made leaves the grade printed and exits 4")
+    grade_parser.add_argument("--report", metavar="FILE",
+                              help="With a licence and its fix pack installed: write the paid report to FILE "
+                                   "(fix texts, signed attestation) and print it. Without them the free grade "
+                                   "prints as usual, with one line on standard error saying why no report was written, "
+                                   "and the command exits 4: the grade was made and the report asked for was not. "
+                                   "A command refused before any grading (a file that exists, a folder that is not there) exits 2. "
+                                   "macOS and Linux only: on Windows it stops with one line and writes nothing")
+    grade_parser.add_argument("--fail-below", dest="fail_below", metavar="LETTER",
+                              help="Exit 1 when the letter is worse than this one (A to F). A file or folder left out with --exclude is already in the "
+                                   "letter, so with this flag it does not force exit 3; without it a left-out file still does")
+    grade_parser.set_defaults(func=_guarded(cmd_grade, "grade"))
+
     config_parser = subparsers.add_parser("config", help="Configure SUNGLASSES")
     config_parser.add_argument("--email", "-e", help="Set email for daily reports")
     config_parser.set_defaults(func=cmd_config)
@@ -4543,6 +4750,11 @@ def main():
     refused = refuse_if_unsupported(args.command)
     if refused is not None:
         sys.exit(refused)
+    if args.command != "grade":                      # the grade refuses in its own words (and in JSON when asked) below
+        from ._launch import refuse_if_overridden
+        refused = refuse_if_overridden(args.command, args=args)
+        if refused is not None:
+            sys.exit(refused)
 
     # Propagate a non-zero return as the process exit code. Existing commands
     # return None (or call sys.exit themselves), so this is additive — but it
@@ -4784,6 +4996,925 @@ EXIT CODES
 """
 
 
+GRADE_HELP = """Grade the files an AI agent reads: one letter and three file scores.
+
+Reads only the agent-facing files of the folder (CLAUDE.md, AGENTS.md, skills,
+agent settings, MCP configs). Instruction files and skills go through named
+checks; agent settings and MCP configs go through the scan. The letter comes from
+those files alone. Unless you pass --no-machine, `doctor` and `receipts --verify`
+are also asked about this machine, and the answer prints in its own block that
+never changes the letter. The formula is published in sunglasses/grade.py. Nothing
+leaves your machine and no key is needed. The same input and date give the same result,
+unless a check ran out of time (then the file is named and the letter is capped).
+
+Exit codes (the first line of the report and the "exit" member of --json say which
+applies and carry both facts, because a 1 can hide a 3):
+  2  refused before grading (nothing to grade, a bad option, a path that is not a folder)
+  with --fail-below LETTER:
+  1  the printed letter is below it
+  0  the letter is at or above it, and nothing in scope went unread except what you
+     left out with --exclude
+  3  the letter is at or above it, and something in scope went unread that you did not leave out
+  without --fail-below:
+  3  anything in scope went unread, whether you left it out or not (the grade is printed and capped)
+  0  everything in scope was read
+A folder the grade never enters (node_modules and the like) and an ignore list are named and cost nothing.
+
+With --report or --badge, 2 also means the command was refused before any grading (a file that exists, a folder that is not there), and 4 means the grade was made and a file asked for (the report or the badge) was not written: the grade is printed and the command exits 4, whatever the table above says. The last line of the printed grade then reads \"Exit 4: ...\" and wins over the code on the first line, and the \"exit\" member of --json carries 4 with a \"not_written\" member that says which file. When the output stream raised an error while the --json document was written, the member keeps the grade's own code, the command itself ends 4, and standard error says so. With --json, a report that was written and a badge that was not give the free grade with that member on the screen, and the report file holds the signed report. A file is written whole or not at all, and one that is whole on disk is never called not written. Once the grade has started, Ctrl-C ends the run with one line and no traceback, exit 130, and removes the staging copy and any part of a file. A kill signal (SIGTERM or SIGHUP) ends the run where it is and can leave the staging folder `sunglasses-grade-` plus random letters in your temporary folder, with copies of the settings, tool server and hook files the grade read; delete it. A reader that closes the pipe early does not change the exit code."""
+
+
+def _grade_help():
+    """The help text, with the checks that are switched on named in it and no others."""
+    from . import grade_checks as _gc
+    names = ", ".join(name.lower() for _key, name in _gc.enabled_checks()) or "none"
+    return GRADE_HELP + f"\n\nChecks on instruction files and skills: {names}."
+
+
+def _write_badge(path, text, graded_folder=None):
+    """Write the badge whole or not at all: a temporary file beside it, then a rename.
+
+    The folder is reached by the same routine the report uses (`_publish_folder`), so a badge is never written through a link that
+    sits in the graded folder or under it. The graded folder is untrusted input, and the name typed on the command line may look
+    as if it is inside it."""
+    absolute = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+    name = os.path.basename(absolute)
+    folder = _publish_folder(os.path.dirname(absolute), graded_folder, "badge")
+    temporary = ".grade-badge-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex())
+    made = False
+    try:
+        _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_NOFOLLOW if sys.platform != "win32" else 0), 0o600, dir_fd=folder)
+        except OSError:
+            _forget_temporary(os.path.dirname(absolute), temporary)      # the open failed, for any reason: nothing of ours is at that name (when the name was already there the file is not ours), and the sweep must not touch it
+            raise
+        made = True
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        try:
+            kind = os.lstat(name, dir_fd=folder).st_mode
+        except FileNotFoundError:
+            kind = None
+        if kind is not None and (stat.S_ISLNK(kind) or stat.S_ISDIR(kind)):
+            raise OSError("the badge path became a link or a folder")
+        os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+        made = False
+        _forget_temporary(os.path.dirname(absolute), temporary)      # published: nothing is at the temporary name any more, and what appears there later is not ours
+    finally:
+        if made:
+            try:
+                os.unlink(temporary, dir_fd=folder)
+            except FileNotFoundError:
+                _forget_temporary(os.path.dirname(absolute), temporary)
+            except OSError:
+                pass                                             # still ours and still there: the end of the run tries again
+            else:
+                _forget_temporary(os.path.dirname(absolute), temporary)      # removed by us: the note goes with the file
+        os.close(folder)
+
+
+def _paid_report(path, doc):
+    """The paid report for a finished grade: (paid document or None, plain lines).
+
+    Needs a licence and a pack that check out, offline. Without both, nothing is
+    written and the lines say which one is absent. The report is signed with the
+    user's own receipts key when there is one; with none it is written unsigned and
+    the lines say how to make the key. A file that exists is never replaced."""
+    from . import licence as _licence
+    from . import grade as _grade
+    from . import paid_view as _paid
+
+    state = _licence.paid_state(formula_version=_grade.FORMULA_VERSION)
+    if not state.unlocked:
+        return None, ["No paid report written: " + state.line]
+    # The grade hands over every distinct finding it counted as `doc.all_findings`; a grade that does not
+    # carries only the top few, and the report says how many more were counted.
+    every = getattr(doc, "all_findings", None)
+    # the instruction-file section counts failed checks, which have their own list; the others count findings
+    counted = sum(s["findings"] for s in doc.get("sections", [])
+                  if s.get("key") != "instructions_skills" and isinstance(s.get("findings"), int))
+    paid = _paid.build(doc, state.pack, findings_all=every if every is not None else (doc.get("top_findings") or []),
+                       findings_total=counted)
+    lines = []
+    from . import attest as _attest              # stdlib only; the signature code loads inside sign_report
+    from .firewall import sunglasses_home
+
+    def unsigned(code, line):
+        """The report is written without a signature, and the file says so, with the reason."""
+        paid["unsigned"] = {"code": code, "line": _UNSIGNED_LINES[code], "statement": _paid.date_statement(paid)}
+        lines.append(line)
+
+    try:
+        ref = state.licence.licence_id
+        try:
+            signed = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
+                                         formula_version=doc["formula_version"], licence_ref=ref or None)
+        except _attest.NotSignable:
+            signed = _attest.sign_report(paid, sunglasses_home(), date=doc["date"], tool_version=doc["tool_version"],
+                                         formula_version=doc["formula_version"], licence_ref=None)
+        paid = signed
+        fingerprint = paid["attestation"]["signer_fp"]
+        lines.append("Signed with your receipts key, fingerprint " + fingerprint + ". Write it down somewhere other than this machine. "
+                     + _verify_sentence(path, fingerprint))
+    except _attest.NotSignable as exc:            # a value the signed form refuses; the report is still written
+        unsigned("value_not_signable", "Not signed: the report holds a value that cannot be signed (" + _grade.display_name(str(exc)[:200])
+                 + "). It is written without a signature, and the file says so.")
+    except _attest.NoKey:
+        unsigned("no_receipts_key", "Not signed: there is no receipts key on this machine. The report is written without a signature, and the file says so. "
+                 "To get a signed one: run `sunglasses receipts init`, write the fingerprint it prints down somewhere else, then run this command again "
+                 "with a new file name (a report file is never written over, so remove this one or choose another name).")
+    except ImportError:
+        unsigned("receipts_extra_missing", "Not signed: signing needs the receipts extra: " + _RECEIPTS_EXTRA)
+    except Exception as exc:                      # a key the owner alone must read, or a key that cannot sign
+        unsigned("key_unusable", "Not signed: your receipts key cannot be used (" + exc.__class__.__name__ + ").")
+    return paid, lines
+
+
+_UNSIGNED_LINES = {
+    "no_receipts_key": "This report is not signed: there was no receipts key on the machine that made it.",
+    "value_not_signable": "This report is not signed: it holds a value the signed form does not take.",
+    "receipts_extra_missing": "This report is not signed: signing needs the receipts extra, which was not installed.",
+    "key_unusable": "This report is not signed: the receipts key on the machine that made it could not be used.",
+}
+
+
+def _verify_sentence(path, fingerprint):
+    """The line that tells the buyer how to check the report. A name that cannot be shown as it is (a control or
+    direction character, a mark that hides text, a name that is not valid text) gets no command: a command printed
+    with a changed name would not work, so the line says the name cannot be shown and where to look instead."""
+    import shlex
+    from . import grade as _g
+    shown = _g.display_name(path)
+    if shown != path or path.startswith("-"):
+        if shown != path:
+            return ("The report file's name cannot be shown here, so no command is printed for it. Check the report with `sunglasses verify`, "
+                    "the file's own name and --key-fp " + fingerprint + ".")
+        path = "./" + path                       # a name that starts with a dash is not taken as an option
+    return "Check the report with: sunglasses verify " + shlex.quote(path) + " --key-fp " + fingerprint
+
+
+def _report_text(paid):
+    """The exact text of the report file."""
+    text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:                    # a lone surrogate: spell it as an escape, which is plain ASCII
+        text = json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    return text
+
+
+def _json_for_the_screen(paid):
+    """The document that `--json` puts on standard output. The signed thing is the report FILE. When standard output is a UTF-8 stream the
+    screen gets the file's own text, so the bytes saved from it are the bytes of the file and verify as the file does. A stream that is not
+    UTF-8 gets JSON's own escapes: plain ASCII, so it parses on any stream, and a copy for reading, not one to verify."""
+    import codecs
+    try:
+        if codecs.lookup(getattr(sys.stdout, "encoding", None) or "").name == "utf-8":
+            return _report_text(paid)
+    except Exception:
+        pass
+    return json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+
+
+class ReportRefused(OSError):
+    """The report cannot be published here, and the reason is one plain sentence."""
+
+
+_MAX_LINK_STEPS = 40            # the most links one report path may pass through, as the system itself allows about this many
+
+
+def _identity(fd):
+    st = os.fstat(fd)
+    return st.st_dev, st.st_ino
+
+
+def _inside(fd, graded):
+    """True when the held folder `fd` is the graded folder or lies under it, decided by what the folders are (device and inode) and not by
+    how any path was spelled, walking up through the folder's own parent entries."""
+    held = [os.dup(fd)]
+    try:
+        while True:
+            now = _identity(held[-1])
+            if now == graded:
+                return True
+            held.append(os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=held[-1]))
+            if _identity(held[-1]) == now:                  # the top: its parent is itself
+                return False
+    finally:
+        for each in held:
+            os.close(each)
+
+
+def _report_folder_fd(folder, graded=None, what="report"):
+    """An open descriptor for `folder`, reached one entry at a time from the top, each folder held before the next is opened.
+
+    A link is read, never followed by the system, so every step of where it leads is taken from a held folder. A link that sits in the graded
+    folder or under it is refused, whatever the folder was called on the way there (`graded` is the graded folder's device and inode,
+    or None when nothing was graded from a folder). A link outside it is followed, the way the system's own temporary-folder link is.
+    Both names of the report are made relative to the descriptor this returns, so nothing after this goes through a path string."""
+    absolute = folder if os.path.isabs(folder) else os.path.join(os.getcwd(), folder)
+    pending = [x for x in absolute.split(os.sep) if x]
+    fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+    steps = 0
+    try:
+        while pending:
+            part = pending.pop(0)
+            if part == ".":
+                continue
+            try:
+                nxt = os.open(".." if part == ".." else part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno not in (errno.ELOOP, errno.ENOTDIR):
+                    raise
+                try:
+                    target = os.readlink(part, dir_fd=fd)
+                except OSError:
+                    raise exc from None                 # not a link: a file where a folder was meant, or something that changed
+                if graded is not None and _inside(fd, graded):
+                    raise ReportRefused(f"a folder on the way to the {what} is a link inside the folder that was graded, "
+                                        f"and a {what} is not written through it") from None
+                steps += 1
+                if steps > _MAX_LINK_STEPS:
+                    raise ReportRefused(f"the folder for the {what} passes through too many links, so no {what} was written") from None
+                if target.startswith(os.sep):
+                    os.close(fd)
+                    fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+                pending[:0] = [x for x in target.split(os.sep) if x]
+                continue
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _publish_folder(folder, graded_folder=None, what="report"):
+    """The held folder a file of ours (the report or the badge) is published into, reached one entry at a time with the guard against a link
+    inside the graded folder. `graded_folder` is the graded folder's device and inode taken when it was graded, or its path (None when the grade
+    came from a saved scan). When the graded folder cannot be looked up, nothing is published."""
+    # The report and the badge are published through a held folder. Where the system lacks the folder access that takes (no way to open a
+    # folder, or to refuse a link), nothing is written and the command says so; it is never an error.
+    try:
+        os.O_DIRECTORY, os.O_NOFOLLOW
+    except AttributeError:
+        raise ReportRefused(f"this system does not give the folder access that a {what} needs, so no {what} is written") from None
+    graded = None
+    if isinstance(graded_folder, tuple):
+        graded = graded_folder                                   # the device and inode taken when the folder was graded
+    elif graded_folder is not None:
+        try:
+            made = os.stat(graded_folder)                        # what the graded folder is; the grade has refused a graded path that is a link
+            graded = (made.st_dev, made.st_ino)
+        except OSError:
+            raise ReportRefused(f"the folder that was graded can no longer be looked up, so no {what} is written") from None
+    return _report_folder_fd(folder, graded, what)
+
+
+def _link_refusal(exc):
+    """One sentence for why the last step of publishing a report failed, chosen by the cause the system gave; fixed words only."""
+    import errno as _errno
+    code = exc.errno
+    if code == getattr(_errno, "EPERM", None):
+        # The system gives this code for a folder that takes no hard links and for an operation it does not allow here; it does not say which.
+        return ("the system did not allow the report to be linked into place here, which can mean this folder does not allow hard links "
+                "or that the operation is not permitted; no report was published, so choose a folder on another disk or check who owns this one")
+    if code in tuple(c for c in (getattr(_errno, "ENOTSUP", None), getattr(_errno, "EOPNOTSUPP", None),
+                                 getattr(_errno, "ENOSYS", None), getattr(_errno, "EXDEV", None)) if c is not None):
+        return ("this folder takes no hard links, so a report cannot be published whole here; "
+                "choose a folder on another disk")
+    if code in tuple(c for c in (getattr(_errno, "ENOSPC", None), getattr(_errno, "EDQUOT", None)) if c is not None):
+        return "the disk is full or over its quota, so the report was not published; free some space and run it again"
+    if code in tuple(c for c in (getattr(_errno, "EACCES", None), getattr(_errno, "EROFS", None)) if c is not None):
+        return "this folder cannot be written to (no permission, or it is read-only), so the report was not published"
+    return "the report could not be published here (%s)" % (_errno.errorcode.get(code, "unknown cause") if isinstance(code, int) else "unknown cause")
+
+
+def _write_report_file(path, paid, graded_folder=None):
+    """Publish the report as a new owner-only file. It is written and synced under a temporary name in the folder it
+    is meant for, and then linked to the final name without replacing anything: the final name never holds a part of a
+    report, an existing file or a link is never written over, and a failure leaves nothing behind. A folder that
+    takes no hard links gets no report: the final name is never written to directly."""
+    data = _report_text(paid).encode("utf-8")
+    nofollow = os.O_NOFOLLOW if sys.platform != "win32" else 0
+    absolute = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+    name = os.path.basename(absolute)
+    folder = _publish_folder(os.path.dirname(absolute), graded_folder)
+    temporary = ".sunglasses-report-%d-%s.tmp" % (os.getpid(), os.urandom(6).hex())
+
+    def remove(entry):
+        try:
+            os.unlink(entry, dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return                                               # still ours and still there: the end of the run tries again
+        _forget_temporary(os.path.dirname(absolute), entry)      # gone: the note goes with the file, and what appears at that name later is not ours
+
+    try:
+        _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=folder)
+        except OSError:
+            _forget_temporary(os.path.dirname(absolute), temporary)      # the open failed, for any reason: nothing of ours is at that name (when the name was already there the file is not ours), and the sweep must not touch it
+            raise
+        try:
+            try:
+                view = data
+                while view:                            # a write may take fewer bytes than it was given, never none
+                    taken = os.write(fd, view)
+                    if taken <= 0:
+                        raise OSError(errno.EIO, "a write made no progress")
+                    view = view[taken:]
+                os.fsync(fd)
+            finally:
+                os.close(fd)                           # a close that fails is a failure of the write, cleaned up below
+        except BaseException:
+            remove(temporary)
+            raise
+        try:
+            try:
+                os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)      # fails if the name exists, a link included
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                raise ReportRefused(_link_refusal(exc)) from exc
+        finally:
+            remove(temporary)
+    finally:
+        os.close(folder)
+
+
+WINDOWS_REPORT_LINE = "No report written: on Windows this version cannot lock the report file to your account yet."
+
+
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+REPORT_NOT_WRITTEN = 4        # the grade was made and a file asked for (the report or the badge) was not written; no other grade exit uses it
+
+
+class _Made:
+    """What the step that makes the badge and the report leaves for the printing that follows: every word it needs is already a string."""
+    def __init__(self):
+        self.paid, self.paid_lines, self.paid_out = None, [], None
+        self.not_written = self.badge_not_written = None        # why a file that was asked for was not written
+        self.page_failed = None                                 # why the paid page for the screen could not be made (the report file is still made)
+        self.not_written_shown = ""
+        self.badge_written = self.report_written = False
+        self.readme_line = None
+        self.badge_shown, self.report_shown = "the file named with --badge", "the file named with --report"
+        self.last_line = ""
+
+
+def _shown_or(text, fallback):
+    """The display form of a path or a message, and when even that fails a fixed fallback: a word for the screen never takes a grade away."""
+    try:
+        from . import grade as _grade
+        return _grade.shown_path(text)
+    except Exception:
+        return fallback
+
+
+def _why(exc, what):
+    """The reason a file that was asked for was not written."""
+    return str(exc) if isinstance(exc, ReportRefused) else f"the {what} could not be written ({exc.__class__.__name__})"
+
+
+def _on_disk(path, data):
+    """True when `path` is a plain file that holds exactly `data`: what decides whether a file is written, whatever went wrong after it."""
+    try:
+        if data is None:
+            return False
+        made = os.lstat(path)
+        if not stat.S_ISREG(made.st_mode) or made.st_size != len(data):
+            return False
+        with open(path, "rb") as fh:
+            return fh.read(len(data) + 1) == data
+    except Exception:
+        return False
+
+
+_OUR_TEMPORARIES = []        # (folder, name) of each temporary file this run made, noted the moment the file was made
+
+
+def _note_temporary(folder, name):
+    """Remember one temporary file this run made, by its folder and exact name."""
+    _OUR_TEMPORARIES.append((folder, name))
+
+
+def _forget_temporary(folder, name):
+    """Take back a note: the name was noted before the file was made, and making it failed because something already held that exact name."""
+    try:
+        _OUR_TEMPORARIES.remove((folder, name))
+    except ValueError:
+        pass
+
+
+def _remove_our_temporaries():
+    """After a fault, or at the end of a run: the temporary files this run made are removed, so none is left behind.
+
+    Only the exact files the writers noted are touched. A file in the same folder that merely looks like ours (the same
+    pattern, even the same process number) was made by someone else and stays."""
+    while _OUR_TEMPORARIES:
+        folder, name = _OUR_TEMPORARIES.pop()
+        try:
+            os.unlink(os.path.join(folder, name))
+        except OSError:
+            pass
+
+
+def _lost(report, badge, exc):
+    """What the printing needs when the step that makes the files could not even start: nothing was written, so every file asked for is not written."""
+    made = _Made()
+    if badge is not None:
+        made.badge_not_written = f"the badge could not be written ({exc.__class__.__name__})"
+    if report is not None:
+        made.not_written = made.not_written_shown = f"the report could not be written ({exc.__class__.__name__})"
+        made.paid_lines = [made.not_written]
+    made.last_line = "the grade was made and " + ("the report and the badge were" if report is not None and badge is not None
+                                                  else "the report was" if report is not None else "the badge was") + " not written."
+    return made
+
+
+def _make_files(args, doc, report, badge, graded_id, free_text=None):
+    """Make the badge and the report that were asked for, after the grade is made and its page is rendered. Whatever goes wrong in any call
+    here, a capability the system lacks included, a file that is not whole on disk is "not written" with a reason, the command ends 4, and the
+    free grade is printed in every case (cmd_grade holds the one call that starts this step). A file that is whole on disk is written, even
+    when a later step failed: what decides is a look at the disk. The handlers below make no call that matters beyond building their sentence."""
+    made = _Made()
+    from . import grade as _grade
+    badge_data = report_data = None
+    try:
+        if badge is not None:
+            try:
+                svg = _grade.render_badge(doc)
+                badge_data = svg.encode("utf-8")
+                _write_badge(badge, svg, graded_folder=graded_id)
+                made.badge_written = True
+            except Exception as exc:
+                made.badge_not_written = _why(exc, "badge")
+        if report is not None:
+            try:
+                # The licence and pack lookup, the paid document, the signing and the page are all inside this road.
+                made.paid, made.paid_lines = _paid_report(report, doc)
+                if made.paid is not None:
+                    from . import paid_view as _paid_view
+                    if args.json:
+                        made.paid_out = _json_for_the_screen(made.paid)
+                    elif free_text is not None:
+                        try:
+                            made.paid_out = _paid_view.render_text(made.paid, free_text=free_text)
+                        except Exception as exc:
+                            made.paid_out = None        # the page for the screen failed; the report file is still made below, and the run says so and ends 4
+                            made.page_failed = f"the paid page could not be made ({exc.__class__.__name__})"
+                    # With no free page (it was not made) the renderer is not called again: it would fail the same way and take the report with it.
+            except Exception as exc:
+                made.paid, made.paid_lines, made.paid_out = None, [], None
+                made.not_written = f"the paid report could not be prepared ({exc.__class__.__name__})"
+            if made.not_written is None and made.paid is None:
+                made.not_written = made.paid_lines[0] if made.paid_lines else "no paid report was made"
+            elif made.not_written is None:
+                try:
+                    report_data = _report_text(made.paid).encode("utf-8")
+                    _write_report_file(report, made.paid, graded_folder=graded_id)
+                    made.report_written = True
+                except Exception as exc:
+                    made.not_written = _why(exc, "report")
+    except Exception as exc:                        # a fault the steps above did not name
+        if badge is not None and not made.badge_written and made.badge_not_written is None:
+            made.badge_not_written = f"the badge could not be written ({exc.__class__.__name__})"
+        if report is not None and not made.report_written and made.not_written is None:
+            made.not_written = f"the report could not be written ({exc.__class__.__name__})"
+    # Settled by a look at the disk: a file that is whole there is written, whatever failed after it; one that is not is not written.
+    try:
+        if badge is not None and not made.badge_written and _on_disk(badge, badge_data):
+            made.badge_written, made.badge_not_written = True, None
+        if report is not None and not made.report_written and made.not_written is not None and _on_disk(report, report_data):
+            made.report_written, made.not_written = True, None
+        _remove_our_temporaries()         # none of this run's temporary files is left beside a file, whatever failed
+        if report is not None and not made.report_written and made.paid is not None:
+            made.paid = made.paid_out = None
+            made.paid_lines = [made.not_written]
+    except Exception:
+        pass                                        # what the steps above said stands
+    try:
+        if badge is not None and made.badge_written:
+            shown = os.path.basename(badge) if os.path.isabs(badge) else badge
+            made.badge_shown = _shown_or(shown, made.badge_shown)
+            try:
+                made.readme_line = _grade.badge_markdown(doc, shown)          # the link text is the name as given, percent-encoded
+            except Exception:
+                made.readme_line = None
+        if report is not None and made.report_written:
+            made.report_shown = _shown_or(report, made.report_shown)
+    except Exception:
+        pass                                        # the words for a file that is written stay the plain ones
+    lost_report, lost_badge = made.not_written is not None, made.badge_not_written is not None
+    made.last_line = "the grade was made and " + ("the report and the badge were" if lost_report and lost_badge
+                                                  else "the report was" if lost_report else "the badge was") + " not written."
+    made.not_written_shown = made.not_written if made.not_written is not None else ""
+    try:
+        if made.not_written is not None:
+            made.not_written_shown = _shown_or(made.not_written, made.not_written_shown)
+    except Exception:
+        pass
+    return made
+
+
+def _free_pages(args, doc, facts, report, badge):
+    """The free grade's page, rendered BEFORE any file is made: the text, or the JSON for every set of files that could end up not written.
+    One string each, so what is left to do after the files is one write."""
+    from . import grade as _grade
+    if not args.json:
+        return {"text": _grade.render_text(doc)}
+    asked = [name for name, given in (("report", report), ("badge", badge)) if given is not None]
+    sets = [()] + [tuple(n for n in asked if n in picked) for picked in ({"report"}, {"badge"}, {"report", "badge"}) if picked <= set(asked)]
+    pages = {}
+    for names in sets:
+        pages[names] = _grade.render_json(doc if not names else dict(doc, exit=dict(facts, code=REPORT_NOT_WRITTEN, not_written=" and ".join(names))))
+    return {"json": pages}
+
+
+def _short_line(doc, facts):
+    """One fixed line from the letter, the score and the code, for a grade whose page could not be made. Nothing in it is rendered."""
+    try:
+        letter, score = str(doc["letter"])[:2], str(doc["score"])[:8]
+        return f"Sunglasses grade {letter} ({score}): the page could not be made, so only the result is shown."
+    except Exception:
+        return "Sunglasses grade: the page could not be made."
+
+
+def _delivery_line(doc):
+    """The line on standard error when the output stream took nothing more and raised nothing: the result, and that the document was not delivered."""
+    try:
+        head = f"Sunglasses grade {str(doc['letter'])[:2]} ({str(doc['score'])[:8]})"
+    except Exception:
+        head = "Sunglasses grade"
+    return f"{head}: the output stream took nothing more, so the document on it was not delivered whole (exit {REPORT_NOT_WRITTEN}).\n"
+
+
+def _pages(args, doc, facts, report, badge):
+    """The free grade's page, or when it cannot be made the one fixed line: a fault while the page is made never takes the grade away."""
+    try:
+        return _free_pages(args, doc, facts, report, badge)
+    except Exception:
+        facts_code, letter, score = 0, None, None
+        try:
+            facts_code, letter, score = int(facts["code"]), str(doc["letter"])[:2], doc["score"]
+            score = score if isinstance(score, (int, float)) else str(score)[:8]
+        except Exception:
+            pass
+        return {"short": _short_line(doc, facts), "code": facts_code, "letter": letter, "score": score}
+
+
+def _short_output(args, pages, lost):
+    """What the command prints when the page could not be made: the one line with the code the command ENDS with, and with --json a small
+    document on standard output (the letter, the score and the exit member), so a reader of the output never sees an empty page and a code of 0."""
+    code = REPORT_NOT_WRITTEN if lost else pages.get("code", 0)
+    if args.json:
+        exit_member = {"code": code}
+        if lost:
+            exit_member["not_written"] = " and ".join(lost)
+        doc = {"exit": exit_member, "letter": pages.get("letter"), "page": "not made", "score": pages.get("score")}
+        return json.dumps(doc, sort_keys=True) + "\n", pages["short"] + "\n"
+    return pages["short"] + ("" if lost else " Exit code %d." % code) + "\n", ""
+
+
+def _lost_names(made):
+    return tuple(name for name, failed in (("report", getattr(made, "not_written", None) is not None),
+                                           ("badge", getattr(made, "badge_not_written", None) is not None)) if failed)
+
+
+def _fallback(args, pages, made):
+    """When the words cannot be put together: the page made first, and what was not written said from what WAS made, so the JSON never says
+    0 while the command ends 4."""
+    lost = _lost_names(made)
+    out, err = "", "sunglasses grade: the rest of the output could not be made.\n"
+    if "short" in pages:
+        out, first = _short_output(args, pages, lost)
+        err = first + err
+    elif "json" in pages:
+        out = pages["json"].get(lost) or pages["json"][()]
+    else:
+        out = pages["text"]
+    if lost and not args.json:
+        try:
+            from . import grade as _grade
+            words = _grade.not_written_words(lost)
+        except Exception:
+            words = "the grade was made and a file asked for was not written."
+        out += ("" if out.endswith("\n") else "\n") + "Exit %d: %s\n" % (REPORT_NOT_WRITTEN, words)
+    return out, err
+
+
+def _compose(args, pages, made):
+    """Everything the command prints, as two strings (standard output, standard error), from what is already made."""
+    out, err = [], []
+    lost = _lost_names(made)
+    if "short" in pages:                            # the page could not be made: one line, and with --json a small document on standard output
+        first_out, first_err = _short_output(args, pages, lost)
+        out.append(first_out)
+        err.append(first_err)
+    elif made.paid is not None and made.paid_out is not None and not (args.json and made.badge_not_written is not None):
+        out.append(made.paid_out)
+    elif args.json:
+        out.append(pages["json"][lost])             # with --json and a badge that was not written, the JSON says 4; the report file holds the signed report
+    else:
+        out.append(pages["text"])
+    where = err if args.json else out
+    if made.paid_lines and made.not_written is None:
+        where.append(("\n" if not args.json else "") + "\n".join(made.paid_lines)
+                     + (f"\nReport written to {made.report_shown}" if made.paid is not None else "") + "\n")
+    if made.page_failed is not None and made.report_written and made.not_written is None:
+        # The report file is whole on disk, but the page for the screen is not the page that was owed: say so, and the run ends 4.
+        err.append(f"sunglasses grade: {made.page_failed}; the report file was written (exit {REPORT_NOT_WRITTEN}).\n")
+    if made.badge_written:
+        if made.readme_line is not None:
+            where.append(("README line: " + made.readme_line if args.json else "\nBadge written to " + made.badge_shown + "\nREADME line: " + made.readme_line) + "\n")
+        elif not args.json:
+            out.append("\nBadge written to " + made.badge_shown + "\n")
+    if lost and not args.json:
+        out.append("Exit %d: %s\n" % (REPORT_NOT_WRITTEN, made.last_line))     # the grade's own first line keeps its facts; this last line wins
+    elif made.page_failed is not None and made.report_written and not args.json:
+        out.append("Exit %d: the grade was made and the paid page could not be made.\n" % REPORT_NOT_WRITTEN)
+    if made.badge_not_written is not None:
+        err.append(f"sunglasses grade: --badge was asked for and no badge was written (exit {REPORT_NOT_WRITTEN}): {made.badge_not_written}\n")
+    if made.not_written is not None:
+        err.append(f"sunglasses grade: --report was asked for and no report was written (exit {REPORT_NOT_WRITTEN}): {made.not_written_shown}\n")
+    return "".join(out), "".join(err)
+
+
+def _escape_what_cannot_print():
+    """A terminal that cannot show a character in a name gets that character written out instead of ending the command in a traceback."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except Exception:
+            pass
+
+
+def _stream_gone(stream):
+    """The reader of a stream is gone (a closed pipe): point the stream at the null device so that closing it at exit cannot change the exit code."""
+    try:
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, stream.fileno())
+        finally:
+            os.close(null)
+    except Exception:
+        pass
+
+
+def _write_all(stream, text, raised=None):
+    """Write the whole string and say whether all of it was taken. A stream that takes part of a write and says how many characters it took is
+    given the rest. A write that raises an ordinary error is given smaller pieces (halved until one is taken, and that size kept); what was
+    taken is never sent again. A write that raises BlockingIOError ends the sending to that stream: the error carries a count whose unit is not
+    known here, so nothing more is sent and no count is read. Every error a write raised is appended to `raised` when it is given, so the caller
+    can tell a delivery that went by without an error from one that did not. A stream that takes nothing more ends this with False; a reader
+    that is gone (a closed pipe) is raised to the caller as before."""
+    size = len(text)
+    while text:
+        piece = text[:size]
+        try:
+            taken = stream.write(piece)
+        except BrokenPipeError:
+            raise
+        except UnicodeEncodeError as fault:
+            if raised is not None:
+                raised.append(fault)                # the stream could not take the letters as they are: the document on it is not the document
+            enc = getattr(stream, "encoding", None) or "ascii"
+            try:
+                safe = piece.encode(enc, "backslashreplace").decode(enc, "replace")
+                if not _write_all(stream, safe, raised):
+                    return False
+            except BrokenPipeError:
+                raise
+            except Exception:
+                return False
+            text = text[len(piece):]
+            continue
+        except Exception as fault:
+            if raised is not None:
+                raised.append(fault)
+            if isinstance(fault, BlockingIOError):
+                return False                        # nothing more is sent to a stream that blocked: no count is read
+            if size <= 1:
+                return False                        # nothing smaller is left to try
+            size = max(1, size // 2)
+            continue
+        if isinstance(taken, int) and not isinstance(taken, bool):
+            if taken <= 0:
+                return False
+            taken = min(taken, len(piece))
+        else:
+            # A LIMIT, stated here and in the tests: a write that returns an integer above zero says how much was taken, one that returns zero
+            # or less took nothing, and one that returns anything else (None, from an adapter that does not say) is taken to have taken all.
+            taken = len(piece)
+        text = text[taken:]
+    return True
+
+
+def _emit(out, err, raised=None):
+    """Write the two strings. A stream that cannot take them is left alone. Returns whether all of standard output was taken; the errors that
+    writes to standard output raised are appended to `raised` when it is given."""
+    whole = True
+    for stream, text in ((sys.stdout, out), (sys.stderr, err)):
+        if not text:
+            continue
+        if stream is None:
+            continue                                # a standard stream closed before the start (>&-) is a reader that is gone, like a closed pipe: the exit is never changed by it
+        mine = raised if stream is sys.stdout else None
+        try:
+            taken_all = _write_all(stream, text, mine)
+        except BrokenPipeError:
+            _stream_gone(stream)
+            taken_all = True                        # a reader that is gone never changed the exit, and still does not
+        except Exception:
+            try:                                    # a fault in the writing itself gets one more try, with the text made safe for the stream
+                enc = getattr(stream, "encoding", None) or "ascii"
+                taken_all = _write_all(stream, text.encode(enc, "backslashreplace").decode(enc, "replace"), mine)
+            except BrokenPipeError:
+                _stream_gone(stream)
+                taken_all = True
+            except Exception:
+                taken_all = False
+        if stream is sys.stdout and not taken_all:
+            whole = False
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except BrokenPipeError:
+            _stream_gone(stream)
+        except Exception as fault:
+            # A flush that raises is a write that raised: what sat in the buffer did not reach the reader. Only standard output carries the
+            # document, so only its flush is counted, and only when something was sent to it.
+            if raised is not None and stream is sys.stdout and out and stream is not None:
+                raised.append(fault)
+    return whole
+
+
+def _guarded(command, word):
+    """Run a command so that Ctrl-C is one line and no traceback, and a reader that is gone does not change the exit code."""
+    def run(args):
+        try:
+            code = command(args)
+        except KeyboardInterrupt:
+            _remove_our_temporaries()
+            try:
+                sys.stderr.write(f"sunglasses {word}: interrupted; the run ended where it was and no part of a file was left.\n")
+            except Exception:
+                pass
+            return 130
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except BrokenPipeError:
+                _stream_gone(stream)
+            except Exception:
+                pass
+        return code
+    run.__name__, run.__doc__ = command.__name__, command.__doc__
+    return run
+
+
+def cmd_grade(args):
+    """`sunglasses grade`: collect inputs (grade_inputs), apply the formula (grade), print."""
+    _escape_what_cannot_print()
+    import datetime
+    import tempfile
+    from . import __version__
+    from . import grade as _grade
+    from . import grade_inputs as _inputs
+    from . import grade_provenance as _prov
+
+    def refuse(message):
+        if getattr(args, "json", False):
+            print(json.dumps({"error": message, "graded": False}, sort_keys=True))
+        else:
+            print(f"sunglasses grade: {message}", file=sys.stderr)
+        return 2
+
+    from . import _launch
+    sentence = _launch.refusal()
+    if sentence is not None:
+        return refuse(sentence)
+    date = args.date if args.date is not None else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    if not _grade.valid_date(date):
+        return refuse("--date must be a real day written YYYY-MM-DD")
+    badge = args.badge
+    if badge is not None:
+        # Judged before anything is scanned: a badge that cannot be written is not found out at the end.
+        if os.path.islink(badge) or os.path.isdir(badge):
+            return refuse("--badge needs a file name; a link or a folder is not written over")
+        if not os.path.isdir(os.path.dirname(os.path.abspath(badge))):
+            return refuse("the folder for --badge does not exist")
+    ng_pairs = []
+    graded_id = None                                # the graded folder's device and inode, taken before it is read (None for a saved scan)
+    report = getattr(args, "report", None)
+    if report is not None:
+        if _on_windows():
+            return refuse(WINDOWS_REPORT_LINE)
+        if report == "-" or report == "":
+            return refuse("--report takes a file name; a dash or an empty name is not one")
+        if os.path.lexists(report):
+            return refuse("--report names a file that already exists; it is never written over")
+        if not os.path.isdir(os.path.dirname(os.path.abspath(report))):
+            return refuse("the folder for --report does not exist")
+    floor = None
+    if args.fail_below is not None:
+        floor = args.fail_below.strip().upper()
+        if floor not in _grade.LETTER_ORDER:
+            return refuse("--fail-below takes a letter from A to F")
+    try:
+        if args.from_scan is not None:
+            try:
+                with open(args.from_scan, "rb") as fh:
+                    raw = fh.read(50 * 1024 * 1024 + 1)
+            except (OSError, ValueError) as exc:
+                return refuse(f"cannot read the scan document ({exc.__class__.__name__})")
+            if len(raw) > 50 * 1024 * 1024:
+                return refuse("the scan document is over 50 MB")
+            try:
+                scan = json.loads(raw)
+            except RecursionError:
+                return refuse("the scan document is nested too deeply")
+            except ValueError:
+                return refuse("the scan document is not JSON")
+            doc = _grade.grade(scan, None, date=date, tool_version=__version__,
+                               provenance=_prov.collect(None, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
+                                                        fail_below=floor, no_machine=args.no_machine, from_scan=True,
+                                                        date_by_hand=args.date is not None))
+        else:
+            root = args.path
+            if not os.path.isdir(root) or os.path.islink(root):
+                return refuse("the path is not a plain folder")
+            try:
+                made = os.stat(root)
+                graded_id = (made.st_dev, made.st_ino)               # what the graded folder is, taken now and kept for where the files may go
+            except OSError as exc:
+                return refuse(f"the graded folder could not be looked at ({exc.__class__.__name__})")
+            try:
+                with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
+                    staged = _inputs.stage_files(root, stage, exclude=args.exclude or ())
+                    scan = _inputs.run_scan(stage, renamed=staged.renamed) if sum(staged.counts.values()) else {
+                        "files_scanned": 0, "file_results": []}
+                    _inputs.add_scanner_skips(staged, scan)
+                    ng_pairs = list(staged.not_graded)
+            except OSError as exc:
+                return refuse(f"the working folder for the scan could not be made or read ({exc.__class__.__name__})")
+            machine = None if args.no_machine else _inputs.collect_machine()
+            doc = _grade.grade(scan, machine, date=date, tool_version=__version__, **_inputs.grade_arguments(staged),
+                               provenance=_prov.collect(root, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
+                                                        fail_below=floor, no_machine=args.no_machine, from_scan=False,
+                                                        date_by_hand=args.date is not None))
+    except _grade.GradeInputError as exc:
+        return refuse(str(exc))
+
+    # What the owner chose to leave out is already in the letter: with --fail-below the exit follows that letter, without it the run
+    # still ends 3. The exit and the facts behind it are in the document, so a reader of the JSON sees both.
+    facts = _grade.exit_facts(doc, ng_pairs, floor)
+    doc["exit"] = facts
+    # The page is rendered now, before any file is made; everything from here that makes a file is one step that never raises, and the
+    # printing is two strings written at the end. The grade is made; no file can take it away.
+    pages = _pages(args, doc, facts, report, badge)
+    try:
+        made = _make_files(args, doc, report, badge, graded_id, free_text=pages.get("text"))
+    except Exception as exc:                        # the step could not even start: nothing was written
+        made = _lost(report, badge, exc)
+    try:
+        out, err = _compose(args, pages, made)
+    except Exception:                               # the words could not be put together: what was made says what was not written
+        out, err = _fallback(args, pages, made)
+    raised = []
+    try:
+        delivered = _emit(out, err, raised)
+    except Exception:                               # nothing could be printed: the exit code still says what happened
+        delivered = False
+    if args.json and (raised or not delivered):
+        # With --json the exit is 0 only when no write raised and the whole document was taken. A write that raised ends the sending and standard
+        # error says so; a stream that took nothing more without raising gets the small document of a page that was not made. Either way the exit
+        # is 4. A closed pipe (a reader that is gone) is the one case left as it was: it never changed the exit.
+        try:
+            if raised:
+                # Nothing more is sent to a stream that raised: the document on it may not be whole, and anything added would make it less so.
+                _emit("", f"sunglasses grade: the output stream raised an error while the document was written, so the document on it may not be whole "
+                          f"(exit {REPORT_NOT_WRITTEN}).\n")
+            else:
+                lost = _lost_names(made) + ("output",)
+                short = {"short": _short_line(doc, facts), "code": facts["code"], "letter": str(doc["letter"])[:2], "score": doc["score"]}
+                small, _ = _short_output(args, short, lost)
+                # The page was made; the stream it was sent to took nothing more. Standard error, the stream that works, names that.
+                _emit(small, _delivery_line(doc))
+        except Exception:
+            pass
+        return REPORT_NOT_WRITTEN
+    if made.badge_not_written is not None or made.not_written is not None or made.page_failed is not None:
+        return REPORT_NOT_WRITTEN
+    return facts["code"]
+
+
 def cmd_doctor(args, _run=None):
     """0.6.1 row 2 — the command for `sunglasses/proxy/doctor.py`.
 
@@ -4994,6 +6125,15 @@ def cmd_doctor(args, _run=None):
     _print_hook_launch(rendered.get("hook_launch") or [])
     _print_wrapper_launch([r for r in rendered["inventory"] if r.get("launch") == "OLD"],
                           config=getattr(args, "config", None))
+    # One read-only line about the paid licence. It is no part of the exit code or of `--json`, and a
+    # check that cannot run leaves the rest of the report as it was.
+    try:
+        from . import licence as _licence
+        licence_line = _licence.doctor_line()
+    except Exception:
+        licence_line = "Licence: could not be checked. The free report still works."
+    print(f"  {DIM}{licence_line}{RESET}")
+    print()
     # Five NOT RUN lines beside a nonzero exit read as "broken" on a machine where nothing
     # was tried and nothing failed (the exit is 3 here, not 1). Say which it is, only when that is exactly the
     # case: the self-test is unavailable and nothing else the report holds is
