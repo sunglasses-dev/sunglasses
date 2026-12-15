@@ -583,10 +583,18 @@ def test_agent_rows_carry_the_word_and_the_key(world):
     cursor = {s["name"]: s for s in rows[("cursor", "user")]["servers"]}
     assert cursor["a"]["version"] == NAMED and cursor["a"]["key"] == "mcpServers"
     assert cursor["b"]["version"] == REMOTE
-    toml_rows = {s["name"]: s for s in rows[("codex", "user")]["servers"]}
-    assert toml_rows["c"]["version"] == NOT_NAMED and toml_rows["c"]["key"] == "mcp_servers"
+    row = rows[("codex", "user")]
     printed = _doctor("--agents", home=home, cwd=project).stdout
-    assert NAMED in printed and "key mcp_servers" in printed
+    assert NAMED in printed
+    if sys.version_info >= (3, 11):
+        toml_rows = {s["name"]: s for s in row["servers"]}
+        assert toml_rows["c"]["version"] == NOT_NAMED and toml_rows["c"]["key"] == "mcp_servers"
+        assert "key mcp_servers" in printed
+    else:
+        # The standard library has no TOML reader before 3.11. The row says so in words and lists no server.
+        assert row["state"] == agent_discovery.UNREADABLE and row["servers"] == []
+        assert "toml parser unavailable on this Python" in row["reason"]
+        assert "toml parser unavailable on this Python" in printed and "key mcp_servers" not in printed
 
 
 def test_nothing_of_arguments_or_env_reaches_an_agent_row(world):
