@@ -1,0 +1,54 @@
+"""The server a proxy starts does not receive the install marker.
+
+For a client that rejects an unknown key in a server entry (Gemini CLI), `sunglasses install` keeps its marker in the
+entry's env as `SUNGLASSES_WRAPPER`. The client hands that env to the proxy process, and the proxy starts the wrapped
+server from its own environment. The marker holds the install record, which names the user's home path, so the server
+must not see it. Every other variable of the entry still reaches the server: they are the server's own settings.
+"""
+import io
+
+from sunglasses import install
+from sunglasses.proxy import serve
+
+
+class _Started(Exception):
+    pass
+
+
+def _env_the_server_gets(tmp_path, monkeypatch, environ):
+    seen = {}
+
+    def popen(argv, **kwargs):
+        seen["env"] = kwargs.get("env", "inherited")
+        raise OSError("not started in this test")
+
+    monkeypatch.setattr(serve.subprocess, "Popen", popen)
+    for key in list(serve.os.environ):
+        monkeypatch.delenv(key)
+    for key, value in environ.items():
+        monkeypatch.setenv(key, value)
+    serve.main(["--state-root", str(tmp_path / "state"), "--", "some-server", "--flag"],
+               stdin=io.BytesIO(b""), stdout=io.BytesIO(), stderr=io.StringIO())
+    return seen["env"]
+
+
+def test_the_marker_is_not_in_the_environment_the_server_starts_with(tmp_path, monkeypatch):
+    env = _env_the_server_gets(tmp_path, monkeypatch, {
+        install.MARKER_ENV: '{"python": "/Users/someone/venv/bin/python"}', "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep"})
+    assert env != "inherited", "the server starts with the proxy's whole environment"
+    assert install.MARKER_ENV not in env
+
+
+def test_every_other_variable_still_reaches_the_server(tmp_path, monkeypatch):
+    env = _env_the_server_gets(tmp_path, monkeypatch, {
+        install.MARKER_ENV: "x", "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": ""})
+    assert env == {"PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": ""}
+
+
+def test_a_client_that_sets_no_marker_changes_nothing(tmp_path, monkeypatch):
+    env = _env_the_server_gets(tmp_path, monkeypatch, {"PATH": "/usr/bin", "HOME": "/h"})
+    assert env == {"PATH": "/usr/bin", "HOME": "/h"}
+
+
+def test_the_name_the_proxy_strips_is_the_name_install_writes():
+    assert serve._MARKER_ENV == install.MARKER_ENV
