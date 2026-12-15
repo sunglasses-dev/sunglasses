@@ -270,10 +270,26 @@ def beyond_ascii(tmp_path):
     return root
 
 
-def test_an_encoding_error_on_standard_output_is_a_raised_write_for_a_json_run(monkeypatch, tmp_path, beyond_ascii):
+def test_an_encoding_error_on_standard_output_is_a_raised_write(monkeypatch):
+    """The document itself is spelled in ASCII now, so no run of the command meets this; the rule is for any text a stream cannot encode."""
+    stream = _StrictAscii()
+    raised = []
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    delivered = cli._emit("caf\u00e9 \U0001f600\n", "", raised)
+    assert len(raised) == 1 and isinstance(raised[0], UnicodeEncodeError)
+    assert delivered and stream.got == "caf\\xe9 \\U0001f600\n", "the retry still shows the text, with the letters written out"
+    other = []
+    cli._emit("", "caf\u00e9\n", other)
+    assert other == [], "nothing is counted for a text that goes to standard error"
+
+
+def test_a_json_document_with_a_letter_beyond_the_bmp_parses_and_ends_with_the_grades_code_on_a_strict_stream(monkeypatch, tmp_path, beyond_ascii):
+    _, base_code = _healthy(monkeypatch, tmp_path, beyond_ascii, "--json", "--report", str(tmp_path / "base.json"))
     stream = _StrictAscii()
     code, err = _run(monkeypatch, tmp_path, beyond_ascii, stream, "--json", "--report", str(tmp_path / "report.json"))
-    assert code == 4 and SENTENCE in err and err.count("exit 4") == 1
+    assert code == base_code and SENTENCE not in err
+    assert stream.got.isascii() and json.loads(stream.got)["letter"]
 
 
 def test_an_encoding_error_leaves_the_exit_of_the_page_for_a_person_alone_and_still_shows_the_page(monkeypatch, tmp_path, beyond_ascii):
