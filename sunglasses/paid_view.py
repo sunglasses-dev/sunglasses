@@ -171,12 +171,12 @@ def _where(files):
     return "; ".join(f"{_term_safe(f['file'])} line {', '.join(str(n) for n in f['lines'])}" for f in files)
 
 
-def _not_shown(item):
-    """The words for what a fix row cuts off, or nothing when it cuts nothing. A cut list always says its count."""
+def _not_shown(item, noted=False):
+    """The words for what a fix row cuts off, or nothing when it cuts nothing. A cut list always says its count. A note row never says "failed"."""
     files, lines = item["files_not_shown"], item["lines_not_shown"]
     parts = ([f"{files} more file(s)"] if files else []) + ([f"{'at least ' if item.get('lines_at_least') else ''}{lines} more line(s)"] if lines else [])
     if not parts and item.get("lines_at_least"):
-        return "    These lines are at least those that failed; more were not kept."          # a floor with nothing left to count still says it is a floor
+        return "    These lines are at least those " + ("the note found." if noted else "that failed.")          # a floor with nothing left to count still says it is a floor
     return ("    Not listed here: " + " and ".join(parts) + ".") if parts else None
 
 
@@ -219,8 +219,8 @@ def _fix_sections(doc: dict) -> list:
         for item in doc["note_fixes"]:
             where = _where(item["files"])
             lines.append(f"  {item['name']}: {where}")
-            if _not_shown(item):
-                lines.append(_not_shown(item))
+            if _not_shown(item, noted=True):
+                lines.append(_not_shown(item, noted=True))
             lines += _fix_lines(item["fix"])
         lines.append("")
     if doc["findings_all"]:

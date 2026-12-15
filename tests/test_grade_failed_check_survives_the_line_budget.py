@@ -26,7 +26,7 @@ def _folder(tmp_path):
 
 def _rows(staged):
     undone = {k: sorted(v) for k, v in staged.not_finished.items()}
-    rows, failed, _ran = grade._check_rows(staged.checks, staged.notes, staged.checks_read, undone, frozenset(staged.cut_files))
+    rows, failed, _ran = grade._check_rows(staged.checks, staged.notes, staged.checks_read, undone, frozenset(), frozenset(staged.cut_lists))
     return {r["key"]: r for r in rows}, failed
 
 
@@ -59,11 +59,11 @@ def test_the_file_that_failed_is_named_in_the_row_with_at_least_one_line(tmp_pat
     assert [f["file"] for f in files] == [".claude/skills/z/SKILL.md"] and files[0]["lines"]
 
 
-def test_a_spent_budget_still_names_the_failing_file_as_read_in_part(tmp_path, monkeypatch):
+def test_a_spent_budget_with_nothing_dropped_does_not_call_the_one_kept_line_a_floor(tmp_path, monkeypatch):
     staged = _stage(tmp_path, monkeypatch, 30)
-    assert ".claude/skills/z/SKILL.md" in staged.cut_files
+    assert ".claude/skills/z/SKILL.md" not in staged.cut_files                          # the file had one failing line and it was kept: nothing was lost
     rows, _failed = _rows(staged)
-    assert rows["hidden_text"].get("lines_at_least") is True                          # its count of lines is a floor, and the row says so
+    assert rows["hidden_text"]["files"][0]["lines"] and not rows["hidden_text"].get("lines_at_least")      # a floor is said only when a line was dropped
 
 
 def test_the_lines_kept_past_the_budget_are_one_per_failing_file_and_no_more(tmp_path, monkeypatch):

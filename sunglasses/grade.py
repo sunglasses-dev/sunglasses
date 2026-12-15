@@ -919,7 +919,7 @@ def _clean_not_finished(not_finished):
     return out
 
 
-def _check_rows(checks, notes=None, checks_read=None, not_finished=None, cut_files=frozenset()):
+def _check_rows(checks, notes=None, checks_read=None, not_finished=None, cut_files=frozenset(), cut_lists=frozenset()):
     """(rows, failed count, True when all five ran). Free output: file names and line numbers, never text.
 
     A check has three outcomes: pass, pass with notes (the letter does not move; the note lines are shown and counted),
@@ -959,9 +959,9 @@ def _check_rows(checks, notes=None, checks_read=None, not_finished=None, cut_fil
                      "note_lines_not_shown": sum(len(v) for v in mine.values()) - sum(len(f["lines"]) for f in note_files),
                      "not_finished": {"count": len(undone) + (1 if whole and not undone else 0), "files": undone[:MAX_FILES_SHOWN],
                                       "files_not_shown": max(0, len(undone) - MAX_FILES_SHOWN)}})
-        if any(f in cut_files for f in got):
-            rows[-1]["lines_at_least"] = True    # a failing file that was read only in part: its count of lines is a floor, and says so
-        if any(f in cut_files for f in mine):
+        if any(f in cut_files or (False, key, f) in cut_lists for f in got):
+            rows[-1]["lines_at_least"] = True    # a file read only in part, or a list of this check that really lost a line: its count of lines is a floor, and says so
+        if any(f in cut_files or (True, key, f) in cut_lists for f in mine):
             rows[-1]["note_lines_at_least"] = True    # the same for the note lines: a file whose lines the run cut at a limit has more than its kept lines, and the row says so
     return rows, failed, all_ran
 
@@ -979,7 +979,7 @@ def valid_date(date):
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
           files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None,
-          not_finished=None, inspected=None, finished_other=0, cut_files=frozenset()):
+          not_finished=None, inspected=None, finished_other=0, cut_lists=frozenset()):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -1044,7 +1044,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     order_findings = _clean_orders(orders)
     findings = findings + order_findings                  # priced in the instruction section below, named with file and line
     check_rows, failed_checks, checks_ran = _check_rows(checks, notes, checks_read, not_finished,
-                                                        {n for n, r in not_graded if r in ("read_in_part", "too_large")} | set(cut_files))
+                                                        {n for n, r in not_graded if r in ("read_in_part", "too_large")}, cut_lists)
     unfinished_checks = sum(1 for r in check_rows if r["state"] == "not_finished")
     # A check that failed in a config file is priced in that file's section, not in the instruction section.
     for name, n in config_failed.items():
@@ -1387,7 +1387,7 @@ def render_text(doc):
             if r.get("lines_not_shown"):
                 where += f" ({'at least ' if r.get('lines_at_least') else ''}{r['lines_not_shown']} more line(s) not shown)"      # a cut list always says how much it leaves out
             elif r.get("lines_at_least"):
-                where += " (at least these lines; more were not kept)"          # a floor with nothing left to count still says it is a floor
+                where += " (at least these lines)"          # a floor with nothing left to count still says it is a floor
             lines.append(f"  {word:<8} {r['name']}{where}")
             undone = r.get("not_finished") or {}
             if undone.get("count"):

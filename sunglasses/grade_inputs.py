@@ -67,7 +67,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "renamed", "aliases", "recorded", "cut_files")
+    __slots__ = ("counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -88,6 +88,7 @@ class Staged:
         self.aliases = {}           # {real folder path: the name it has in the staging copy}, for the folders just named
         self.recorded = 0           # failing lines kept so far for the whole run (MAX_RECORDED_LINES)
         self.cut_files = set()      # files read to the end whose list of failing lines was cut at a limit: their count of lines is a floor
+        self.cut_lists = set()      # (is a note, check key, file) of each list that really lost a line: the floor is a fact of that one check on that one file
         self.checks_read = set()    # the checks that read at least one file; a check that read none never prints a pass
         self.not_graded = []        # [(name, reason)]: every agent file or folder found and left out, and why
         self.total_bytes = 0
@@ -237,13 +238,14 @@ def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
     named as read in part, so a count printed beside the list is never one taken after a silent cut."""
     from . import grade_checks as _gc
     room = max(0, MAX_RECORDED_LINES - st_out.recorded)
-    cut = len(lines) >= (_gc.MAX_EVIDENCE if cap is None else cap) or len(lines) > room
+    cut = len(lines) >= (_gc.MAX_EVIDENCE if cap is None else cap) or len(lines) > max(room, 1)      # cut only when a line is really dropped: one line and no room loses nothing
     # The fact that a check failed on a file is not a line to be rationed: a file a check failed on keeps at least its first line whatever the budget says,
     # so a check whose only failing files come after the budget is spent still reads FAIL (the file is named as read in part, its count of lines is a floor).
     # The most this adds past the budget is one line per file read.
     lines = list(lines)[:max(room, 1)]
     st_out.recorded += len(lines)
     if cut:
+        st_out.cut_lists.add((bool(notes), key, rel))
         st_out.cut_files.add(rel)                           # the file was read to the end; only the list of its failing lines is cut, and the row says "at least"
     if lines:
         (st_out.notes if notes else st_out.checks)[key][rel] = lines
@@ -507,7 +509,7 @@ def grade_arguments(staged):
     return {"staged": staged.counts, "files_skipped": staged.skipped, "links_left_out": staged.links, "files_unreadable": staged.unreadable,
             "excluded": staged.excluded, "checks": staged.checks, "notes": staged.notes, "checks_read": staged.checks_read,
             "not_graded": staged.not_graded, "files_read": staged.read_files, "orders": staged.orders, "not_finished": staged.not_finished,
-            "inspected": staged.inspected, "finished_other": staged.finished_other, "cut_files": frozenset(staged.cut_files)}
+            "inspected": staged.inspected, "finished_other": staged.finished_other, "cut_lists": frozenset(staged.cut_lists)}
 
 
 def stage_files(root, dest, exclude=(), observe_only=False):

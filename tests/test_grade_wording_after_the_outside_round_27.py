@@ -32,7 +32,7 @@ def _in_process(root, tmp_path):
     doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date="2026-12-15", tool_version="9.9.9",
                       staged={"agent_configs": 0, "instructions_skills": staged.counts["instructions_skills"], "mcp_servers": 0},
                       checks=staged.checks, checks_read=staged.checks_read, not_graded=staged.not_graded, files_read=staged.read_files,
-                      cut_files=staged.cut_files)
+                      cut_lists=frozenset(staged.cut_lists))
     return doc, set(staged.not_graded), grade.render_text(doc)
 
 
@@ -48,7 +48,7 @@ def test_an_instruction_file_read_whole_with_more_failing_lines_than_are_listed_
     assert "CLAUDE.md" in staged.cut_files and staged.not_graded == [] and staged.skipped == 0
     doc = grade.grade({"files_scanned": 1, "file_results": []}, None, date="2026-12-15", tool_version="9.9.9",
                       staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, checks=staged.checks, checks_read=staged.checks_read,
-                      not_graded=staged.not_graded, files_read=staged.read_files, cut_files=staged.cut_files)
+                      not_graded=staged.not_graded, files_read=staged.read_files, cut_lists=frozenset(staged.cut_lists))
     text = grade.render_text(doc)
     assert doc["read_counts"]["instruction_files_cut"] == 0 and TO_THE_END in text and NOT_ALL not in text
     row = next(r for r in doc["checks"] if r["key"] == "fetch_and_run")
