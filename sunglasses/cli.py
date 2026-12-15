@@ -5671,6 +5671,8 @@ def _emit(out, err):
     for stream, text in ((sys.stdout, out), (sys.stderr, err)):
         if not text:
             continue
+        if stream is None:
+            continue                                # a standard stream closed before the start (>&-) is a reader that is gone, like a closed pipe: the exit is never changed by it
         try:
             taken_all = _write_all(stream, text)
         except BrokenPipeError:
