@@ -1026,6 +1026,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         raise GradeInputError("the finished count must be a count")
     notes = _clean_notes(notes)
     not_graded = _clean_not_graded(not_graded)
+    cut_lists = frozenset((note, key, display_name(file)) for note, key, file in cut_lists)      # the rows carry the names the page prints; the collector kept the names on disk
     files_read_full = _clean_files_read(files_read)
     provenance = _clean_provenance(provenance)
     not_graded_files, not_graded_left = not_graded_by_kind(not_graded)
