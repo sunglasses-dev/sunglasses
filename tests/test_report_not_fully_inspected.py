@@ -218,7 +218,7 @@ def test_the_ring_names_what_the_score_counts(home):
     write_log(home, [row("allow", True, 0)])
     page = reporter.generate_report(DATE, as_html=True)
     assert ('<div class="score-label">Scan Read Score</div>\n'
-            '    <div class="score-sub">scans read whole, or ended in a block or quarantine decision</div>') in page
+            '    <div class="score-sub">scans read whole, or ended in a block or quarantine decision; older log rows without a read record count as read</div>') in page
 
 
 def test_a_log_with_no_lines_prints_no_report_and_so_no_score(home):
@@ -278,7 +278,10 @@ def test_a_line_without_the_completeness_field_is_read_by_its_kind(home):
     bare = {"ts": DATE + "T09:00:00", "decision": "allow_redacted", "is_clean": False, "severity": "review",
             "channel": "file", "latency_ms": 1, "findings_count": 1, "categories": ["c"], "finding_names": ["n"]}
     write_log(home, [bare])
-    assert '<div class="score-num">100%</div>' in reporter.generate_report(DATE, as_html=True)
+    page = reporter.generate_report(DATE, as_html=True)
+    assert '<div class="score-num">100%</div>' in page
+    # the 100% is a fallback for a row from an older log, and the caption beside it says so
+    assert '<div class="score-sub">%s</div>' % LEGACY_CAPTION in page
     unfinished = dict(bare, decision="allow", findings_count=0, categories=[], finding_names=[])
     write_log(home, [unfinished, dict(unfinished, is_clean=True)])
     assert '<div class="score-num">50%</div>' in reporter.generate_report(DATE, as_html=True)
@@ -426,6 +429,7 @@ def test_the_html_label_of_a_decision_claims_neither_a_stop_nor_a_removal(home, 
     assert "NEUTRALIZED" not in page and ">REDACTED<" not in page
 
 
+LEGACY_CAPTION = "scans read whole, or ended in a block or quarantine decision; older log rows without a read record count as read"
 OLD_WORDS = ("Attacks blocked", "Redacted & passed", "Without SUNGLASSES", "would have reached your agent", "PROTECTION ACTIVE",
              "Protection Score", "read whole or stopped", "NEUTRALIZED", "QUARANTINED", "Proof it works", "Daily Protection Report")
 
@@ -495,7 +499,7 @@ def test_every_visible_word_of_both_reports_is_pinned(home):
                         "Block decisions:      1", "Quarantine decisions: 1", "Flagged for review:   1", "Threats by category:"]
     assert body[-2:] == ["Data sent to anyone: 0 bytes. Everything stays local.", "Daily reports. Free. Forever."]
     shown = _visible_lines(reporter.generate_report(DATE, as_html=True))
-    for line in ("READ FROM THE SCAN LOG", "Scan Read Score", "scans read whole, or ended in a block or quarantine decision",
+    for line in ("READ FROM THE SCAN LOG", "Scan Read Score", "scans read whole, or ended in a block or quarantine decision; older log rows without a read record count as read",
                  "Block decisions with a pattern finding", "Quarantine decisions with a pattern finding", "Clean",
                  "block or quarantine decisions with a pattern finding in this log", "BLOCK DECISION", "QUARANTINE DECISION",
                  "FLAGGED FOR REVIEW"):
@@ -511,3 +515,21 @@ def test_the_report_command_help_says_scan_report():
     assert "Generate daily scan report" in out and "protection report" not in out.lower()
     out = subprocess.run([sys.executable, "-m", "sunglasses", "report", "--help"], capture_output=True, text=True).stdout
     assert "protection" not in out.lower()
+
+
+def test_each_tile_and_each_terminal_line_carries_its_own_number(home):
+    """Counts that differ, so a tile that shows another tile's number is caught: 2 block, 1 quarantine, 3 flagged, 1 clean."""
+    write_log(home, [row("block", True, 1), row("block", True, 2), row("quarantine", True, 1),
+                     row("allow_redacted", True, 1), row("allow_redacted", True, 1), row("allow_redacted", True, 1),
+                     row("allow", True, 0)])
+    page = reporter.generate_report(DATE, as_html=True)
+    tiles = re.findall(r'<div class="stat-num">([^<]*)</div><div class="stat-label">([^<]*)</div>', page)
+    assert tiles == [("7", "Scans"), ("2", "Block decisions with a pattern finding"),
+                     ("1", "Quarantine decisions with a pattern finding"), ("1", "Clean")], tiles
+    assert '<div class="impact-num">3</div>' in page
+    text = reporter.generate_report(DATE).splitlines()
+    wanted = ["  Scans today:        7", "  Clean passes:       1", "  Decisions on scans with a pattern finding:",
+              "    Block decisions:      2", "    Quarantine decisions: 1", "    Flagged for review:   3",
+              "  Avg scan time:      1.00ms"]
+    at = text.index(wanted[0])
+    assert text[at:at + 2] == wanted[:2] and text[at + 2:at + 6] == wanted[2:6] and wanted[6] in text

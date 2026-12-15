@@ -512,7 +512,7 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
       <div class="score-num">{score_shown}</div>
     </div>
     <div class="score-label">Scan Read Score</div>
-    <div class="score-sub">scans read whole, or ended in a block or quarantine decision</div>
+    <div class="score-sub">scans read whole, or ended in a block or quarantine decision; older log rows without a read record count as read</div>
   </div>
 
   <div class="stats">
