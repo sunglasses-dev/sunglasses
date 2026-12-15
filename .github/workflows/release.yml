@@ -316,14 +316,21 @@ jobs:
     # handshake) before anything is pushed. No new identity: the run's own token, `packages: write` on this
     # job alone, and no secret except that token. The job runs only after the upload to PyPI and nothing
     # waits for it. `continue-on-error` is on the JOB (never on a step), as in `registry` and `stats`: an
-    # image problem must not make a good upload read as a failed release; the job still shows red on the
-    # run page, and when a step fails the last step adds an `::error::` annotation (a timeout or a cancel
-    # shows the job red without it). `latest` moves only when the tag is PyPI's newest release.
+    # image problem must not make a good upload read as a failed release. When a step fails the last step
+    # adds an `::error::` annotation; a cancel, a timeout or a lost runner can stop the job without it, and
+    # between the version push and the latest push. `latest` moves only when PyPI names this tag as its newest
+    # release; the job runs one at a time across release runs, so the decision and the writes are not interleaved
+    # with another run's.
     # Guarded by tests/test_release_workflow.py.
     needs: pypi
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Two release runs never write the registry's tags at the same time: the decision about latest and the writes
+    # that follow it happen inside this one serialized job.
+    concurrency:
+      group: ghcr-image
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -403,8 +410,9 @@ jobs:
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release","version":"0"}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
             | docker run -i --rm "${IMAGE}:${VERSION}" mcp)" || { echo "::error::the image did not run as an MCP server"; exit 1; }
-          # The replies are read as JSON-RPC: id 1 answers with a result, and id 2 answers with a result whose tools hold
-          # a tool named exactly scan_text. An error reply never passes, whatever words it contains.
+          # The replies are read as JSON-RPC. Each request id is answered once; both replies carry jsonrpc 2.0; the reply to
+          # id 1 holds a result with a protocolVersion; the reply to id 2 holds a result whose tools hold a tool named
+          # exactly scan_text. An error reply for either id never passes, whatever words it contains.
           REPLIES="$replies" python3 - <<'PY' || { echo "::error::the MCP handshake through the image did not list a tool named scan_text"; exit 1; }
           import json, os, sys
           answers = {}
@@ -414,12 +422,15 @@ jobs:
               except ValueError:
                   continue
               if isinstance(message, dict) and "id" in message:
-                  answers[message["id"]] = message
-          first, second = answers.get(1), answers.get(2)
-          first_ok = isinstance(first, dict) and "error" not in first and isinstance(first.get("result"), dict)
-          tools = None
-          if isinstance(second, dict) and "error" not in second and isinstance(second.get("result"), dict):
-              tools = second["result"].get("tools")
+                  key = json.dumps(message["id"])
+                  if key in answers:
+                      sys.exit(1)
+                  answers[key] = message
+          first, second = answers.get("1"), answers.get("2")
+          def plain(message):
+              return isinstance(message, dict) and message.get("jsonrpc") == "2.0" and "error" not in message and isinstance(message.get("result"), dict)
+          first_ok = plain(first) and isinstance(first["result"].get("protocolVersion"), str) and first["result"]["protocolVersion"] != ""
+          tools = second["result"].get("tools") if plain(second) else None
           second_ok = isinstance(tools, list) and any(isinstance(t, dict) and t.get("name") == "scan_text" for t in tools)
           sys.exit(0 if first_ok and second_ok else 1)
           PY
@@ -449,6 +460,7 @@ jobs:
             echo "attempt ${attempt}: PyPI names ${newest} as newest, retrying in 30s"
             sleep 30
           done
+          # The version tag is pushed when PyPI names this release or a newer one; the loop above ends the job otherwise.
           docker push "${IMAGE}:${VERSION}"
           if [ "$move_latest" = yes ]; then
             docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"

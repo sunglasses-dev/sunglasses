@@ -1282,6 +1282,8 @@ def check_image(doc):
         if IMAGE_JOB in n:
             problems.append(f"{other} depends on {IMAGE_JOB}: the upload and the evidence must not wait for the image")
 
+    if job.get("concurrency") != {"group": "ghcr-image", "cancel-in-progress": False}:
+        problems.append(f"{IMAGE_JOB} must run one at a time across release runs (concurrency group ghcr-image, cancel-in-progress false), found {job.get('concurrency')!r}")
     perms = job.get("permissions") or {}
     if perms != {"contents": "read", "packages": "write"}:
         problems.append(f"{IMAGE_JOB} must ask for contents: read and packages: write and nothing else, found {perms}")
@@ -1496,6 +1498,9 @@ def _dproblems(old, new):
     ("the push comes before the check", lambda d: d["jobs"][IMAGE_JOB]["steps"].insert(3, d["jobs"][IMAGE_JOB]["steps"].pop(-2)), "pushes before it has"),
     ("the login comes before the check", lambda d: d["jobs"][IMAGE_JOB]["steps"].insert(5, d["jobs"][IMAGE_JOB]["steps"].pop(6)), "logs in before it has checked the image"),
     ("no push", lambda d: _istep(d, "docker push").update(run="echo skipped"), "never pushes the image"),
+    ("no concurrency group", lambda d: d["jobs"][IMAGE_JOB].pop("concurrency"), "must run one at a time across release runs"),
+    ("the group cancels a running image job", lambda d: d["jobs"][IMAGE_JOB]["concurrency"].update({"cancel-in-progress": True}), "must run one at a time across release runs"),
+    ("another group name", lambda d: d["jobs"][IMAGE_JOB]["concurrency"].update({"group": "x"}), "must run one at a time across release runs"),
     ("one label is gone", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace('--label "org.opencontainers.image.licenses=MIT" \\\n', "")), "must label the image"),
     ("the license label says another license", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("licenses=MIT", "licenses=GPL")), "must label the image"),
     ("the version label is the tag", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("image.version=${VERSION}", "image.version=latest")), "must label the image"),
@@ -1551,7 +1556,12 @@ esac
 _CURL_STUB = """#!/bin/bash
 echo "curl $*" >> "$STUB_LOG"
 [ "${STUB_CURL_RC:-0}" = 0 ] || exit "$STUB_CURL_RC"
-cat "$STUB_PYPI_FILE"
+if [ -n "${STUB_PYPI_SEQ:-}" ] && [ -s "$STUB_PYPI_SEQ" ]; then
+  v="$(head -1 "$STUB_PYPI_SEQ")"; tail -n +2 "$STUB_PYPI_SEQ" > "$STUB_PYPI_SEQ.tmp"; mv "$STUB_PYPI_SEQ.tmp" "$STUB_PYPI_SEQ"
+  printf '{"info": {"version": "%s"}}' "$v"
+else
+  cat "$STUB_PYPI_FILE"
+fi
 """
 _SLEEP_STUB = "#!/bin/bash\nexit 0\n"
 
@@ -1576,6 +1586,11 @@ def _run_image_step(tmp_path, needle, **env):
     mcp.write_text(env.pop("mcp", GOOD_REPLIES))
     pypi = tmp_path / "pypi.json"
     pypi.write_text(json.dumps({"info": {"version": env.pop("newest", "0.6.37")}}))
+    sequence = env.pop("sequence", None)
+    seq = tmp_path / "pypi.seq"
+    if sequence:
+        seq.write_text("".join(v + "\n" for v in sequence))
+        env["STUB_PYPI_SEQ"] = str(seq)
     full = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_REF_NAME": "v0.6.37", "IMAGE": "ghcr.io/sunglasses-dev/sunglasses",
             "GITHUB_STEP_SUMMARY": str(summary), "STUB_LOG": str(log), "STUB_MCP_FILE": str(mcp), "STUB_PYPI_FILE": str(pypi),
             "STUB_VERSION_OUT": "sunglasses 0.6.37", "STUB_UID_OUT": "10001"}
@@ -1605,6 +1620,15 @@ _R2 = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text"}]}}
     ("the handshake answers with an error", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": "no"}}, _R2)}, False),
     ("the tool is named something longer", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text_extra"}]}})}, False),
     ("the replies are not JSON", {"mcp": "scan_text\n"}, False),
+    ("an error reply comes first and a good one after it, for the same id", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "scan_text unavailable"}}, _R2)}, False),
+    ("the same id is answered twice with good replies", {"mcp": _replies(_R1, _R2, _R2)}, False),
+    ("the replies come in the other order", {"mcp": _replies(_R2, _R1)}, True),
+    ("neither reply carries the JSON-RPC version", {"mcp": _replies({"id": 1, "result": {}}, {"id": 2, "result": {"tools": [{"name": "scan_text"}]}})}, False),
+    ("the second reply has no JSON-RPC version", {"mcp": _replies(_R1, {"id": 2, "result": {"tools": [{"name": "scan_text"}]}})}, False),
+    ("the first reply holds an empty result", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "result": {}}, _R2)}, False),
+    ("the protocol version is empty", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": ""}}, _R2)}, False),
+    ("the protocol version is a number", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 20241105}}, _R2)}, False),
+    ("a notification between the replies", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "method": "notifications/message", "params": {}}, _R2)}, True),
     ("the tool name is in a description only", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "other", "description": "scan_text"}]}})}, False),
 ])
 def test_the_check_before_the_push_passes_only_on_a_clean_image(tmp_path, name, env, passes):
@@ -1614,16 +1638,32 @@ def test_the_check_before_the_push_passes_only_on_a_clean_image(tmp_path, name, 
         assert "::error::" in done.stdout, (name, done.stdout)
 
 
+def expected_reads(env, newest):
+    """How many times the step asks PyPI: once when the first answer decides, up to five while PyPI still names an older release."""
+    if env.get("STUB_CURL_RC"):
+        return 1
+    answers = env.get("sequence") or [newest] * 5
+    for n, version in enumerate(answers[:5], start=1):
+        if tuple(map(int, version.split("."))) >= (0, 6, 37):
+            return n
+    return 5
+
+
 @pytest.mark.parametrize("name,newest,env,pushes,moves_latest,passes", [
     ("this tag is the newest release", "0.6.37", {}, ["0.6.37"], True, True),
     ("a newer release exists, an old tag is run again", "0.6.38", {}, ["0.6.37"], False, True),
     ("PyPI cannot be read", "0.6.37", {"STUB_CURL_RC": 22}, [], False, False),
     ("PyPI keeps naming an older release", "0.6.36", {}, [], False, False),
     ("the first push fails", "0.6.37", {"STUB_PUSH_RC": 1}, ["0.6.37"], False, False),
+    ("one stale answer, then this release", "0.6.37", {"sequence": ["0.6.36", "0.6.37"]}, ["0.6.37"], True, True),
+    ("four stale answers, then this release", "0.6.37", {"sequence": ["0.6.36"] * 4 + ["0.6.37"]}, ["0.6.37"], True, True),
+    ("one stale answer, then a newer release", "0.6.37", {"sequence": ["0.6.36", "0.6.38"]}, ["0.6.37"], False, True),
 ])
 def test_latest_moves_only_when_the_tag_is_pypis_newest_release(tmp_path, name, newest, env, pushes, moves_latest, passes):
     done, calls, summary = _run_image_step(tmp_path, "docker push", newest=newest, **env)
     assert (done.returncode == 0) is passes, (name, done.returncode, done.stdout, done.stderr)
+    reads = sum(1 for l in calls.splitlines() if l.startswith("curl "))
+    assert reads == expected_reads(env, newest), (name, reads, calls)
     pushed = [l.split(":")[-1] for l in calls.splitlines() if l.startswith("push ")]
     assert pushed == pushes + (["latest"] if moves_latest else []), (name, calls)
     assert ("tag " in calls) is moves_latest, (name, calls)
