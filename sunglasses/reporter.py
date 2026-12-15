@@ -1,7 +1,7 @@
 """
-SUNGLASSES Daily Protection Report — Proof it works.
+SUNGLASSES Daily Scan Report — what the local scan log holds.
 
-Logs every scan locally. Generates daily reports showing what was blocked.
+Logs every scan locally. Generates daily reports showing the decisions each scan returned.
 Zero cloud. Zero data sent anywhere. Free. Forever.
 
 Usage:
@@ -190,7 +190,8 @@ def _row_kind(e: dict) -> str:
 
 
 # The word each decision carries in the report. A decision this table does not know prints as itself.
-_HTML_LABEL = {"block": "NEUTRALIZED", "quarantine": "QUARANTINED", "allow_redacted": "REDACTED"}
+# The report only reads a log: the library stops nothing and removes nothing by itself, so the words say what the decision is.
+_HTML_LABEL = {"block": "BLOCK DECISION", "quarantine": "QUARANTINE DECISION", "allow_redacted": "FLAGGED FOR REVIEW"}
 
 
 def _label(e: dict, html: bool = False) -> str:
@@ -208,7 +209,7 @@ def _end_text(e: dict) -> str:
 
 
 def generate_report(date: Optional[str] = None, as_html: bool = False) -> str:
-    """Generate a daily protection report from local scan logs."""
+    """Generate a daily report of the decisions in the local scan logs."""
     if date is None:
         date = datetime.now().strftime("%Y-%m-%d")
 
@@ -274,18 +275,19 @@ def generate_report(date: Optional[str] = None, as_html: bool = False) -> str:
     lines = []
     lines.append("")
     lines.append("  ╔══════════════════════════════════════════════════╗")
-    lines.append("  ║       SUNGLASSES — Daily Protection Report      ║")
+    lines.append("  ║         SUNGLASSES — Daily Scan Report          ║")
     lines.append("  ╚══════════════════════════════════════════════════╝")
     lines.append(f"  Date: {date}")
     lines.append("")
     lines.append(f"  Scans today:        {total}")
-    lines.append(f"  Attacks blocked:    {blocked}")
-    lines.append(f"  Quarantined:        {quarantined}")
     lines.append(f"  Clean passes:       {clean}")
     if not_inspected:
         lines.append(f"  Not fully inspected: {len(not_inspected)}")
+    lines.append("  Decisions on scans with a pattern finding:")
+    lines.append(f"    Block decisions:      {blocked}")
+    lines.append(f"    Quarantine decisions: {quarantined}")
     if redacted:
-        lines.append(f"  Redacted & passed:  {redacted}")
+        lines.append(f"    Flagged for review:   {redacted}")
     lines.append(f"  Avg scan time:      {avg_latency:.2f}ms")
     lines.append("")
 
@@ -315,9 +317,6 @@ def generate_report(date: Optional[str] = None, as_html: bool = False) -> str:
             lines.append(f"    ... and {len(not_inspected) - 10} more")
         lines.append("")
 
-    lines.append(f"  Without SUNGLASSES: {blocked + quarantined} attack(s)")
-    lines.append(f"  would have reached your agent undetected.")
-    lines.append("")
     lines.append("  Data sent to anyone: 0 bytes. Everything stays local.")
     lines.append("  Daily reports. Free. Forever.")
     lines.append("")
@@ -498,7 +497,7 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
   <div class="header">
     <div class="header-top">
       <div class="logo">SUNGLASSES</div>
-      <div class="status"><span class="status-dot"></span>PROTECTION ACTIVE</div>
+      <div class="status"><span class="status-dot"></span>READ FROM THE SCAN LOG</div>
     </div>
     <div class="title">Threat Intelligence Report</div>
     <div class="subtitle">{date} &middot; Generated locally &middot; 0 bytes transmitted</div>
@@ -512,14 +511,14 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
       </svg>
       <div class="score-num">{score_shown}</div>
     </div>
-    <div class="score-label">Protection Score</div>
-    <div class="score-sub">scans read whole or stopped</div>
+    <div class="score-label">Scan Read Score</div>
+    <div class="score-sub">scans read whole, or ended in a block or quarantine decision; older log rows without a read record count as read</div>
   </div>
 
   <div class="stats">
     <div class="stat stat-white"><div class="stat-num">{total}</div><div class="stat-label">Scans</div></div>
-    <div class="stat stat-red"><div class="stat-num">{blocked}</div><div class="stat-label">Blocked</div></div>
-    <div class="stat stat-yellow"><div class="stat-num">{quarantined}</div><div class="stat-label">Quarantined</div></div>
+    <div class="stat stat-red"><div class="stat-num">{blocked}</div><div class="stat-label">Block decisions with a pattern finding</div></div>
+    <div class="stat stat-yellow"><div class="stat-num">{quarantined}</div><div class="stat-label">Quarantine decisions with a pattern finding</div></div>
     <div class="stat stat-green"><div class="stat-num">{clean}</div><div class="stat-label">Clean</div></div>
   </div>
 
@@ -536,7 +535,7 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
 
   <div class="impact">
     <div class="impact-num">{threat_count}</div>
-    <div class="impact-label">attack{"s" if threat_count != 1 else ""} would have reached your agent without SUNGLASSES</div>
+    <div class="impact-label">block or quarantine decision{"s" if threat_count != 1 else ""} with a pattern finding in this log</div>
   </div>
 
 
