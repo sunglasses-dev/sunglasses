@@ -116,12 +116,15 @@ def test_a_fault_at_each_call_of_the_page_step_never_takes_the_grade_away_or_mak
         lost = [name for name in asked if asked[name] not in here]
         code = code or 0
         assert "Traceback" not in err, (kind, at, err[-300:])
-        assert code == (4 if lost else base_code), (kind, at, code, base_code, lost)
+        # A call of the emit step that raises on standard output's flush is a write that raised: with --json the run ends 4 and standard error says
+        # so (the document on the stream carries the grade's own code, and the sentence says why the command's code is 4).
+        flush_raised = "--json" in KINDS[kind][1] and "the output stream raised an error while the document was written" in err
+        assert code == (4 if lost or flush_raised else base_code), (kind, at, code, base_code, lost)
         assert here == sorted(asked[name] for name in asked if name not in lost), (kind, at, here)
         if "--json" in KINDS[kind][1]:
             if out.strip():
                 doc = json.loads(out)
-                assert (doc.get("exit") or {}).get("code", code) == code or doc.get("paid_format"), (kind, at, code, doc.get("exit"))
+                assert (doc.get("exit") or {}).get("code", code) == (base_code if flush_raised else code) or doc.get("paid_format"), (kind, at, code, doc.get("exit"))
                 if lost and doc.get("exit"):
                     assert doc["exit"]["code"] == 4 and doc["exit"].get("not_written"), (kind, at)
             else:

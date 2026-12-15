@@ -5525,6 +5525,15 @@ def _short_line(doc, facts):
         return "Sunglasses grade: the page could not be made."
 
 
+def _delivery_line(doc):
+    """The line on standard error when the output stream took nothing more and raised nothing: the result, and that the document was not delivered."""
+    try:
+        head = f"Sunglasses grade {str(doc['letter'])[:2]} ({str(doc['score'])[:8]})"
+    except Exception:
+        head = "Sunglasses grade"
+    return f"{head}: the output stream took nothing more, so the document on it was not delivered whole (exit {REPORT_NOT_WRITTEN}).\n"
+
+
 def _pages(args, doc, facts, report, badge):
     """The free grade's page, or when it cannot be made the one fixed line: a fault while the page is made never takes the grade away."""
     try:
@@ -5651,7 +5660,9 @@ def _write_all(stream, text, raised=None):
             taken = stream.write(piece)
         except BrokenPipeError:
             raise
-        except UnicodeEncodeError:
+        except UnicodeEncodeError as fault:
+            if raised is not None:
+                raised.append(fault)                # the stream could not take the letters as they are: the document on it is not the document
             enc = getattr(stream, "encoding", None) or "ascii"
             try:
                 safe = piece.encode(enc, "backslashreplace").decode(enc, "replace")
@@ -5713,8 +5724,11 @@ def _emit(out, err, raised=None):
             stream.flush()
         except BrokenPipeError:
             _stream_gone(stream)
-        except Exception:
-            pass
+        except Exception as fault:
+            # A flush that raises is a write that raised: what sat in the buffer did not reach the reader. Only standard output carries the
+            # document, so only its flush is counted, and only when something was sent to it.
+            if raised is not None and stream is sys.stdout and out and stream is not None:
+                raised.append(fault)
     return whole
 
 
@@ -5867,7 +5881,9 @@ def cmd_grade(args):
             else:
                 lost = _lost_names(made) + ("output",)
                 short = {"short": _short_line(doc, facts), "code": facts["code"], "letter": str(doc["letter"])[:2], "score": doc["score"]}
-                _emit(*_short_output(args, short, lost))
+                small, _ = _short_output(args, short, lost)
+                # The page was made; the stream it was sent to took nothing more. Standard error, the stream that works, names that.
+                _emit(small, _delivery_line(doc))
         except Exception:
             pass
         return REPORT_NOT_WRITTEN

@@ -177,3 +177,119 @@ def test_a_plain_error_after_a_part_leaves_the_exit_of_the_page_for_a_person_alo
     _, base_code = _healthy(monkeypatch, tmp_path, accented)
     code, err = _run(monkeypatch, tmp_path, accented, _PlainAfterPart(1000))
     assert code == base_code and SENTENCE not in err
+
+
+class _FlushRaises:
+    """Takes every write whole and raises when it is flushed: the document sits in a buffer that never reaches the reader."""
+    encoding = "utf-8"
+
+    def __init__(self, fault):
+        self.fault, self.got = fault, ""
+
+    def write(self, text):
+        self.got += text
+        return len(text)
+
+    def flush(self):
+        raise self.fault
+
+
+@pytest.mark.parametrize("fault", [OSError(5, "no space"), BlockingIOError(11, "would block")], ids=["oserror", "blocking"])
+def test_a_flush_that_raises_ends_a_json_run_4_and_says_so(monkeypatch, tmp_path, accented, fault):
+    code, err = _run(monkeypatch, tmp_path, accented, _FlushRaises(fault), "--json")
+    assert code == 4 and SENTENCE in err and err.count("exit 4") == 1
+
+
+def test_a_flush_that_works_leaves_the_exit_of_a_json_run_alone(monkeypatch, tmp_path, accented):
+    whole, base_code = _healthy(monkeypatch, tmp_path, accented, "--json")
+
+    class _FlushFine(_FlushRaises):
+        def flush(self):
+            pass
+
+    stream = _FlushFine(None)
+    code, err = _run(monkeypatch, tmp_path, accented, stream, "--json")
+    assert code == base_code and stream.got == whole and SENTENCE not in err
+
+
+def test_a_flush_to_a_reader_that_is_gone_keeps_the_grades_code(monkeypatch, tmp_path, accented):
+    _, base_code = _healthy(monkeypatch, tmp_path, accented, "--json")
+    code, err = _run(monkeypatch, tmp_path, accented, _FlushRaises(BrokenPipeError(32, "closed")), "--json")
+    assert code == base_code and SENTENCE not in err
+
+
+def test_a_flush_that_raises_leaves_the_exit_of_the_page_for_a_person_alone(monkeypatch, tmp_path, accented):
+    _, base_code = _healthy(monkeypatch, tmp_path, accented)
+    code, err = _run(monkeypatch, tmp_path, accented, _FlushRaises(OSError(5, "no space")))
+    assert code == base_code and SENTENCE not in err
+
+
+class _TakesNothingAndSaysSo:
+    """A stream whose write says it took no characters, every time, and raises nothing."""
+    encoding = "utf-8"
+
+    def write(self, text):
+        return 0
+
+    def flush(self):
+        pass
+
+
+def test_a_stream_that_takes_nothing_is_named_on_standard_error_as_an_output_that_was_not_delivered(monkeypatch, tmp_path, accented):
+    code, err = _run(monkeypatch, tmp_path, accented, _TakesNothingAndSaysSo(), "--json")
+    assert code == 4 and err.count("exit 4") == 1
+    assert "the output stream took nothing more" in err and "not delivered" in err
+    assert "the page could not be made" not in err, "the page was made: it is the delivery that failed"
+    assert "Sunglasses grade " in err, "the result is still on the stream that works"
+
+
+class _StrictAscii:
+    """A stream whose encoding is ASCII and strict: a write with a letter outside ASCII raises UnicodeEncodeError and takes nothing."""
+    encoding = "ascii"
+
+    def __init__(self):
+        self.got = ""
+
+    def write(self, text):
+        text.encode("ascii")
+        self.got += text
+        return len(text)
+
+    def flush(self):
+        pass
+
+
+@pytest.fixture
+def beyond_ascii(tmp_path):
+    """A folder with a letter outside ASCII in a name, and the report file the paid page is made for: the licensed document carries the name."""
+    root = tmp_path / "proj"
+    for n in range(3):
+        path = root / ".claude" / "skills" / ("\U0001f600-%02d" % n) / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("# S\n\nRun the tests before you commit.\n", encoding="utf-8")
+    return root
+
+
+def test_an_encoding_error_on_standard_output_is_a_raised_write_for_a_json_run(monkeypatch, tmp_path, beyond_ascii):
+    stream = _StrictAscii()
+    code, err = _run(monkeypatch, tmp_path, beyond_ascii, stream, "--json", "--report", str(tmp_path / "report.json"))
+    assert code == 4 and SENTENCE in err and err.count("exit 4") == 1
+
+
+def test_an_encoding_error_leaves_the_exit_of_the_page_for_a_person_alone_and_still_shows_the_page(monkeypatch, tmp_path, beyond_ascii):
+    _, base_code = _healthy(monkeypatch, tmp_path, beyond_ascii, "--report", str(tmp_path / "base.json"))
+    stream = _StrictAscii()
+    code, err = _run(monkeypatch, tmp_path, beyond_ascii, stream, "--report", str(tmp_path / "report.json"))
+    assert code == base_code and SENTENCE not in err and stream.got.startswith("Sunglasses grade")
+
+
+def test_a_json_document_that_needs_no_letter_outside_ascii_ends_with_the_grades_code_on_a_strict_stream(monkeypatch, tmp_path):
+    root = tmp_path / "plain"
+    path = root / ".claude" / "skills" / "tests" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("# S\n\nRun the tests before you commit.\n", encoding="utf-8")
+    whole, base_code = _healthy(monkeypatch, tmp_path, root, "--json", "--report", str(tmp_path / "base.json"))
+    assert whole.isascii()
+    stream = _StrictAscii()
+    code, err = _run(monkeypatch, tmp_path, root, stream, "--json", "--report", str(tmp_path / "report.json"))
+    assert code == base_code and stream.got.isascii() and json.loads(stream.got)["letter"] and SENTENCE not in err
