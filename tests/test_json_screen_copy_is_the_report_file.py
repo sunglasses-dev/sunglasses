@@ -17,7 +17,13 @@ from test_json_on_a_stream_that_cannot_hold_a_letter import ARGS, LETTERS, _Byte
 from sunglasses import attest, cli  # noqa: E402
 from sunglasses.receipts import keys  # noqa: E402
 
-WIDE = "\U0001f600" * 120          # a name of letters that JSON spells as six characters each
+WIDE = "\U0001f600" * 60           # a name of letters that JSON spells as twelve characters each (a surrogate pair); 240 bytes, so it fits the 255 a Linux file name may have
+
+
+def test_every_name_these_tests_give_a_folder_fits_a_linux_file_name():
+    """A file name may be 255 bytes on Linux. The first version of WIDE was 480 and passed on a Mac and failed on the runners."""
+    for name in (WIDE, *LETTERS.values()):
+        assert len(name.encode("utf-8")) <= 255, len(name.encode("utf-8"))
 
 
 def _run(monkeypatch, tmp_path, name, encoding, label, cap=None):

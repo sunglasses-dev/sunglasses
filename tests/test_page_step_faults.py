@@ -235,9 +235,9 @@ def test_ctrl_c_is_one_line_and_no_traceback_and_leaves_nothing(monkeypatch, tmp
     assert not report.exists() and (not badge.exists() or badge.read_text().startswith("<svg"))          # a file that was whole before the interrupt stays whole
 
 
-def test_the_help_says_what_ctrl_c_does_and_what_a_kill_signal_leaves(capsys):
+def test_the_help_says_what_ctrl_c_does_and_what_a_kill_signal_leaves(capsys, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", "--help"])
     with pytest.raises(SystemExit):
-        sys.argv = ["sunglasses", "grade", "--help"]
         cli.main()
     text = " ".join(capsys.readouterr().out.split())
     assert "Once the grade has started, Ctrl-C ends the run with one line and no traceback, exit 130" in text

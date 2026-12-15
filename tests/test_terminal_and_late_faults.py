@@ -209,9 +209,9 @@ def test_an_interrupt_ends_the_run_with_130_and_an_exit_passes_through_and_neith
     assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []
 
 
-def test_the_help_says_a_whole_file_is_never_called_not_written_and_what_ctrl_c_does(capsys):
+def test_the_help_says_a_whole_file_is_never_called_not_written_and_what_ctrl_c_does(capsys, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", "--help"])
     with pytest.raises(SystemExit):
-        sys.argv = ["sunglasses", "grade", "--help"]
         cli.main()
     text = " ".join(capsys.readouterr().out.split())
     assert "one that is whole on disk is never called not written" in text and "Once the grade has started, Ctrl-C ends the run with one line and no traceback, exit 130" in text

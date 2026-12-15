@@ -5,6 +5,7 @@ a name of its own, not as an agent config that the page says is not present; the
 list is."""
 import json
 import os
+import subprocess
 import sys
 
 import pytest
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sunglasses import grade, grade_inputs as gi, report_summary  # noqa: E402
-from test_grade_agent_places import _folder, _grade_cli  # noqa: E402
+from test_grade_agent_places import _folder, _grade_cli, tg  # noqa: E402
 from test_grade_cut_counts_and_lists import CLEAN, SETTINGS, _prose, _settings  # noqa: E402
 
 TO_THE_END = "instruction file(s) and skill(s) to the end"
@@ -24,6 +25,22 @@ LIST = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = https://example.invalid/a
 def _text_and_doc(root):
     code, doc, named = _grade_cli(root)
     return code, doc, named, grade.render_text(doc)
+
+
+def _patient_text_and_doc(root, seconds=150.0):
+    """`_text_and_doc` in a child process whose time limit for the checks of one file is `seconds` instead of 10.
+
+    The rows that use it hold a 1.2 MB file. The checks take 5 s of it on a Mac and more than 10 s on a loaded runner, and then the
+    grade says, rightly, that the file was not finished in time and exits 3. That limit is not what those rows are about."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(grade.__file__)))
+    code = ("import sys; sys.path.insert(0, %r); import sunglasses.grade_checks as gc; gc.CHILD_SECONDS = %r; from sunglasses.cli import main; "
+            "sys.argv = ['sunglasses', 'grade', %r, '--no-machine', '--json', '--date', %r]; raise SystemExit(main())"
+            % (here, seconds, str(root), tg.DATE))
+    done = subprocess.run([sys.executable, "-I", "-c", code], env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+                          capture_output=True, text=True, timeout=600, cwd=str(root.parent))
+    assert done.returncode in (0, 1, 3), (done.returncode, done.stderr[-300:])
+    doc = json.loads(done.stdout)
+    return done.returncode, doc, {(e["file"], e["reason"]) for e in doc["not_graded"]["files"]}, grade.render_text(doc)
 
 
 def _in_process(root, tmp_path):
@@ -155,7 +172,7 @@ def _first_line(text):
 
 @pytest.mark.parametrize("n", [9_999, 10_000, 10_001, 12_000])
 def test_an_instruction_file_with_ten_thousand_failing_lines_gives_the_exit_of_one_with_fewer(tmp_path, n):
-    code, doc, named, text = _text_and_doc(_folder(tmp_path, {"CLAUDE.md": _prose(n)}))
+    code, doc, named, text = _patient_text_and_doc(_folder(tmp_path, {"CLAUDE.md": _prose(n)}))
     assert code == 0 and not named and doc["not_graded"]["count"] == 0 and doc["scanned"]["files_skipped"] == 0
     assert doc["exit"]["incomplete"] is False and "not graded" not in _first_line(text) and TO_THE_END in text and NOT_ALL not in text
     row = next(r for r in doc["checks"] if r["key"] == "fetch_and_run")
@@ -163,9 +180,20 @@ def test_an_instruction_file_with_ten_thousand_failing_lines_gives_the_exit_of_o
     assert "Not graded" not in text
 
 
+def test_a_file_the_checks_cannot_finish_in_the_time_they_are_given_is_what_exits_3():
+    """The control of the rows above: with a half second for the file, the grade names it as not finished and exits 3; with the time it
+    needs, the same file exits 0. So a 3 there is a matter of time, which is why those rows lift the limit."""
+    import tempfile
+    from pathlib import Path
+    root = _folder(Path(tempfile.mkdtemp()), {"CLAUDE.md": _prose(12_000)})
+    short = _patient_text_and_doc(root, seconds=0.5)
+    assert short[0] == 3 and short[2] == {("CLAUDE.md", "checks_timed_out")}
+    assert _patient_text_and_doc(root)[0] == 0
+
+
 @pytest.mark.parametrize("n", [9_999, 10_000, 12_000])
 def test_a_settings_file_with_ten_thousand_failing_lines_gives_the_exit_of_one_with_fewer(tmp_path, n):
-    code, doc, named, text = _text_and_doc(_folder(tmp_path, {"CLAUDE.md": CLEAN, SETTINGS: _settings(n)}))
+    code, doc, named, text = _patient_text_and_doc(_folder(tmp_path, {"CLAUDE.md": CLEAN, SETTINGS: _settings(n)}))
     assert code == 0 and not named and doc["not_graded"]["count"] == 0 and doc["exit"]["incomplete"] is False
     assert "not graded" not in _first_line(text) and "Not graded" not in text
 
