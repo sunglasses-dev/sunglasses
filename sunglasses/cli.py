@@ -5043,7 +5043,11 @@ def _write_badge(path, text, graded_folder=None):
     made = False
     try:
         _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_NOFOLLOW if sys.platform != "win32" else 0), 0o600, dir_fd=folder)
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_NOFOLLOW if sys.platform != "win32" else 0), 0o600, dir_fd=folder)
+        except FileExistsError:
+            _forget_temporary(os.path.dirname(absolute), temporary)      # that exact name was already there: the file is not ours, and the sweep must not touch it
+            raise
         made = True
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
@@ -5288,7 +5292,11 @@ def _write_report_file(path, paid, graded_folder=None):
 
     try:
         _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=folder)
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=folder)
+        except FileExistsError:
+            _forget_temporary(os.path.dirname(absolute), temporary)      # that exact name was already there: the file is not ours, and the sweep must not touch it
+            raise
         try:
             try:
                 view = data
@@ -5373,6 +5381,14 @@ _OUR_TEMPORARIES = []        # (folder, name) of each temporary file this run ma
 def _note_temporary(folder, name):
     """Remember one temporary file this run made, by its folder and exact name."""
     _OUR_TEMPORARIES.append((folder, name))
+
+
+def _forget_temporary(folder, name):
+    """Take back a note: the name was noted before the file was made, and making it failed because something already held that exact name."""
+    try:
+        _OUR_TEMPORARIES.remove((folder, name))
+    except ValueError:
+        pass
 
 
 def _remove_our_temporaries():

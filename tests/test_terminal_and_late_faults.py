@@ -121,6 +121,34 @@ def test_a_neighbour_of_the_same_pattern_survives_an_interrupt_while_our_own_tem
     assert code == 130 and sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".tmp") == sorted(neighbours)
 
 
+FIXED_RANDOM = "010101010101"
+
+
+def _the_name_a_writer_will_make(which):
+    return (".sunglasses-report-%d-%s.tmp" if which == "report" else ".grade-badge-%d-%s.tmp") % (os.getpid(), FIXED_RANDOM)
+
+
+@pytest.mark.parametrize("kind", ["file", "link"])
+@pytest.mark.parametrize("which", ["badge", "report"])
+def test_a_neighbour_that_holds_the_exact_name_of_the_temporary_is_not_removed_when_the_make_fails_because_it_exists(monkeypatch, tmp_path, project, which, kind):
+    """The name is noted before the file is made. When the make fails because that exact name exists, the file is not ours: the note is forgotten,
+    and nothing the run does afterwards removes it. The random part of the name is fixed here so a neighbour can hold it."""
+    keys.init(tmp_path / "home")
+    target = tmp_path / ("g.svg" if which == "badge" else "report.json")
+    held = tmp_path / _the_name_a_writer_will_make(which)
+    kept = tmp_path / "kept.txt"
+    kept.write_text("not ours")
+    if kind == "file":
+        held.write_text("not ours")
+    else:
+        held.symlink_to(kept)
+    monkeypatch.setattr(cli.os, "urandom", lambda n: b"\x01" * n)
+    argv = [str(project), "--no-machine", "--date", "2026-12-15", "--" + which, str(target)]
+    _run(monkeypatch, tmp_path, _unlocked(), *argv)
+    assert os.path.lexists(held), "the neighbour that held the name was removed"
+    assert kept.read_text() == "not ours" and (kind == "link" and held.is_symlink() or kind == "file" and held.read_text() == "not ours")
+
+
 @pytest.mark.parametrize("signal", [KeyboardInterrupt(), SystemExit(9)], ids=["interrupt", "exit"])
 @pytest.mark.parametrize("which", ["badge", "report"])
 def test_an_interrupt_ends_the_run_with_130_and_an_exit_passes_through_and_neither_leaves_part_of_a_file(monkeypatch, tmp_path, project, signal, which):
