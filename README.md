@@ -1217,6 +1217,9 @@ sunglasses install github --config ~/some/other.json
 # Put it back. Byte-for-byte when the file has not changed since.
 sunglasses uninstall github
 
+# If you installed with --config, name the same file to put it back.
+sunglasses uninstall github --config ~/some/other.json
+
 # Ask what is actually wired. Reads ./.mcp.json and ~/.claude.json.
 sunglasses doctor
 
@@ -1244,10 +1247,10 @@ verifiable)**, because no route of yours has been verified.
 ```
   Self-test PASSED deadline 20 ms measured against a 2250 ms bound
     self-test passed; no route to verify
+    The scanner needs no wrapped server. Run sunglasses scan <file> on any file.
 
   Servers
     DIRECT     notes  (config)
-
   ROUTE_UNVERIFIED  exit 3
 ```
 
@@ -1313,8 +1316,8 @@ nothing rather than writing bytes it cannot verify.
 not exist and it refuses, naming the file.
 
 ```
-SUNGLASSES install failed — cannot read /path/to/.mcp.json: [Errno 2] No such file or directory
-target: /path/to/.mcp.json
+SUNGLASSES install failed — no MCP config file was found at /path/to/.mcp.json. This command changed nothing.
+run it in the folder that holds your project's .mcp.json, or name the file with --config <path>
 ```
 
 A client's server list is that client's file. Creating one from a guess would
