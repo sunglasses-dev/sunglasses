@@ -804,7 +804,7 @@ def test_the_readme_line_shows_the_badge_and_links_to_the_report_card():
     doc = _grade(CLEAN)
     assert grade.badge_markdown(doc, "docs/grade badge.svg") == (
         "[![Sunglasses grade A](docs/grade%20badge.svg)](https://sunglasses.dev/report-card)")
-    assert grade.badge_markdown(doc, "a\\b.svg").startswith("[![Sunglasses grade A](a/b.svg)]")
+    assert grade.badge_markdown(doc, "a\\b.svg").startswith("[![Sunglasses grade A](a/b.svg)]" if os.sep == "\\" else "[![Sunglasses grade A](a%5Cb.svg)]")
     assert grade.badge_markdown(doc, "x).svg") == "[![Sunglasses grade A](x%29.svg)](https://sunglasses.dev/report-card)"
 
 

@@ -1300,8 +1300,11 @@ def render_badge(doc):
 
 def badge_markdown(doc, reference):
     """The one README line that shows the badge and links to the report card page."""
+    import os
     from urllib.parse import quote
-    return "[![Sunglasses grade %s](%s)](%s)" % (doc["letter"], quote(reference.replace("\\", "/"), safe="/._-~"), BADGE_LINK)
+    if os.sep == "\\":                    # only where a backslash is the separator does it become a slash; elsewhere it is a letter of the name
+        reference = reference.replace("\\", "/")
+    return "[![Sunglasses grade %s](%s)](%s)" % (doc["letter"], quote(reference, safe="/._-~"), BADGE_LINK)
 
 
 def _canonical(obj):
