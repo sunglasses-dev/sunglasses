@@ -57,7 +57,7 @@ def test_the_paid_page_says_at_least_when_the_one_kept_line_is_a_floor(monkeypat
     out, report = _paid(monkeypatch, tmp_path, 4, 0)
     fix = next(f for f in report["check_fixes"] if f.get("lines_at_least"))
     assert fix["lines_not_shown"] == 0
-    assert "These lines are at least those that failed." in out and "more were not kept" not in out
+    assert "At least these lines failed." in out and "more were not kept" not in out
     assert "at least these lines" in _line(out, "FAIL")                          # the paid page opens with the same free page
 
 

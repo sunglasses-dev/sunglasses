@@ -54,13 +54,13 @@ def test_a_real_cut_of_note_lines_says_at_least_in_note_words_and_never_failed(m
     notes = [f for f in report["note_fixes"] if f.get("lines_at_least")]
     assert notes and all(f["lines_not_shown"] == 0 for f in notes)
     part = out.split("Notes (the letter does not move)")[1]
-    assert "at least" in part and "that failed" not in part
+    assert "The check noted at least these lines." in part and "that failed" not in part
 
 
 def test_a_real_cut_of_failing_lines_still_says_at_least_in_failure_words_without_more_were_not_kept(monkeypatch, tmp_path):
     out, report = _paid(monkeypatch, tmp_path, APPROVALS * 4, 0)
     assert any(f.get("lines_at_least") for f in report["check_fixes"])
-    assert "These lines are at least those that failed." in out and "more were not kept" not in out
+    assert "At least these lines failed." in out and "more were not kept" not in out
 
 
 def test_the_flag_is_per_check_a_whole_list_beside_a_cut_list_on_the_same_file_is_not_a_floor(monkeypatch, tmp_path):

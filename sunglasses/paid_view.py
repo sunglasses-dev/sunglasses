@@ -176,7 +176,7 @@ def _not_shown(item, noted=False):
     files, lines = item["files_not_shown"], item["lines_not_shown"]
     parts = ([f"{files} more file(s)"] if files else []) + ([f"{'at least ' if item.get('lines_at_least') else ''}{lines} more line(s)"] if lines else [])
     if not parts and item.get("lines_at_least"):
-        return "    These lines are at least those " + ("the note found." if noted else "that failed.")          # a floor with nothing left to count still says it is a floor
+        return "    The check noted at least these lines." if noted else "    At least these lines failed."          # a floor with nothing left to count still says it is a floor; the lines shown are what is known, not a comparison with the rest
     return ("    Not listed here: " + " and ".join(parts) + ".") if parts else None
 
 
