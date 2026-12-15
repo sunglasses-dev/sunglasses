@@ -5045,8 +5045,8 @@ def _write_badge(path, text, graded_folder=None):
         _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | (os.O_NOFOLLOW if sys.platform != "win32" else 0), 0o600, dir_fd=folder)
-        except FileExistsError:
-            _forget_temporary(os.path.dirname(absolute), temporary)      # that exact name was already there: the file is not ours, and the sweep must not touch it
+        except OSError:
+            _forget_temporary(os.path.dirname(absolute), temporary)      # the open failed, for any reason: nothing of ours is at that name (when the name was already there the file is not ours), and the sweep must not touch it
             raise
         made = True
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
@@ -5302,8 +5302,8 @@ def _write_report_file(path, paid, graded_folder=None):
         _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=folder)
-        except FileExistsError:
-            _forget_temporary(os.path.dirname(absolute), temporary)      # that exact name was already there: the file is not ours, and the sweep must not touch it
+        except OSError:
+            _forget_temporary(os.path.dirname(absolute), temporary)      # the open failed, for any reason: nothing of ours is at that name (when the name was already there the file is not ours), and the sweep must not touch it
             raise
         try:
             try:

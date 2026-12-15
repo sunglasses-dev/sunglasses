@@ -171,6 +171,29 @@ def test_a_file_put_at_the_name_of_a_temporary_after_its_writer_is_done_survives
         assert open(os.path.join(folder, name)).read() == "someone else's", "the end of the run removed a file that was not ours"
 
 
+@pytest.mark.parametrize("fault", [PermissionError(13, "no permission"), OSError(28, "no space left")], ids=["permission", "no_space"])
+@pytest.mark.parametrize("which", ["badge", "report"])
+def test_a_file_at_the_name_of_a_temporary_survives_when_the_open_fails_for_any_reason(monkeypatch, tmp_path, project, which, fault):
+    """The name is noted before the open. When the open fails, whatever the reason, nothing of ours is at that name, so the note goes and the sweep leaves what is there."""
+    keys.init(tmp_path / "home")
+    target = tmp_path / ("g.svg" if which == "badge" else "report.json")
+    prefix = ".grade-badge-" if which == "badge" else ".sunglasses-report-"
+    real_open, names = os.open, []
+
+    def open_that_fails_with_a_neighbour_there(path, *args, **kwargs):
+        if os.path.basename(str(path)).startswith(prefix) and str(path).endswith(".tmp"):
+            names.append(str(path))
+            with open(tmp_path / os.path.basename(str(path)), "w") as fh:
+                fh.write("not ours")
+            raise fault
+        return real_open(path, *args, **kwargs)
+    monkeypatch.setattr(os, "open", open_that_fails_with_a_neighbour_there)
+    _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--" + which, str(target))
+    assert names, "the writer never reached the open"
+    for name in names:
+        assert (tmp_path / os.path.basename(name)).read_text() == "not ours", "the end of the run removed a file that was not ours"
+
+
 @pytest.mark.parametrize("signal", [KeyboardInterrupt(), SystemExit(9)], ids=["interrupt", "exit"])
 @pytest.mark.parametrize("which", ["badge", "report"])
 def test_an_interrupt_ends_the_run_with_130_and_an_exit_passes_through_and_neither_leaves_part_of_a_file(monkeypatch, tmp_path, project, signal, which):
