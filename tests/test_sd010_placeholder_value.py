@@ -8,6 +8,7 @@ carries more after the words, and a value that only starts like the list still f
 import pytest
 
 from sunglasses.engine import SunglassesEngine
+from sunglasses.patterns import PATTERNS
 
 ENGINE = SunglassesEngine()
 CHANNELS = ("file", "message", "code")
@@ -69,3 +70,16 @@ def test_the_line_ending_does_not_change_the_answer(text):
     base = _fires(text.replace("\r\n", "\n").replace("\r", "\n"), "file")
     for ending in ("\r\n", "\r"):
         assert _fires(text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", ending), "file") == base
+
+
+LIVE = {"message", "file", "api_response", "web_content", "log_memory", "tool_output", "agent_input", "code", "prompt"}
+
+
+@pytest.mark.parametrize("channel", sorted(LIVE - set(CHANNELS) - {"prompt", "agent_input"}))   # prompt and agent_input are read as a message
+def test_a_channel_the_rule_does_not_list_stays_clear(channel):
+    assert not _fires("API_KEY=hunter2value", channel)
+
+
+def test_the_channels_of_the_rule_are_unchanged():
+    rule = next(p for p in PATTERNS if p["id"] == "GLS-SD-010")
+    assert sorted(rule["channel"]) == ["code", "file", "message"]

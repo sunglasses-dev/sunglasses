@@ -146,6 +146,11 @@ FILE_SCOPED_SUBSETS = {
         {"test_a_channel_the_rule_does_not_list_stays_clear",
          "test_the_channels_of_the_rule_are_unchanged"},
     ),
+    "test_sd010_placeholder_value.py": (
+        {"message", "file", "code"},
+        {"test_a_channel_the_rule_does_not_list_stays_clear",
+         "test_the_channels_of_the_rule_are_unchanged"},
+    ),
     "test_sd010_empty_template_line.py": (
         {"message", "file", "code"},
         {"test_a_channel_the_rule_does_not_list_stays_clear",
