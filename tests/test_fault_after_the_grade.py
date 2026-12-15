@@ -108,7 +108,10 @@ def test_a_fault_at_each_call_of_the_step_that_makes_the_files_keeps_the_grade_a
             assert doc["letter"] and doc["grade_format"] == 1, at
         else:
             assert out.startswith("Sunglasses grade") or "Sunglasses grade" in out.splitlines()[0], at
-        assert (code == 4) == bool(lost), (kind, at, code, lost, err[-300:])
+        page_failed = "the paid page could not be made" in err            # the report file is whole, the page for the screen was not, and the run says so and ends 4
+        assert (code == 4) == (bool(lost) or page_failed), (kind, at, code, lost, err[-300:])
+        if page_failed:
+            assert "(exit 4)" in err and (kind.startswith("json") or out.rstrip().splitlines()[-1].startswith("Exit 4: ")), (kind, at, out[-200:])
         losses += bool(lost)
         if lost and "--json" not in KINDS[kind]:
             assert out.rstrip().splitlines()[-1] == "Exit 4: " + _grade.not_written_words(lost), (kind, at)

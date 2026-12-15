@@ -5331,6 +5331,7 @@ class _Made:
     def __init__(self):
         self.paid, self.paid_lines, self.paid_out = None, [], None
         self.not_written = self.badge_not_written = None        # why a file that was asked for was not written
+        self.page_failed = None                                 # why the paid page for the screen could not be made (the report file is still made)
         self.not_written_shown = ""
         self.badge_written = self.report_written = False
         self.readme_line = None
@@ -5428,8 +5429,9 @@ def _make_files(args, doc, report, badge, graded_id, free_text=None):
                     elif free_text is not None:
                         try:
                             made.paid_out = _paid_view.render_text(made.paid, free_text=free_text)
-                        except Exception:
-                            made.paid_out = None        # the page for the screen failed; the report file is still made below
+                        except Exception as exc:
+                            made.paid_out = None        # the page for the screen failed; the report file is still made below, and the run says so and ends 4
+                            made.page_failed = f"the paid page could not be made ({exc.__class__.__name__})"
                     # With no free page (it was not made) the renderer is not called again: it would fail the same way and take the report with it.
             except Exception as exc:
                 made.paid, made.paid_lines, made.paid_out = None, [], None
@@ -5579,6 +5581,9 @@ def _compose(args, pages, made):
     if made.paid_lines and made.not_written is None:
         where.append(("\n" if not args.json else "") + "\n".join(made.paid_lines)
                      + (f"\nReport written to {made.report_shown}" if made.paid is not None else "") + "\n")
+    if made.page_failed is not None and made.report_written and made.not_written is None:
+        # The report file is whole on disk, but the page for the screen is not the page that was owed: say so, and the run ends 4.
+        err.append(f"sunglasses grade: {made.page_failed}; the report file was written (exit {REPORT_NOT_WRITTEN}).\n")
     if made.badge_written:
         if made.readme_line is not None:
             where.append(("README line: " + made.readme_line if args.json else "\nBadge written to " + made.badge_shown + "\nREADME line: " + made.readme_line) + "\n")
@@ -5586,6 +5591,8 @@ def _compose(args, pages, made):
             out.append("\nBadge written to " + made.badge_shown + "\n")
     if lost and not args.json:
         out.append("Exit %d: %s\n" % (REPORT_NOT_WRITTEN, made.last_line))     # the grade's own first line keeps its facts; this last line wins
+    elif made.page_failed is not None and made.report_written and not args.json:
+        out.append("Exit %d: the grade was made and the paid page could not be made.\n" % REPORT_NOT_WRITTEN)
     if made.badge_not_written is not None:
         err.append(f"sunglasses grade: --badge was asked for and no badge was written (exit {REPORT_NOT_WRITTEN}): {made.badge_not_written}\n")
     if made.not_written is not None:
@@ -5838,7 +5845,7 @@ def cmd_grade(args):
         except Exception:
             pass
         return REPORT_NOT_WRITTEN
-    if made.badge_not_written is not None or made.not_written is not None:
+    if made.badge_not_written is not None or made.not_written is not None or made.page_failed is not None:
         return REPORT_NOT_WRITTEN
     return facts["code"]
 

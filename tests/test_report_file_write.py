@@ -420,6 +420,14 @@ def test_an_error_in_preparing_the_paid_report_still_prints_the_free_grade_and_e
         monkeypatch.setattr(paid_view, "render_text", boom(RuntimeError("page")))
     run = _command_keeping if breaks.startswith("lookup") else _command
     code, out, err = run(monkeypatch, tmp_path, "grade", str(root), "--no-machine", "--date", "2026-12-15", "--report", str(report), *mode)
+    if breaks == "page_error":
+        # The page for the screen cannot be made: the report file is still made and whole, and the run does not go quiet. It says the paid page
+        # could not be made and ends 4, as it does for every other thing that goes wrong in the paid report.
+        assert code == 4, code
+        assert report.exists() and json.loads(report.read_text()), "the report file is kept and whole"
+        assert _free_first(out) and out.rstrip().splitlines()[-1] == "Exit 4: the grade was made and the paid page could not be made."
+        assert "the paid page could not be made" in err and err.count("exit 4") == 1 and "no report was written" not in err
+        return
     assert code == 4 and not report.exists()
     if mode:
         doc = json.loads(out)
