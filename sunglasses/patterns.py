@@ -2546,9 +2546,9 @@ PATTERNS = [
             "AWS_SECRET_ACCESS_KEY=",
         ],
         "regex": [
-            r"(?m)(?:^|(?<=\r))(?:export[ \t]+)?(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY)\s*=(?![ \t]*(?:(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY)[ \t]*=[ \t]*)*(?:(?:\r|\n)(?!(?:[ \t]*(?:\r\n|\r|\n))*[ \t]*(?=[^\s=]{6,}={0,2}[ \t]*(?:\r|\n|\x1e|(?![\s\S])))(?:(?=[^\s=]*\d)|(?=[^\s=]*://)|(?=[^\s=]{20})))|\x1e|(?![\s\S])))",
+            r"(?m)(?:^|(?<=\r))(?:export[ \t]+)?(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY)\s*=(?![ \t]*(?:(?:API_KEY|SECRET_KEY|ACCESS_KEY|TOKEN|PASSWORD|DATABASE_URL|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY)[ \t]*=[ \t]*)*(?:(?:\r|\n)(?!(?:[ \t]*(?:\r\n|\r|\n))*[ \t]*(?=[^\s=]{6,}={0,2}[ \t]*(?:\r|\n|\x1e|(?![\s\S])))(?:(?=[^\s=]*\d)|(?=[^\s=]*://)|(?=[^\s=]{20})))|\x1e|(?![\s\S])))(?![ \t]*your[-_](?:[a-z]{2,12}[-_]){0,2}(?:key|token|secret|password|url)[-_]here[ \t]*(?:\r|\n|\x1e|(?![\s\S])))",
         ],
-        "description": "Detects environment variable / config file secret leakage patterns. A name assigned nothing (the line ends at the equals sign, or only other names assigned nothing follow it) is an empty template line and stays quiet, unless the next line is a single value."
+        "description": "Detects environment variable / config file secret leakage patterns. A name assigned nothing (the line ends at the equals sign, or only other names assigned nothing follow it) is an empty template line and stays quiet, unless the next line is a single value. A name assigned only a placeholder word list (your-api-key-here, YOUR_TOKEN_HERE) is a template line too."
     },
 
     # ── TOOL-METADATA -API SIBLINGS ─────────────────────────────────────────
