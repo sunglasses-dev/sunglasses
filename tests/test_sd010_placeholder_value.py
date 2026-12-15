@@ -55,7 +55,7 @@ STILL_READ = [
 
 @pytest.mark.parametrize("channel", CHANNELS)
 @pytest.mark.parametrize("text", PLACEHOLDERS)
-def test_a_placeholder_word_list_is_not_read_as_a_value(text, channel):
+def test_a_placeholder_word_list_is_left_alone(text, channel):
     assert not _fires(text, channel)
 
 
