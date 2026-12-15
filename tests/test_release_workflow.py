@@ -1322,7 +1322,7 @@ def check_image(doc):
     if wrote is not None and "pypi.org" in runs[wrote]:
         problems.append(f"{IMAGE_JOB} reads a hash or a file from PyPI: the pin must come from the wheel this run built")
     # PyPI's own statement of the wheel's hash is read once, after the upload, and only to be compared with the local one
-    compared = first(r"pypi\.org/pypi/")
+    compared = first(r"pypi\.org/pypi/sunglasses/\$\{VERSION\}/json")
     if compared is None:
         problems.append(f"{IMAGE_JOB} never compares PyPI's hash of the wheel with the wheel this run built")
     else:
@@ -1344,6 +1344,11 @@ def check_image(doc):
             problems.append(f"{IMAGE_JOB} builds with a layer cache: it must build fresh")
         if not re.search(r'-ge 5\b', runs[built]) or 'exit 1' not in runs[built]:
             problems.append(f"{IMAGE_JOB} does not give up on a build that keeps failing")
+        labels = re.findall(r'--label\s+"([^"]+)"', runs[built])
+        want = ["org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}",
+                "org.opencontainers.image.version=${VERSION}", "org.opencontainers.image.licenses=MIT"]
+        if labels != want:
+            problems.append(f"{IMAGE_JOB} must label the image with its source, version and licenses (MIT), found {labels}")
     if wrote is not None and built is not None and built < wrote:
         problems.append(f"{IMAGE_JOB} builds before it writes the hash-checked requirement")
     if not checked:
@@ -1354,6 +1359,10 @@ def check_image(doc):
             problems.append(f"{IMAGE_JOB} does not check that the image runs as an unprivileged user")
         if "scan_text" not in body or "tools/list" not in body:
             problems.append(f"{IMAGE_JOB} does not check the MCP handshake through the image")
+        elif "json.loads" not in body or 't.get("name") == "scan_text"' not in body or "grep" in body:
+            problems.append(f"{IMAGE_JOB} must read the MCP replies as JSON-RPC and look for a tool named exactly scan_text, not search the output for a word")
+        if re.search(r'\[\s*"\$\(docker run', body):
+            problems.append(f"{IMAGE_JOB} compares a docker run inside a test, which hides a failed run when its output looks right")
     if login is None:
         problems.append(f"{IMAGE_JOB} never logs in to the registry")
     else:
@@ -1371,6 +1380,14 @@ def check_image(doc):
         for line in runs[pushed].split("\n"):
             if "docker push" in line and not re.search(r'docker push "\$\{IMAGE\}:', line):
                 problems.append(f"{IMAGE_JOB} pushes something other than ${{IMAGE}}: {line.strip()}")
+        body = runs[pushed]
+        gate = body.find('if [ "$move_latest" = yes ]')
+        if gate < 0 or body.find('docker push "${IMAGE}:latest"') < gate or body.find('docker tag') < gate:
+            problems.append(f"{IMAGE_JOB} moves latest without asking whether this tag is PyPI's newest release")
+        if 'info"]["version"]' not in body or "pypi.org/pypi/sunglasses/json" not in body:
+            problems.append(f"{IMAGE_JOB} must read PyPI's newest release before it pushes")
+        if body.find("pypi.org/pypi/sunglasses/json") > body.find('docker push "${IMAGE}:${VERSION}"'):
+            problems.append(f"{IMAGE_JOB} pushes the version before it has read PyPI's newest release")
     # every run step stops on the first error; the closing report is the one step that may not
     for r in [r for r in runs[:-1] if r]:
         lines = [ln.strip() for ln in r.split("\n") if ln.strip() and not ln.strip().startswith("#")]
@@ -1479,6 +1496,13 @@ def _dproblems(old, new):
     ("the push comes before the check", lambda d: d["jobs"][IMAGE_JOB]["steps"].insert(3, d["jobs"][IMAGE_JOB]["steps"].pop(-2)), "pushes before it has"),
     ("the login comes before the check", lambda d: d["jobs"][IMAGE_JOB]["steps"].insert(5, d["jobs"][IMAGE_JOB]["steps"].pop(6)), "logs in before it has checked the image"),
     ("no push", lambda d: _istep(d, "docker push").update(run="echo skipped"), "never pushes the image"),
+    ("one label is gone", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace('--label "org.opencontainers.image.licenses=MIT" \\\n', "")), "must label the image"),
+    ("the license label says another license", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("licenses=MIT", "licenses=GPL")), "must label the image"),
+    ("the version label is the tag", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("image.version=${VERSION}", "image.version=latest")), "must label the image"),
+    ("the MCP check searches for a word", lambda d: _istep(d, "--entrypoint id").update(run=_istep(d, "--entrypoint id")["run"].replace("python3 -", "grep -q scan_text; python3 -")), "not search the output for a word"),
+    ("a docker run is compared inside a test", lambda d: _istep(d, "--entrypoint id").update(run=_istep(d, "--entrypoint id")["run"].replace('reported="$(docker run --rm "${IMAGE}:${VERSION}" --version)" || { echo "::error::the image did not run its version command"; exit 1; }\n[ "$reported"', '[ "$(docker run --rm "${IMAGE}:${VERSION}" --version)"')), "hides a failed run"),
+    ("latest moves for every tag", lambda d: _istep(d, "docker push").update(run=_istep(d, "docker push")["run"].replace('if [ "$move_latest" = yes ]', 'if true')), "moves latest without asking"),
+    ("latest is pushed before the question", lambda d: _istep(d, "docker push").update(run='docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"\ndocker push "${IMAGE}:latest"\n' + _istep(d, "docker push")["run"]), "moves latest without asking"),
     ("a push of another name", lambda d: _istep(d, "docker push").update(run=_istep(d, "docker push")["run"] + '\ndocker push docker.io/x/y:1'), "pushes something other than"),
     ("a step does not stop on an error", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("set -euo pipefail\n", "")), "can pass when a command fails"),
     ("a result is swallowed", lambda d: _istep(d, "docker push").update(run=_istep(d, "docker push")["run"] + "\ndocker push x || true"), "can pass when a command fails"),
@@ -1506,3 +1530,104 @@ def test_each_guard_of_the_release_dockerfile_has_a_control_that_names_it(name, 
 
 def test_the_unmutated_document_is_the_control_for_the_image_rules():
     assert check_image(copy.deepcopy(load())) == [] and check_dockerfile(DOCKERFILE.read_text()) == []
+
+
+# ── the check and the push of the image job, run for real with a stand-in for docker, curl and sleep ──
+import json
+import os
+import stat
+import subprocess
+
+_DOCKER_STUB = """#!/bin/bash
+echo "$*" >> "$STUB_LOG"
+case "$*" in
+  *"--entrypoint id"*) printf '%s\\n' "$STUB_UID_OUT"; exit "${STUB_UID_RC:-0}";;
+  *"-i --rm"*) cat > /dev/null; [ -n "${STUB_MCP_FILE:-}" ] && cat "$STUB_MCP_FILE"; exit "${STUB_MCP_RC:-0}";;
+  *"--version"*) printf '%s\\n' "$STUB_VERSION_OUT"; exit "${STUB_VERSION_RC:-0}";;
+  inspect*) echo "ghcr.io/sunglasses-dev/sunglasses@sha256:abc";;
+  *) exit "${STUB_PUSH_RC:-0}";;
+esac
+"""
+_CURL_STUB = """#!/bin/bash
+echo "curl $*" >> "$STUB_LOG"
+[ "${STUB_CURL_RC:-0}" = 0 ] || exit "$STUB_CURL_RC"
+cat "$STUB_PYPI_FILE"
+"""
+_SLEEP_STUB = "#!/bin/bash\nexit 0\n"
+
+GOOD_REPLIES = (json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05"}}) + "\n"
+                + json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text"}, {"name": "scan_file"}]}}) + "\n")
+
+
+def _run_image_step(tmp_path, needle, **env):
+    script = _istep(load(), needle)["run"]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name, body in (("docker", _DOCKER_STUB), ("curl", _CURL_STUB), ("sleep", _SLEEP_STUB)):
+        f = bin_dir / name
+        f.write_text(body)
+        f.chmod(f.stat().st_mode | stat.S_IEXEC)
+    (tmp_path / "step.sh").write_text(script)
+    log = tmp_path / "calls.log"
+    log.write_text("")
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    mcp = tmp_path / "mcp.out"
+    mcp.write_text(env.pop("mcp", GOOD_REPLIES))
+    pypi = tmp_path / "pypi.json"
+    pypi.write_text(json.dumps({"info": {"version": env.pop("newest", "0.6.37")}}))
+    full = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_REF_NAME": "v0.6.37", "IMAGE": "ghcr.io/sunglasses-dev/sunglasses",
+            "GITHUB_STEP_SUMMARY": str(summary), "STUB_LOG": str(log), "STUB_MCP_FILE": str(mcp), "STUB_PYPI_FILE": str(pypi),
+            "STUB_VERSION_OUT": "sunglasses 0.6.37", "STUB_UID_OUT": "10001"}
+    full.update({k: str(v) for k, v in env.items()})
+    done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(tmp_path / "step.sh")], env=full, capture_output=True, text=True, timeout=60)
+    return done, log.read_text(), summary.read_text()
+
+
+def _replies(*messages):
+    return "".join(json.dumps(m) + "\n" for m in messages)
+
+
+_R1 = {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05"}}
+_R2 = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text"}]}}
+
+
+@pytest.mark.parametrize("name,env,passes", [
+    ("everything is right", {}, True),
+    ("the version command fails but prints the right version", {"STUB_VERSION_RC": 1}, False),
+    ("the version is another one", {"STUB_VERSION_OUT": "sunglasses 0.6.36"}, False),
+    ("the user command fails but prints the right id", {"STUB_UID_RC": 1}, False),
+    ("the image runs as root", {"STUB_UID_OUT": "0"}, False),
+    ("the MCP command fails but printed good replies", {"STUB_MCP_RC": 1}, False),
+    ("the tool list holds the word in an error reply", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "scan_text unavailable"}})}, False),
+    ("the tool list is empty", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}})}, False),
+    ("only the tool list answers", {"mcp": _replies(_R2)}, False),
+    ("the handshake answers with an error", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": "no"}}, _R2)}, False),
+    ("the tool is named something longer", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text_extra"}]}})}, False),
+    ("the replies are not JSON", {"mcp": "scan_text\n"}, False),
+    ("the tool name is in a description only", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "other", "description": "scan_text"}]}})}, False),
+])
+def test_the_check_before_the_push_passes_only_on_a_clean_image(tmp_path, name, env, passes):
+    done, calls, _ = _run_image_step(tmp_path, "--entrypoint id", **env)
+    assert (done.returncode == 0) is passes, (name, done.returncode, done.stdout, done.stderr)
+    if not passes:
+        assert "::error::" in done.stdout, (name, done.stdout)
+
+
+@pytest.mark.parametrize("name,newest,env,pushes,moves_latest,passes", [
+    ("this tag is the newest release", "0.6.37", {}, ["0.6.37"], True, True),
+    ("a newer release exists, an old tag is run again", "0.6.38", {}, ["0.6.37"], False, True),
+    ("PyPI cannot be read", "0.6.37", {"STUB_CURL_RC": 22}, [], False, False),
+    ("PyPI keeps naming an older release", "0.6.36", {}, [], False, False),
+    ("the first push fails", "0.6.37", {"STUB_PUSH_RC": 1}, ["0.6.37"], False, False),
+])
+def test_latest_moves_only_when_the_tag_is_pypis_newest_release(tmp_path, name, newest, env, pushes, moves_latest, passes):
+    done, calls, summary = _run_image_step(tmp_path, "docker push", newest=newest, **env)
+    assert (done.returncode == 0) is passes, (name, done.returncode, done.stdout, done.stderr)
+    pushed = [l.split(":")[-1] for l in calls.splitlines() if l.startswith("push ")]
+    assert pushed == pushes + (["latest"] if moves_latest else []), (name, calls)
+    assert ("tag " in calls) is moves_latest, (name, calls)
+    if passes and not moves_latest:
+        assert "latest was not moved" in summary, summary
+    if passes and moves_latest:
+        assert "as 0.6.37 and latest" in summary, summary

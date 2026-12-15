@@ -317,7 +317,9 @@ jobs:
     # job alone, and no secret except that token. The job runs only after the upload to PyPI and nothing
     # waits for it. `continue-on-error` is on the JOB (never on a step), as in `registry` and `stats`: an
     # image problem must not make a good upload read as a failed release; the job still shows red on the
-    # run page, and the last step carries an `::error::` annotation. Guarded by tests/test_release_workflow.py.
+    # run page, and when a step fails the last step adds an `::error::` annotation (a timeout or a cancel
+    # shows the job red without it). `latest` moves only when the tag is PyPI's newest release.
+    # Guarded by tests/test_release_workflow.py.
     needs: pypi
     continue-on-error: true
     runs-on: ubuntu-24.04
@@ -391,26 +393,70 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          [ "$(docker run --rm "${IMAGE}:${VERSION}" --version)" = "sunglasses ${VERSION}" ] || { echo "::error::the image does not report version ${VERSION}"; exit 1; }
-          [ "$(docker run --rm --entrypoint id "${IMAGE}:${VERSION}" -u)" = "10001" ] || { echo "::error::the image does not run as the unprivileged user"; exit 1; }
-          printf '%s\n%s\n' \
+          # Each command's output goes into an assignment of its own, so a failed command stops the step under errexit
+          # even when what it printed looks right; the output is compared afterwards.
+          reported="$(docker run --rm "${IMAGE}:${VERSION}" --version)" || { echo "::error::the image did not run its version command"; exit 1; }
+          [ "$reported" = "sunglasses ${VERSION}" ] || { echo "::error::the image does not report version ${VERSION}"; exit 1; }
+          user_id="$(docker run --rm --entrypoint id "${IMAGE}:${VERSION}" -u)" || { echo "::error::the image did not run the user check"; exit 1; }
+          [ "$user_id" = "10001" ] || { echo "::error::the image does not run as the unprivileged user"; exit 1; }
+          replies="$(printf '%s\n%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release","version":"0"}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | docker run -i --rm "${IMAGE}:${VERSION}" mcp | grep -q scan_text || { echo "::error::the MCP handshake through the image did not list scan_text"; exit 1; }
+            | docker run -i --rm "${IMAGE}:${VERSION}" mcp)" || { echo "::error::the image did not run as an MCP server"; exit 1; }
+          # The replies are read as JSON-RPC: id 1 answers with a result, and id 2 answers with a result whose tools hold
+          # a tool named exactly scan_text. An error reply never passes, whatever words it contains.
+          REPLIES="$replies" python3 - <<'PY' || { echo "::error::the MCP handshake through the image did not list a tool named scan_text"; exit 1; }
+          import json, os, sys
+          answers = {}
+          for line in os.environ["REPLIES"].splitlines():
+              try:
+                  message = json.loads(line)
+              except ValueError:
+                  continue
+              if isinstance(message, dict) and "id" in message:
+                  answers[message["id"]] = message
+          first, second = answers.get(1), answers.get(2)
+          first_ok = isinstance(first, dict) and "error" not in first and isinstance(first.get("result"), dict)
+          tools = None
+          if isinstance(second, dict) and "error" not in second and isinstance(second.get("result"), dict):
+              tools = second["result"].get("tools")
+          second_ok = isinstance(tools, list) and any(isinstance(t, dict) and t.get("name") == "scan_text" for t in tools)
+          sys.exit(0 if first_ok and second_ok else 1)
+          PY
       - name: Log in to GitHub's registry with this run's own token
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Push the version tag and latest
+      - name: Push the version tag, and latest only when this is PyPI's newest release
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
+          # `latest` moves only to the newest release on PyPI, so a re-run of an older release cannot move it back.
+          # PyPI's project page can lag behind the file it just accepted, so an older answer is read again a few times.
+          # Nothing is pushed until this is decided.
+          attempt=0
+          while :; do
+            newest="$(curl --fail --silent --show-error "https://pypi.org/pypi/sunglasses/json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"
+            if [ "$newest" = "$VERSION" ]; then move_latest=yes; break; fi
+            if python3 -c 'import sys; sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) > tuple(map(int, sys.argv[2].split("."))) else 1)' "$newest" "$VERSION"; then move_latest=no; break; fi
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::PyPI still names ${newest} as the newest release, which is not ${VERSION}, after ${attempt} tries"
+              exit 1
+            fi
+            echo "attempt ${attempt}: PyPI names ${newest} as newest, retrying in 30s"
+            sleep 30
+          done
           docker push "${IMAGE}:${VERSION}"
-          docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"
-          docker push "${IMAGE}:latest"
-          echo "pushed $(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}")" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$move_latest" = yes ]; then
+            docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"
+            docker push "${IMAGE}:latest"
+            echo "pushed $(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}") as ${VERSION} and latest" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "pushed $(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}") as ${VERSION}; latest was not moved because PyPI names ${newest} as the newest release" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Say on the run page that the image was not published
         if: failure()
         run: |
