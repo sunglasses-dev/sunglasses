@@ -5449,7 +5449,8 @@ def _make_files(args, doc, report, badge, graded_id, free_text=None):
                 if made.paid is not None:
                     from . import paid_view as _paid_view
                     if args.json:
-                        made.paid_out = _report_text(made.paid)
+                        # The screen gets the document with JSON's own escapes, so it parses on a stream that cannot hold a letter; the file keeps its letters.
+                        made.paid_out = json.dumps(made.paid, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
                     elif free_text is not None:
                         try:
                             made.paid_out = _paid_view.render_text(made.paid, free_text=free_text)
