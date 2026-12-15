@@ -5637,6 +5637,20 @@ def _stream_gone(stream):
         pass
 
 
+def _characters_in(piece, said, stream):
+    """How many characters of `piece` a count of `said` means. A text stream that has an encoding sits on a buffer, and the count a blocking write
+    reports is the number of BYTES of the buffer it took, so the characters are the whole ones inside that many bytes of the encoded piece; a stream
+    without an encoding counts characters. A count that cannot be read this way is returned as it is."""
+    encoding = getattr(stream, "encoding", None)
+    if not isinstance(encoding, str):
+        return said
+    try:
+        data = piece.encode(encoding, "replace")
+        return len(data[:said].decode(encoding, "ignore")) if said <= len(data) else 0
+    except Exception:
+        return said
+
+
 def _write_all(stream, text):
     """Write the whole string and say whether all of it was taken. A stream that takes part of a write and says how many characters it took is
     given the rest; one that raises an ordinary error for a request over its capacity is given smaller pieces (halved until one is taken, and
@@ -5664,9 +5678,11 @@ def _write_all(stream, text):
         except Exception as fault:
             # A write that raises BlockingIOError says how many characters it took before it raised: those are kept and never sent again.
             said = getattr(fault, "characters_written", None) if isinstance(fault, BlockingIOError) else None
-            if isinstance(said, int) and not isinstance(said, bool) and 0 < said <= len(piece):
-                text = text[said:]
-                continue
+            if isinstance(said, int) and not isinstance(said, bool) and said > 0:
+                said = _characters_in(piece, said, stream)
+                if 0 < said <= len(piece):
+                    text = text[said:]
+                    continue
             if size <= 1:
                 return False                        # nothing smaller is left to try
             size = max(1, size // 2)
