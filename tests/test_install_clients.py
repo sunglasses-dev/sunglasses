@@ -31,27 +31,30 @@ ENTRY = {"command": "python3", "args": ["-c", "pass"]}
     ("claude-desktop", "user", "darwin", HOME / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"),
 ])
 def test_a_client_names_one_file(client, scope, platform, want):
-    assert client_config_path(client, scope, home=HOME, cwd=CWD, platform=platform, environ={}) == want
+    assert client_config_path(client, scope, home=HOME, cwd=CWD, platform=platform) == want
 
 
-def test_claude_desktop_on_windows_is_under_appdata():
-    got = client_config_path("claude-desktop", None, home=HOME, cwd=CWD, platform="win32",
-                             environ={"APPDATA": "/appdata"})
-    assert got == pathlib.Path("/appdata") / "Claude" / "claude_desktop_config.json"
+def test_claude_desktop_on_windows_is_under_the_roaming_folder_of_the_home():
+    got = client_config_path("claude-desktop", None, home=HOME, cwd=CWD, platform="win32")
+    assert got == HOME / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
 
 
-@pytest.mark.parametrize("client, scope, platform, environ", [
-    ("windsurf", "project", "darwin", {}),
-    ("claude-desktop", "project", "darwin", {}),
-    ("claude-desktop", None, "linux", {}),
-    ("claude-desktop", None, "win32", {}),
-    ("claude-desktop", None, "win32", {"APPDATA": "  "}),
-    ("emacs", None, "darwin", {}),
-    ("cursor", "everywhere", "darwin", {}),
+def test_no_variable_of_the_environment_changes_the_path(monkeypatch):
+    monkeypatch.setenv("APPDATA", "/somewhere/else")
+    got = client_config_path("claude-desktop", None, home=HOME, cwd=CWD, platform="win32")
+    assert "somewhere" not in str(got)
+
+
+@pytest.mark.parametrize("client, scope, platform", [
+    ("windsurf", "project", "darwin"),
+    ("claude-desktop", "project", "darwin"),
+    ("claude-desktop", None, "linux"),
+    ("emacs", None, "darwin"),
+    ("cursor", "everywhere", "darwin"),
 ])
-def test_a_client_that_does_not_name_one_file_is_refused(client, scope, platform, environ):
+def test_a_client_that_does_not_name_one_file_is_refused(client, scope, platform):
     with pytest.raises(ClientTargetRefused):
-        client_config_path(client, scope, home=HOME, cwd=CWD, platform=platform, environ=environ)
+        client_config_path(client, scope, home=HOME, cwd=CWD, platform=platform)
 
 
 def _run(args, cwd, home):
