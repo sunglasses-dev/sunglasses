@@ -136,7 +136,7 @@
     "state": "not_a_git_folder",
     "words": "This folder holds no git folder of its own: no commit is named."
   },
-  "input_digest": "c4565608744031a8c06371a7fbbd33f62f9ac15396d58dd2cefa8d7766b99df5",
+  "input_digest": "352d5bafac93c022bcdeeb0fe522ccec3661fa647cf1e567578f30511949522d",
   "known_limits": [
     "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
@@ -192,7 +192,7 @@
     "instruction_files_finished": 1,
     "instruction_files_read": 1
   },
-  "rule_set_digest": "13b481b51a5b5d60ef34c9d5ec9a5eaf89ce3c14483464c608c2cd1886dabd0b",
+  "rule_set_digest": "50ef18eec3f18d44f8f274d52ebe261f87b4d61e6e77b710df7c7c3af4315ba2",
   "rule_set_flags": {
     "exclude": [],
     "exclude_count": 0,
