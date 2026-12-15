@@ -764,7 +764,7 @@ print(result.latency_ms)   # milliseconds; grows with input length
 
 `SunglassesEngine.scan_file()` returns the engine's own `decision`. For a file that could not be read all the way through it can be `allow` while `is_clean` and `inspection_complete` are `False`, so check `is_clean` before you call a file clean.
 
-A `decision` of `allow_redacted` means the text is allowed with a finding at low or review level and nothing is removed from it, and `block` and `quarantine` are answers to your code, because the library stops nothing by itself.
+A `decision` of `allow_redacted` means the text is allowed with a finding at low or review level and nothing is removed from it, and `block` and `quarantine` are answers to your code, because the library stops nothing by itself. The daily report counts these decisions from the scan log and does not say what was stopped or what reached an agent.
 
 ### Connect the MCP server
 

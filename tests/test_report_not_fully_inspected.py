@@ -119,15 +119,15 @@ def test_every_label_is_the_decision_and_no_unread_row_is_an_attack(home, decisi
             assert len(ni_lines) == 1
             assert not ATTACK_WORDS.search(ni_head + "\n".join(ni_lines))
             assert "Threats by category" not in report and "scan_time_limit" not in report
-            assert "Attacks blocked:    0" in report and "Quarantined:        0" in report
-            assert "Without SUNGLASSES: 0 attack(s)" in report
+            assert "Block decisions:    0" in report and "Quarantine decisions: 0" in report
+            assert "Without SUNGLASSES" not in report
         else:
             assert not attack_lines and not ni_lines
             assert "Clean passes:       1" in report
         return
 
     rows = HTML_ROW.findall(report)
-    shown = {"block": "BLOCK DECISION", "quarantine": "QUARANTINED", "allow_redacted": "FLAGGED FOR REVIEW"}
+    shown = {"block": "BLOCK DECISION", "quarantine": "QUARANTINE DECISION", "allow_redacted": "FLAGGED FOR REVIEW"}
     if kind == "attack":
         assert [(r[0], r[2]) for r in rows] == [("", shown.get(decision, decision.upper()))]
     elif kind == "not_inspected":
@@ -155,10 +155,10 @@ def test_not_inspected_rows_stay_out_of_every_count_and_the_score(home):
     ])
     text = reporter.generate_report(DATE)
     assert "Scans today:        6" in text
-    assert "Attacks blocked:    1" in text and "Quarantined:        1" in text
+    assert "Block decisions:    1" in text and "Quarantine decisions: 1" in text
     assert "Clean passes:       1" in text
     assert "Not fully inspected: 3" in text
-    assert "Without SUNGLASSES: 2 attack(s)" in text
+    assert "Without SUNGLASSES" not in text and "would have reached" not in text
     _, attack_lines = section(text, "Attack log:")
     assert len(attack_lines) == 2
     _, ni_lines = section(text, "Not fully inspected (")
@@ -185,7 +185,7 @@ def test_a_time_limit_row_without_finding_ids_is_read_by_the_name_the_limit_give
     assert [reporter._row_kind(e) for e in (line_0627, both)] == ["not_inspected", "attack"]
     write_log(home, [line_0627, both])
     text = reporter.generate_report(DATE)
-    assert "Attacks blocked:    1" in text and "Not fully inspected: 1" in text
+    assert "Block decisions:    1" in text and "Not fully inspected: 1" in text
     assert "Real finding" in text and "real_cat" in text
     assert "scan_time_limit" not in text and LIMIT_NAME not in text.split("Attack log:")[1].split("Not fully")[0]
 
@@ -217,7 +217,8 @@ def test_an_attack_that_was_found_does_not_lower_the_score(home):
 def test_the_ring_names_what_the_score_counts(home):
     write_log(home, [row("allow", True, 0)])
     page = reporter.generate_report(DATE, as_html=True)
-    assert '<div class="score-label">Protection Score</div>\n    <div class="score-sub">scans read whole or stopped</div>' in page
+    assert ('<div class="score-label">Scan Read Score</div>\n'
+            '    <div class="score-sub">scans read whole, or ended in a block or quarantine decision</div>') in page
 
 
 def test_a_log_with_no_lines_prints_no_report_and_so_no_score(home):
@@ -356,7 +357,7 @@ def test_a_scan_that_ends_on_its_time_limit_is_not_an_attack_in_the_report(home)
     assert result.decision == "block" and len(result.findings) == 1      # the engine's decision stands
     text = reporter.generate_report(_logged(home)[0]["ts"][:10])
     assert "Not fully inspected: 1" in text and "stopped at the time limit" in text
-    assert "Attacks blocked:    0" in text and "Without SUNGLASSES: 0 attack(s)" in text
+    assert "Block decisions:    0" in text and "Without SUNGLASSES" not in text
     assert "Attack log:" not in text and "Threats by category" not in text and "scan_time_limit" not in text
     page = reporter.generate_report(_logged(home)[0]["ts"][:10], as_html=True)
     assert "BLOCK DECISION" not in page and '<div class="impact-num">0</div>' in page
@@ -419,3 +420,38 @@ def test_the_html_label_of_a_decision_claims_neither_a_stop_nor_a_removal(home, 
     rows = HTML_ROW.findall(page)
     assert [r[2] for r in rows] == [label]
     assert "NEUTRALIZED" not in page and ">REDACTED<" not in page
+
+
+OLD_WORDS = ("Attacks blocked", "Redacted & passed", "Without SUNGLASSES", "would have reached your agent", "PROTECTION ACTIVE",
+             "Protection Score", "read whole or stopped", "NEUTRALIZED", "QUARANTINED", "Proof it works", "Daily Protection Report")
+
+
+def test_the_report_words_decisions_and_reads_and_claims_neither_a_stop_nor_protection(home):
+    """The report reads a log of decisions. It cannot know what a caller did with a file, whether an agent was in the way, or
+    that anything was protected, so every tile and sentence says what the log holds and none claims an outcome."""
+    write_log(home, [row("block", True, 1), row("quarantine", True, 1), row("allow_redacted", True, 1), row("allow", True, 0)])
+    text = reporter.generate_report(DATE)
+    page = reporter.generate_report(DATE, as_html=True)
+    for word in ("Block decisions:    1", "Quarantine decisions: 1", "Flagged for review: 1", "Daily Scan Report"):
+        assert word in text, text
+    for word in ("READ FROM THE SCAN LOG", "Scan Read Score", ">Block decisions<", ">Quarantine decisions<",
+                 "block or quarantine decision", "BLOCK DECISION", "QUARANTINE DECISION", "FLAGGED FOR REVIEW"):
+        assert word in page, word
+    for old in OLD_WORDS:
+        assert old not in text and old not in page, old
+    assert ">Blocked<" not in page and ">Quarantined<" not in page and ">REDACTED<" not in page
+
+
+def test_the_impact_line_counts_decisions_and_the_singular_reads_right(home):
+    write_log(home, [row("block", True, 1)])
+    page = reporter.generate_report(DATE, as_html=True)
+    assert '<div class="impact-num">1</div>\n    <div class="impact-label">block or quarantine decision in this log</div>' in page
+    write_log(home, [row("block", True, 1), row("quarantine", True, 1)])
+    page = reporter.generate_report(DATE, as_html=True)
+    assert '<div class="impact-num">2</div>\n    <div class="impact-label">block or quarantine decisions in this log</div>' in page
+
+
+def test_the_module_says_decisions_not_proof():
+    head = reporter.__doc__
+    assert "Proof it works" not in head and "what was blocked" not in head
+    assert "decisions each scan returned" in head
