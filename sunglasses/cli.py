@@ -5163,6 +5163,19 @@ def _report_text(paid):
     return text
 
 
+def _json_for_the_screen(paid):
+    """The document that `--json` puts on standard output. The signed thing is the report FILE. When standard output is a UTF-8 stream the
+    screen gets the file's own text, so the bytes saved from it are the bytes of the file and verify as the file does. A stream that is not
+    UTF-8 gets JSON's own escapes: plain ASCII, so it parses on any stream, and a copy for reading, not one to verify."""
+    import codecs
+    try:
+        if codecs.lookup(getattr(sys.stdout, "encoding", None) or "").name == "utf-8":
+            return _report_text(paid)
+    except Exception:
+        pass
+    return json.dumps(paid, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+
+
 class ReportRefused(OSError):
     """The report cannot be published here, and the reason is one plain sentence."""
 
@@ -5449,8 +5462,7 @@ def _make_files(args, doc, report, badge, graded_id, free_text=None):
                 if made.paid is not None:
                     from . import paid_view as _paid_view
                     if args.json:
-                        # The screen gets the document with JSON's own escapes, so it parses on a stream that cannot hold a letter; the file keeps its letters.
-                        made.paid_out = json.dumps(made.paid, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+                        made.paid_out = _json_for_the_screen(made.paid)
                     elif free_text is not None:
                         try:
                             made.paid_out = _paid_view.render_text(made.paid, free_text=free_text)

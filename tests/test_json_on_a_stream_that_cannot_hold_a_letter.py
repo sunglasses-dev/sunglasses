@@ -1,4 +1,5 @@
-"""The JSON a licensed run puts on the screen is written with JSON's own escapes, so it parses on any stream, and the report file stays UTF-8."""
+"""The JSON a licensed run puts on a stream that is not UTF-8 is written with JSON's own escapes, so it parses on any stream, and the report file stays UTF-8.
+A UTF-8 stream gets the text of the report file itself (test_json_screen_copy_is_the_report_file)."""
 from __future__ import annotations
 
 import io
