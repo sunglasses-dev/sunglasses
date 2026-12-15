@@ -48,6 +48,18 @@ class ScanOverlap(RuntimeError):
     """A second scan asked to withhold the token while another one still is."""
 
 
+# The marker `sunglasses install` keeps in a server entry's env for a client that rejects an unknown entry key (Gemini CLI). The client
+# gives that env to the proxy process; the server the proxy starts must not inherit it, because it holds the install record.
+_MARKER_ENV = "SUNGLASSES_WRAPPER"
+
+
+def server_child_env():
+    """A copy of this process's environment without the install marker, for the server the proxy starts."""
+    env = dict(os.environ)
+    env.pop(_MARKER_ENV, None)
+    return env
+
+
 def scan_child_env():
     """A copy of this process's environment without the report token."""
     env = dict(os.environ)

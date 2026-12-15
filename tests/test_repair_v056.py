@@ -720,7 +720,10 @@ def _environment_audit(pkg):
     # JSON-RPC error message T4.R7 freezes for the proxy's client envelope, so
     # its spelling is fixed by the contract and it travels on the wire rather
     # than being read from anywhere.
-    wire_constants = {"SUNGLASSES_WITHHELD"}
+    # `SUNGLASSES_WRAPPER` is the key `sunglasses install` writes into a server entry's env for Gemini CLI: it is a name in a client's
+    # config file, and the package does not look it up in its own environment. child_env.server_child_env only takes it out of the copy the proxy
+    # hands to the server it starts.
+    wire_constants = {"SUNGLASSES_WITHHELD", "SUNGLASSES_WRAPPER"}
 
     # MECHANISM. A resolver that follows aliases enumerates what it recognises
     # and passes the rest, which is the wrong default for a guard. This one

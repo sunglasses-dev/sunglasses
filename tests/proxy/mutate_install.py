@@ -116,7 +116,7 @@ MUTATIONS = [
      '            if classify(existing, artifact=artifact) == "WRAPPED":\n                return',
      'test_install_never_wraps_the_wrapper'),
     ('C2-DRIFT', 'only a VERIFIED wrapper stops a re-wrap, so drift nests one',
-     '    if isinstance(existing, dict) and MARKER in existing:',
+     '    if isinstance(existing, dict) and has_marker(existing):',
      '    if isinstance(existing, dict) and classify(existing, artifact=artifact) == "WRAPPED":',
      'test_a_wrapper_with_a_changed_digest_is_never_wrapped_again'),
     ('C3', 'the entry-only inverse rebuilds the file and drops unrelated entries',

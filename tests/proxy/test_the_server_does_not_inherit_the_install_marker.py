@@ -7,7 +7,7 @@ must not see it. Every other variable of the entry still reaches the server: the
 """
 import io
 
-from sunglasses import install
+from sunglasses import child_env, install
 from sunglasses.proxy import serve
 
 
@@ -51,4 +51,4 @@ def test_a_client_that_sets_no_marker_changes_nothing(tmp_path, monkeypatch):
 
 
 def test_the_name_the_proxy_strips_is_the_name_install_writes():
-    assert serve._MARKER_ENV == install.MARKER_ENV
+    assert child_env._MARKER_ENV == install.MARKER_ENV

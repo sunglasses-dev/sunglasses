@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 
+from .. import child_env
 from . import (approvals, bounds, control, framing, inspection, pump,
                receipts, route, supervisor, worker_process)
 
@@ -309,7 +310,7 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
             upstream_argv,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            env=_child_env(),
+            env=child_env.server_child_env(),
             start_new_session=True)
     except (OSError, ValueError) as failure:
         # The log is open and no server is running: say what failed, write the
@@ -705,17 +706,6 @@ def _exit_code(session, child):
     except subprocess.TimeoutExpired:
         code = None
     return EXIT_OK if code in (None, 0) else int(code)
-
-
-# The marker `sunglasses install` keeps in the entry's env for a client that rejects an unknown entry key
-# (Gemini CLI). That env belongs to the proxy process, so the server the proxy starts must not inherit it:
-# the marker holds the install record, which names the user's home path.
-_MARKER_ENV = "SUNGLASSES_WRAPPER"
-
-
-def _child_env():
-    """The proxy's own environment minus the install marker, for the server it starts."""
-    return {key: value for key, value in os.environ.items() if key != _MARKER_ENV}
 
 
 def _command_stem(upstream_argv):
