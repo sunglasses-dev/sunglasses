@@ -1386,6 +1386,8 @@ def render_text(doc):
                 where += f" and {r['files_not_shown']} more file(s)"
             if r.get("lines_not_shown"):
                 where += f" ({'at least ' if r.get('lines_at_least') else ''}{r['lines_not_shown']} more line(s) not shown)"      # a cut list always says how much it leaves out
+            elif r.get("lines_at_least"):
+                where += " (at least these lines; more were not kept)"          # a floor with nothing left to count still says it is a floor
             lines.append(f"  {word:<8} {r['name']}{where}")
             undone = r.get("not_finished") or {}
             if undone.get("count"):

@@ -175,6 +175,8 @@ def _not_shown(item):
     """The words for what a fix row cuts off, or nothing when it cuts nothing. A cut list always says its count."""
     files, lines = item["files_not_shown"], item["lines_not_shown"]
     parts = ([f"{files} more file(s)"] if files else []) + ([f"{'at least ' if item.get('lines_at_least') else ''}{lines} more line(s)"] if lines else [])
+    if not parts and item.get("lines_at_least"):
+        return "    These lines are at least those that failed; more were not kept."          # a floor with nothing left to count still says it is a floor
     return ("    Not listed here: " + " and ".join(parts) + ".") if parts else None
 
 
