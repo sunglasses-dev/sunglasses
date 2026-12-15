@@ -4372,7 +4372,7 @@ def main():
     demo_parser.set_defaults(func=cmd_demo)
 
     # report
-    report_parser = subparsers.add_parser("report", help="Generate daily protection report")
+    report_parser = subparsers.add_parser("report", help="Generate daily scan report")
     report_parser.add_argument("--date", "-d", help="Date (YYYY-MM-DD), default: today")
     report_parser.add_argument("--html", action="store_true", help="Generate HTML report")
     report_parser.add_argument("--save", "-s", help="Save report to file path")
@@ -4469,7 +4469,7 @@ def main():
 
 
 def cmd_report(args):
-    """Generate daily protection report."""
+    """Generate daily scan report."""
     from .mailer import get_email, send_report
     if args.send:
         html = generate_report(date=args.date, as_html=True)

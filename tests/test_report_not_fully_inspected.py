@@ -119,7 +119,7 @@ def test_every_label_is_the_decision_and_no_unread_row_is_an_attack(home, decisi
             assert len(ni_lines) == 1
             assert not ATTACK_WORDS.search(ni_head + "\n".join(ni_lines))
             assert "Threats by category" not in report and "scan_time_limit" not in report
-            assert "Block decisions:    0" in report and "Quarantine decisions: 0" in report
+            assert "Block decisions:      0" in report and "Quarantine decisions: 0" in report
             assert "Without SUNGLASSES" not in report
         else:
             assert not attack_lines and not ni_lines
@@ -155,7 +155,7 @@ def test_not_inspected_rows_stay_out_of_every_count_and_the_score(home):
     ])
     text = reporter.generate_report(DATE)
     assert "Scans today:        6" in text
-    assert "Block decisions:    1" in text and "Quarantine decisions: 1" in text
+    assert "Block decisions:      1" in text and "Quarantine decisions: 1" in text
     assert "Clean passes:       1" in text
     assert "Not fully inspected: 3" in text
     assert "Without SUNGLASSES" not in text and "would have reached" not in text
@@ -185,7 +185,7 @@ def test_a_time_limit_row_without_finding_ids_is_read_by_the_name_the_limit_give
     assert [reporter._row_kind(e) for e in (line_0627, both)] == ["not_inspected", "attack"]
     write_log(home, [line_0627, both])
     text = reporter.generate_report(DATE)
-    assert "Block decisions:    1" in text and "Not fully inspected: 1" in text
+    assert "Block decisions:      1" in text and "Not fully inspected: 1" in text
     assert "Real finding" in text and "real_cat" in text
     assert "scan_time_limit" not in text and LIMIT_NAME not in text.split("Attack log:")[1].split("Not fully")[0]
 
@@ -357,10 +357,14 @@ def test_a_scan_that_ends_on_its_time_limit_is_not_an_attack_in_the_report(home)
     assert result.decision == "block" and len(result.findings) == 1      # the engine's decision stands
     text = reporter.generate_report(_logged(home)[0]["ts"][:10])
     assert "Not fully inspected: 1" in text and "stopped at the time limit" in text
-    assert "Block decisions:    0" in text and "Without SUNGLASSES" not in text
+    # the counts say what they count: decisions on scans with a pattern finding, so a block that came from the time limit
+    # alone is not among them and is listed under Not fully inspected
+    assert "Decisions on scans with a pattern finding:" in text and "Block decisions:      0" in text
+    assert "BLOCK" in text.split("Not fully inspected")[-1] and "Without SUNGLASSES" not in text
     assert "Attack log:" not in text and "Threats by category" not in text and "scan_time_limit" not in text
     page = reporter.generate_report(_logged(home)[0]["ts"][:10], as_html=True)
     assert "BLOCK DECISION" not in page and '<div class="impact-num">0</div>' in page
+    assert "block or quarantine decisions with a pattern finding in this log" in page
 
 
 def test_real_scans_of_the_unread_class_lower_the_score_by_the_sentence(home, tmp_path):
@@ -432,9 +436,10 @@ def test_the_report_words_decisions_and_reads_and_claims_neither_a_stop_nor_prot
     write_log(home, [row("block", True, 1), row("quarantine", True, 1), row("allow_redacted", True, 1), row("allow", True, 0)])
     text = reporter.generate_report(DATE)
     page = reporter.generate_report(DATE, as_html=True)
-    for word in ("Block decisions:    1", "Quarantine decisions: 1", "Flagged for review: 1", "Daily Scan Report"):
+    for word in ("Decisions on scans with a pattern finding:", "Block decisions:      1", "Quarantine decisions: 1",
+                 "Flagged for review:   1", "Daily Scan Report"):
         assert word in text, text
-    for word in ("READ FROM THE SCAN LOG", "Scan Read Score", ">Block decisions<", ">Quarantine decisions<",
+    for word in ("READ FROM THE SCAN LOG", "Scan Read Score", ">Block decisions with a pattern finding<", ">Quarantine decisions with a pattern finding<",
                  "block or quarantine decision", "BLOCK DECISION", "QUARANTINE DECISION", "FLAGGED FOR REVIEW"):
         assert word in page, word
     for old in OLD_WORDS:
@@ -445,13 +450,64 @@ def test_the_report_words_decisions_and_reads_and_claims_neither_a_stop_nor_prot
 def test_the_impact_line_counts_decisions_and_the_singular_reads_right(home):
     write_log(home, [row("block", True, 1)])
     page = reporter.generate_report(DATE, as_html=True)
-    assert '<div class="impact-num">1</div>\n    <div class="impact-label">block or quarantine decision in this log</div>' in page
+    assert '<div class="impact-num">1</div>\n    <div class="impact-label">block or quarantine decision with a pattern finding in this log</div>' in page
     write_log(home, [row("block", True, 1), row("quarantine", True, 1)])
     page = reporter.generate_report(DATE, as_html=True)
-    assert '<div class="impact-num">2</div>\n    <div class="impact-label">block or quarantine decisions in this log</div>' in page
+    assert '<div class="impact-num">2</div>\n    <div class="impact-label">block or quarantine decisions with a pattern finding in this log</div>' in page
 
 
 def test_the_module_says_decisions_not_proof():
     head = reporter.__doc__
     assert "Proof it works" not in head and "what was blocked" not in head
     assert "decisions each scan returned" in head
+
+
+def _visible_lines(page):
+    """The words a reader sees on the page: tags, style and script dropped, entities decoded, one line per run of text."""
+    import html as _html
+    from html.parser import HTMLParser
+
+    class Text(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.skip, self.out = 0, []
+        def handle_starttag(self, tag, attrs):
+            self.skip += tag in ("style", "script")
+        def handle_endtag(self, tag):
+            self.skip -= tag in ("style", "script")
+        def handle_data(self, data):
+            if not self.skip and data.strip():
+                self.out.append(_html.unescape(data.strip()))
+
+    t = Text()
+    t.feed(page)
+    return t.out
+
+
+def test_every_visible_word_of_both_reports_is_pinned(home):
+    """The whole text report and every visible run of text on the page for four decisions, so no word can change unseen."""
+    write_log(home, [row("block", True, 1), row("quarantine", True, 1), row("allow_redacted", True, 1), row("allow", True, 0)])
+    text = [l.rstrip() for l in reporter.generate_report(DATE).splitlines() if not l.strip().startswith("Avg scan time")]
+    assert [l for l in text if l.strip()][:2] == ["  ╔══════════════════════════════════════════════════╗",
+                                                  "  ║         SUNGLASSES — Daily Scan Report          ║"]
+    body = [l.strip() for l in text if l.strip() and not l.strip().startswith(("[", "Date:", "╔", "║", "╚"))]
+    assert body[:7] == ["Scans today:        4", "Clean passes:       1", "Decisions on scans with a pattern finding:",
+                        "Block decisions:      1", "Quarantine decisions: 1", "Flagged for review:   1", "Threats by category:"]
+    assert body[-2:] == ["Data sent to anyone: 0 bytes. Everything stays local.", "Daily reports. Free. Forever."]
+    shown = _visible_lines(reporter.generate_report(DATE, as_html=True))
+    for line in ("READ FROM THE SCAN LOG", "Scan Read Score", "scans read whole, or ended in a block or quarantine decision",
+                 "Block decisions with a pattern finding", "Quarantine decisions with a pattern finding", "Clean",
+                 "block or quarantine decisions with a pattern finding in this log", "BLOCK DECISION", "QUARANTINE DECISION",
+                 "FLAGGED FOR REVIEW"):
+        assert line in shown, (line, shown)
+    joined = " ".join(shown).lower()
+    for old in OLD_WORDS + ("neutralized", "redacted", "protection", "would have reached"):
+        assert old.lower() not in joined, old
+
+
+def test_the_report_command_help_says_scan_report():
+    import subprocess, sys
+    out = subprocess.run([sys.executable, "-m", "sunglasses", "--help"], capture_output=True, text=True).stdout
+    assert "Generate daily scan report" in out and "protection report" not in out.lower()
+    out = subprocess.run([sys.executable, "-m", "sunglasses", "report", "--help"], capture_output=True, text=True).stdout
+    assert "protection" not in out.lower()

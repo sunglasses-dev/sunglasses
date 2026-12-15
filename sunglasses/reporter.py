@@ -280,13 +280,14 @@ def generate_report(date: Optional[str] = None, as_html: bool = False) -> str:
     lines.append(f"  Date: {date}")
     lines.append("")
     lines.append(f"  Scans today:        {total}")
-    lines.append(f"  Block decisions:    {blocked}")
-    lines.append(f"  Quarantine decisions: {quarantined}")
     lines.append(f"  Clean passes:       {clean}")
     if not_inspected:
         lines.append(f"  Not fully inspected: {len(not_inspected)}")
+    lines.append("  Decisions on scans with a pattern finding:")
+    lines.append(f"    Block decisions:      {blocked}")
+    lines.append(f"    Quarantine decisions: {quarantined}")
     if redacted:
-        lines.append(f"  Flagged for review: {redacted}")
+        lines.append(f"    Flagged for review:   {redacted}")
     lines.append(f"  Avg scan time:      {avg_latency:.2f}ms")
     lines.append("")
 
@@ -516,8 +517,8 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
 
   <div class="stats">
     <div class="stat stat-white"><div class="stat-num">{total}</div><div class="stat-label">Scans</div></div>
-    <div class="stat stat-red"><div class="stat-num">{blocked}</div><div class="stat-label">Block decisions</div></div>
-    <div class="stat stat-yellow"><div class="stat-num">{quarantined}</div><div class="stat-label">Quarantine decisions</div></div>
+    <div class="stat stat-red"><div class="stat-num">{blocked}</div><div class="stat-label">Block decisions with a pattern finding</div></div>
+    <div class="stat stat-yellow"><div class="stat-num">{quarantined}</div><div class="stat-label">Quarantine decisions with a pattern finding</div></div>
     <div class="stat stat-green"><div class="stat-num">{clean}</div><div class="stat-label">Clean</div></div>
   </div>
 
@@ -534,7 +535,7 @@ def _generate_html_report(date, total, blocked, quarantined, clean,
 
   <div class="impact">
     <div class="impact-num">{threat_count}</div>
-    <div class="impact-label">block or quarantine decision{"s" if threat_count != 1 else ""} in this log</div>
+    <div class="impact-label">block or quarantine decision{"s" if threat_count != 1 else ""} with a pattern finding in this log</div>
   </div>
 
 
