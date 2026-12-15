@@ -152,3 +152,74 @@ def test_a_marker_that_is_not_json_in_env_is_a_marker_that_vouches_for_nothing()
     from sunglasses import install
     entry = {"command": "python3", "args": [], "env": {install.MARKER_ENV: "not json"}}
     assert install.has_marker(entry) and install.classify(entry, artifact=install.resolve_artifact()) == "DIRECT"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Claude Desktop has a documented file on macOS and Windows only")
+def test_a_config_with_no_mcpservers_gets_one_and_gives_it_back(tmp_path):
+    # AZ's real Claude Desktop config holds other settings and no mcpServers: a first run is this state.
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    want = client_config_path("claude-desktop", None, home=home, cwd=proj)
+    _write(want, {"coworkUserFilesPath": "/x", "preferences": {"a": 1}})
+    before = want.read_bytes()
+    done = _run(["install", "probe", "--client", "claude-desktop", "--", "python3", "-c", "pass"], proj, home)
+    assert done.returncode == 0, done.stderr[-300:] + done.stdout[-300:]
+    doc = json.loads(want.read_text())
+    assert set(doc) == {"coworkUserFilesPath", "preferences", "mcpServers"} and set(doc["mcpServers"]) == {"probe"}
+    undone = _run(["uninstall", "probe", "--client", "claude-desktop"], proj, home)
+    assert undone.returncode == 0, undone.stderr[-300:] + undone.stdout[-300:]
+    assert want.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Claude Desktop has a documented file on macOS and Windows only")
+def test_the_object_install_made_is_taken_out_again_when_the_file_changed_meanwhile(tmp_path):
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    want = client_config_path("claude-desktop", None, home=home, cwd=proj)
+    _write(want, {"preferences": {"a": 1}})
+    assert _run(["install", "probe", "--client", "claude-desktop", "--", "python3", "-c", "pass"], proj, home).returncode == 0
+    doc = json.loads(want.read_text())
+    doc["added_later"] = True                       # the user edits another setting after the install
+    want.write_text(json.dumps(doc, indent=2) + "\n")
+    undone = _run(["uninstall", "probe", "--client", "claude-desktop"], proj, home)
+    assert undone.returncode == 0, undone.stderr[-300:] + undone.stdout[-300:]
+    assert json.loads(want.read_text()) == {"preferences": {"a": 1}, "added_later": True}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Claude Desktop has a documented file on macOS and Windows only")
+def test_an_object_that_was_there_before_stays_when_the_wrapped_server_goes(tmp_path):
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    want = client_config_path("claude-desktop", None, home=home, cwd=proj)
+    _write(want, {"mcpServers": {"other": ENTRY}})
+    assert _run(["install", "probe", "--client", "claude-desktop", "--", "python3", "-c", "pass"], proj, home).returncode == 0
+    doc = json.loads(want.read_text())
+    doc["added_later"] = True
+    want.write_text(json.dumps(doc, indent=2) + "\n")
+    assert _run(["uninstall", "probe", "--client", "claude-desktop"], proj, home).returncode == 0
+    assert json.loads(want.read_text()) == {"mcpServers": {"other": ENTRY}, "added_later": True}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Claude Desktop has a documented file on macOS and Windows only")
+def test_no_object_and_no_command_to_wrap_is_still_a_refusal_that_changes_nothing(tmp_path):
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    want = client_config_path("claude-desktop", None, home=home, cwd=proj)
+    _write(want, {"preferences": {"a": 1}})
+    before = want.read_bytes()
+    done = _run(["install", "probe", "--client", "claude-desktop"], proj, home)
+    assert done.returncode == 2 and want.read_bytes() == before
+
+
+def test_gemini_cli_entry_with_an_env_block_keeps_it_and_gets_it_back_byte_for_byte(tmp_path):
+    from sunglasses import install
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    want = client_config_path("gemini-cli", None, home=home, cwd=proj)
+    _write(want, {"theme": "dark", "mcpServers": {"probe": {**ENTRY, "env": {"A": "1", "B": "two"}}}})
+    before = want.read_bytes()
+    assert _run(["install", "probe", "--client", "gemini-cli"], proj, home).returncode == 0
+    env = json.loads(want.read_text())["mcpServers"]["probe"]["env"]
+    assert env["A"] == "1" and env["B"] == "two" and install.MARKER_ENV in env and len(env) == 3
+    assert _run(["uninstall", "probe", "--client", "gemini-cli"], proj, home).returncode == 0
+    assert want.read_bytes() == before

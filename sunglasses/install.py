@@ -2495,6 +2495,10 @@ def _validate_record(record, name, *, expect_state):
             f"the record for {name!r} has an entry_existed that is not a bool; "
             f"it decides whether uninstall restores an entry or deletes one, so "
             f"a value we cannot read is not a default")
+    if "servers_created" in record and not isinstance(record["servers_created"], bool):
+        raise ConfigConflict(
+            f"the record for {name!r} has a servers_created that is not a bool; it decides whether uninstall "
+            f"removes the mcpServers object, so a value we cannot read is not a default")
     state = record.get("state")
     if state != expect_state:
         raise ConfigConflict(
@@ -2781,6 +2785,13 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         not patching up an answer taken from bytes that are gone.
         """
         doc = _parse(current, target)
+        # A config that has no mcpServers object yet (a first run of a client that keeps other settings in the same file) gets
+        # one when the install is naming the command to wrap; the record says so, so uninstall can take it out again.
+        if argv is not None and isinstance(doc, dict) and "mcpServers" not in doc:
+            doc["mcpServers"] = {}
+            servers_created["v"] = True
+        else:
+            servers_created["v"] = False
         servers = _servers(doc, target)
 
         # Any marker at all stops us, verified or not (C2-REPEAT, C2-DRIFT).
@@ -2825,6 +2836,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         return (original_entry, entry_existed, wrapper,
                 (json.dumps(doc, indent=2, allow_nan=False) + "\n").encode("utf-8"))
 
+    servers_created = {"v": False}
     original_entry, entry_existed, wrapper, new_raw = derive(raw)
 
     target_id = str(target.resolve())
@@ -2873,6 +2885,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         "original_bytes_path": str(bytes_path),
         "target_path": target_id,
         "entry_existed": entry_existed,
+        "servers_created": servers_created["v"],
         "earlier_sha_before": _earlier_originals(
             home, name, target_id, _digest_bytes(raw)),
     }
@@ -2933,6 +2946,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
             "installed_entry": fresh_wrapper,
             "file_sha_before": _digest_bytes(current),
             "entry_existed": fresh_existed,
+            "servers_created": servers_created["v"],
             "earlier_sha_before": _earlier_originals(
                 home, name, target_id, _digest_bytes(current)),
         })
@@ -3354,6 +3368,8 @@ def _uninstall_locked(config_path, name, *, home):
         servers[name] = record["original_entry"]
     else:
         del servers[name]
+    if record.get("servers_created") is True and not servers:
+        del doc["mcpServers"]       # install made the object; with nothing left in it the file goes back to having none
     if retained_failure is not None:
         # ONE AUTHORITY DESCRIPTOR. Re-opening the set-aside copy immediately before
         # the write still leaves two opens: the evidence could be replaced
