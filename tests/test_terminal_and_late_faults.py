@@ -149,6 +149,28 @@ def test_a_neighbour_that_holds_the_exact_name_of_the_temporary_is_not_removed_w
     assert kept.read_text() == "not ours" and (kind == "link" and held.is_symlink() or kind == "file" and held.read_text() == "not ours")
 
 
+@pytest.mark.parametrize("which", ["badge", "report"])
+def test_a_file_put_at_the_name_of_a_temporary_after_its_writer_is_done_survives_the_end_of_the_run(monkeypatch, tmp_path, project, which):
+    """The note of a temporary file is taken back the moment the writer has published or removed it: what appears at that name afterwards is not ours."""
+    keys.init(tmp_path / "home")
+    target = tmp_path / ("g.svg" if which == "badge" else "report.json")
+    noted, real_note = [], cli._note_temporary
+    monkeypatch.setattr(cli, "_note_temporary", lambda folder, name: (noted.append((folder, name)), real_note(folder, name))[1])
+    writer = "_write_badge" if which == "badge" else "_write_report_file"
+    real = getattr(cli, writer)
+
+    def then_someone_else_makes_a_file_there(*args, **kwargs):
+        real(*args, **kwargs)
+        for folder, name in noted:
+            with open(os.path.join(folder, name), "w") as fh:
+                fh.write("someone else's")
+    monkeypatch.setattr(cli, writer, then_someone_else_makes_a_file_there)
+    _run(monkeypatch, tmp_path, _unlocked(), str(project), "--no-machine", "--date", "2026-12-15", "--" + which, str(target))
+    assert target.exists() and noted
+    for folder, name in noted:
+        assert open(os.path.join(folder, name)).read() == "someone else's", "the end of the run removed a file that was not ours"
+
+
 @pytest.mark.parametrize("signal", [KeyboardInterrupt(), SystemExit(9)], ids=["interrupt", "exit"])
 @pytest.mark.parametrize("which", ["badge", "report"])
 def test_an_interrupt_ends_the_run_with_130_and_an_exit_passes_through_and_neither_leaves_part_of_a_file(monkeypatch, tmp_path, project, signal, which):

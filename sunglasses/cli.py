@@ -5059,12 +5059,17 @@ def _write_badge(path, text, graded_folder=None):
             raise OSError("the badge path became a link or a folder")
         os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
         made = False
+        _forget_temporary(os.path.dirname(absolute), temporary)      # published: nothing is at the temporary name any more, and what appears there later is not ours
     finally:
         if made:
             try:
                 os.unlink(temporary, dir_fd=folder)
+            except FileNotFoundError:
+                _forget_temporary(os.path.dirname(absolute), temporary)
             except OSError:
-                pass
+                pass                                             # still ours and still there: the end of the run tries again
+            else:
+                _forget_temporary(os.path.dirname(absolute), temporary)      # removed by us: the note goes with the file
         os.close(folder)
 
 
@@ -5287,8 +5292,11 @@ def _write_report_file(path, paid, graded_folder=None):
     def remove(entry):
         try:
             os.unlink(entry, dir_fd=folder)
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError:
+            return                                               # still ours and still there: the end of the run tries again
+        _forget_temporary(os.path.dirname(absolute), entry)      # gone: the note goes with the file, and what appears at that name later is not ours
 
     try:
         _note_temporary(os.path.dirname(absolute), temporary)      # noted before the file is made: a fault between the two leaves nothing unnoted
