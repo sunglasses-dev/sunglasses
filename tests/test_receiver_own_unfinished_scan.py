@@ -453,7 +453,8 @@ def test_a_chosen_stop_reads_like_a_real_one(monkeypatch, tmp_path):
         real = grade_inputs.run_scan(folder)
     stopped = sorted(r["file"] for r in real.get("partially_read", ()))
     if stopped != [".claude/hooks/long.sh"]:
-        pytest.skip("the real file deadline did not stop on exactly the long script on this machine: %s" % stopped)
+        pytest.skip("the real file deadline did not stop on exactly the long script on this machine: %s. Where this row skips, a change of the words "
+                    "the scan gives a stopped file is seen by the rows with a limit no clock can meet only, not by the chosen stops" % stopped)
     with monkeypatch.context() as m:
         _chosen_stop(m, ONE_LONG_FILE)
         chosen = grade_inputs.run_scan(folder)
