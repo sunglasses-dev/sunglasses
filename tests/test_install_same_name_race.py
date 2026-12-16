@@ -106,3 +106,54 @@ def test_two_same_name_installs_never_leave_a_config_wrapped_with_no_undo(tmp_pa
             assert cfg.read_bytes() == raw, f"{label}: uninstall did not give back the original bytes"
     # and at least one of the two installs went through
     assert 0 in (answers["a"][0], answers["b"][0]), answers
+
+
+def test_a_second_same_name_install_is_refused_in_bounded_time_while_the_first_is_open(tmp_path):
+    """The first install is parked inside its transaction, holding the lock of the name. A second
+    install of that name into another file does not wait forever and does not touch its file."""
+    home = tmp_path / "home"
+    proj = tmp_path / "proj"
+    sig = tmp_path / "sig"
+    for d in (home, proj, sig):
+        d.mkdir()
+    script = tmp_path / "driver.py"
+    script.write_text(DRIVER)
+    raw = (json.dumps(DOC, indent=2) + "\n").encode()
+    cfgs = {label: proj / f"{label}.json" for label in ("a", "b")}
+    for cfg in cfgs.values():
+        cfg.write_bytes(raw)
+    parked = _spawn("parked", cfgs["b"], home, sig, script)
+    try:
+        _wait_for(sig / "parked")
+        started = time.time()
+        a = _spawn("plain", cfgs["a"], home, sig, script)
+        a_out, _ = a.communicate(timeout=60)
+        waited = time.time() - started
+    finally:
+        (sig / "go").write_text("1")
+    parked.communicate(timeout=60)
+    assert a.returncode == 2 and "ConfigIOError" in a_out, a_out
+    assert waited < 20
+    assert cfgs["a"].read_bytes() == raw
+    assert parked.returncode == 0
+
+
+def test_sequential_same_name_installs_into_two_files_still_refuse_the_second(tmp_path):
+    home = tmp_path / "home"
+    proj = tmp_path / "proj"
+    for d in (home, proj):
+        d.mkdir()
+    raw = (json.dumps(DOC, indent=2) + "\n").encode()
+    a, b = proj / "a.json", proj / "b.json"
+    a.write_bytes(raw)
+    b.write_bytes(raw)
+    I.install(a, NAME, artifact=I.resolve_artifact(), home=home)
+    try:
+        I.install(b, NAME, artifact=I.resolve_artifact(), home=home)
+    except I.ConfigConflict as e:
+        assert "already has a completed install record" in str(e)
+    else:
+        raise AssertionError("the second install was not refused")
+    assert b.read_bytes() == raw
+    I.uninstall(a, NAME, home=home)
+    assert a.read_bytes() == raw
