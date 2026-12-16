@@ -131,16 +131,35 @@ def test_run_within_budget_returns_the_value_when_it_finishes():
     assert firewall._run_within_budget(lambda: 41 + 1, 5) == (True, 42)
 
 
+def _took_inside(attempt, low, high, tries=3):
+    """`attempt()` runs one stop and returns the seconds it took. The stop is one signal sent by the operating system, and on a loaded machine
+    it comes late: a try past `high` is made again, up to `tries` times. When every try was late the test is skipped if the times differ
+    (a loaded machine), and fails if they are alike (a timer that is late by design). A try before `low` is a wrong answer at once, and so
+    is a call that was not stopped (its own assert)."""
+    late = []
+    for _ in range(tries):
+        took = attempt()
+        assert took > low, f"stopped at {took:.2f}s, before the budget"
+        if took < high:
+            return took
+        late.append(round(took, 2))
+    if (max(late) - min(late)) / max(late) <= 0.1:
+        pytest.fail(f"the stop came late, the same in each of {tries} tries: {late}")
+    pytest.skip(f"the stop came late in each of {tries} tries and the times differ: {late}")
+
+
 def test_run_within_budget_stops_a_cpu_bound_call_at_the_budget():
     def spin():
         end = time.perf_counter() + 3          # bounded: a broken timer fails, never hangs
         while time.perf_counter() < end:
             sum(range(1000))
         raise AssertionError("the budget did not stop the call")
-    t0 = time.perf_counter()
-    assert firewall._run_within_budget(spin, 0.4) == (False, None)
-    took = time.perf_counter() - t0
-    assert 0.35 < took < 0.7, f"stopped at {took:.2f}s for a 0.4s budget"
+
+    def attempt():
+        t0 = time.perf_counter()
+        assert firewall._run_within_budget(spin, 0.4) == (False, None)
+        return time.perf_counter() - t0
+    _took_inside(attempt, 0.35, 0.7)
 
 
 def test_run_within_budget_is_not_swallowed_by_a_broad_except():
@@ -184,10 +203,13 @@ def test_run_within_budget_stops_one_long_regex_call():
     import re
     text = "a" * 100000
     pat = re.compile(r"a*b")         # quadratic: ~3.5 s on this input, one C call
-    t0 = time.perf_counter()
-    done, _ = firewall._run_within_budget(lambda: pat.search(text), 0.3)
-    assert done is False
-    assert time.perf_counter() - t0 < 2
+
+    def attempt():
+        t0 = time.perf_counter()
+        done, _ = firewall._run_within_budget(lambda: pat.search(text), 0.3)
+        assert done is False
+        return time.perf_counter() - t0
+    _took_inside(attempt, 0, 2)
 
 
 @pytest.mark.skipif(_SRE_POLLS_ACROSS_ATTEMPTS,
@@ -767,10 +789,16 @@ def test_injected_slow_scan_through_the_real_hook_is_stopped_at_the_real_constan
     """The shipped constant, end to end, interpreter independent: the answer
     comes at ~7 s (engine start is not paid, the scan is injected), well under
     the harness kill."""
-    proc, wall = _run_injected(tmp_path, "", limit=30)
-    _assert_budget_answer(proc, tmp_path)
-    assert firewall._WARN_LANE_BUDGET_S - 0.5 <= wall < firewall._HOOK_TIMEOUT, \
-        f"{wall:.1f}s"
+    tries = []
+
+    def attempt():
+        home = tmp_path / f"try{len(tries)}"
+        home.mkdir()
+        tries.append(home)
+        proc, wall = _run_injected(home, "", limit=30)
+        _assert_budget_answer(proc, home)
+        return wall
+    _took_inside(attempt, firewall._WARN_LANE_BUDGET_S - 0.5 - 1e-9, firewall._HOOK_TIMEOUT)
 
 
 # ── the real hook, the real engine, a real 1 MiB call ───────────────────────

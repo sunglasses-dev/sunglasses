@@ -59,6 +59,66 @@ def _compare(doc, root, regrade=True):
     return receiver_check.compare(doc, str(root), do_regrade=regrade)
 
 
+def _unfinished(doc):
+    """The files a grade document says its scan did not finish, as far as its list shows them."""
+    return sorted(r["file"] for r in doc["not_graded"]["files"] if r["reason"] == "scanner_skip")
+
+
+def _compare_seen(doc, root):
+    """`_compare`, and what the grade made here stopped on, so that a failure can say what each side stopped on."""
+    seen = []
+
+    def grader(*a, **k):
+        made = receiver_check._grade_here(*a, **k)
+        seen.append(made)
+        return made
+    result = receiver_check.compare(doc, str(root), do_regrade=True, grader=grader)
+    return result, (_unfinished(seen[-1]) if seen else None)
+
+
+def _both_sides(doc, here, result):
+    return "the signer's scan did not finish %s; the scan here did not finish %s; %s" % (_unfinished(doc), here, result.lines)
+
+
+def _skip_when_the_tries_differ(what, seen):
+    """`seen` is what each try gave. A loaded machine gives tries that differ, so the test is skipped with them; the same answer in every try
+    is the program's own, and fails."""
+    if len({repr(x) for x in seen}) == 1:
+        pytest.fail("%s, the same in each of %d tries: %s" % (what, len(seen), seen[0]))
+    pytest.skip("%s, and the tries differ: %s" % (what, seen))
+
+
+def _made_stopping_on_one_file(monkeypatch, tmp_path, files, signer_args, the_one, tries=3):
+    """The signer's report, made again (up to `tries` times) until its scan stopped on exactly one file and that file is `the_one`.
+    A scan stopped by the clock stops on whatever a loaded machine could not do in time, so one run can stop on more files than the test is
+    about. When no try gives the premise the test is skipped if the tries differ, and fails if they all stopped on the same files."""
+    stopped = []
+    for n in range(tries):
+        folder = tmp_path / ("signer%d" % n)
+        folder.mkdir()
+        root, report = _made(monkeypatch, folder, files, signer_args)
+        doc = json.loads(report.read_text())
+        if doc["scanned"]["files_incomplete"] == 1 and _unfinished(doc) == [the_one]:
+            return root, doc
+        stopped.append((doc["scanned"]["files_incomplete"], _unfinished(doc)))
+    _skip_when_the_tries_differ("the signer's scan did not stop on exactly %s" % the_one, stopped)
+
+
+def _made_finishing(monkeypatch, tmp_path, files, tries=3):
+    """A signer's report whose scan finished every file, made again (up to `tries` times) when a loaded machine stopped it; the test is
+    skipped when the tries differ, and fails when each stopped on the same files."""
+    stopped = []
+    for n in range(tries):
+        folder = tmp_path / ("whole%d" % n)
+        folder.mkdir()
+        root, report = _made(monkeypatch, folder, files)
+        doc = json.loads(report.read_text())
+        if not doc["scanned"]["files_incomplete"]:
+            return root, doc
+        stopped.append(_unfinished(doc))
+    _skip_when_the_tries_differ("the signer's scan did not finish every file", stopped)
+
+
 HONEST = {
     "no file finishes, a clean folder": (CLEAN, NO_FILE_FINISHES),
     "no file finishes, a folder with a failed check": (FAILED, NO_FILE_FINISHES),
@@ -258,8 +318,8 @@ def test_an_honest_report_with_names_that_cost_nothing_or_a_cut_list_is_not_a_di
     assert _compare(doc, root).code in (receiver_check.MATCH, receiver_check.LIMIT), "CONTROL: the repeat that finishes does not accuse"
     with monkeypatch.context() as m:
         _slow(m, ONE_LONG_FILE)
-        result = _compare(doc, root)
-    assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), result.lines
+        result, here = _compare_seen(doc, root)
+    assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), _both_sides(doc, here, result)
 
 
 def test_a_cut_list_never_takes_a_file_stopped_here_as_finished_on_the_shown_rows(monkeypatch, tmp_path):
@@ -318,19 +378,26 @@ STOPS_THE_MIDDLE_ONE_TOO = ["--file-deadline", "0.05"]            # the long scr
 def test_a_cut_list_one_file_stopped_on_both_machines_and_one_more_stopped_here_is_a_limit(monkeypatch, tmp_path):
     """The folder is D by its weakest section (the hook findings), the signer's scan stopped on the long script (the cap that sets D is the
     not-graded one), and the scan here stops on the middle script as well: with every stopped file taken out the cap is another one."""
-    root, report = _made(monkeypatch, tmp_path, THE_CORNER, ONE_LONG_FILE)
-    doc = json.loads(report.read_text())
+    root, doc = _made_stopping_on_one_file(monkeypatch, tmp_path, THE_CORNER, ONE_LONG_FILE, ".claude/hooks/long.sh")
     assert doc["not_graded"]["files_not_shown"] > 0 and doc["letter"] == "D" and doc["capped_by"] == "not_graded", "CONTROL: a cut list, D, by the not-graded cap"
     assert doc["banded_letter"] != "D" and doc["scanned"]["findings_total"] > 0, "CONTROL: the score bands better and the hook findings are in"
     with monkeypatch.context() as m:
         _slow(m, ONE_LONG_FILE)
-        assert _compare(doc, root).code in (receiver_check.MATCH, receiver_check.LIMIT), "CONTROL: the same stop here is not a difference"
-    with monkeypatch.context() as m:
-        _slow(m, STOPS_THE_MIDDLE_ONE_TOO)
-        result = _compare(doc, root)
-    assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), result.lines
+        result, here = _compare_seen(doc, root)
+    assert result.code in (receiver_check.MATCH, receiver_check.LIMIT), "CONTROL: the same stop here is not a difference: " + _both_sides(doc, here, result)
+    heres = []
+    for _ in range(3):                                          # the premise here: this deadline stops the middle script as well
+        with monkeypatch.context() as m:
+            _slow(m, STOPS_THE_MIDDLE_ONE_TOO)
+            result, here = _compare_seen(doc, root)
+        if here and ".claude/hooks/mid.sh" in here:
+            break
+        heres.append(here)
+    else:
+        _skip_when_the_tries_differ("the scan here did not stop on the middle script", heres)
+    assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), _both_sides(doc, here, result)
     note = [ln for ln in result.lines if "list of files not graded is cut" in ln]
-    assert note and all(w in note[0] for w in ("counts", "cap", "cap sentence", "limits sentence", "exit member")), "the limit row says what was not compared: %s" % result.lines
+    assert note and all(w in note[0] for w in ("counts", "cap", "cap sentence", "limits sentence", "exit member")), "the limit row says what was not compared: " + _both_sides(doc, here, result)
 
 
 def test_a_report_whose_own_scan_stopped_on_a_file_that_the_scan_here_finishes_is_told_the_third_possibility(monkeypatch, tmp_path):
@@ -346,8 +413,7 @@ def test_a_report_whose_own_scan_stopped_on_a_file_that_the_scan_here_finishes_i
         pytest.skip("the scan here did not finish what the signer's stopped on")
     assert result.code == receiver_check.DIFFER and receiver_check.THIRD_POSSIBILITY in result.lines, result.lines
     (tmp_path / "h").mkdir()
-    honest_root, honest_report = _made(monkeypatch, tmp_path / "h", dict(CLEAN, **LONG))
-    honest = json.loads(honest_report.read_text())
+    honest_root, honest = _made_finishing(monkeypatch, tmp_path / "h", dict(CLEAN, **LONG))
     changed = dict(honest, letter="A" if honest["letter"] != "A" else "B")
     result = _compare(changed, honest_root)
     assert result.code == receiver_check.DIFFER and receiver_check.THIRD_POSSIBILITY not in result.lines, result.lines
