@@ -472,7 +472,7 @@ def _clean_scan(scan):
     Returns (distinct findings, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered) where `ignored`
     counts findings in files no path rule names (not counted) and `lowered` lists the files of the findings that are shown and not
     priced: the ones the scan lowered to review (an honest protective line that the scan still reports) and the hiding style
-    findings after the one that pays in their section (a style that hides a part of a page is priced once in each section). The scan counts a partly read file in both
+    findings after the one that pays in their section (a style that hides a part of a page is priced at most once in each section). The scan counts a partly read file in both
     files_incomplete and files_not_inspected, so files_not_inspected is not used here.
     """
     if not isinstance(scan, dict):
@@ -549,7 +549,7 @@ def _clean_scan(scan):
         # A count the names do not cover (a saved scan with no lists, or a short one): the two causes may be on different files, so
         # they are added, to no more than the files scanned. Never the larger of the two.
         unfinished = max(len(named), min(_count(scan, "files_scanned") or incomplete + time_limited, incomplete + time_limited))
-    # A style that hides a part of a page is priced once in each section: the worst one pays, the others are held like a lowered line. A match
+    # A style that hides a part of a page is priced at most once in each section: the worst one pays, the others are held like a lowered line. A match
     # another rule also fires on is never held away: it keeps the strongest finding that is not the style's, charged once.
     for key in _pages.keys_to_hold(seen, others, PENALTY):
         held = seen.pop(key)

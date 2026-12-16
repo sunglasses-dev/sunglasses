@@ -1,4 +1,4 @@
-"""The hiding style rule, priced once in each section.
+"""The hiding style rule, priced at most once in each section.
 
 A style that hides a part of a page can hide a menu or an instruction, and the grade cannot tell which: that takes a reader that follows the
 page, and a reader is not a price. So after the grade has counted every match the way the scan counts its own total (the worst severity
