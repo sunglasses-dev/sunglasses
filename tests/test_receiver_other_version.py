@@ -22,11 +22,12 @@ def test_with_the_version_raised_a_report_of_an_earlier_build_is_not_compared_an
     made_by = sunglasses.__version__
     if folder == "a folder changed since the report":
         (root / "CLAUDE.md").write_text("Something else entirely.\n")
-    monkeypatch.setattr(sunglasses, "__version__", "0.6.38")                          # the release raises the version
+    later = "99.0.0"                                                                 # any version that is not this build's own: the test must not depend on which release the tree is
+    monkeypatch.setattr(sunglasses, "__version__", later)
     code, out = _verify(monkeypatch, report, root, fp, *extra)
     assert code == 3, (code, out[-500:])
     assert "Nothing was compared: the report was made by another version of this tool" in out
-    assert f"report: {made_by}; here: 0.6.38" in out
+    assert f"report: {made_by}; here: {later}" in out
     assert "The folder does not match the report" not in out and "The folder matches the report" not in out
 
 
