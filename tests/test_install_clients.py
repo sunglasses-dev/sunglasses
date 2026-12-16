@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from sunglasses.install_clients import CLIENTS, ClientTargetRefused, client_config_path
+from sunglasses.install_clients import CLIENTS, PROJECT_CLIENTS, ClientTargetRefused, client_config_path, scope_of
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOME = pathlib.Path("/home/someone")
@@ -106,6 +106,72 @@ def test_a_scope_without_a_client_is_refused(tmp_path):
 def test_a_client_with_no_project_file_is_refused_at_project_scope(tmp_path):
     done = _run(["install", "probe", "--client", "windsurf", "--scope", "project"], tmp_path, tmp_path)
     assert done.returncode == 2 and "no project config file" in done.stdout
+
+
+ABSENT_FILE_ROWS = [("cursor", None), ("cursor", "project"), ("cursor", "user"), ("gemini-cli", None), ("gemini-cli", "project"),
+                     ("gemini-cli", "user"), ("windsurf", None), ("windsurf", "user"), ("claude-desktop", None), ("claude-desktop", "user")]
+
+
+@pytest.mark.parametrize("client, scope", ABSENT_FILE_ROWS)
+def test_an_absent_config_file_names_the_file_of_that_client_and_scope_and_not_mcp_json(tmp_path, client, scope):
+    if client == "claude-desktop" and sys.platform != "darwin":
+        pytest.skip("Claude Desktop has a documented file on macOS and Windows only")
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    want = client_config_path(client, scope, home=home, cwd=proj)
+    flags = ["--client", client] + (["--scope", scope] if scope else [])
+    done = _run(["install", "probe", *flags, "--", "echo", "hi"], proj, home)
+    assert done.returncode == 2 and "no MCP config file was found" in done.stdout, done.stdout[-300:]
+    tail = "/".join(want.parts[-2:])
+    assert tail in done.stdout.replace("\\", "/"), (tail, done.stdout)
+    assert f"reads at scope {scope_of(client, scope)}" in done.stdout
+    assert ".mcp.json" not in done.stdout and "folder that holds" not in done.stdout
+    assert not want.exists(), "a missing config file is never created by a refused install"
+
+
+def test_without_a_client_the_absent_file_hint_is_still_the_project_mcp_json(tmp_path):
+    done = _run(["install", "probe", "--", "echo", "hi"], tmp_path, tmp_path)
+    assert done.returncode == 2 and "folder that holds your project's .mcp.json" in done.stdout
+
+
+@pytest.mark.parametrize("client", ["windsurf", "claude-desktop"])
+def test_the_project_scope_refusal_of_a_user_only_client_names_its_user_file(tmp_path, client):
+    if client == "claude-desktop" and sys.platform != "darwin":
+        pytest.skip("Claude Desktop has a documented file on macOS and Windows only")
+    home = tmp_path / "home"
+    user_file = client_config_path(client, "user", home=home, cwd=tmp_path)
+    with pytest.raises(ClientTargetRefused) as refused:
+        client_config_path(client, "project", home=home, cwd=tmp_path)
+    assert str(user_file) in str(refused.value) and "--scope user" in str(refused.value)
+
+
+def test_the_clients_with_a_project_file_are_the_ones_the_list_names():
+    for client in CLIENTS:
+        try:
+            client_config_path(client, "project", home=HOME, cwd=CWD)
+            has = True
+        except ClientTargetRefused:
+            has = False
+        assert has == (client in PROJECT_CLIENTS), client
+
+
+def test_one_server_name_is_wrapped_in_one_config_file_at_a_time(tmp_path):
+    """Install records are keyed by the server name. The same name in a second file (another client, or the same client at
+    another scope) is refused until the first one is uninstalled, and the second file stays as it was."""
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    proj.mkdir()
+    cursor_file = _write(client_config_path("cursor", "user", home=home, cwd=proj), {"mcpServers": {"probe": ENTRY}})
+    windsurf_file = _write(client_config_path("windsurf", "user", home=home, cwd=proj), {"mcpServers": {"probe": ENTRY}})
+    before = windsurf_file.read_bytes()
+    first = _run(["install", "probe", "--client", "cursor", "--scope", "user"], proj, home)
+    assert first.returncode == 0, first.stdout[-300:]
+    second = _run(["install", "probe", "--client", "windsurf", "--scope", "user"], proj, home)
+    assert second.returncode == 2 and "uninstall it before installing again" in second.stdout, second.stdout[-300:]
+    assert windsurf_file.read_bytes() == before
+    assert _run(["uninstall", "probe", "--client", "cursor", "--scope", "user"], proj, home).returncode == 0
+    third = _run(["install", "probe", "--client", "windsurf", "--scope", "user"], proj, home)
+    assert third.returncode == 0, third.stdout[-300:]
+    assert cursor_file.exists()
 
 
 def test_a_client_names_a_known_client_only(tmp_path):

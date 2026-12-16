@@ -4889,8 +4889,14 @@ def cmd_install(args):
         if isinstance(e, _inst.ConfigMissing):
             print(f"\n  {RED}SUNGLASSES install failed{RESET} — no MCP config "
                   f"file was found at {_where(target)}. This command changed nothing.")
-            print(f"  {DIM}run it in the folder that holds your project's .mcp.json, "
-                  f"or name the file with --config <path>{RESET}\n")
+            client = getattr(args, "client", None)
+            if client:
+                from .install_clients import scope_of
+                print(f"  {DIM}that is the file {client} reads at scope {scope_of(client, getattr(args, 'scope', None))}; "
+                      f"if yours is somewhere else, name it with --config <path> and leave out --client{RESET}\n")
+            else:
+                print(f"  {DIM}run it in the folder that holds your project's .mcp.json, "
+                      f"or name the file with --config <path>{RESET}\n")
             sys.exit(2)
         print(f"\n  {RED}SUNGLASSES install failed{RESET} — {_shown_message(e)}")
         print(f"  {DIM}target: {_where(target)}{RESET}\n")

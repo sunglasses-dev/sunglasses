@@ -12,6 +12,7 @@ CLIENTS = ("cursor", "windsurf", "gemini-cli", "claude-desktop")
 # Clients that flag an entry key they do not know. For these install keeps its marker in the entry's env (install.MARKER_ENV).
 MARKER_IN_ENV = frozenset({"gemini-cli"})
 SCOPES = ("project", "user")
+PROJECT_CLIENTS = ("cursor", "gemini-cli")      # the clients that also read a file in the project folder
 
 
 class ClientTargetRefused(Exception):
@@ -26,6 +27,11 @@ def _claude_desktop_user_file(home, platform):
         # that moved it names its file with --config
         return home / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
     raise ClientTargetRefused("Claude Desktop has no documented config file on this system; name the file with --config")
+
+
+def scope_of(client, scope=None):
+    """The scope a command reads for `client` when `scope` is not given: project where the client has a project file, else user."""
+    return scope if scope is not None else ("project" if client in PROJECT_CLIENTS else "user")
 
 
 def client_config_path(client, scope=None, *, home=None, cwd=None, platform=None):
@@ -51,6 +57,10 @@ def client_config_path(client, scope=None, *, home=None, cwd=None, platform=None
         scope = "project" if client in project_files else "user"
     if scope == "project":
         if client not in project_files:
-            raise ClientTargetRefused(f"{client} has no project config file; its file is per user, so say --scope user")
+            try:
+                where = f" ({user_files[client]()})"
+            except ClientTargetRefused:
+                where = ""
+            raise ClientTargetRefused(f"{client} has no project config file; its file is per user{where}, so say --scope user")
         return project_files[client]
     return user_files[client]()
