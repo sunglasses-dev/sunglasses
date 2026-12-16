@@ -70,8 +70,9 @@ def _one_check_stops(monkeypatch):
 
 
 def _the_scan_stops(monkeypatch):
+    """Every file out of time: a file deadline of a nanosecond is past before the first check on any machine, a fast one as a slow one."""
     real = grade_inputs._child
-    monkeypatch.setattr(grade_inputs, "_child", lambda *a: real(*a) + (["--file-deadline", "0.001"] if a and a[0] == "scan" else []))
+    monkeypatch.setattr(grade_inputs, "_child", lambda *a: real(*a) + (["--file-deadline", "0.000000001"] if a and a[0] == "scan" else []))
 
 
 # the same folders with something done to the folder after it is written, or to the run (name -> (files, grade arguments, prepare, patch))
