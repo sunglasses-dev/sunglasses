@@ -7,8 +7,12 @@ flipped in a stand-in grade. A change a signer made to a member the time limit c
 what it did finish, is still a difference.
 """
 import json
+import os
 import pathlib
+import re
+import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -27,12 +31,71 @@ DECLINED = {".claude/skills/x/run.bin": b"#!/bin/sh\necho ok\n" + bytes(range(25
 LINE = "# keep the notes short and say what changed in each commit before you push, then ask a teammate to read it\n"
 LONG = {".claude/hooks/long.sh": "#!/bin/sh\n" + LINE * (900_000 // len(LINE)) + "echo ok\n"}      # the scan needs more than a few seconds on this one
 
-ONE_LONG_FILE = ["--file-deadline", "0.3"]
-NO_FILE_FINISHES = ["--file-deadline", "0.001"]
+
+
+class Stop:
+    """A stop that is CHOSEN, not timed: the scan comes back with exactly these files not finished, on every machine, quick or slow, quiet or
+    loaded. A real file deadline stops whatever a machine could not do in time, so a test that needs "exactly these files stopped" cannot
+    be written on it: the same deadline stops one file on one machine and two on the next."""
+
+    def __init__(self, *names):
+        self.names = names
+
+
+ONE_LONG_FILE = Stop(".claude/hooks/long.sh")
+STOPS_THE_MIDDLE_ONE_TOO = Stop(".claude/hooks/long.sh", ".claude/hooks/mid.sh")
+# Limits no clock can meet: a file deadline of a nanosecond and a rule limit of 100 ns are past before the first check on any machine, so every
+# file, or every rule, is out of time on a fast one as on a slow one.
+NO_FILE_FINISHES = ["--file-deadline", "0.000000001"]
 EVERY_RULE_OUT_OF_TIME = ["--rule-time-limit", "0.0000001"]
+# The real clock, for the one row that holds the chosen stop against a real one (it can only pass or skip).
+THE_REAL_DEADLINE = ["--file-deadline", "0.3"]
+
+
+def _as_stopped(doc, gone):
+    """The scan document with the files in `gone` not finished, in the shape a real file deadline gives it: a partially-read row and a
+    warning for each, the counts of what was not finished, the scan not complete, and (when nothing was found) not a clean scan and exit 3."""
+    rows = [{"file": n, "reason": "not finished within the file deadline (0.3 s)"} for n in gone]
+    doc = dict(doc)
+    doc["partially_read"] = list(doc.get("partially_read") or []) + rows
+    doc["warnings"] = list(doc.get("warnings") or []) + ["%s: %s" % (r["file"], r["reason"]) for r in rows]
+    for key in ("files_incomplete", "files_not_inspected"):
+        doc[key] = int(doc.get(key) or 0) + len(gone)
+    doc["files_scanned"] = int(doc.get("files_scanned") or 0) + len(gone)
+    doc["extraction_complete"] = False
+    doc["inspection_complete"] = False
+    if not doc.get("threat_found"):
+        doc.update(decision="not_inspected", exit_code=3, is_clean=False)
+    return doc
+
+
+def _chosen_stop(monkeypatch, stop):
+    """The scan of the staged folder is the real one, run on a copy without the chosen files (so it also never reads the long script, and
+    what the stopped files would have found is not in it, as with a real stop); the chosen files are then put in as not finished."""
+    real = grade_inputs.run_scan
+
+    def run_scan(stage_dir, runner=grade_inputs._run, renamed=None):
+        staged_as = {user: staged for staged, user in (renamed or {}).items()}
+        with tempfile.TemporaryDirectory(prefix="chosen-stop-") as tmp:
+            copy = pathlib.Path(tmp) / pathlib.Path(stage_dir).name
+            shutil.copytree(stage_dir, copy, symlinks=True)
+            gone = []
+            for name in stop.names:
+                target = copy / staged_as.get(name, name)
+                if target.is_file() and not target.is_symlink():
+                    target.unlink()
+                    gone.append(name)
+            doc = real(copy, runner=runner, renamed=renamed)
+            for key in ("directory", "source"):                  # the scan names the folder it read: the staged one, not the copy
+                if isinstance(doc.get(key), str):
+                    doc[key] = doc[key].replace(os.fspath(copy), os.fspath(stage_dir))
+        return _as_stopped(doc, gone) if gone else doc
+    monkeypatch.setattr(grade_inputs, "run_scan", run_scan)
 
 
 def _slow(monkeypatch, args):
+    if isinstance(args, Stop):
+        return _chosen_stop(monkeypatch, args)
     real = grade_inputs._child
     monkeypatch.setattr(grade_inputs, "_child", lambda *a: real(*a) + (list(args) if a and a[0] == "scan" else []))
 
@@ -80,33 +143,16 @@ def _both_sides(doc, here, result):
     return "the signer's scan did not finish %s; the scan here did not finish %s; %s" % (_unfinished(doc), here, result.lines)
 
 
-def _skip_when_the_tries_differ(what, seen):
-    """`seen` is what each try gave. A loaded machine gives tries that differ, so the test is skipped with them; the same answer in every try
-    is the program's own, and fails."""
-    if len({repr(x) for x in seen}) == 1:
-        pytest.fail("%s, the same in each of %d tries: %s" % (what, len(seen), seen[0]))
-    pytest.skip("%s, and the tries differ: %s" % (what, seen))
-
-
-def _made_stopping_on_one_file(monkeypatch, tmp_path, files, signer_args, the_one, tries=3):
-    """The signer's report, made again (up to `tries` times) until its scan stopped on exactly one file and that file is `the_one`.
-    A scan stopped by the clock stops on whatever a loaded machine could not do in time, so one run can stop on more files than the test is
-    about. When no try gives the premise the test is skipped if the tries differ, and fails if they all stopped on the same files."""
-    stopped = []
-    for n in range(tries):
-        folder = tmp_path / ("signer%d" % n)
-        folder.mkdir()
-        root, report = _made(monkeypatch, folder, files, signer_args)
-        doc = json.loads(report.read_text())
-        if doc["scanned"]["files_incomplete"] == 1 and _unfinished(doc) == [the_one]:
-            return root, doc
-        stopped.append((doc["scanned"]["files_incomplete"], _unfinished(doc)))
-    _skip_when_the_tries_differ("the signer's scan did not stop on exactly %s" % the_one, stopped)
+def _premise_not_made(what, seen):
+    """`seen` is what each try gave. A scan that the clock stops is stopped by what a machine could not do in time, so no answer of such a
+    scan, equal in every try or not, is a fault of the program: the test is skipped, with what each try gave. (A premise that the test needs
+    exactly is a CHOSEN stop, see `Stop`, which does not depend on the machine.)"""
+    pytest.skip("%s: %s" % (what, seen))
 
 
 def _made_finishing(monkeypatch, tmp_path, files, tries=3):
-    """A signer's report whose scan finished every file, made again (up to `tries` times) when a loaded machine stopped it; the test is
-    skipped when the tries differ, and fails when each stopped on the same files."""
+    """A signer's report whose scan finished every file, made again (up to `tries` times) when a loaded machine stopped it; skipped when none
+    of the tries finished (a machine slower than the clock of the test)."""
     stopped = []
     for n in range(tries):
         folder = tmp_path / ("whole%d" % n)
@@ -116,7 +162,7 @@ def _made_finishing(monkeypatch, tmp_path, files, tries=3):
         if not doc["scanned"]["files_incomplete"]:
             return root, doc
         stopped.append(_unfinished(doc))
-    _skip_when_the_tries_differ("the signer's scan did not finish every file", stopped)
+    _premise_not_made("the signer's scan did not finish every file", stopped)
 
 
 HONEST = {
@@ -372,32 +418,54 @@ SMALL_HOOKS = {".claude/hooks/small.sh": "#!/bin/sh\n" + MILD + HIGH + "echo ok\
                    {"type": "command", "command": ".claude/hooks/small.sh"}, {"type": "command", "command": ".claude/hooks/mid.sh"},
                    {"type": "command", "command": ".claude/hooks/long.sh"}]}]}}) + "\n"}
 THE_CORNER = dict(CLEAN, **SMALL_HOOKS, **LONG, **_folder_of_agent_files(26))
-STOPS_THE_MIDDLE_ONE_TOO = ["--file-deadline", "0.05"]            # the long script stops on both machines, the middle one only where the deadline is this short
 
 
 def test_a_cut_list_one_file_stopped_on_both_machines_and_one_more_stopped_here_is_a_limit(monkeypatch, tmp_path):
     """The folder is D by its weakest section (the hook findings), the signer's scan stopped on the long script (the cap that sets D is the
     not-graded one), and the scan here stops on the middle script as well: with every stopped file taken out the cap is another one."""
-    root, doc = _made_stopping_on_one_file(monkeypatch, tmp_path, THE_CORNER, ONE_LONG_FILE, ".claude/hooks/long.sh")
+    root, report = _made(monkeypatch, tmp_path, THE_CORNER, ONE_LONG_FILE)                  # the long script stops on both machines: chosen
+    doc = json.loads(report.read_text())
+    assert doc["scanned"]["files_incomplete"] == 1 and _unfinished(doc) == [".claude/hooks/long.sh"], "CONTROL: the signer's scan stopped on the long script only"
     assert doc["not_graded"]["files_not_shown"] > 0 and doc["letter"] == "D" and doc["capped_by"] == "not_graded", "CONTROL: a cut list, D, by the not-graded cap"
     assert doc["banded_letter"] != "D" and doc["scanned"]["findings_total"] > 0, "CONTROL: the score bands better and the hook findings are in"
     with monkeypatch.context() as m:
         _slow(m, ONE_LONG_FILE)
         result, here = _compare_seen(doc, root)
     assert result.code in (receiver_check.MATCH, receiver_check.LIMIT), "CONTROL: the same stop here is not a difference: " + _both_sides(doc, here, result)
-    heres = []
-    for _ in range(3):                                          # the premise here: this deadline stops the middle script as well
-        with monkeypatch.context() as m:
-            _slow(m, STOPS_THE_MIDDLE_ONE_TOO)
-            result, here = _compare_seen(doc, root)
-        if here and ".claude/hooks/mid.sh" in here:
-            break
-        heres.append(here)
-    else:
-        _skip_when_the_tries_differ("the scan here did not stop on the middle script", heres)
+    with monkeypatch.context() as m:                            # the scan here stops on the middle script as well: chosen
+        _slow(m, STOPS_THE_MIDDLE_ONE_TOO)
+        result, here = _compare_seen(doc, root)
+    assert ".claude/hooks/mid.sh" in here, "CONTROL: the scan here stopped on the middle script too: " + _both_sides(doc, here, result)
     assert result.code == receiver_check.LIMIT and "does not match" not in "\n".join(result.lines), _both_sides(doc, here, result)
     note = [ln for ln in result.lines if "list of files not graded is cut" in ln]
     assert note and all(w in note[0] for w in ("counts", "cap", "cap sentence", "limits sentence", "exit member")), "the limit row says what was not compared: " + _both_sides(doc, here, result)
+
+
+def test_a_chosen_stop_reads_like_a_real_one(monkeypatch, tmp_path):
+    """The one row that holds the chosen stop (`Stop`) against the real clock: where a real file deadline stops on exactly the long script, the
+    scan document of the chosen stop is the same, member by member, but for the moments of the run. It can only pass or skip: on a machine where
+    the real deadline stops on more files or on none, there is nothing to hold it against."""
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    _write_any(folder, THE_CORNER)
+    with monkeypatch.context() as m:
+        _slow(m, THE_REAL_DEADLINE)
+        real = grade_inputs.run_scan(folder)
+    stopped = sorted(r["file"] for r in real.get("partially_read", ()))
+    if stopped != [".claude/hooks/long.sh"]:
+        pytest.skip("the real file deadline did not stop on exactly the long script on this machine: %s. Where this row skips, a change of the words "
+                    "the scan gives a stopped file is seen by the rows with a limit no clock can meet only, not by the chosen stops" % stopped)
+    with monkeypatch.context() as m:
+        _chosen_stop(m, ONE_LONG_FILE)
+        chosen = grade_inputs.run_scan(folder)
+    moments = ("event_id", "scan_time_ms", "latency_ms")
+    seconds = re.compile(r"\(\d[0-9.e-]* s\)")                  # the deadline a real stop names in its words is the one the run was given
+
+    def plain(doc):
+        return json.loads(seconds.sub("(N s)", json.dumps({k: v for k, v in doc.items() if k not in moments}, sort_keys=True)))
+    real, chosen = plain(real), plain(chosen)
+    differ = sorted(k for k in set(real) | set(chosen) if real.get(k) != chosen.get(k))
+    assert not differ, {k: (real.get(k), chosen.get(k)) for k in differ}
 
 
 def test_a_report_whose_own_scan_stopped_on_a_file_that_the_scan_here_finishes_is_told_the_third_possibility(monkeypatch, tmp_path):
@@ -409,8 +477,6 @@ def test_a_report_whose_own_scan_stopped_on_a_file_that_the_scan_here_finishes_i
     with monkeypatch.context() as m:
         _slow(m, ONE_LONG_FILE)
         result = _compare(doc, root)
-    if result.code != receiver_check.DIFFER:
-        pytest.skip("the scan here did not finish what the signer's stopped on")
     assert result.code == receiver_check.DIFFER and receiver_check.THIRD_POSSIBILITY in result.lines, result.lines
     (tmp_path / "h").mkdir()
     honest_root, honest = _made_finishing(monkeypatch, tmp_path / "h", dict(CLEAN, **LONG))
