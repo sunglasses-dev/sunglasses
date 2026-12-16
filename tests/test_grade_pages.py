@@ -1,4 +1,4 @@
-"""A style that hides a part of a page is priced once in each section, whatever the number of files.
+"""A style that hides a part of a page is priced at most once in the agent configs section and at most once in the MCP servers section, whatever the number of files.
 
 The grade cannot tell a hidden menu from a hidden instruction, so it does not try: after the grade has counted every match the way the scan does
 (the worst severity of the rules on one match), the entries of the hiding style rule are cut to one in each scan-priced section, the worst
@@ -192,7 +192,7 @@ def test_a_saved_scan_graded_with_from_scan_gets_the_same_price(tmp_path):
 def test_the_report_names_the_held_lines_by_both_causes_and_the_limits_carry_the_sentence():
     limits = grade._known_limits()
     i = limits.index("A line the scan lowered because it reads as protective is listed and not priced.")
-    assert limits[i + 1] == ("A style that hides a part of a page is priced once in each section, whatever the number of files. "
+    assert limits[i + 1] == ("A style that hides a part of a page is priced at most once in the agent configs section and at most once in the MCP servers section, whatever the number of files. "
                              "It can hide a menu or an instruction and the grade does not decide which: run the scan on the folder, open the files it names and look.")
     source = open(os.path.join(ROOT, "sunglasses", "grade.py")).read()
     assert "(a protective line the scan still reports, or a hiding style already priced in the same section; the letter does not move)" in source
@@ -204,7 +204,7 @@ def test_the_printed_grade_of_three_pages_names_the_held_lines_truthfully(tmp_pa
     out = subprocess.run([sys.executable, "-m", "sunglasses", "grade", "--no-machine", "--date", "2026-12-15", str(root)],
                          capture_output=True, text=True, env=env, cwd=str(root), timeout=300).stdout
     assert "Lowered findings: 2 (a protective line the scan still reports, or a hiding style already priced in the same section; the letter does not move)" in out
-    assert "A style that hides a part of a page is priced once in each section, whatever the number of files." in out
+    assert "A style that hides a part of a page is priced at most once in the agent configs section and at most once in the MCP servers section, whatever the number of files." in out
 
 
 # --- the outside read: a held finding must never lower what the base charged, and the payer must be one that is priced -------------------
