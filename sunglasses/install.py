@@ -64,12 +64,30 @@ MARKER_ENV = "SUNGLASSES_WRAPPER"
 MARKER_PLACES = ("key", "env")
 
 
+_META_KEYS = frozenset(("artifact", "sha256", "command"))
+
+
+def _env_marker(value):
+    """The marker an env value holds, or None when it is not one: the JSON text of an object with exactly the three fields an install
+    writes (artifact path, sha256, interpreter path). An empty value, a word, a number, a list, a deeper or a shorter object is somebody
+    else's variable of the same name and marks nothing."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    if isinstance(found, dict) and set(found) == _META_KEYS and all(isinstance(v, str) for v in found.values()):
+        return found
+    return None
+
+
 def has_marker(entry):
-    """True when the entry carries our marker, in either place, whatever it holds."""
+    """True when the entry carries our marker: the x-sunglasses key, whatever it holds, or a valid marker in the env."""
     if not isinstance(entry, dict):
         return False
     env = entry.get("env")
-    return MARKER in entry or (isinstance(env, dict) and MARKER_ENV in env)
+    return MARKER in entry or (isinstance(env, dict) and _env_marker(env.get(MARKER_ENV)) is not None)
 
 
 def marker_of(entry):
@@ -79,12 +97,8 @@ def marker_of(entry):
     if MARKER in entry:
         return entry[MARKER]
     env = entry.get("env")
-    if isinstance(env, dict) and MARKER_ENV in env:
-        value = env[MARKER_ENV]
-        try:
-            return json.loads(value) if isinstance(value, str) else value
-        except ValueError:
-            return value
+    if isinstance(env, dict):
+        return _env_marker(env.get(MARKER_ENV))
     return None
 
 # THE LAUNCH FORM. `-m sunglasses.proxy`, never the artifact's path.
@@ -2377,6 +2391,12 @@ def _earlier_originals(home, name, target_id, sha_before):
     return found
 
 
+def _map_held_by_another(home, name, target_id):
+    """True when another live install on this file made its server map. A second name installed into that map shares it: the map is taken
+    out when the last of them leaves, whichever order they leave in, so the file ends as it began."""
+    return any(rec.get("servers_created") is True for _, rec in _other_records_on(home, name, target_id))
+
+
 def _other_records_on(home, name, target_id):
     """Every other completed install record that describes the same file, as
     (server name, record). A record that cannot be read is skipped."""
@@ -2687,7 +2707,7 @@ def _refuse_symlinked_config(target):
     return True
 
 
-def install(config_path, name, *, artifact, home, argv=None, marker_in="key"):
+def install(config_path, name, *, artifact, home, argv=None, marker_in="key", create_map=False):
     """Wrap one entry. Validates everything, then mutates recoverably.
 
     The whole transaction runs under one lock on the target, not just the
@@ -2707,7 +2727,7 @@ def install(config_path, name, *, artifact, home, argv=None, marker_in="key"):
         _refuse_case_alias(home, name)
         with _locked_for(config_path, _lock_path(home, config_path)):
             return _install_locked(config_path, name, artifact=artifact, home=home,
-                                   argv=argv, marker_in=marker_in)
+                                   argv=argv, marker_in=marker_in, create_map=create_map)
 
 
 def launch_form(entry):
@@ -2759,7 +2779,7 @@ def rewrite_launch_form(config_path, name, *, artifact, home):
         ) from e
 
 
-def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="key"):
+def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="key", create_map=False):
     if marker_in not in MARKER_PLACES:
         raise ConfigIOError(f"the marker goes in {' or '.join(MARKER_PLACES)}, not {marker_in!r}")
     artifact = pathlib.Path(artifact)
@@ -2787,7 +2807,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         doc = _parse(current, target)
         # A config that has no mcpServers object yet (a first run of a client that keeps other settings in the same file) gets
         # one when the install is naming the command to wrap; the record says so, so uninstall can take it out again.
-        if argv is not None and isinstance(doc, dict) and "mcpServers" not in doc:
+        if create_map and argv is not None and isinstance(doc, dict) and "mcpServers" not in doc:
             doc["mcpServers"] = {}
             servers_created["v"] = True
         else:
@@ -2885,7 +2905,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         "original_bytes_path": str(bytes_path),
         "target_path": target_id,
         "entry_existed": entry_existed,
-        "servers_created": servers_created["v"],
+        "servers_created": servers_created["v"] or _map_held_by_another(home, name, target_id),
         "earlier_sha_before": _earlier_originals(
             home, name, target_id, _digest_bytes(raw)),
     }
@@ -2946,7 +2966,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
             "installed_entry": fresh_wrapper,
             "file_sha_before": _digest_bytes(current),
             "entry_existed": fresh_existed,
-            "servers_created": servers_created["v"],
+            "servers_created": servers_created["v"] or _map_held_by_another(home, name, target_id),
             "earlier_sha_before": _earlier_originals(
                 home, name, target_id, _digest_bytes(current)),
         })
@@ -3181,7 +3201,11 @@ def _installed_rendering(retained: bytes, name, journal):
         doc = _strict_loads(retained, f"the retained original for {name!r}")
     except ConfigIOError:
         return None
-    if not isinstance(doc, dict) or not isinstance(doc.get("mcpServers"), dict):
+    if not isinstance(doc, dict):
+        return None
+    if "mcpServers" not in doc and journal.get("servers_created") is True:
+        doc["mcpServers"] = {}          # the install made the object; the file it wrote has it
+    if not isinstance(doc.get("mcpServers"), dict):
         return None
     if not isinstance(journal.get("installed_entry"), dict):
         return None

@@ -319,9 +319,10 @@ def _host(url):
 def _server_row(name, spec, artifact, key=""):
     """One server: name, how it is reached, command file name or URL host, the one word the
     entry's own text gives for its version, and the key it sits under. Nothing else."""
+    state = _state(spec, artifact)
     row = {"name": _safe(name if isinstance(name, str) else str(name)),
-           "transport": "unknown", "via": "", "state": _state(spec, artifact),
-           "version": _doctor.version_pin(spec), "key": key}
+           "transport": "unknown", "via": "", "state": state,
+           "version": _doctor.version_pin(spec, wrapped=state == _doctor.WRAPPED), "key": key}
     if not isinstance(spec, dict):
         return row
     command = spec.get("command")

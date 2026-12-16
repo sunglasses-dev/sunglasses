@@ -64,3 +64,43 @@ def client_config_path(client, scope=None, *, home=None, cwd=None, platform=None
             raise ClientTargetRefused(f"{client} has no project config file; its file is per user{where}, so say --scope user")
         return project_files[client]
     return user_files[client]()
+
+
+def _is_link(path):
+    """True for a symbolic link and, on Windows, for a junction or other reparse point. False for a path that is not there."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    import stat
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def checked_client_config_path(client, scope=None, *, home=None, cwd=None, platform=None):
+    """`client_config_path`, and a refusal when a folder on the way to the file is a link.
+
+    The file a client reads is `<project>/.cursor/mcp.json` or `<home>/.codeium/windsurf/mcp_config.json`. A cloned project can carry
+    `.cursor` as a link to some other folder, and a write there would land in that folder. Each folder below the project (or home)
+    folder that is a link is refused, and the answer names the folder and where it points; the project and home folders themselves
+    may be links, they are where the user is. A link at the file itself is refused by `install` as before.
+    """
+    home_path = pathlib.Path(home) if home is not None else pathlib.Path.home()
+    cwd_path = pathlib.Path(cwd) if cwd is not None else pathlib.Path.cwd()
+    path = client_config_path(client, scope, home=home_path, cwd=cwd_path, platform=platform)
+    base = cwd_path if scope_of(client, scope) == "project" else home_path
+    try:
+        parts = path.parent.relative_to(base).parts
+    except ValueError:
+        return path
+    here = base
+    for part in parts:
+        here = here / part
+        if _is_link(here):
+            try:
+                behind = here.resolve()
+            except (OSError, RuntimeError):
+                behind = "somewhere else"
+            raise ClientTargetRefused(
+                f"{here} is a link to {behind}, and {client} reads {path}; a write there would land in that folder. "
+                f"Name the real file with --config <path> and leave out --client")
+    return path

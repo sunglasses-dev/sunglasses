@@ -61,9 +61,11 @@ def server_child_env():
 
 
 def scan_child_env():
-    """A copy of this process's environment without the report token."""
+    """A copy of this process's environment without the report token and without the install marker (the scan and grade workers the
+    proxy and the CLI start are not handed the record of the install either)."""
     env = dict(os.environ)
     env.pop(_TOKEN_ENV, None)
+    env.pop(_MARKER_ENV, None)
     return env
 
 

@@ -4837,9 +4837,9 @@ def _install_config_path(args):
             print(f"\n  {RED}SUNGLASSES refused{RESET} — --client and --config both name the file to edit")
             print(f"  {DIM}give one of them{RESET}\n")
             sys.exit(2)
-        from .install_clients import ClientTargetRefused, client_config_path
+        from .install_clients import ClientTargetRefused, checked_client_config_path
         try:
-            return client_config_path(client, scope)
+            return checked_client_config_path(client, scope)
         except ClientTargetRefused as e:
             print(f"\n  {RED}SUNGLASSES refused{RESET} — {_shown_message(e)}\n")
             sys.exit(2)
@@ -4876,7 +4876,8 @@ def cmd_install(args):
         from .install_clients import MARKER_IN_ENV
         _inst.install(target, args.name, artifact=artifact,
                       home=install_records_home(), argv=args.argv or None,
-                      marker_in="env" if getattr(args, "client", None) in MARKER_IN_ENV else "key")
+                      marker_in="env" if getattr(args, "client", None) in MARKER_IN_ENV else "key",
+                      create_map=getattr(args, "client", None) is not None)
     except _inst.ArtifactUnresolved as e:
         print(f"\n  {RED}SUNGLASSES install refused{RESET} — {_shown_message(e)}")
         print(f"  {DIM}target: {_where(target)}{RESET}\n")

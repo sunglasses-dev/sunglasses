@@ -217,10 +217,56 @@ def test_the_other_clients_keep_the_marker_where_it_always_was(tmp_path, client)
     assert install.MARKER in entry and install.MARKER_ENV not in entry["env"]
 
 
-def test_a_marker_that_is_not_json_in_env_is_a_marker_that_vouches_for_nothing():
+@pytest.mark.parametrize("value", ["", "not json", "test", "1", "[]", "null", '{"artifact": "x"}', '{"artifact": "a", "sha256": "b", "command": 1}',
+                                   '{"artifact": "a", "sha256": "b", "command": "c", "more": "d"}', "[" * 200000],
+                         ids=lambda v: (v[:24] or "empty") + ("..." if len(v) > 24 else ""))
+def test_a_value_that_is_not_our_marker_in_env_is_somebody_elses_variable(value):
+    # SUNGLASSES_WRAPPER is read as our marker only when it holds the three strings an install writes; any other value (empty, a word, a
+    # list, a short or longer object, text nested so deep that the JSON reader gives up) is the user's own variable and marks nothing.
     from sunglasses import install
-    entry = {"command": "python3", "args": [], "env": {install.MARKER_ENV: "not json"}}
-    assert install.has_marker(entry) and install.classify(entry, artifact=install.resolve_artifact()) == "DIRECT"
+    entry = {"command": "python3", "args": [], "env": {install.MARKER_ENV: value}}
+    assert not install.has_marker(entry) and install.marker_of(entry) is None
+    assert install.classify(entry, artifact=install.resolve_artifact()) == "DIRECT"
+
+
+def test_a_marker_with_the_three_strings_in_env_is_a_marker_that_vouches_for_nothing():
+    from sunglasses import install
+    meta = {"artifact": "/nowhere/__main__.py", "sha256": "0" * 64, "command": "python3"}
+    entry = {"command": "python3", "args": [], "env": {install.MARKER_ENV: json.dumps(meta)}}
+    assert install.has_marker(entry) and install.marker_of(entry) == meta
+    assert install.classify(entry, artifact=install.resolve_artifact()) == "UNVERIFIED"
+
+
+def test_the_version_label_follows_classify_and_a_forged_marker_peels_nothing(tmp_path):
+    # doctor and the agent list name the version of the server a WRAPPED entry wraps. An entry that only carries a marker-shaped value
+    # and our launcher words is UNVERIFIED, so its label is the label of what it starts (the interpreter), not of the server after `--`.
+    from sunglasses import install
+    from sunglasses.proxy import doctor
+    meta = {"artifact": "/nowhere/__main__.py", "sha256": "0" * 64, "command": "python3"}
+    forged = {"command": "python3", "args": [*install.LAUNCH, "--", "npx", "somepackage"],
+              "env": {install.MARKER_ENV: json.dumps(meta)}}
+    assert install.classify(forged, artifact=install.resolve_artifact()) == "UNVERIFIED"
+    assert doctor.version_pin(forged) == doctor.version_pin({"command": "python3", "args": forged["args"]})
+    assert doctor.version_pin(forged) != doctor.version_pin({"command": "npx", "args": ["somepackage"]})
+
+
+def test_the_map_of_a_file_is_made_only_when_a_client_is_named(tmp_path):
+    # `install NAME -- COMMAND` on a file with settings and no server map is refused as before; with --client the map is made and given back.
+    proj, home = tmp_path / "proj", tmp_path / "home"
+    proj.mkdir()
+    (proj / ".mcp.json").write_text('{"theme": "dark"}\n')
+    before = (proj / ".mcp.json").read_bytes()
+    refused = _run(["install", "probe", "--", "echo", "hi"], proj, home)
+    assert refused.returncode == 2 and (proj / ".mcp.json").read_bytes() == before
+    named = client_config_path("cursor", "project", home=home, cwd=proj)
+    named.parent.mkdir(parents=True, exist_ok=True)
+    named.write_text('{"theme": "dark"}\n')
+    kept = named.read_bytes()
+    done = _run(["install", "probe", "--client", "cursor", "--scope", "project", "--", "echo", "hi"], proj, home)
+    assert done.returncode == 0, done.stdout[-300:] + done.stderr[-300:]
+    assert set(json.loads(named.read_text())) == {"theme", "mcpServers"}
+    assert _run(["uninstall", "probe", "--client", "cursor", "--scope", "project"], proj, home).returncode == 0
+    assert named.read_bytes() == kept
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Claude Desktop has a documented file on macOS and Windows only")
@@ -292,3 +338,45 @@ def test_gemini_cli_entry_with_an_env_block_keeps_it_and_gets_it_back_byte_for_b
     assert env["A"] == "1" and env["B"] == "two" and install.MARKER_ENV in env and len(env) == 3
     assert _run(["uninstall", "probe", "--client", "gemini-cli"], proj, home).returncode == 0
     assert want.read_bytes() == before
+
+
+def test_no_child_the_package_starts_is_handed_the_install_marker(monkeypatch):
+    # The client gives the marker in env to the proxy; the server the proxy starts and the scan and grade workers get the environment without it.
+    from sunglasses import child_env, install
+    monkeypatch.setenv(install.MARKER_ENV, '{"artifact": "a", "sha256": "b", "command": "c"}')
+    monkeypatch.setenv("KEEP_ME", "1")
+    for env in (child_env.server_child_env(), child_env.scan_child_env()):
+        assert install.MARKER_ENV not in env and env["KEEP_ME"] == "1"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows; the same check reads reparse points there")
+@pytest.mark.parametrize("client,scope,linked", [("cursor", "project", ".cursor"), ("gemini-cli", "project", ".gemini"),
+                                                 ("windsurf", "user", ".codeium"), ("cursor", "user", ".cursor")])
+@pytest.mark.parametrize("command", ["install", "uninstall"])
+def test_a_folder_that_is_a_link_on_the_way_to_the_client_file_is_refused(tmp_path, client, scope, linked, command):
+    # A cloned project can carry `.cursor` as a link to another folder; a write to `<project>/.cursor/mcp.json` would land there.
+    home, proj, elsewhere = tmp_path / "home", tmp_path / "proj", tmp_path / "elsewhere"
+    home.mkdir()
+    proj.mkdir()
+    base = proj if scope == "project" else home
+    want = client_config_path(client, scope, home=home, cwd=proj)
+    rel = want.relative_to(base)
+    (elsewhere / pathlib.Path(*rel.parts[1:]).parent).mkdir(parents=True)
+    (elsewhere / pathlib.Path(*rel.parts[1:])).write_text(json.dumps({"mcpServers": {"probe": ENTRY}}))
+    (base / rel.parts[0]).symlink_to(elsewhere, target_is_directory=True)
+    before = sorted((p.relative_to(elsewhere).as_posix(), p.read_bytes()) for p in elsewhere.rglob("*") if p.is_file())
+    done = _run([command, "probe", "--client", client, "--scope", scope], proj, home)
+    assert done.returncode == 2 and "is a link to" in done.stdout and "--config" in done.stdout, done.stdout[-400:]
+    assert sorted((p.relative_to(elsewhere).as_posix(), p.read_bytes()) for p in elsewhere.rglob("*") if p.is_file()) == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_the_home_and_project_folders_themselves_may_be_links(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    proj = tmp_path / "proj"
+    proj.symlink_to(real, target_is_directory=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    _write(client_config_path("cursor", "project", home=home, cwd=proj), {"mcpServers": {"probe": ENTRY}})
+    assert _run(["install", "probe", "--client", "cursor"], proj, home).returncode == 0
