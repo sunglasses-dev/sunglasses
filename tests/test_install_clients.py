@@ -380,3 +380,9 @@ def test_the_home_and_project_folders_themselves_may_be_links(tmp_path):
     home.mkdir()
     _write(client_config_path("cursor", "project", home=home, cwd=proj), {"mcpServers": {"probe": ENTRY}})
     assert _run(["install", "probe", "--client", "cursor"], proj, home).returncode == 0
+
+
+def test_a_client_with_no_file_on_this_system_says_so_and_does_not_point_at_a_user_scope_that_refuses_too(tmp_path):
+    with pytest.raises(ClientTargetRefused) as refused:
+        client_config_path("claude-desktop", "project", home=tmp_path, cwd=tmp_path, platform="linux")
+    assert "no documented config file on this system" in str(refused.value) and "--scope user" not in str(refused.value)

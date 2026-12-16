@@ -57,11 +57,8 @@ def client_config_path(client, scope=None, *, home=None, cwd=None, platform=None
         scope = "project" if client in project_files else "user"
     if scope == "project":
         if client not in project_files:
-            try:
-                where = f" ({user_files[client]()})"
-            except ClientTargetRefused:
-                where = ""
-            raise ClientTargetRefused(f"{client} has no project config file; its file is per user{where}, so say --scope user")
+            where = user_files[client]()        # on a system with no documented file this refuses with that fact, not with a hint to say --scope user
+            raise ClientTargetRefused(f"{client} has no project config file; its file is per user ({where}), so say --scope user")
         return project_files[client]
     return user_files[client]()
 
