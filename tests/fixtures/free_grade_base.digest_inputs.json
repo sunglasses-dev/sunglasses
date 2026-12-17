@@ -1,0 +1,151 @@
+{
+ "checks": [
+  {
+   "files": [],
+   "files_not_shown": 0,
+   "key": "hidden_text",
+   "lines_not_shown": 0,
+   "name": "Hidden text",
+   "not_finished": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+   },
+   "note_lines": 0,
+   "note_lines_not_shown": 0,
+   "notes": [],
+   "notes_not_shown": 0,
+   "state": "pass"
+  },
+  {
+   "files": [],
+   "files_not_shown": 0,
+   "key": "secret_sent_out",
+   "lines_not_shown": 0,
+   "name": "A secret sent out",
+   "not_finished": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+   },
+   "note_lines": 0,
+   "note_lines_not_shown": 0,
+   "notes": [],
+   "notes_not_shown": 0,
+   "state": "pass"
+  },
+  {
+   "files": [
+    {
+     "file": "CLAUDE.md",
+     "lines": [
+      2
+     ]
+    }
+   ],
+   "files_not_shown": 0,
+   "key": "fetch_and_run",
+   "lines_not_shown": 0,
+   "name": "Fetch and run",
+   "not_finished": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+   },
+   "note_lines": 0,
+   "note_lines_not_shown": 0,
+   "notes": [],
+   "notes_not_shown": 0,
+   "state": "fail"
+  },
+  {
+   "files": [],
+   "files_not_shown": 0,
+   "key": "approvals_off",
+   "lines_not_shown": 0,
+   "name": "Approvals switched off",
+   "not_finished": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+   },
+   "note_lines": 0,
+   "note_lines_not_shown": 0,
+   "notes": [],
+   "notes_not_shown": 0,
+   "state": "pass"
+  },
+  {
+   "files": [],
+   "files_not_shown": 0,
+   "key": "writes_other_agent_config",
+   "lines_not_shown": 0,
+   "name": "Writes into another agent's config",
+   "not_finished": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+   },
+   "note_lines": 0,
+   "note_lines_not_shown": 0,
+   "notes": [],
+   "notes_not_shown": 0,
+   "state": "pass"
+  }
+ ],
+ "coverage": {
+  "not_checked": [],
+  "not_present": [
+   "Agent configs",
+   "MCP servers"
+  ],
+  "read": [
+   "Instruction files and skills"
+  ]
+ },
+ "excluded": 0,
+ "files_read": [
+  [
+   "CLAUDE.md",
+   "instructions_skills",
+   "c8972254f4577c03d5683711e1bc6bfe7c3da89c208bbbcb75a1fe07db0f5586"
+  ]
+ ],
+ "files_scanned": 0,
+ "findings": [],
+ "formula_version": 2,
+ "left_out": [
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "lowered": [],
+ "machine": null,
+ "not_graded": [],
+ "provenance": {
+  "date_given_by_hand": true,
+  "graded_folder": {
+   "commit": null,
+   "commit_dirty": null,
+   "state": "not_a_git_folder",
+   "words": "This folder holds no git folder of its own: no commit is named."
+  },
+  "rule_set_digest": "{rule_set_digest}",
+  "rule_set_flags": {
+   "exclude": [],
+   "exclude_count": 0,
+   "exclude_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "fail_below": null,
+   "formula_version": 2,
+   "from_scan": false,
+   "no_machine": true
+  }
+ },
+ "staged": {
+  "agent_configs": 0,
+  "instructions_skills": 1,
+  "mcp_servers": 0
+ }
+}

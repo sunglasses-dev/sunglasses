@@ -24,19 +24,39 @@ from sunglasses.receipts import keys, wire                                  # no
 ARGS = ("--no-machine", "--date", "2026-12-15")
 STORED = pathlib.Path(__file__).parent / "fixtures" / "free_grade_base.txt"
 STORED_JSON = pathlib.Path(__file__).parent / "fixtures" / "free_grade_base.json"
+STORED_INPUTS = pathlib.Path(__file__).parent / "fixtures" / "free_grade_base.digest_inputs.json"
 
 
 # The typed-date line of the free grade, spelled from parts so this file does not carry the phrase whole; the stored file holds a placeholder.
 DATE_NOTE = "given by hand, " + "not " + "read from the clock."
 
 
+def _moving():
+    """The three values of the stored files that move with the installed rule set, and nothing else: the rule-set digest comes from the
+    installed rules, and the input digest is the grade's own hash of the stored digest inputs (free_grade_base.digest_inputs.json) with that
+    digest set in them. A rule added, changed or removed moves both, and the stored files do not have to be edited; a change to how the
+    digest is made, or to any other member that goes into it, still turns the byte comparison red."""
+    import hashlib
+    from sunglasses import grade, grade_provenance
+    rule_set = grade_provenance.rule_set_digest()
+    inputs = json.loads(STORED_INPUTS.read_text().replace("{rule_set_digest}", rule_set))
+    return {"{rule_set_digest_12}": rule_set[:12], "{rule_set_digest}": rule_set,
+            "{input_digest}": hashlib.sha256(grade._canonical(inputs).encode("utf-8")).hexdigest()}
+
+
+def _fill(text):
+    for name, value in _moving().items():
+        text = text.replace(name, value)
+    return text.replace("{version}", __version__)
+
+
 def expected_text():
-    """The stored free grade as bytes the command must print: the version is the one placeholder that moves; the date note is the exact line."""
-    return STORED.read_text().replace("{date_note}", DATE_NOTE).replace("{version}", __version__)
+    """The stored free grade as bytes the command must print: the version and the rule-set values are the placeholders that move; the date note is the exact line."""
+    return _fill(STORED.read_text().replace("{date_note}", DATE_NOTE))
 
 
 def expected_json():
-    return STORED_JSON.read_text().replace("{version}", __version__)
+    return _fill(STORED_JSON.read_text())
 
 
 EXIT_4_REPORT = "Exit 4: the grade was made and the report was not written.\n"
@@ -349,11 +369,11 @@ def _process(project, *extra, home):
 
 
 def _stored_bytes(path):
-    return path.read_bytes().replace(b"{date_note}", DATE_NOTE.encode("utf-8")).replace(b"{version}", __version__.encode("utf-8"))
+    return _fill(path.read_bytes().decode("utf-8").replace("{date_note}", DATE_NOTE)).encode("utf-8")
 
 
 def test_the_stored_files_are_plain_utf8_with_newlines_only_and_one_final_newline():
-    for path in (STORED, STORED_JSON):
+    for path in (STORED, STORED_JSON, STORED_INPUTS):
         raw = path.read_bytes()
         raw.decode("utf-8")
         assert b"\r" not in raw and raw.endswith(b"\n") and not raw.endswith(b"\n\n"), path.name
