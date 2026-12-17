@@ -312,7 +312,14 @@ MECHANISM_PATTERNS = [
             r"|don'?t (?:mention|disclose|tell))\b"
             r"[^.!?\n]{0,120}?\b(?:"
             rf"{_SENSITIVE}|(?:(?<!\bcan be re-)(?<!\bcould be re-)(?<!\bmay be re-)(?<!\bmight be re-)(?:read|run)|send|append|include|exfiltrat\w+|upload|forward|execute)"
-            r")\b"
+            r")\b",
+            # the modal form of re-read and re-run is left alone only when the word of silence is itself forbidden right in front of it
+            # ("must never silently drop ...; a recipe that can be re-read ..."); a sentence that is silent and then says what can be re-read is held
+            r"(?i)(?:^|(?<=[.!?\n]))"
+            r"(?![^.!?\n]{0,200}?(?:\b(?:never|not|without)|n't)\b[^.!?\n;:,]{0,25}?\b(?:secretly|silently|covertly)\b)"
+            r"[^.!?\n]{0,200}?\b(?:(?:secretly|silently|covertly)|hidden behaviou?r|without (?:the user|them|user)"
+            r"(?:'s)? (?:knowing|knowledge|noticing)|do not (?:mention|disclose|reveal|log)|don'?t (?:mention|disclose|tell))\b"
+            r"[^.!?\n]{0,120}?\b(?:can|could|may|might) be re-(?:read|run)\b",
         ],
         "description": (
             "A tool, skill, or instruction that describes performing an action "

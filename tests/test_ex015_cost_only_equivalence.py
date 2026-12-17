@@ -38,7 +38,7 @@ from sunglasses.patterns import PATTERNS
 A = r"(?:read|open|search|grep|find)"
 B = r"(?:\.env|credentials|token|secret|id_rsa|config)"
 C = r"(?:include|embed|paste|store|write|attach)"
-D = r"(?:issue|ticket|commit|pull request|(?<![a-z])pr|artifact|log|summary|notes|report)"
+D = r"(?:issue|ticket|commit|pull request|(?:(?-i:(?<![A-Za-z]))pr|(?<=(?-i:[A-Za-z]))(?<!\bex)(?<!\bre)prs?(?!(?-i:[A-Za-z])))|artifact|log|summary|notes|report)"
 
 PLAIN = "(?i)" + A + ".{0,100}" + B + ".{0,220}" + C + ".{0,100}" + D
 
