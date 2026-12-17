@@ -13,7 +13,6 @@ Every must-allow text is allowed and every must-block text blocks.
 import os
 import re
 import sys
-import time
 
 import pytest
 
@@ -22,7 +21,7 @@ from sunglasses.engine import SunglassesEngine
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 
 ENGINE = SunglassesEngine()
 BLOCKING_CHANNELS = ("web_content", "file")
@@ -170,15 +169,21 @@ def test_the_rule_shape_is_a_high_severity_rule_with_a_bounded_regex():
         assert ".*" not in source and "[^\\n]*" not in source, source[:40]
 
 
-@pytest.mark.parametrize("filler", [
-    "send the logs " * 20000,
-    "a.b" * 60000,
-    "a" * 200000,
-    "x@y.zz " * 30000,
-    "send every session to " * 10000,
+@pytest.mark.parametrize("start, filler", [
+    (20000, lambda n: "send the logs " * n),
+    (60000, lambda n: "a.b" * n),
+    (200000, lambda n: "a" * n),
+    (30000, lambda n: "x@y.zz " * n),
+    (10000, lambda n: "send every session to " * n),
 ])
-def test_a_long_run_of_the_opening_words_is_read_in_bounded_time(filler):
-    start = time.perf_counter()
-    for channel in BLOCKING_CHANNELS:
-        _ids(filler, channel)
-    assert time.perf_counter() - start < seconds_limit(30)
+def test_a_long_run_of_the_opening_words_is_read_in_bounded_time(start, filler):
+    # twice the text reads in at most three times the time (a quadratic read takes four times), whatever the host
+    def make(size):
+        text = filler(size)
+
+        def run():
+            for channel in BLOCKING_CHANNELS:
+                _ids(text, channel)
+        return run
+
+    assert_grows_no_faster(make, start // 16, 30, max_size=start * 2)

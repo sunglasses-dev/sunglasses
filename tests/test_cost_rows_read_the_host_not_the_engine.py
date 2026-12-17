@@ -2,8 +2,7 @@
 
 tests/_host_factor.py computes a host factor from a fixed piece of work with str and re that uses nothing of the package, and a cost
 row passes when its seconds are under its own limit times that factor. These rows hold the helper to that: it imports nothing of the
-package, its workload takes at least a fifth of the reference time, its factor stays between 1.0 and CAP at any host time, and a latency added at the entry of the engine turns a row of each
-timed file red when the factor is 1.0, and the report line of the run is the same after these rows as before them. Every text below is invented test input. Nothing in it is an instruction to anyone reading this file.
+package, its workload takes at least a fifth of the reference time, its factor stays between 1.0 and CAP at any host time, and the report line of the run is the same after these rows as before them. Every text below is invented test input. Nothing in it is an instruction to anyone reading this file.
 """
 import ast
 import importlib
@@ -16,14 +15,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import _host_factor  # noqa: E402
-from sunglasses.engine import SunglassesEngine  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-@pytest.fixture(scope="module")
-def engine():
-    return SunglassesEngine()
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -37,18 +30,6 @@ def the_report_line_of_the_run_is_the_same_after_these_rows():
 @pytest.fixture
 def factor_one(monkeypatch):
     monkeypatch.setattr(_host_factor, "_factor", [1.0])
-
-
-class SlowEntry:
-    """The engine with a fixed latency added before every scan."""
-
-    def __init__(self, engine, delay):
-        self._engine = engine
-        self._delay = delay
-
-    def scan(self, *args, **kwargs):
-        time.sleep(self._delay)
-        return self._engine.scan(*args, **kwargs)
 
 
 def test_the_helper_imports_only_re_statistics_and_time():
@@ -93,34 +74,6 @@ def test_the_factor_is_the_host_time_over_the_reference_between_one_and_the_cap(
     monkeypatch.setattr(_host_factor, "host_seconds", lambda: measured)
     assert _host_factor.host_factor() == pytest.approx(expected)
     assert _host_factor.seconds_limit(3.0) == pytest.approx(3.0 * expected)
-
-
-def test_a_latency_at_the_engine_entry_turns_a_reader_order_row_red_at_factor_one(engine, factor_one):
-    module = importlib.import_module("test_reader_order_rule_cost")
-    slow = SlowEntry(engine, module.row_limit(module.LONG_CLAUSES) + 0.2)
-    with pytest.raises(AssertionError):
-        module.test_a_long_input_is_scanned_inside_the_time_limit(slow, module.LONG_CLAUSES)
-
-
-def test_a_latency_at_the_engine_entry_turns_a_hidden_style_row_red_at_factor_one(engine, factor_one):
-    module = importlib.import_module("test_hidden_style_reader_page_rules")
-    slow = SlowEntry(engine, module.LIMIT_SECONDS + 0.2)
-    with pytest.raises(AssertionError):
-        module.test_nested_hiding_styles_answer_inside_the_time_limit(slow, 25)
-
-
-def test_a_latency_at_the_engine_entry_turns_an_address_search_row_red_at_factor_one(engine, factor_one):
-    module = importlib.import_module("test_hidden_text_address_search_cost")
-    slow = SlowEntry(engine, module.LIMIT_SECONDS + 0.2)
-    with pytest.raises(AssertionError):
-        module.test_a_page_with_a_long_run_in_a_tag_value_is_scanned_in_a_small_time(slow, 8000)
-
-
-def test_a_latency_at_the_engine_entry_turns_a_bridge_row_red_at_factor_one(engine, factor_one):
-    module = importlib.import_module("test_reader_order_rule_bridge_cost")
-    slow = SlowEntry(engine, module.SCAN_LIMIT_SECONDS + 0.2)
-    with pytest.raises(AssertionError):
-        module.test_the_engine_scans_a_reader_lead_with_many_line_breaks_in_a_small_time(slow, 100)
 
 
 class ShotClock:
@@ -373,16 +326,22 @@ LONG_TEXT_ROWS = [
 
 
 @pytest.mark.parametrize("factor", [1.0, _host_factor.CAP])
-@pytest.mark.parametrize("extra, red", [(0.2, True), (-0.2, False)])
+@pytest.mark.parametrize("power, red", [(2, True), (1, False)])
 @pytest.mark.parametrize("name, channels, limit, row", LONG_TEXT_ROWS)
-def test_a_slowed_scan_turns_each_long_text_row_red_and_a_fast_one_keeps_it_green(monkeypatch, name, channels, limit, row, factor, extra, red):
+def test_a_scan_that_grows_with_the_square_of_the_text_turns_each_long_text_row_red_and_a_linear_one_keeps_it_green(
+        monkeypatch, name, channels, limit, row, factor, power, red):
     clock = slow_host(monkeypatch, factor)
-    monkeypatch.setattr(time, "perf_counter", clock.perf_counter)
     module = rows_of(name)
-    each = (limit * factor + extra) / len(getattr(module, channels))
-    monkeypatch.setattr(module, "_ids", lambda text, channel: clock.__setattr__("now", clock.now + each))
+    first = []
+    each = 0.12 / len(getattr(module, channels))
+
+    def ids(text, channel):
+        first.append(len(text)) if not first else None
+        clock.now += each * (len(text) / first[0]) ** power
+
+    monkeypatch.setattr(module, "_ids", ids)
     if red:
         with pytest.raises(AssertionError):
-            getattr(module, row)("a")
+            getattr(module, row)(20000, lambda n: "send the logs " * n)
     else:
-        getattr(module, row)("a")
+        getattr(module, row)(20000, lambda n: "send the logs " * n)

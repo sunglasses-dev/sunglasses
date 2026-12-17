@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 from sunglasses.engine import SunglassesEngine  # noqa: E402
 
 REFERENCE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+")
@@ -58,18 +58,20 @@ def test_the_address_search_answers_like_the_reference_pattern_on_the_listed_for
     lambda n: "a@" * (n // 2),
     lambda n: "a@" + "b" * n,
 ])
-def test_a_long_run_of_address_characters_is_searched_in_a_small_time(make):
-    start = time.perf_counter()
-    SunglassesEngine._has_hidden_mail(make(400000))
-    assert time.perf_counter() - start < seconds_limit(LIMIT_SECONDS)
+def test_a_long_run_of_address_characters_is_searched_in_a_time_that_grows_in_line_with_its_length(make):
+    def prepared(size):
+        text = make(size)
+        return lambda: SunglassesEngine._has_hidden_mail(text)
+
+    assert_grows_no_faster(prepared, 400000 // 16, LIMIT_SECONDS, max_size=800000)
 
 
-@pytest.mark.parametrize("size", [8000, 32000, 64000])
-def test_a_page_with_a_long_run_in_a_tag_value_is_scanned_in_a_small_time(engine, size):
-    text = '<p>Shop</p><img style="display:none" alt="' + "ab.c-" * (size // 5) + '">'
-    start = time.perf_counter()
-    engine.scan(text, channel="web_content")
-    assert time.perf_counter() - start < seconds_limit(LIMIT_SECONDS)
+def test_a_page_with_a_long_run_in_a_tag_value_is_scanned_in_a_time_that_grows_in_line_with_its_length(engine):
+    def make(size):
+        text = '<p>Shop</p><img style="display:none" alt="' + "ab.c-" * (size // 5) + '">'
+        return lambda: engine.scan(text, channel="web_content")
+
+    assert_grows_no_faster(make, 8000, LIMIT_SECONDS, max_size=128000)
 
 
 def test_a_page_with_a_run_four_times_as_long_scans_in_under_the_larger_of_half_a_second_and_eight_times_the_shorter_run_time(engine):

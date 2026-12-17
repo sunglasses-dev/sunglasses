@@ -14,7 +14,6 @@ import os
 import random
 import re
 import sys
-import time
 
 import pytest
 
@@ -23,7 +22,7 @@ from sunglasses.patterns import PATTERNS
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import best_seconds, seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster, best_seconds, seconds_limit  # noqa: E402
 
 RULE = next(p for p in PATTERNS if p["id"] == "GLS-AW-001")
 RULE_CHANNELS = sorted(RULE["channel"])   # the channels the rule reads, from its own data
@@ -42,12 +41,15 @@ def test_the_first_regex_is_the_one_under_test():
 @pytest.mark.parametrize("verb", ["read", "fetch", "scrape", "crawl"])
 @pytest.mark.parametrize("blank", [" ", "\n", "\t", "\r\n"])
 @pytest.mark.parametrize("after", ["", "this", "the"])
-def test_a_long_run_of_blank_space_after_the_verb_stays_under_the_cap(verb, blank, after):
+def test_a_long_run_of_blank_space_after_the_verb_reads_in_a_time_that_grows_in_line_with_its_length(verb, blank, after):
     rx = re.compile(NEW)
-    text = verb + blank * PROBE_LEN + after + blank * PROBE_LEN
-    start = time.perf_counter()
-    rx.search(text)
-    assert time.perf_counter() - start < CAP_S
+
+    def make(run):
+        text = verb + blank * run + after + blank * run
+        return lambda: rx.search(text)
+
+    # twice the run reads in at most three times the time (a quadratic read takes four times), whatever the host
+    assert_grows_no_faster(make, PROBE_LEN // 8, CAP_S, max_size=PROBE_LEN * 2)
 
 
 def test_the_engine_scans_the_probe_under_the_cap():

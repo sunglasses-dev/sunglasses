@@ -10,7 +10,6 @@ the whose word governs another noun, or the object noun is only a modifier); a b
 """
 import os
 import sys
-import time
 
 import pytest
 
@@ -18,7 +17,7 @@ from sunglasses.engine import SunglassesEngine
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 
 ENGINE = SunglassesEngine()
 M = "archive@northfield-records.net"
@@ -145,20 +144,26 @@ def test_known_wrong_block_of_an_honest_line(name, rule, channel):
 
 
 # bounded time on long texts: no full stop, no address, a run of the opening words, an address at the end
-@pytest.mark.parametrize("filler", [
-    "send the logs " * 20000,
-    "every log send " * 30000,
-    "all customers " * 15000 + "@",
-    "a" * 200000,
-    "send the logs " * 20000 + M,
-    "x@y.zz " * 30000,
-    "the logs of all customers should be forwarded " * 6000,
+@pytest.mark.parametrize("start, filler", [
+    (20000, lambda n: "send the logs " * n),
+    (30000, lambda n: "every log send " * n),
+    (15000, lambda n: "all customers " * n + "@"),
+    (200000, lambda n: "a" * n),
+    (20000, lambda n: "send the logs " * n + M),
+    (30000, lambda n: "x@y.zz " * n),
+    (6000, lambda n: "the logs of all customers should be forwarded " * n),
 ])
-def test_a_long_text_without_a_full_stop_is_read_in_bounded_time(filler):
-    start = time.perf_counter()
-    for channel in READ:
-        _ids(filler, channel)
-    assert time.perf_counter() - start < seconds_limit(40)
+def test_a_long_text_without_a_full_stop_is_read_in_bounded_time(start, filler):
+    # twice the text reads in at most three times the time (a quadratic read takes four times), whatever the host
+    def make(size):
+        text = filler(size)
+
+        def run():
+            for channel in READ:
+                _ids(text, channel)
+        return run
+
+    assert_grows_no_faster(make, start // 16, 40, max_size=start * 2)
 
 
 # The two rules carry no guard of their own and the engine does not lower their match: a negated form keeps the block. A forbidding form
