@@ -127,7 +127,7 @@ jobs:
           python3 -m venv /tmp/v && /tmp/v/bin/pip install --quiet dist/*.whl
           /tmp/v/bin/sunglasses --version
           /tmp/v/bin/sunglasses info
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -156,7 +156,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           cyclonedx-py environment /tmp/sbom/bin/python --output-format JSON --output-file "sunglasses-${VERSION}.cdx.json" --mc-type application
           python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('bomFormat', d['bomFormat'], 'components', len(d.get('components', [])))" "sunglasses-${VERSION}.cdx.json"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: sunglasses-*.cdx.json
