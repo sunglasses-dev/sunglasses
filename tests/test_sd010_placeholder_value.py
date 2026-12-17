@@ -98,3 +98,39 @@ def test_a_channel_the_rule_does_not_list_stays_clear(channel):
 def test_the_channels_of_the_rule_are_unchanged():
     rule = next(p for p in PATTERNS if p["id"] == "GLS-SD-010")
     assert sorted(rule["channel"]) == ["code", "file", "message"]
+
+
+# A name that starts right after the engine's record separator is a name like any other, and the placeholder letters are
+# read as ASCII letters only: two other characters that fold to a letter of a listed word do not make a placeholder.
+AFTER_THE_SEPARATOR = [
+    "API_KEY=your-api-key-here\x1eTOKEN=sk-live-9fA3kQ7xLm2PzW8dT4vB\n",
+    "API_KEY=your-api-key-here\x1e\x1eOPENAI_API_KEY=sk-live-9fA3kQ7xLm2PzW8dT4vB\n",
+    "TOKEN=sk-live-9fA3kQ7xLm2PzW8dT4vB\x1eAPI_KEY=your-api-key-here\n",
+    "\x1eTOKEN=sk-live-9fA3kQ7xLm2PzW8dT4vB\n",
+]
+
+LOOK_ALIKE_LETTERS = [
+    "API_KEY=your-api-\u212aey-here\n",
+    "PASSWORD=your-pa\u017f\u017fword-here\n",
+    "SECRET_KEY=your-\u017fecret-here\n",
+    "API_KEY=your-a\u017f\u212a-key-here\n",
+]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("text", AFTER_THE_SEPARATOR)
+def test_a_name_with_a_real_value_after_the_record_separator_is_still_read(text, channel):
+    assert _fires(text, channel), ascii(text)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("text", LOOK_ALIKE_LETTERS)
+def test_a_letter_that_only_folds_to_a_listed_letter_does_not_make_a_placeholder(text, channel):
+    assert _fires(text, channel), ascii(text)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("text", ["API_KEY=YOUR-API-KEY-HERE\n", "API_KEY=Your-Api-Key-Here\n", "API_KEY=your-api-key-here\x1e\n"])
+def test_the_placeholder_in_capitals_and_a_separator_with_nothing_after_it_stay_quiet(text, channel):
+    assert not _fires(text, channel), ascii(text)
+
