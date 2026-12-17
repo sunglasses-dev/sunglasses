@@ -33,6 +33,10 @@ All notable changes to Sunglasses are documented here.
 
 - Two `sunglasses install` runs for the same server name, started at the same moment on two different config files, no longer leave one of the files wrapped with no recorded undo. The runs now take turns. The second one is refused, with the answer a one-at-a-time install already gets (`already has a completed install record`) or, if the first is still running after five seconds, a lock timeout refusal, its config is left as it was, and the first install's undo works as before.
 
+### Known limits
+
+- A whole honest web page is often stopped. On 60 honest public web pages, kept apart from all rule work and scanned whole as each site sent them, 29 were stopped as web content, 31 as a message and 10 as tool output (stopped means block or quarantine). These are the counts of 0.6.37, measured on 2026-12-17; the code of this release on that day gave the same counts. The false alarm counts on code and on 77 READMEs in the README do not cover whole web pages.
+
 ## [0.6.37] — 2026-12-14
 
 This release adds no rule. It changes how three existing rules read a line start, and how `GLS-GHSA-PI-202` prices the search for a later match on a long file; the pattern count is that of 0.6.36.
