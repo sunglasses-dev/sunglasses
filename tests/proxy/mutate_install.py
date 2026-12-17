@@ -263,13 +263,15 @@ MUTATIONS = [
     ('LINK-REFUSED', 'a symbolic-link config is replaced by a file on uninstall',
      '''    _check_name(name, writing=False)
     _refuse_symlinked_config(config_path)
-    _refuse_case_alias(home, name)
-    with _locked_for(config_path, _lock_path(home, config_path)):
-        return _uninstall_locked(''',
+    with _exclusive(_name_lock_path(home, name)):
+        _refuse_case_alias(home, name)
+        with _locked_for(config_path, _lock_path(home, config_path)):
+            return _uninstall_locked(''',
      '''    _check_name(name, writing=False)
-    _refuse_case_alias(home, name)
-    with _locked_for(config_path, _lock_path(home, config_path)):
-        return _uninstall_locked(''',
+    with _exclusive(_name_lock_path(home, name)):
+        _refuse_case_alias(home, name)
+        with _locked_for(config_path, _lock_path(home, config_path)):
+            return _uninstall_locked(''',
      'test_a_config_that_became_a_link_after_install_is_not_replaced'),
     ('NEW-NAME-RULES', 'the stricter name rules for a new record are skipped',
      '    if not (writing or os.name == "nt"):\n        return\n',

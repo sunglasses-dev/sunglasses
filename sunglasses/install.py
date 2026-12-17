@@ -818,6 +818,21 @@ def _lock_path(home, target):
     return pathlib.Path(home) / "proxy" / "locks" / f"{digest.hexdigest()}.lock"
 
 
+def _name_lock_path(home, name):
+    """The lock that serialises every transaction on ONE server name, whichever config file it names.
+
+    The records of an install (`installs/<name>.json`, `.pending`, `.original`) are keyed by the name
+    alone, while the config lock above is keyed by the file. Two installs of one name into two files
+    therefore shared records and no lock: each looked at the records, then wrote, and the other wrote
+    in between, so one config was left wrapped with its record and retained original gone. This lock
+    is taken BEFORE the config lock and held for the whole transaction, so the records of a name
+    are touched by one transaction at a time. The name is folded the way `_refuse_case_alias` reads
+    it, so two spellings that reach the same files reach the same lock.
+    """
+    digest = hashlib.sha256(("name\0" + name.casefold()).encode("utf-8"))
+    return pathlib.Path(home) / "proxy" / "locks" / f"name-{digest.hexdigest()}.lock"
+
+
 def _record_paths(home, name):
     d = pathlib.Path(home) / "proxy" / "installs"
     return d, d / f"{name}.json", d / f"{name}.pending", d / f"{name}.original"
@@ -2652,10 +2667,14 @@ def install(config_path, name, *, artifact, home, argv=None):
     if not _refuse_symlinked_config(config_path):
         # Before the lock and every write, so the caller may say nothing changed.
         raise ConfigMissing(f"no MCP config file at {config_path}")
-    _refuse_case_alias(home, name)
-    with _locked_for(config_path, _lock_path(home, config_path)):
-        return _install_locked(config_path, name, artifact=artifact, home=home,
-                               argv=argv)
+    # The name lock first (see `_name_lock_path`), then the config lock inside it, always in that
+    # order. A second install of this name waits for the first and then reads the records the first
+    # left, so it gets the answer a one-at-a-time install gets.
+    with _exclusive(_name_lock_path(home, name)):
+        _refuse_case_alias(home, name)
+        with _locked_for(config_path, _lock_path(home, config_path)):
+            return _install_locked(config_path, name, artifact=artifact, home=home,
+                                   argv=argv)
 
 
 def launch_form(entry):
@@ -3172,9 +3191,10 @@ def uninstall(config_path, name, *, home):
     """
     _check_name(name, writing=False)
     _refuse_symlinked_config(config_path)
-    _refuse_case_alias(home, name)
-    with _locked_for(config_path, _lock_path(home, config_path)):
-        return _uninstall_locked(config_path, name, home=home)
+    with _exclusive(_name_lock_path(home, name)):
+        _refuse_case_alias(home, name)
+        with _locked_for(config_path, _lock_path(home, config_path)):
+            return _uninstall_locked(config_path, name, home=home)
 
 
 def _uninstall_locked(config_path, name, *, home):
