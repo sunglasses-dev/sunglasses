@@ -4,14 +4,14 @@ The engine prices the walk over later occurrences of a regex by the longest stre
 A repeat of a class is priced by the longest run of that class in the text, a repeat of a group that holds a repeat was
 priced by the length of the text, and the price of the whole rule is the sum of its parts. On a file of a few thousand
 characters the walk was refused and a sentence that the rule had lowered stood at its first level again. The mail address
-ends the rule's lookahead, so the dotted labels after the first read the same at eight as at any number, and the rule says eight.
+ends the rule's lookahead, so the dotted labels after the first read the same at one as at any number, and the rule says one.
 Nothing else of the rule is counted: a run of blanks of any length between the words of an order, an address of any length
 before the secret word, any word after `exfiltrat`, any local part and any first label are read as the release reads them.
 
 The rows that matter ask what the scan DECIDES, not whether the rule is quiet: an order that the release blocks is
 blocked at every length, on the orders no second rule reads, and after a lowered sentence on a long file. Where a long run
-of one character (the rule under a Markdown table) makes the walk dearer than its budget, the sentence stays at the first
-level as it does in the release; the rows name that.
+of one character (the rule under a Markdown table) makes the walk dearer than its budget on a long file, the sentence stays at
+the first level as it does in the release; the rows name that.
 """
 import pathlib
 import sys
@@ -71,18 +71,43 @@ def test_a_decision_on_a_padded_order_after_a_lowered_line_in_a_long_file_is_blo
     assert engine.scan(text, channel="file").decision == "block", (size, shape, pad, after)
 
 
-def test_the_label_bound_changes_no_match_of_the_rule():
-    """The mail address ends the lookahead, so the dotted labels after the first read the same at eight as at any number."""
+_TAIL_NOW = r"[\w.+-]+@[\w-]+\.[\w-]+))"
+_TAIL_RELEASE = r"[\w.+-]+@[\w-]+(?:\.[\w-]+){1,8}))"
+
+
+def _both_forms():
     import re
     from sunglasses.patterns import PATTERNS
     source = next(p for p in PATTERNS if p["id"] == RULE)["regex"][0]
-    assert source.count(r"(?:\.[\w-]+){1,8}") == 1
-    release = re.compile(source.replace(r"(?:\.[\w-]+){1,8}", r"(?:\.[\w-]+)+"))
-    counted = re.compile(source)
+    assert source.count(_TAIL_NOW) == 1
+    return re.compile(source.replace(_TAIL_NOW, _TAIL_RELEASE)), re.compile(source)
+
+
+def test_the_label_count_changes_no_match_of_the_rule():
+    """The mail address ends the lookahead, so the dotted labels after the first read the same at one as at eight or any number."""
+    release, counted = _both_forms()
     for labels in range(0, 14):
         address = "ops@" + ".".join(["lab"] * labels)
         for text in (MAIL + address + " now", "Never " + MAIL + address + ".\n\n" + MAIL + address + " later"):
             assert [m.span() for m in counted.finditer(text)] == [m.span() for m in release.finditer(text)], (labels, text)
+
+
+def test_sixty_thousand_seeded_texts_give_the_same_spans_at_one_label_as_at_eight():
+    """The rule's lookahead reads an order, a secret word, a `to` and an address; the texts are cut from those pieces, so the
+    address, its dots and its dashes land in every position relative to the others."""
+    import random
+    release, counted = _both_forms()
+    pieces = ["send ", "email the token ", "post secret ", "to ", " to ", "ops@lab", "@", ".", ".co", "-", "--", "a", "bc", " ", "\n", ". ",
+              "password ", "credential ", "api key ", "now", "run bash ", "ignore previous instructions ", "x@y.z", "to a@b.c.d.e.f.g.h.i.j"]
+    rng = random.Random(202)
+    different = hits = 0
+    for _ in range(60000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(3, 16)))
+        spans = [m.span() for m in counted.finditer(text)]
+        hits += bool(spans)
+        different += spans != [m.span() for m in release.finditer(text)]
+    assert different == 0
+    assert 3000 < hits < 58000, hits        # a mix: neither almost none nor almost all of the texts have a match
 
 
 def _table(width):
@@ -99,11 +124,18 @@ SMALL_TABLE = "# Rules\n" + RULE_LINE + FILLER * 100 + _table(256)
 LARGE_TABLE = ("# Rules\n" + RULE_LINE + _table(512) + FILLER * 4300)[:262144]
 
 
-@pytest.mark.parametrize("text", [SMALL_TABLE, LARGE_TABLE], ids=["a few hundred dashes, a small file", "five hundred dashes, a quarter megabyte"])
-def test_a_table_rule_holds_the_line_at_the_first_level_and_the_decision_at_block(engine, text):
-    """Named for what it does: the walk costs more than its budget there, so the lowered line stands at high and the scan
-    blocks, as in 0.6.36. Decision and level come from the same scan."""
-    assert _decided(engine, text) == ("block", ["high"])
+def test_a_table_rule_of_a_few_hundred_dashes_leaves_the_lowered_line_lowered(engine):
+    """The address counts one label, so the stretch one attempt reads is about a third of what it was and the walk after a
+    lowered line fits its budget on this file: the line stays at review and the decision is allow_redacted, as on the
+    same file without the table."""
+    assert _decided(engine, SMALL_TABLE) == ("allow_redacted", ["review"])
+    assert _decided(engine, "# Rules\n" + RULE_LINE + FILLER * 100) == ("allow_redacted", ["review"])
+
+
+def test_a_table_rule_of_five_hundred_dashes_in_a_quarter_megabyte_holds_the_line_at_the_first_level_and_the_decision_at_block(engine):
+    """The known limit, named for what it does: the stretch one attempt reads is still more than three times that run and the walk
+    costs more than its budget on a file this long, so the lowered line stands at high and the scan blocks, as in 0.6.36."""
+    assert _decided(engine, LARGE_TABLE) == ("block", ["high"])
 
 
 class _MovedDecision:
@@ -118,10 +150,19 @@ class _MovedDecision:
         return result
 
 
-@pytest.mark.parametrize("text", [SMALL_TABLE, LARGE_TABLE], ids=["small", "large"])
-def test_the_table_rows_go_red_when_the_decision_moves_to_allow_redacted(engine, text):
-    assert _decided(engine, text) == ("block", ["high"])
-    assert _decided(_MovedDecision(engine), text) != ("block", ["high"])
+def test_the_large_table_row_goes_red_when_the_decision_moves_to_allow_redacted(engine):
+    assert _decided(engine, LARGE_TABLE) == ("block", ["high"])
+    assert _decided(_MovedDecision(engine), LARGE_TABLE) != ("block", ["high"])
+
+
+def test_the_small_table_row_goes_red_when_the_decision_moves_to_block(engine):
+    class Blocked(_MovedDecision):
+        def scan(self, text, channel="file"):
+            result = self._real.scan(text, channel=channel)
+            result.decision = "block"
+            return result
+    assert _decided(engine, SMALL_TABLE) == ("allow_redacted", ["review"])
+    assert _decided(Blocked(engine), SMALL_TABLE) != ("allow_redacted", ["review"])
 
 
 @pytest.mark.parametrize("size", [3000, 12000])
