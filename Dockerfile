@@ -10,18 +10,21 @@
 # artefact PyPI ships. scanner_info reports the pattern count, so the probe in
 # the PR body proves the data landed rather than assuming it.
 #
+# The base image is pinned by digest, so a rebuild reads the same bytes. To move it, read the new digest of the
+# python:3.12-slim index and change both FROM lines together.
+#
 # The server is stdio JSON-RPC 2.0 with zero runtime dependencies
 # (install_requires=[]), newline-delimited, logs on stderr. Entry point is
 # `python -m sunglasses.mcp`, which is what server.json's runtimeArguments and
 # the module docstring both name.
 
-FROM python:3.12-slim AS build
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
 WORKDIR /src
 COPY . .
 RUN pip install --no-cache-dir --upgrade build \
  && python -m build --wheel --outdir /wheels
 
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 # Unbuffered so JSON-RPC responses reach the client as they are written rather
 # than sitting in a pipe buffer; the server flushes, but a stray print anywhere
 # in the import path would otherwise stall an introspection probe.
