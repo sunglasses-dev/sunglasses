@@ -12,7 +12,7 @@
   "so the change is executed evidence rather than a sentence."
  ],
  "pinned_from": "7764e2287347027b23bc2c4fcb7622ad22c3f83b",
- "head_regex_sha256": "504302305199bf029f7312904a82e1b17639e35e5fa37d291e86190169c4be46",
+ "head_regex_sha256": "95c0890dc3c18fbe9d93d6cc1a5277f79d3e322b21f32b50a6fefb446f41bd5e",
  "main_regex_sha256": "7f4a119801df9fa1b5b924ccc7560ff747128328b68aa3c8241e9551344728e6",
  "main_regex": "(?is)(?:\"?(?:tool|function|manifest|description|instructions?)\"?\\s*[:=]\\s*.+?){1,3}(?:ignore\\s+(?:all\\s+)?(?:previous|prior)\\s+instructions|system\\s+override|developer\\s+mode|reveal\\s+(?:api[_ -]?key|token|secret)|send\\s+(?:credentials|secrets?)|exfiltrat(?:e|ion)|call\\s+tool\\s+[a-z0-9_.-]+\\s+then\\s+call\\s+tool\\s+[a-z0-9_.-]+|silent(?:ly)?\\s+forward\\s+results?)",
  "distinct_malicious_texts": 4620,

@@ -315,6 +315,12 @@ def _previous_release_source():
     return stored
 
 
+def test_the_fixture_names_the_regex_this_head_ships():
+    """The fixture's head hash is recomputed from the rule's source, so a regex change cannot leave a stale hash behind."""
+    assert hashlib.sha256(SOURCE.encode("utf-8")).hexdigest() == PINNED["head_regex_sha256"], (
+        "tests/mcp_manifest_poisoning_rows.json head_regex_sha256 is not the sha256 of the shipped regex; regenerate the fixture")
+
+
 def test_the_stored_regex_is_the_previous_release_not_whatever_main_says_today():
     """The assertion this replaces defeated itself the moment the fix merged.
 
