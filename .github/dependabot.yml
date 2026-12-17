@@ -1,0 +1,18 @@
+# Weekly update PRs for the two places this repository pins something by hash.
+# The workflows pin every action by commit sha and the Dockerfile pins its base image by digest;
+# a pin that nobody moves goes stale, so Dependabot proposes the new sha or digest as a pull request.
+# The package itself has no runtime dependencies (setup.py lists none), so there is no pip entry to read.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 2
