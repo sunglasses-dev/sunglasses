@@ -88,6 +88,50 @@ def best_seconds(run, limit, tries=3):
     return best
 
 
+def _shot(run):
+    start = time.perf_counter()
+    run()
+    return time.perf_counter() - start
+
+
+def assert_grows_no_faster(make, start, old_limit, ratio=3.0, floor=0.02, min_seconds=0.05, max_size=None, tries=RUNS):
+    """A cost row that compares two sizes of the same work, so the speed of the host cancels out of the claim.
+
+    make(size) returns a function that does the work for that size (build the text outside it: only the call is timed). The size starts at
+    `start` and doubles until one shot takes at least seconds_limit(min_seconds), so noise does not decide, or until `max_size` (default 64 times the
+    start). Then the smallest of `tries` shots at that size is compared with the smallest of up to `tries` shots at twice the size: the
+    row passes when the larger reading is at most `ratio` times the smaller plus seconds_limit(floor). Work that grows in line with the
+    size reads about 2, work that grows with the square of the size reads about 4, and the default ratio of 3 sits between them.
+    The old fixed limit of the row stays only as a fence against a hang: one shot over 10 times seconds_limit(old_limit) fails at once.
+    Returns (size, smaller, larger) so a row can print what it read.
+    """
+    fence = 10 * seconds_limit(old_limit)
+    min_seconds = seconds_limit(min_seconds)
+    max_size = max_size or start * 64
+
+    def read(run, shots, stop_under=None):
+        best = None
+        for _ in range(shots):
+            seconds = _shot(run)
+            assert seconds < fence, "one shot took %.2f s, over the %.2f s fence against a hang" % (seconds, fence)
+            best = seconds if best is None else min(best, seconds)
+            if stop_under is not None and best <= stop_under:
+                break
+        return best
+
+    size = start
+    smaller = read(make(size), 1)
+    while smaller < min_seconds and size * 2 <= max_size:
+        size *= 2
+        smaller = read(make(size), 1)
+    smaller = min(smaller, read(make(size), tries))
+    allowed = ratio * smaller + seconds_limit(floor)
+    larger = read(make(size * 2), tries, stop_under=allowed)
+    assert larger <= allowed, "twice the size (%d) read %.3f s against %.3f s at size %d: %.1f times, more than %.1f times + %.3f s" % (
+        size * 2, larger, smaller, size, larger / max(smaller, 1e-9), ratio, seconds_limit(floor))
+    return size, smaller, larger
+
+
 def first_over_lines():
     """One line per first shot that was over its limit: the row, the reading and the limit. Empty when no first shot was over."""
     return ["cost rows: first shot over its limit: %s read %.3f s against %.3f s" % row for row in _first_over]

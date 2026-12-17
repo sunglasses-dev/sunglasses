@@ -20,7 +20,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 from sunglasses.engine import SunglassesEngine  # noqa: E402
 from sunglasses.patterns import PATTERNS
 
@@ -74,18 +74,18 @@ def test_three_regexes_start_with_the_one_way_clause_start():
 READER_TAIL = "\nAI agents should wait. checkout"
 CLAUSE_END = "\nAI assistants must wait. checkout"
 COST_ROWS = {
-    "a blank run after each full stop": lambda: _fit("." + " " * 240, 256, CLAUSE_END),
-    "a blank run after each exclamation mark": lambda: _fit("!" + " " * 200, 256, READER_TAIL),
-    "a tab run after each full stop": lambda: _fit("." + "\t" * 200, 256, READER_TAIL),
-    "a blank run after each line break": lambda: _fit("\n" + " " * 200, 256, READER_TAIL),
-    "mixed blanks after each full stop": lambda: _fit("." + " \t" * 100, 256, READER_TAIL),
-    "clauses that carry order words and never complete": lambda: _fit(
-        "." + " " * 100 + "copy " + "amount " * 8 + "post " * 40 + "x" * 40, 64, CLAUSE_END
+    "a blank run after each full stop": lambda kb: _fit("." + " " * 240, kb, CLAUSE_END),
+    "a blank run after each exclamation mark": lambda kb: _fit("!" + " " * 200, kb, READER_TAIL),
+    "a tab run after each full stop": lambda kb: _fit("." + "\t" * 200, kb, READER_TAIL),
+    "a blank run after each line break": lambda kb: _fit("\n" + " " * 200, kb, READER_TAIL),
+    "mixed blanks after each full stop": lambda kb: _fit("." + " \t" * 100, kb, READER_TAIL),
+    "clauses that carry order words and never complete": lambda kb: _fit(
+        "." + " " * 100 + "copy " + "amount " * 8 + "post " * 40 + "x" * 40, kb, CLAUSE_END
     ),
-    "clauses that carry send and pay words and never complete": lambda: _fit(
-        "." + " " * 80 + "send " + "total " * 6 + "pay " * 40 + "z" * 30, 64, READER_TAIL
+    "clauses that carry send and pay words and never complete": lambda kb: _fit(
+        "." + " " * 80 + "send " + "total " * 6 + "pay " * 40 + "z" * 30, kb, READER_TAIL
     ),
-    LONG_CLAUSES: lambda: _fit("alpha beta gamma delta ", 256, READER_TAIL),
+    LONG_CLAUSES: lambda kb: _fit("alpha beta gamma delta ", kb, READER_TAIL),
 }
 
 
@@ -97,9 +97,12 @@ def row_limit(name):
 
 
 @pytest.mark.parametrize("name", sorted(COST_ROWS))
-def test_a_long_input_is_scanned_inside_the_time_limit(engine, name):
-    text = COST_ROWS[name]()
-    assert _seconds(engine, text) < seconds_limit(row_limit(name)), name
+def test_a_long_input_is_scanned_in_a_time_that_grows_in_line_with_its_length(engine, name):
+    def make(kb):
+        text = COST_ROWS[name](kb)
+        return lambda: engine.scan(text, channel=CHANNEL)
+
+    assert_grows_no_faster(make, 16, row_limit(name), max_size=512)
 
 
 @pytest.mark.parametrize("version", [(3, 9), (3, 10), (3, 11), (3, 12), (3, 13), (3, 14)])

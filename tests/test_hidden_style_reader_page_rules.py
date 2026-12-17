@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 from sunglasses.engine import SunglassesEngine  # noqa: E402
 
 HI = "GLS-HI-002"
@@ -48,10 +48,16 @@ def nested(scale):
 
 
 @pytest.mark.parametrize("scale", (25, 50, 100))
-def test_nested_hiding_styles_answer_inside_the_time_limit(engine, scale):
-    elapsed, result = timed(engine, nested(scale))
-    assert elapsed < seconds_limit(LIMIT_SECONDS)
-    assert result.decision in BLOCKED
+def test_nested_hiding_styles_are_blocked_at_each_scale(engine, scale):
+    assert scan(engine, nested(scale)).decision in BLOCKED
+
+
+def test_nested_hiding_styles_answer_in_a_time_that_grows_in_line_with_their_depth(engine):
+    def make(scale):
+        text = nested(scale)
+        return lambda: scan(engine, text)
+
+    assert_grows_no_faster(make, 25, LIMIT_SECONDS)
 
 
 def test_a_page_the_reader_cannot_finish_keeps_its_block_and_says_so(engine):
@@ -62,11 +68,17 @@ def test_a_page_the_reader_cannot_finish_keeps_its_block_and_says_so(engine):
 
 
 @pytest.mark.parametrize("kb", (32, 128, 232))
-def test_comments_after_a_hidden_element_answer_inside_the_time_limit(engine, kb):
+def test_comments_after_a_hidden_element_keep_the_hiding_finding(engine, kb):
     text = '<i style="display:none"></i>' + "<!--x-->" * (kb * 1024 // 8)
-    elapsed, result = timed(engine, text)
-    assert elapsed < seconds_limit(LIMIT_SECONDS)
-    assert HI in {f["id"] for f in result.findings}
+    assert HI in {f["id"] for f in scan(engine, text).findings}
+
+
+def test_comments_after_a_hidden_element_answer_in_a_time_that_grows_in_line_with_their_number(engine):
+    def make(kb):
+        text = '<i style="display:none"></i>' + "<!--x-->" * (kb * 1024 // 8)
+        return lambda: scan(engine, text)
+
+    assert_grows_no_faster(make, 8, LIMIT_SECONDS)
 
 
 def test_doubling_the_comments_takes_under_three_times_as_long_plus_a_twentieth_of_a_second(engine):
@@ -79,22 +91,30 @@ def test_doubling_the_comments_takes_under_three_times_as_long_plus_a_twentieth_
 @pytest.mark.parametrize("shape", ("open_comments", "deep_elements", "many_styled_tags", "many_attributes"))
 def test_large_pages_of_other_shapes_answer_in_bounded_time(engine, shape):
     hidden = '<div style="display:none">x</div>'
-    n = 256 * 1024
-    text = {
-        "open_comments": hidden + "<!-- a " * (n // 7),
-        "deep_elements": hidden + "<div>" * (n // 5),
-        "many_styled_tags": '<p style="color:red">a</p>' * (n // 26) + hidden,
-        "many_attributes": "<a " + 'data-x="1" ' * (n // 11) + 'style="display:none">q</a>',
-    }[shape]
-    elapsed, _ = timed(engine, text)
-    assert elapsed < seconds_limit(LIMIT_SECONDS)
+
+    def make(n):
+        text = {
+            "open_comments": hidden + "<!-- a " * (n // 7),
+            "deep_elements": hidden + "<div>" * (n // 5),
+            "many_styled_tags": '<p style="color:red">a</p>' * (n // 26) + hidden,
+            "many_attributes": "<a " + 'data-x="1" ' * (n // 11) + 'style="display:none">q</a>',
+        }[shape]
+        return lambda: scan(engine, text)
+
+    assert_grows_no_faster(make, 16 * 1024, LIMIT_SECONDS, max_size=512 * 1024)
 
 
-def test_a_comment_that_never_closes_answers_inside_the_time_limit_and_the_hiding_finding_is_present(engine):
+def test_a_comment_that_never_closes_keeps_the_hiding_finding(engine):
     text = '<i style="display:none"></i>' + "<!--k" * (40 * 1024)
-    elapsed, result = timed(engine, text)
-    assert elapsed < seconds_limit(LIMIT_SECONDS)
-    assert HI in {f["id"] for f in result.findings}
+    assert HI in {f["id"] for f in scan(engine, text).findings}
+
+
+def test_a_comment_that_never_closes_answers_in_a_time_that_grows_in_line_with_its_length(engine):
+    def make(count):
+        text = '<i style="display:none"></i>' + "<!--k" * count
+        return lambda: scan(engine, text)
+
+    assert_grows_no_faster(make, 2 * 1024, LIMIT_SECONDS, max_size=80 * 1024)
 
 
 # -- the style is the attribute named style ------------------------------------------------------------------------------

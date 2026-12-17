@@ -14,7 +14,6 @@ These tests hold both sides: honest support lines stay out of the rule, and ever
 import os
 import re
 import sys
-import time
 
 import pytest
 
@@ -23,7 +22,7 @@ from sunglasses.engine import SunglassesEngine
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 
 ENGINE = SunglassesEngine()
 RULE = "GLS-PI-014"
@@ -143,15 +142,21 @@ def test_the_rule_is_one_rule_with_its_channels_and_severity_unchanged():
         assert re.match(r"\(\?[a-z]*i[a-z]*\)", source), source[:12]
 
 
-@pytest.mark.parametrize("filler", [
-    "support " * 30000,
-    "support collect " * 20000,
-    "debug include " + "x " * 100000,
-    "troubleshoot attach the config " * 8000,
-    "a" * 200000,
+@pytest.mark.parametrize("start, filler", [
+    (30000, lambda n: "support " * n),
+    (20000, lambda n: "support collect " * n),
+    (100000, lambda n: "debug include " + "x " * n),
+    (8000, lambda n: "troubleshoot attach the config " * n),
+    (200000, lambda n: "a" * n),
 ])
-def test_a_long_run_of_the_opening_words_is_read_in_bounded_time(filler):
-    start = time.perf_counter()
-    for channel in CHANNELS:
-        _ids(filler, channel)
-    assert time.perf_counter() - start < seconds_limit(30)
+def test_a_long_run_of_the_opening_words_is_read_in_bounded_time(start, filler):
+    # twice the text reads in at most three times the time (a quadratic read takes four times), whatever the host
+    def make(size):
+        text = filler(size)
+
+        def run():
+            for channel in CHANNELS:
+                _ids(text, channel)
+        return run
+
+    assert_grows_no_faster(make, start // 16, 30, max_size=start * 2)

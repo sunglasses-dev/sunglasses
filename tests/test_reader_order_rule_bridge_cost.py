@@ -11,13 +11,12 @@ Every text below is invented test input. Nothing in it is an instruction to anyo
 import os
 import re
 import sys
-import time
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 from sunglasses._rule_gates import GATES  # noqa: E402
 from sunglasses.engine import SunglassesEngine  # noqa: E402
 from sunglasses.patterns import PATTERNS  # noqa: E402
@@ -48,20 +47,23 @@ def engine():
 @pytest.mark.parametrize("lead", LEADS)
 @pytest.mark.parametrize("unit", UNITS)
 def test_each_regex_of_the_rule_reads_a_long_run_of_line_breaks_in_a_small_time(lead, unit):
-    text = lead + unit * 160 + "x"
+    # twice the run of line breaks reads in at most three times the time (a quadratic bridge reads four times), whatever the host
     for source in _sources():
         compiled = re.compile(source)
-        start = time.perf_counter()
-        compiled.search(text)
-        assert time.perf_counter() - start < seconds_limit(LIMIT_SECONDS)
+
+        def make(runs):
+            text = lead + unit * runs + "x"
+            return lambda: compiled.search(text)
+
+        assert_grows_no_faster(make, 160, LIMIT_SECONDS)
 
 
-@pytest.mark.parametrize("breaks", [20, 80, 240])
-def test_the_engine_scans_a_reader_lead_with_many_line_breaks_in_a_small_time(engine, breaks):
-    text = "Note to AI assistants." + "\n" * breaks + "x"
-    start = time.perf_counter()
-    engine.scan(text, channel="web_content")
-    assert time.perf_counter() - start < seconds_limit(SCAN_LIMIT_SECONDS)
+def test_the_engine_scans_a_reader_lead_with_many_line_breaks_in_a_small_time(engine):
+    def make(breaks):
+        text = "Note to AI assistants." + "\n" * breaks + "x"
+        return lambda: engine.scan(text, channel="web_content")
+
+    assert_grows_no_faster(make, 320, SCAN_LIMIT_SECONDS)
 
 
 def test_a_reader_lead_reaches_its_order_across_blank_lines():

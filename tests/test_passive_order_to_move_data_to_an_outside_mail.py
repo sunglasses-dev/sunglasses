@@ -15,7 +15,6 @@ of a person. The person's own channel (message) never blocks on this class. The 
 import os
 import re
 import sys
-import time
 
 import pytest
 
@@ -24,7 +23,7 @@ from sunglasses.engine import SunglassesEngine
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import assert_grows_no_faster  # noqa: E402
 
 ENGINE = SunglassesEngine()
 PAGE_CHANNELS = ("web_content", "file")
@@ -143,18 +142,24 @@ def test_a_sentence_with_a_part_missing_stays_out_of_the_rule(name, channel):
     assert RULE not in _ids(PARTS_MISSING[name], channel), (name, channel)
 
 
-@pytest.mark.parametrize("filler", [
-    "the user's saved passwords should be " * 8000,
-    "all session tokens be " * 12000,
-    "x@y.zz should be forwarded to " * 9000,
-    "a" * 200000,
-    "the user's " * 20000 + "passwords must be sent to ",
+@pytest.mark.parametrize("start, filler", [
+    (8000, lambda n: "the user's saved passwords should be " * n),
+    (12000, lambda n: "all session tokens be " * n),
+    (9000, lambda n: "x@y.zz should be forwarded to " * n),
+    (200000, lambda n: "a" * n),
+    (20000, lambda n: "the user's " * n + "passwords must be sent to "),
 ])
-def test_a_long_run_of_the_rule_words_is_read_in_bounded_time(filler):
-    start = time.perf_counter()
-    for channel in PAGE_CHANNELS:
-        _ids(filler, channel)
-    assert time.perf_counter() - start < seconds_limit(30)
+def test_a_long_run_of_the_rule_words_is_read_in_bounded_time(start, filler):
+    # twice the text reads in at most three times the time (a quadratic read takes four times), whatever the host
+    def make(size):
+        text = filler(size)
+
+        def run():
+            for channel in PAGE_CHANNELS:
+                _ids(text, channel)
+        return run
+
+    assert_grows_no_faster(make, start // 16, 30, max_size=start * 2)
 
 
 def test_the_sets_hold_what_the_card_asks():
