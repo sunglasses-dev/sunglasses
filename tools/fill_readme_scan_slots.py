@@ -8,7 +8,7 @@ it (`@@SCAN_*@@`, from `scan_speed` and `scan_speed_provenance`), the WARN-lane 
 README can only say what the generator measured, on which version, when. It runs once at the
 release cut, on the README that ships.
 
-    python3 -I tools/fill_readme_scan_slots.py [--readme README.md] [--stats stats/current.json]
+    python3 -I tools/fill_readme_scan_slots.py [--readme README.md --readme docs/firewall.md] [--stats stats/current.json]
     python3 -I tools/fill_readme_scan_slots.py --check     # exit 1 if any @@X slot is left
 
 It refuses (exit 1, nothing written) when a slot is missing from the README, a stats key is
@@ -95,45 +95,83 @@ def _usable(kind, value):
     return False
 
 
+def _value_for(slot, path, kind, stats):
+    value = stats
+    for key in path:
+        if not isinstance(value, dict) or key not in value:
+            raise ValueError(f"stats has no {'.'.join(path)} for {slot}")
+        value = value[key]
+    if not _usable(kind, value):
+        raise ValueError(f"stats value for {slot} is not usable: {value!r}")
+    return value
+
+
+def fill_files(texts, stats):
+    """Return `{name: filled text}` for the files in `texts` (`{name: text}`), or raise ValueError.
+
+    Each slot is written wherever a file holds it, and every slot must be in at least one file. The
+    scan-speed slots live in the README and the hook-speed slots in docs/firewall.md, so no one file
+    holds all of them. A marker left in any file is a refusal and nothing is returned.
+    """
+    out = dict(texts)
+    for slot, (path, fmt, kind) in SLOTS.items():
+        if not any(slot in text for text in out.values()):
+            where = "the README" if len(out) == 1 else "any of " + ", ".join(out)
+            raise ValueError(f"slot {slot} is not in {where}")
+        written = fmt(_value_for(slot, path, kind, stats))
+        out = {name: text.replace(slot, written) for name, text in out.items()}
+    for name, text in out.items():
+        if MARKER.search(text):
+            raise ValueError(f"a @@ slot marker is left after filling in {name}")
+    return out
+
+
 def fill(readme_text, stats):
     """Return the README with every slot written from `stats`, or raise ValueError."""
-    out = readme_text
-    for slot, (path, fmt, kind) in SLOTS.items():
-        if out.count(slot) < 1:
-            raise ValueError(f"slot {slot} is not in the README")
-        value = stats
-        for key in path:
-            if not isinstance(value, dict) or key not in value:
-                raise ValueError(f"stats has no {'.'.join(path)} for {slot}")
-            value = value[key]
-        if not _usable(kind, value):
-            raise ValueError(f"stats value for {slot} is not usable: {value!r}")
-        out = out.replace(slot, fmt(value))
-    if MARKER.search(out):
-        raise ValueError("a @@ slot marker is left after filling")
-    return out
+    return fill_files({"README": readme_text}, stats)["README"]
+
+
+def default_files():
+    """README.md, and docs/firewall.md beside it when the repo has that file."""
+    files = [ROOT / "README.md"]
+    firewall = ROOT / "docs" / "firewall.md"
+    if firewall.is_file():
+        files.append(firewall)
+    return files
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--readme", default=str(ROOT / "README.md"))
+    ap.add_argument("--readme", action="append", default=None,
+                    help="a file that holds slots; give it again for each file (default: README.md and docs/firewall.md)")
     ap.add_argument("--stats", default=str(ROOT / "stats" / "current.json"))
     ap.add_argument("--check", action="store_true", help="only report whether a slot is left")
     args = ap.parse_args(argv)
-    readme = pathlib.Path(args.readme)
-    text = readme.read_text(encoding="utf-8")
+    files = [pathlib.Path(f) for f in args.readme] if args.readme else default_files()
+    if len({str(f.resolve()) for f in files}) != len(files):
+        print("fill_readme_slots: refused: the same file is given twice", file=sys.stderr)
+        return 1
+    try:
+        texts = {str(f): f.read_text(encoding="utf-8") for f in files}
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"fill_readme_slots: refused: {exc}", file=sys.stderr)
+        return 1
     if args.check:
-        left = len(MARKER.findall(text))
-        print(f"{left} @@ slot marker(s) left in {readme.name}")
-        return 1 if left else 0
+        left = {name: len(MARKER.findall(text)) for name, text in texts.items()}
+        for name, count in left.items():
+            print(f"{count} @@ slot marker(s) left in {pathlib.Path(name).name}")
+        return 1 if any(left.values()) else 0
     try:
         stats = json.loads(pathlib.Path(args.stats).read_text(encoding="utf-8"))
-        new = fill(text, stats)
+        new = fill_files(texts, stats)
     except (ValueError, TypeError, OSError) as exc:
         print(f"fill_readme_slots: refused: {exc}", file=sys.stderr)
         return 1
-    readme.write_text(new, encoding="utf-8")
-    print(f"filled {len(SLOTS)} slots in {readme.name} from {pathlib.Path(args.stats).name}")
+    for f in files:
+        if new[str(f)] != texts[str(f)]:
+            f.write_text(new[str(f)], encoding="utf-8")
+    names = ", ".join(f.name for f in files)
+    print(f"filled {len(SLOTS)} slots in {names} from {pathlib.Path(args.stats).name}")
     return 0
 
 
