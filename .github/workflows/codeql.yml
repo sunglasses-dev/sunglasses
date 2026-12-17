@@ -1,0 +1,44 @@
+name: codeql
+
+# CodeQL reads the Python code of this repository for the bug classes in GitHub's default
+# query suite and uploads the findings to the Security tab. It runs on every pull request,
+# on every push to main, and once a week so a new query reaches code that has not changed.
+# It reads source only; it does not run the package or its tests.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, Sunday 09:00 UTC. A scheduled run can be delayed or dropped by GitHub.
+    - cron: '0 9 * * 0'
+  workflow_dispatch:
+
+# Default-deny. The one job asks for exactly what it needs.
+permissions: read-all
+
+jobs:
+  analyze:
+    name: codeql python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # Needed to upload the findings to code scanning.
+      security-events: write
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: python
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:python
