@@ -144,6 +144,7 @@
     "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
+    "A style that hides a part of a page is priced at most once in the agent configs section and at most once in the MCP servers section, whatever the number of files. It can hide a menu or an instruction and the grade does not decide which: run the scan on the folder, open the files it names and look.",
     "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
     "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
     "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",

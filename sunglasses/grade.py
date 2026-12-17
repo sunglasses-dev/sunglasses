@@ -71,6 +71,7 @@ import json
 import re
 
 from . import grade_checks as _gc
+from . import grade_pages as _pages
 from . import report_date
 from . import grade_provenance as _gp
 from . import grade_switch_tools as _gst
@@ -202,6 +203,7 @@ KNOWN_LIMITS = (
     "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",   # the count follows the cut switch
     "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
     "A line the scan lowered because it reads as protective is listed and not priced.",
+    "A style that hides a part of a page is priced at most once in the agent configs section and at most once in the MCP servers section, whatever the number of files. It can hide a menu or an instruction and the grade does not decide which: run the scan on the folder, open the files it names and look.",
     "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
     "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
     "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",
@@ -468,8 +470,9 @@ def _clean_scan(scan):
     """Validate the scan document.
 
     Returns (distinct findings, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered) where `ignored`
-    counts findings in files no path rule names (not counted) and `lowered` lists the files of the findings the scan
-    lowered to review (an honest protective line that the scan still reports). The scan counts a partly read file in both
+    counts findings in files no path rule names (not counted) and `lowered` lists the files of the findings that are shown and not
+    priced: the ones the scan lowered to review (an honest protective line that the scan still reports) and the hiding style
+    findings after the one that pays in their section (a style that hides a part of a page is priced at most once in each section). The scan counts a partly read file in both
     files_incomplete and files_not_inspected, so files_not_inspected is not used here.
     """
     if not isinstance(scan, dict):
@@ -483,6 +486,7 @@ def _clean_scan(scan):
     if not isinstance(results, list):
         raise GradeInputError("the scan document has no 'file_results' list")
     seen = {}
+    others = {}                  # on each match, the strongest finding that is not the hiding style's: what the match still costs without it
     lowered = {}
     ignored = 0
     for entry in results:
@@ -529,6 +533,10 @@ def _clean_scan(scan):
             held = seen.get(key)
             if held is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[held["severity"]], held["id"]):
                 seen[key] = one
+            if one["id"] != _pages.HIDING_RULE_ID:
+                kept = others.get(key)
+                if kept is None or (SEVERITY_RANK[one["severity"]], one["id"]) < (SEVERITY_RANK[kept["severity"]], kept["id"]):
+                    others[key] = one
     # Two causes can fall on different files: count the union of the named files, never the larger of two counts.
     by_cause = {}
     for key in ("partially_read", "time_limit_list"):
@@ -541,6 +549,14 @@ def _clean_scan(scan):
         # A count the names do not cover (a saved scan with no lists, or a short one): the two causes may be on different files, so
         # they are added, to no more than the files scanned. Never the larger of the two.
         unfinished = max(len(named), min(_count(scan, "files_scanned") or incomplete + time_limited, incomplete + time_limited))
+    # A style that hides a part of a page is priced at most once in each section: the worst one pays, the others are held like a lowered line. A match
+    # another rule also fires on is never held away: it keeps the strongest finding that is not the style's, charged once.
+    for key in _pages.keys_to_hold(seen, others, PENALTY):
+        held = seen.pop(key)
+        if key in others:
+            seen[key] = others[key]
+        else:
+            lowered[key] = (held["file"], checked_by_checks(key[0]))
     ordered = sorted(seen.values(), key=lambda f: (f["file"], f["id"], SEVERITY_RANK[f["severity"]]))
     lowered_files = sorted(entry for key, entry in lowered.items() if key not in seen)
     return ordered, unfinished, skipped, folders_not_entered_n, files_scanned, ignored, lowered_files
@@ -1412,7 +1428,7 @@ def render_text(doc):
             lines.append(f"  and {doc['not_graded']['files_not_shown']} more")
         lines.append("")
     if doc["lowered"]["count"]:
-        lines.append(f"Lowered findings: {doc['lowered']['count']} (a protective line the scan still reports; the letter does not move)")
+        lines.append(f"Lowered findings: {doc['lowered']['count']} (a protective line the scan still reports, or a hiding style already priced in the same section; the letter does not move)")
         more = doc["lowered"]["files_not_shown"]
         lines.append("  " + ", ".join(doc["lowered"]["files"]) + (f" and {more} more file(s)" if more else ""))
         lines.append("")
