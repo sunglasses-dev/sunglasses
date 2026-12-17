@@ -18,13 +18,13 @@
 # `python -m sunglasses.mcp`, which is what server.json's runtimeArguments and
 # the module docstring both name.
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS build
 WORKDIR /src
 COPY . .
 RUN pip install --no-cache-dir --upgrade build \
  && python -m build --wheel --outdir /wheels
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 # Unbuffered so JSON-RPC responses reach the client as they are written rather
 # than sitting in a pipe buffer; the server flushes, but a stray print anywhere
 # in the import path would otherwise stall an introspection probe.
