@@ -505,6 +505,18 @@ misses, not a miss rate. Measured Nov 9 2026 on 0.6.20.
 
 Benchmark case HARD-08: 0 findings on all 9 documented channels on 0.6.20. The fix is a rule change, and no release is named for it yet. Measured Nov 9 2026 on 0.6.20.
 
+## Open limit as of 0.6.37 (2026-12-16) — honest web pages are stopped on some doors
+
+The set is 60 honest public web pages, plain HTML as each site sent it, from 51 sites that allow automated readers. A page counts as stopped when the answer is block or quarantine. As web content, 28 of 60 were stopped: 27 blocked, 1 quarantined. The same 60 pages with every line break removed, as web content: 36 of 60 stopped. As a message 29 of 60 were stopped, and as tool output 14 of 60.
+
+Three kinds of rule are behind the stops: rules that read hidden-text styling, loose patterns that read markup and script text, and data shapes such as an inline image or a key found inside a page.
+
+A fixed set of code files in our own tests stays at zero. Other code can still give a finding: scripts, tests and templates that lie near agent files did in public repositories we checked this month. Pages built in the browser by script, and pages that refuse automated readers, are not in the set. Measured Dec 16 2026 on the published version 0.6.37.
+
+This reaches anyone who scans fetched pages, or proxies them, and acts on the exit code or the decision field. On the command line, `sunglasses scan --fail-on none` prints the findings and exits 0: it records and does not gate. On six of six stopped pages we tried, the exit code was 0 with the flag and 1 without it. The JSON `decision` field still says block, so a script that reads that field is still told to stop. The proxy and the hook have no such setting yet.
+
+We are changing what a rule is given to read on a page, so that words a visitor never sees are not read as an order. It ships when the attack tests show nothing lost; no date is named.
+
 ## Documented bound — the proxy keeps per-request-id records for the whole session
 
 A proxy session keeps several tables keyed by request id and does not trim them while it runs:
