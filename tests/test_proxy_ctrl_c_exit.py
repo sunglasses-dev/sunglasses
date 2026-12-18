@@ -8,6 +8,10 @@ and the interpreter aborts on the client reader blocked on stdin.
 
 The in-process test pins the order inside `main`: the interrupted status is set before the session is
 marked finished. These tests pin the handled case only; a Ctrl-C that lands elsewhere is not tested here.
+
+A process that is started with SIGINT ignored (a shell background job and `nohup` do this) hands that setting to Python, which then installs no KeyboardInterrupt handler, and to every child it
+starts. A Ctrl-C test is about what the proxy does with a Ctrl-C that arrives, so these tests put the default
+handler back, in the test process and in the proxy they start, and give the setting back afterwards.
 """
 import json
 import os
@@ -23,6 +27,23 @@ import pytest
 from sunglasses.proxy import serve
 
 pytest.importorskip("fcntl", reason="the proxy supervisor needs process groups")
+
+# The proxy starts through this line so that its own SIGINT is the default one whatever the test run inherited.
+_PROXY_LAUNCH = ("import runpy, signal; signal.signal(signal.SIGINT, signal.default_int_handler); "
+                 "runpy.run_module('sunglasses.proxy', run_name='__main__', alter_sys=True)")
+
+
+@pytest.fixture(autouse=True)
+def _sigint_is_the_default_one():
+    """Give this test a live SIGINT handler even when the whole run was started with SIGINT ignored."""
+    before = signal.getsignal(signal.SIGINT)
+    if before is signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        if signal.getsignal(signal.SIGINT) is not before:
+            signal.signal(signal.SIGINT, before)
 
 
 def _gone(pid, within=5.0):
@@ -43,7 +64,7 @@ def test_sigint_exits_130_without_an_abort_and_the_server_is_gone(tmp_path, ling
     if linger:
         server.append("--linger")
     proxy = subprocess.Popen(
-        [sys.executable, "-m", "sunglasses.proxy", "--state-root", str(tmp_path / "state"), "--"] + server,
+        [sys.executable, "-c", _PROXY_LAUNCH, "--state-root", str(tmp_path / "state"), "--"] + server,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     info = None
     try:
