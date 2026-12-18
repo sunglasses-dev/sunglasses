@@ -136,12 +136,20 @@ def _wrapped(*inner, form=0):
 
 
 def test_a_wrapped_entry_is_judged_by_the_server_it_wraps():
+    # The caller says the entry is ours (`wrapped=True`, the answer of `install.classify`); the word is then the wrapped server's.
     for form in range(3):                                  # the three starts the installer accepts
-        assert doctor.version_pin(_wrapped("npx", "-y", "some-pkg@1.2.3", form=form)) == NAMED
-        assert doctor.version_pin(_wrapped("npx", "-y", "some-pkg", form=form)) == NOT_NAMED
-        assert doctor.version_pin(_wrapped("/usr/local/bin/mytool", form=form)) == LOCAL
-        assert doctor.version_pin(_wrapped("uvx", "some-pkg==2.0.1", form=form)) == NAMED
-        assert doctor.version_pin(_wrapped(form=form)) == UNCLEAR
+        assert doctor.version_pin(_wrapped("npx", "-y", "some-pkg@1.2.3", form=form), wrapped=True) == NAMED
+        assert doctor.version_pin(_wrapped("npx", "-y", "some-pkg", form=form), wrapped=True) == NOT_NAMED
+        assert doctor.version_pin(_wrapped("/usr/local/bin/mytool", form=form), wrapped=True) == LOCAL
+        assert doctor.version_pin(_wrapped("uvx", "some-pkg==2.0.1", form=form), wrapped=True) == NAMED
+        assert doctor.version_pin(_wrapped(form=form), wrapped=True) == UNCLEAR
+
+
+def test_a_marker_the_installer_did_not_write_is_judged_as_a_plain_entry():
+    """The same text, left to be classified: a marker naming no real artifact is only a key, so the wrapped server's word is not said."""
+    for form in range(3):
+        assert doctor.version_pin(_wrapped("npx", "-y", "some-pkg@1.2.3", form=form)) != NAMED
+        assert doctor.version_pin(_wrapped("npx", "-y", "some-pkg@1.2.3", form=form), wrapped=False) != NAMED
 
 
 def test_the_marker_is_only_read_beside_the_installers_own_start():
