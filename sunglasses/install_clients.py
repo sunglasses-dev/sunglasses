@@ -24,8 +24,8 @@ def _claude_desktop_user_file(home, platform):
     if platform == "darwin":
         return home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
     if platform == "win32":
-        # %APPDATA% is the Roaming folder of the profile; the package reads no environment variable for it, so a profile
-        # that moved it names its file with --config
+        # %APPDATA% is the Roaming folder of the profile; the package reads no environment variable for it, so the file of a
+        # profile that moved it is not found here
         return home / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
     raise ClientTargetRefused("Claude Desktop has no documented config file on this system; name the file with --config")
 

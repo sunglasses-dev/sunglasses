@@ -181,7 +181,7 @@ def _rerender_setup(tmp_path):
     return proj, path, seen, moved
 
 
-def test_the_rerender_is_written_through_the_file_that_is_held_open(tmp_path):
+def test_the_rerender_is_written_to_a_new_staged_file_and_the_first_one_is_removed(tmp_path):
     proj, path, seen, moved = _rerender_setup(tmp_path)
     redone = b'{"redone": true}\n'
     with install._render_from(path, seen, lambda current: redone):
@@ -203,6 +203,24 @@ def test_a_temporary_name_that_is_another_file_by_the_time_of_the_rename_is_refu
         with pytest.raises(install.ConfigConflict, match="no longer the file that was written"):
             install._atomic_write(path, b'{"first": true}\n')
     assert path.read_bytes() == moved
+    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
+    # The file that was moved out of the folder still holds what was first written to it, not the re-render.
+    assert (proj / "aside").read_bytes() == b'{"first": true}\n'
+
+
+def test_a_temporary_name_that_is_gone_when_the_input_changed_is_refused_and_the_moved_file_is_not_written(tmp_path):
+    proj, path, seen, moved = _rerender_setup(tmp_path)
+
+    def render_and_move(current):
+        staged = [p for p in (proj / ".cursor").iterdir() if p.name.startswith(".sg-")][0]
+        staged.rename(proj / "aside")
+        return b'{"redone": true}\n'
+
+    with install._render_from(path, seen, render_and_move):
+        with pytest.raises(install.ConfigConflict, match="is gone"):
+            install._atomic_write(path, b'{"first": true}\n')
+    assert path.read_bytes() == moved
+    assert (proj / "aside").read_bytes() == b'{"first": true}\n'
     assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
 
 

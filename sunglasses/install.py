@@ -706,8 +706,26 @@ def _atomic_write(path, data: bytes):
                                 again.flush()
                                 os.fsync(again.fileno())
                         else:
-                            fh.seek(0)
-                            fh.truncate()
+                            # The new bytes go to a new staged file, never through the handle of the first one. If the first name was
+                            # moved out of the folder, that handle is a file outside it and must not receive them.
+                            try:
+                                named = os.stat(tmp, dir_fd=folder, follow_symlinks=False)
+                            except OSError as e:
+                                raise _Changed(f"the temporary file beside {path} is gone, so the file was not replaced") from e
+                            mine = os.fstat(fh.fileno())
+                            if (named.st_dev, named.st_ino) != (mine.st_dev, mine.st_ino):
+                                raise _Changed(f"the temporary file beside {path} is no longer the file that was written; the file was not replaced")
+                            first_name, first_handle = tmp, fh
+                            tmp = ".sg-" + secrets.token_hex(8) + ".tmp"
+                            try:
+                                fh = os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder), "wb")
+                            finally:
+                                first_handle.close()
+                                try:
+                                    os.unlink(first_name, dir_fd=folder)
+                                except OSError:
+                                    pass
+                            os.fchmod(fh.fileno(), mode)
                             fh.write(data)
                             fh.flush()
                             os.fsync(fh.fileno())
