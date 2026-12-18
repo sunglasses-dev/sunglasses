@@ -31,7 +31,10 @@ raised again; one that lands on the line that starts the cleanup leaves the seco
 Two signals that land one right after the other can still defeat both.
 """
 import contextlib
+import json
 import os
+import pathlib
+import re
 
 _TOKEN_ENV = "SUNGLASSES_REPORT_TOKEN"
 
@@ -52,11 +55,56 @@ class ScanOverlap(RuntimeError):
 # gives that env to the proxy process; the server the proxy starts must not inherit it, because it holds the install record.
 _MARKER_ENV = "SUNGLASSES_WRAPPER"
 
+_META_KEYS = frozenset(("artifact", "sha256", "command"))
+_SHA256 = re.compile(r"[0-9a-f]{64}")      # what an install writes; any other string in that place is somebody else's value
+
+
+def marker_object(value):
+    """The marker an env value holds, or None when it is not one: the JSON text of an object with exactly the three fields an install
+    writes (artifact path, a lowercase sha256 digest, interpreter path), each a string. An empty value, a word, a number, a list, a deeper
+    or a shorter object is somebody else's variable of the same name and marks nothing."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    if (isinstance(found, dict) and set(found) == _META_KEYS and all(isinstance(v, str) for v in found.values())
+            and _SHA256.fullmatch(found["sha256"])):
+        return found
+    return None
+
+
+def is_our_marker(value, artifact):
+    """True when the env value has the shape of a marker AND names this package's proxy entry point as its artifact. A value that only
+    has the shape (an artifact that is some other path) is the user's own."""
+    found = marker_object(value)
+    if found is None:
+        return False
+    try:
+        return found["artifact"] == str(pathlib.Path(artifact).resolve())
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _this_artifact():
+    from . import install      # imported here: install is large and the scan workers import this module
+    return install.resolve_artifact()
+
 
 def server_child_env():
-    """A copy of this process's environment without the install marker, for the server the proxy starts."""
+    """A copy of this process's environment for the server the proxy starts. The install marker is taken out when it is ours (it holds the
+    install record); a variable of the same name that is the user's own value reaches the server as it was written. When this build cannot
+    tell (it has no proxy entry point to compare with) the variable is taken out, so the record is never handed on."""
     env = dict(os.environ)
-    env.pop(_MARKER_ENV, None)
+    value = env.get(_MARKER_ENV)
+    if value is not None:
+        try:
+            ours = is_our_marker(value, _this_artifact())
+        except Exception:
+            ours = True
+        if ours:
+            env.pop(_MARKER_ENV)
     return env
 
 

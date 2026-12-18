@@ -49,13 +49,13 @@ import itertools
 import json
 import os
 import pathlib
-import re
+import secrets
 import stat
 import sys
 import tempfile
 import time
 
-from . import _launch
+from . import _launch, child_env
 
 MARKER = "x-sunglasses"
 # A client that checks its config against a fixed list of keys flags an entry key it does not know (Gemini CLI 0.59.0 prints
@@ -65,24 +65,17 @@ MARKER_ENV = "SUNGLASSES_WRAPPER"
 MARKER_PLACES = ("key", "env")
 
 
-_META_KEYS = frozenset(("artifact", "sha256", "command"))
-_SHA256 = re.compile(r"[0-9a-f]{64}")      # what an install writes; any other string in that place is somebody else's value
-
-
 def _env_marker(value):
-    """The marker an env value holds, or None when it is not one: the JSON text of an object with exactly the three fields an install
-    writes (artifact path, a sha256 digest, interpreter path). An empty value, a word, a number, a list, a deeper or a shorter object is somebody
-    else's variable of the same name and marks nothing."""
-    if not isinstance(value, str):
-        return None
-    try:
-        found = json.loads(value)
-    except (ValueError, RecursionError):
-        return None
-    if (isinstance(found, dict) and set(found) == _META_KEYS and all(isinstance(v, str) for v in found.values())
-            and _SHA256.fullmatch(found["sha256"])):
-        return found
-    return None
+    """The marker an env value holds, or None when it is not one (see child_env.marker_object): the JSON text of an object with exactly
+    the three fields an install writes, with a lowercase 64-character hex digest. Any other value is somebody else's variable of the same name."""
+    return child_env.marker_object(value)
+
+
+def _env_marker_names(entry, artifact_path):
+    """True when the entry's env holds a marker-shaped value whose artifact is `artifact_path` (this build's proxy entry point), which is
+    what an install of this package writes. A marker-shaped value naming some other artifact is not ours."""
+    env = entry.get("env") if isinstance(entry, dict) else None
+    return isinstance(env, dict) and child_env.is_our_marker(env.get(MARKER_ENV), artifact_path)
 
 
 def has_marker(entry):
@@ -643,6 +636,16 @@ def _folders_still_checked(p):
         raise _Changed(str(e)) from None
 
 
+def _checked_folder_fd(p):
+    """The descriptor of the checked folder of a named client's file, or None for any other file. Raises _Changed when the file was
+    checked but its folder is not held, so the write does not fall back to the path."""
+    from . import install_clients
+    try:
+        return install_clients.folder_fd(p)
+    except install_clients.ClientTargetRefused as e:
+        raise _Changed(str(e)) from None
+
+
 def _atomic_write(path, data: bytes):
     """Replace in place, preserving mode. On failure the original is untouched
     and no temp file is left behind. Every OSError on this boundary becomes
@@ -681,16 +684,40 @@ def _atomic_write(path, data: bytes):
         mode = p.stat().st_mode & 0o777
     except OSError as e:
         raise ConfigIOError(f"cannot stat {path}: {e}") from e
+    # A named client's file was reached through install_clients.checked_client_config_path, which holds the descriptor of the folder it
+    # checked. The temporary file is then made, written, renamed over the file and removed through that descriptor, so none of those
+    # steps looks the folder up by its path a second time. Any other file is written by path, as before.
     try:
-        fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".sg-", suffix=".tmp")
+        folder = _checked_folder_fd(p)
+    except _Changed as e:
+        raise ConfigConflict(str(e)) from None
+    try:
+        if folder is None:
+            fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".sg-", suffix=".tmp")
+        else:
+            tmp = ".sg-" + secrets.token_hex(8) + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
     except OSError as e:
         raise ConfigIOError(f"cannot create a temporary file beside {path}: {e}") from e
+
+    def drop_tmp():
+        try:
+            if folder is None:
+                os.unlink(tmp)
+            else:
+                os.unlink(tmp, dir_fd=folder)
+        except OSError:
+            pass
+
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
+            if folder is None:
+                os.chmod(tmp, mode)
+            else:
+                os.fchmod(fh.fileno(), mode)
         with _exclusive(_LOCK_FOR.get(str(p))):
             rendering = _RENDER.get(str(p))
             if rendering is not None:
@@ -702,7 +729,11 @@ def _atomic_write(path, data: bytes):
                     data = render_again(now)
                     # Truncate and rewrite; the mode was set above and
                     # reopening does not change it, so it is not set twice.
-                    with open(tmp, "wb") as fh:
+                    if folder is None:
+                        again = open(tmp, "wb")
+                    else:
+                        again = os.fdopen(os.open(tmp, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, dir_fd=folder), "wb")
+                    with again as fh:
                         fh.write(data)
                         fh.flush()
                         os.fsync(fh.fileno())
@@ -723,28 +754,22 @@ def _atomic_write(path, data: bytes):
                         f"replaced back while we were in flight; writing would "
                         f"discard the work that put those bytes there")
             _folders_still_checked(p)
-            os.replace(tmp, str(p))
+            if folder is None:
+                os.replace(tmp, str(p))
+            else:
+                os.replace(tmp, p.name, src_dir_fd=folder, dst_dir_fd=folder)
     except _Changed as e:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        drop_tmp()
         raise ConfigConflict(str(e)) from None
     except OSError as e:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        drop_tmp()
         raise ConfigIOError(f"write to {path} was interrupted: {e}") from e
     except ConfigIOError:
         # The re-read and the lock both raise this from INSIDE the try, and
         # neither clause above catches it, so either one would leave a
         # `.sg-*.tmp` behind while this docstring promised none: the promise
         # has to be in a clause, not only in the prose.
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        drop_tmp()
         raise
 
 
@@ -2829,8 +2854,12 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         servers = _servers(doc, target)
 
         # Any marker at all stops us, verified or not (C2-REPEAT, C2-DRIFT).
+        # On the default route an env value of this name that only has the shape of a marker (it does not name this package's proxy entry
+        # point) is the user's own variable and does not stop the install; a wrapper that keeps its marker in env is Gemini's, and there any
+        # marker-shaped value stops it, as before.
         existing = servers.get(name)
-        if isinstance(existing, dict) and has_marker(existing):
+        if isinstance(existing, dict) and has_marker(existing) and (
+                MARKER in existing or marker_in == "env" or _env_marker_names(existing, resolved)):
             if classify(existing, artifact=artifact) == "WRAPPED":
                 raise ConfigConflict(
                     f"{name!r} is already wrapped in {target}; nothing to do")

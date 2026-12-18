@@ -18,7 +18,13 @@ from sunglasses.proxy import worker_process
 
 ENTRY = {"command": "echo", "args": ["hi"]}
 LOOKALIKE = json.dumps({"artifact": "demo", "sha256": "demo", "command": "echo"})
-DIGEST_SHAPED = json.dumps({"artifact": "/x/y", "sha256": "a" * 64, "command": "/x/python"})
+A_DIGEST = "a" * 64
+DIGEST_SHAPED = json.dumps({"artifact": "demo", "sha256": A_DIGEST, "command": "echo"})       # shaped like a marker, names no artifact of ours
+
+
+def _ours(digest=A_DIGEST):
+    """A marker value that names this package's proxy entry point, which is what an install of this package writes."""
+    return json.dumps({"artifact": str(install.resolve_artifact().resolve()), "sha256": digest, "command": sys.executable})
 
 
 def _config(tmp_path, env_value):
@@ -42,8 +48,22 @@ def test_a_value_shaped_like_the_marker_with_no_digest_does_not_stop_a_default_i
     assert path.read_bytes() == before
 
 
-def test_a_value_that_holds_a_digest_is_still_taken_for_ours_and_refused(tmp_path):
-    path, home = _config(tmp_path, DIGEST_SHAPED), tmp_path / "records"
+@pytest.mark.parametrize("value", [DIGEST_SHAPED, json.dumps({"artifact": "demo", "sha256": "A" * 64, "command": "echo"}),
+                                   json.dumps({"artifact": "/x/y", "sha256": A_DIGEST, "command": "/x/python"})])
+def test_a_value_with_a_digest_that_names_no_artifact_of_ours_is_the_users_own_on_the_default_path(tmp_path, value):
+    # The round three input: 64 hex digits of one letter in place of "demo". It installs and undoes as it does on main.
+    path, home = _config(tmp_path, value), tmp_path / "records"
+    before = path.read_bytes()
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
+    wrapped = json.loads(path.read_text())["mcpServers"]["probe"]
+    assert "x-sunglasses" in wrapped and wrapped["env"] == {install.MARKER_ENV: value}
+    install.uninstall(str(path), "probe", home=str(home))
+    assert path.read_bytes() == before
+
+
+def test_a_value_that_names_this_packages_proxy_entry_point_is_taken_for_ours_and_refused(tmp_path):
+    # The control of the row above: the same shape, with the artifact an install of this package writes, still stops a second wrapper.
+    path, home = _config(tmp_path, _ours()), tmp_path / "records"
     before = path.read_bytes()
     with pytest.raises(install.ConfigConflict):
         install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
@@ -64,11 +84,11 @@ def test_a_record_says_servers_created_only_when_a_map_was_made(tmp_path):
     assert _record(home, "probe")["servers_created"] is True
 
 
-@pytest.mark.parametrize("value", ["test", "", LOOKALIKE])
+@pytest.mark.parametrize("value", ["test", "", LOOKALIKE, DIGEST_SHAPED, _ours()])
 def test_a_wrapper_for_gemini_does_not_replace_the_value_the_user_put_in_env(tmp_path, value):
     path, home = _config(tmp_path, value), tmp_path / "records"
     before = path.read_bytes()
-    with pytest.raises(install.ConfigConflict, match="already has its own"):
+    with pytest.raises(install.ConfigConflict, match="already has its own|already carries a wrapper|already wrapped"):
         install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home), marker_in="env")
     assert path.read_bytes() == before
 
@@ -138,15 +158,90 @@ def test_a_folder_swapped_for_a_link_after_the_check_is_refused_before_the_write
     assert sorted(p.name for p in elsewhere.iterdir()) == ["mcp.json"]      # no temporary file left in the folder the link points at
 
 
+def _watch_temporary_files(monkeypatch):
+    """Record every open of a `.sg-` temporary file: (the name, whether it was opened relative to a folder descriptor)."""
+    real, seen = os.open, []
+
+    def spy(path, flags, mode=0o777, *, dir_fd=None):
+        if os.path.basename(str(path)).startswith(".sg-") and "records" not in str(path):
+            seen.append((str(path), dir_fd is not None))
+        return real(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", spy)
+    return seen
+
+
 @pytestmark_link
-def test_the_same_swap_without_the_second_look_writes_into_the_folder_behind_the_link(tmp_path, monkeypatch):
-    # The control: with the look taken out the write lands in the other folder, which is what the row above stops.
+@pytest.mark.skipif(not install_clients._walks_by_descriptor(), reason="this system does not open folders by descriptor")
+def test_the_temporary_file_is_made_in_the_folder_that_was_checked_even_when_the_folder_is_swapped_at_that_moment(tmp_path, monkeypatch):
+    # The swap happens after the check and before the temporary file is made (the name is chosen at that step). With the second look
+    # also taken out, the write still lands in the folder that was checked, and nothing is ever opened in the folder behind the link.
+    proj, home, elsewhere, body = _cursor_project(tmp_path)
+    path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
+    real_token = install.secrets.token_hex
+    monkeypatch.setattr(install.secrets, "token_hex", lambda n: (_swap_in_a_link(proj, elsewhere), real_token(n))[1])
+    monkeypatch.setattr(install, "_folders_still_checked", lambda p: None)
+    seen = _watch_temporary_files(monkeypatch)
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(tmp_path / "records"))
+    assert seen and all(by_descriptor for _, by_descriptor in seen)
+    assert (elsewhere / "mcp.json").read_bytes() == body and sorted(p.name for p in elsewhere.iterdir()) == ["mcp.json"]
+    assert "x-sunglasses" in json.loads((proj / ".cursor-real" / "mcp.json").read_text())["mcpServers"]["probe"]
+
+
+@pytestmark_link
+@pytest.mark.skipif(not install_clients._walks_by_descriptor(), reason="this system does not open folders by descriptor")
+def test_a_swap_at_that_moment_is_refused_and_leaves_the_checked_folder_as_it_was(tmp_path, monkeypatch):
+    proj, home, elsewhere, body = _cursor_project(tmp_path)
+    path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
+    real_token = install.secrets.token_hex
+    monkeypatch.setattr(install.secrets, "token_hex", lambda n: (_swap_in_a_link(proj, elsewhere), real_token(n))[1])
+    seen = _watch_temporary_files(monkeypatch)
+    with pytest.raises(install.ConfigConflict, match="changed after it was checked"):
+        install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(tmp_path / "records"))
+    assert seen and all(by_descriptor for _, by_descriptor in seen)
+    assert (elsewhere / "mcp.json").read_bytes() == body and sorted(p.name for p in elsewhere.iterdir()) == ["mcp.json"]
+    assert (proj / ".cursor-real" / "mcp.json").read_bytes() == body and sorted(p.name for p in (proj / ".cursor-real").iterdir()) == ["mcp.json"]
+
+
+@pytestmark_link
+def test_the_same_swap_by_path_writes_into_the_folder_behind_the_link(tmp_path, monkeypatch):
+    # The control: with the descriptor and the second look both taken out, the swap sends the write behind the link, and the temporary
+    # file is opened by a path. This is what the two rows above prevent.
     proj, home, elsewhere, body = _cursor_project(tmp_path)
     path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
     _swap_in_a_link(proj, elsewhere)
     monkeypatch.setattr(install, "_folders_still_checked", lambda p: None)
+    monkeypatch.setattr(install, "_checked_folder_fd", lambda p: None)
+    seen = _watch_temporary_files(monkeypatch)
     install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(tmp_path / "records"))
+    assert seen and not any(by_descriptor for _, by_descriptor in seen)
     assert (elsewhere / "mcp.json").read_bytes() != body
+
+
+# ── the server the proxy starts ──────────────────────────────────────────
+
+def test_the_upstream_server_gets_a_user_value_of_the_marker_variable_as_it_was_written(monkeypatch):
+    from sunglasses import child_env
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", "test")
+    monkeypatch.setenv("KEEP", "v")
+    monkeypatch.setenv("EMPTY", "")
+    got = child_env.server_child_env()
+    assert (got.get("SUNGLASSES_WRAPPER"), got["KEEP"], got["EMPTY"]) == ("test", "v", "")
+
+
+def test_the_upstream_server_gets_a_value_shaped_like_a_marker_that_names_no_artifact_of_ours(monkeypatch):
+    # The next row is its control: the same variable with the artifact this package writes is taken out.
+    from sunglasses import child_env
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", DIGEST_SHAPED)
+    assert child_env.server_child_env()["SUNGLASSES_WRAPPER"] == DIGEST_SHAPED
+
+
+def test_the_upstream_server_does_not_get_the_marker_this_package_wrote(monkeypatch):
+    from sunglasses import child_env
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", _ours())
+    monkeypatch.setenv("KEEP", "v")
+    got = child_env.server_child_env()
+    assert "SUNGLASSES_WRAPPER" not in got and got["KEEP"] == "v"
 
 
 def test_a_file_that_was_never_checked_has_nothing_pinned(tmp_path):

@@ -342,8 +342,10 @@ def test_gemini_cli_entry_with_an_env_block_keeps_it_and_gets_it_back_byte_for_b
 
 def test_no_child_the_package_starts_is_handed_the_install_marker(monkeypatch):
     # The client gives the marker in env to the proxy; the server the proxy starts and the scan and grade workers get the environment without it.
+    import json
     from sunglasses import child_env, install
-    monkeypatch.setenv(install.MARKER_ENV, '{"artifact": "a", "sha256": "b", "command": "c"}')
+    ours = json.dumps({"artifact": str(install.resolve_artifact().resolve()), "sha256": "b" * 64, "command": sys.executable})
+    monkeypatch.setenv(install.MARKER_ENV, ours)
     monkeypatch.setenv("KEEP_ME", "1")
     for env in (child_env.server_child_env(), child_env.scan_child_env()):
         assert install.MARKER_ENV not in env and env["KEEP_ME"] == "1"

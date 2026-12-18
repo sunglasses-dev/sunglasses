@@ -105,14 +105,84 @@ def checked_client_config_path(client, scope=None, *, home=None, cwd=None, platf
         ident = _folder_identity(here)
         if ident is not None:
             pins.append((here, ident))
+    handle = _open_folders(base, parts, client, path)
+    old = _FOLDER_FD.pop(str(path), None)
+    if old is not None:
+        _close(old)
+    if handle is not None:
+        _FOLDER_FD[str(path)] = handle
     _PINNED[str(path)] = tuple(pins)
     return path
 
 
 # The folders checked above, by the file they lead to, with the identity each had when it was checked. `install._atomic_write`
-# looks again at the last instant before it replaces the file. This narrows the window to the moment between that look and the
-# rename; it does not close it, because the write still names the file by its path.
+# looks again just before it replaces the file, and refuses when one of them is another folder or a link by then.
 _PINNED = {}
+# The last of those folders, held open from the walk that checked it: where the temporary file is made, written, renamed over the
+# file and cleaned up, so none of those steps names the folder by a path again. Only on a system that opens folders by descriptor.
+_FOLDER_FD = {}
+
+
+def _close(fd):
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def _check_walks_by_descriptor():
+    return (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+            and os.rename in os.supports_dir_fd and os.unlink in os.supports_dir_fd)     # os.replace takes the same two descriptors as rename
+
+
+_WALKS = _check_walks_by_descriptor()      # asked once, when the module is loaded
+
+
+def _walks_by_descriptor():
+    return _WALKS
+
+
+def _open_folders(base, parts, client, path):
+    """Open `base` (which may be a link: it is where the user is), then each folder below it with no link followed, each one from the
+    descriptor of the one before. Returns the descriptor of the last folder, or None when the system cannot do this or a folder is
+    not there yet (the file is not there either; install refuses that before it writes). A folder that is a link now, or cannot be
+    opened for any other reason, is refused."""
+    if not _walks_by_descriptor():
+        return None
+    try:
+        cur = os.open(str(base), os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        for part in parts:
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur)
+            except FileNotFoundError:
+                _close(cur)
+                return None
+            except OSError as e:
+                raise ClientTargetRefused(
+                    f"{part} below {base} cannot be opened without following a link ({e.strerror or type(e).__name__}), "
+                    f"and {client} reads {path}. Name the real file with --config <path> and leave out --client") from e
+            _close(cur)
+            cur = nxt
+    except BaseException:
+        _close(cur)
+        raise
+    return cur
+
+
+def folder_fd(path):
+    """The open descriptor of the folder that holds `path`, for a file reached through `checked_client_config_path` on a system that
+    walks folders by descriptor; None for a file that was not checked that way. A checked file whose folder was not opened (it was
+    not there when checked) is refused: the write does not fall back to the path."""
+    key = str(path)
+    if key not in _PINNED or not _walks_by_descriptor():
+        return None
+    fd = _FOLDER_FD.get(key)
+    if fd is None:
+        raise ClientTargetRefused(f"the folder of {path} was not opened when it was checked, so nothing is written there")
+    return fd
 
 
 def _folder_identity(folder):
@@ -129,4 +199,4 @@ def folders_still_checked(path):
     for folder, ident in _PINNED.get(str(path), ()):
         if _is_link(folder) or _folder_identity(folder) != ident:
             raise ClientTargetRefused(
-                f"{folder} changed after it was checked, and {path} lies below it; nothing was written")
+                f"{folder} changed after it was checked, and {path} lies below it; the file was not replaced")
