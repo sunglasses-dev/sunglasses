@@ -128,7 +128,7 @@ MUTATIONS = [
      '        return',
      'test_interrupted_write_leaves_the_original_intact'),
     ('C4-TEMP', 'an interrupted write leaves its temp file behind',
-     '        drop_tmp()\n        raise ConfigIOError(f"write to {path} was interrupted',
+     '        try:\n            os.unlink(tmp)\n        except OSError:\n            pass\n        raise ConfigIOError(f"write to {path} was interrupted',
      '        raise ConfigIOError(f"write to {path} was interrupted',
      'test_interrupted_write_leaves_no_temp_file_behind'),
     ('C4-STAT', 'a stat fault escapes the typed refusal',

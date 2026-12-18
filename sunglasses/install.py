@@ -49,7 +49,6 @@ import itertools
 import json
 import os
 import pathlib
-import secrets
 import stat
 import sys
 import tempfile
@@ -605,16 +604,6 @@ def _folders_still_checked(p):
         raise _Changed(str(e)) from None
 
 
-def _checked_folder_fd(p):
-    """The descriptor of the checked folder of a named client's file, or None for any other file. Raises _Changed when the file was
-    checked but its folder is not held, so the write does not fall back to the path."""
-    from . import install_clients
-    try:
-        return install_clients.folder_fd(p)
-    except install_clients.ClientTargetRefused as e:
-        raise _Changed(str(e)) from None
-
-
 def _atomic_write(path, data: bytes):
     """Replace in place, preserving mode. On failure the original is untouched
     and no temp file is left behind. Every OSError on this boundary becomes
@@ -653,115 +642,70 @@ def _atomic_write(path, data: bytes):
         mode = p.stat().st_mode & 0o777
     except OSError as e:
         raise ConfigIOError(f"cannot stat {path}: {e}") from e
-    # A named client's file was reached through install_clients.checked_client_config_path, which holds the descriptor of the folder it
-    # checked. The temporary file is then made, written, renamed over the file and (only while the name still is the file made) removed
-    # through that descriptor, so none of those steps looks the folder up by its path a second time. On that route an input that changed
-    # before the lock is refused, not rendered again. Any other file is written by path, as before, and rendered again.
     try:
-        folder = _checked_folder_fd(p)
-    except _Changed as e:
-        raise ConfigConflict(str(e)) from None
-    try:
-        if folder is None:
-            fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".sg-", suffix=".tmp")
-        else:
-            tmp = ".sg-" + secrets.token_hex(8) + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".sg-", suffix=".tmp")
     except OSError as e:
         raise ConfigIOError(f"cannot create a temporary file beside {path}: {e}") from e
-
-    fh = os.fdopen(fd, "wb")          # kept open on the descriptor route until the rename, so the name can be compared with this file
-    opened = os.fstat(fd)
-    stage = (opened.st_dev, opened.st_ino)
-
-    def drop_tmp():
-        # The temporary file is removed only when the name still is the file this process created and holds: a name that now is another
-        # file (one put there by somebody else) is left as it is. A name this process never created is never removed.
-        try:
-            if folder is None:
-                os.unlink(tmp)
-            else:
-                named = os.stat(tmp, dir_fd=folder, follow_symlinks=False)
-                if (named.st_dev, named.st_ino) == stage:
-                    os.unlink(tmp, dir_fd=folder)
-        except OSError:
-            pass
-
     try:
-        try:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-            if folder is None:
-                os.chmod(tmp, mode)
-                fh.close()
-            else:
-                os.fchmod(fh.fileno(), mode)
-            with _exclusive(_LOCK_FOR.get(str(p))):
-                rendering = _RENDER.get(str(p))
-                if rendering is not None:
-                    seen, render_again = rendering
-                    now, _ = _read_bytes_and_identity(p)
-                    if now != seen:
-                        # The file moved between the caller's read and this lock.
-                        # Whatever it rendered describes a file that is gone.
-                        if folder is None:
-                            # The path route writes the second render into the same temporary file by its name, as before.
-                            data = render_again(now)
-                            with open(tmp, "wb") as again:
-                                again.write(data)
-                                again.flush()
-                                os.fsync(again.fileno())
-                        else:
-                            # The descriptor route does not write a second time. The temporary file holds the bytes of the first render only,
-                            # and the command is asked to run again, so no render is ever written through a handle that may belong to a file
-                            # that was moved out of the folder.
-                            raise _Changed(
-                                f"{path} changed between the read and the lock of this install or uninstall, so the file was not replaced. "
-                                f"Run the command again")
-                expectation = _EXPECTED.get(str(p))
-                if expectation is not None:
-                    expect_sha, expect_identity = expectation
-                    # The last instant at which refusing is still free.
-                    current, identity = _read_bytes_and_identity(p)
-                    if _digest_bytes(current) != expect_sha:
-                        raise _Changed(
-                            f"{path} changed while this transaction was in flight, "
-                            f"so writing would discard work that completed after we "
-                            f"looked")
-                    if expect_identity is not None and identity != expect_identity:
-                        raise _Changed(
-                            f"{path} holds the bytes this transaction expected but "
-                            f"is no longer the same file, so it was replaced and "
-                            f"replaced back while we were in flight; writing would "
-                            f"discard the work that put those bytes there")
-                _folders_still_checked(p)
-                if folder is None:
-                    os.replace(tmp, str(p))
-                else:
-                    # The name must still be the file this process wrote and holds open, not another file put there by name.
-                    try:
-                        named = os.stat(tmp, dir_fd=folder, follow_symlinks=False)
-                    except OSError as e:
-                        raise _Changed(f"the temporary file beside {path} is gone, so the file was not replaced") from e
-                    mine = os.fstat(fh.fileno())
-                    if (named.st_dev, named.st_ino) != (mine.st_dev, mine.st_ino):
-                        raise _Changed(f"the temporary file {tmp} beside {path} is no longer the file that was written, so the file was not replaced and {tmp} was left as it is")
-                    os.replace(tmp, p.name, src_dir_fd=folder, dst_dir_fd=folder)
-        finally:
-            fh.close()
+        os.chmod(tmp, mode)
+        with _exclusive(_LOCK_FOR.get(str(p))):
+            rendering = _RENDER.get(str(p))
+            if rendering is not None:
+                seen, render_again = rendering
+                now, _ = _read_bytes_and_identity(p)
+                if now != seen:
+                    # The file moved between the caller's read and this lock.
+                    # Whatever it rendered describes a file that is gone.
+                    data = render_again(now)
+                    # Truncate and rewrite; the mode was set above and
+                    # reopening does not change it, so it is not set twice.
+                    with open(tmp, "wb") as fh:
+                        fh.write(data)
+                        fh.flush()
+                        os.fsync(fh.fileno())
+            expectation = _EXPECTED.get(str(p))
+            if expectation is not None:
+                expect_sha, expect_identity = expectation
+                # The last instant at which refusing is still free.
+                current, identity = _read_bytes_and_identity(p)
+                if _digest_bytes(current) != expect_sha:
+                    raise _Changed(
+                        f"{path} changed while this transaction was in flight, "
+                        f"so writing would discard work that completed after we "
+                        f"looked")
+                if expect_identity is not None and identity != expect_identity:
+                    raise _Changed(
+                        f"{path} holds the bytes this transaction expected but "
+                        f"is no longer the same file, so it was replaced and "
+                        f"replaced back while we were in flight; writing would "
+                        f"discard the work that put those bytes there")
+            _folders_still_checked(p)
+            os.replace(tmp, str(p))
     except _Changed as e:
-        drop_tmp()
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         raise ConfigConflict(str(e)) from None
     except OSError as e:
-        drop_tmp()
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         raise ConfigIOError(f"write to {path} was interrupted: {e}") from e
     except ConfigIOError:
         # The re-read and the lock both raise this from INSIDE the try, and
         # neither clause above catches it, so either one would leave a
         # `.sg-*.tmp` behind while this docstring promised none: the promise
         # has to be in a clause, not only in the prose.
-        drop_tmp()
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         raise
 
 

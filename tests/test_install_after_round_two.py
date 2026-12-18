@@ -1,8 +1,7 @@
-"""The named-client install's file writes: the folders checked on the way to a client's file are looked at again just before the file is
-replaced, the descriptor of the checked folder is the one written through, the lock files are owner-only, a default install writes the
-record fields it always had, and an ordinary command whose arguments only look like our launch words is wrapped as it is on main.
+"""The named-client install's file writes: the folders checked on the way to a client's file are looked at again by path just before the
+file is replaced, a folder that cannot be looked at by its path is not accepted, the lock files are owner-only, a default install writes
+the record fields it always had, and an ordinary command whose arguments only look like our launch words is wrapped as it is on main.
 """
-import contextlib
 import json
 import os
 import pathlib
@@ -81,187 +80,14 @@ def test_a_folder_swapped_for_a_link_after_the_check_is_refused_before_the_write
     assert sorted(p.name for p in elsewhere.iterdir()) == ["mcp.json"]      # no temporary file left in the folder the link points at
 
 
-def _watch_temporary_files(monkeypatch):
-    """Record every open of a `.sg-` temporary file: (the name, whether it was opened relative to a folder descriptor)."""
-    real, seen = os.open, []
-
-    def spy(path, flags, mode=0o777, *, dir_fd=None):
-        if os.path.basename(str(path)).startswith(".sg-") and "records" not in str(path):
-            seen.append((str(path), dir_fd is not None))
-        return real(path, flags, mode, dir_fd=dir_fd)
-
-    monkeypatch.setattr(os, "open", spy)
-    return seen
-
-
 @pytestmark_link
-@pytest.mark.skipif(not install_clients._walks_by_descriptor(), reason="this system does not open folders by descriptor")
-def test_the_temporary_file_is_made_in_the_folder_that_was_checked_even_when_the_folder_is_swapped_at_that_moment(tmp_path, monkeypatch):
-    # The swap happens after the check and before the temporary file is made (the name is chosen at that step). With the second look
-    # also taken out, the write still lands in the folder that was checked, and nothing is ever opened in the folder behind the link.
-    proj, home, elsewhere, body = _cursor_project(tmp_path)
-    path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
-    real_token = install.secrets.token_hex
-    monkeypatch.setattr(install.secrets, "token_hex", lambda n: (_swap_in_a_link(proj, elsewhere), real_token(n))[1])
-    monkeypatch.setattr(install, "_folders_still_checked", lambda p: None)
-    seen = _watch_temporary_files(monkeypatch)
-    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(tmp_path / "records"))
-    assert seen and all(by_descriptor for _, by_descriptor in seen)
-    assert (elsewhere / "mcp.json").read_bytes() == body and sorted(p.name for p in elsewhere.iterdir()) == ["mcp.json"]
-    assert "x-sunglasses" in json.loads((proj / ".cursor-real" / "mcp.json").read_text())["mcpServers"]["probe"]
-
-
-@pytestmark_link
-@pytest.mark.skipif(not install_clients._walks_by_descriptor(), reason="this system does not open folders by descriptor")
-def test_a_swap_at_that_moment_is_refused_and_leaves_the_checked_folder_as_it_was(tmp_path, monkeypatch):
-    proj, home, elsewhere, body = _cursor_project(tmp_path)
-    path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
-    real_token = install.secrets.token_hex
-    monkeypatch.setattr(install.secrets, "token_hex", lambda n: (_swap_in_a_link(proj, elsewhere), real_token(n))[1])
-    seen = _watch_temporary_files(monkeypatch)
-    with pytest.raises(install.ConfigConflict, match="changed after it was checked"):
-        install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(tmp_path / "records"))
-    assert seen and all(by_descriptor for _, by_descriptor in seen)
-    assert (elsewhere / "mcp.json").read_bytes() == body and sorted(p.name for p in elsewhere.iterdir()) == ["mcp.json"]
-    assert (proj / ".cursor-real" / "mcp.json").read_bytes() == body and sorted(p.name for p in (proj / ".cursor-real").iterdir()) == ["mcp.json"]
-
-
-@pytestmark_link
-def test_the_same_swap_by_path_writes_into_the_folder_behind_the_link(tmp_path, monkeypatch):
-    # The control: with the descriptor and the second look both taken out, the swap sends the write behind the link, and the temporary
-    # file is opened by a path. This is what the two rows above prevent.
-    proj, home, elsewhere, body = _cursor_project(tmp_path)
-    path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
-    _swap_in_a_link(proj, elsewhere)
-    monkeypatch.setattr(install, "_folders_still_checked", lambda p: None)
-    monkeypatch.setattr(install, "_checked_folder_fd", lambda p: None)
-    seen = _watch_temporary_files(monkeypatch)
-    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(tmp_path / "records"))
-    assert seen and not any(by_descriptor for _, by_descriptor in seen)
-    assert (elsewhere / "mcp.json").read_bytes() != body
-
-
-@pytestmark_link
-def test_a_folder_swapped_for_another_real_folder_between_the_sampling_and_the_open_is_refused(tmp_path, monkeypatch):
-    # The identity sampled by path and the folder the descriptor opens must be the same folder. Here the folder is swapped for another real
-    # one right after it is sampled, and put back after the check: the final look by path would see the sampled identity again.
-    proj, home, other, body = _cursor_project(tmp_path)
-    real_identity = install_clients._folder_identity
-    swapped = []
-
-    def sample_then_swap(folder):
-        ident = real_identity(folder)
-        if folder.name == ".cursor" and not swapped:
-            swapped.append(1)
-            (proj / ".cursor").rename(proj / ".cursor-parked")
-            other.rename(proj / ".cursor")
-        return ident
-
-    monkeypatch.setattr(install_clients, "_folder_identity", sample_then_swap)
-    with pytest.raises(install_clients.ClientTargetRefused, match="another folder when it was opened"):
-        install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
-    assert (proj / ".cursor" / "mcp.json").read_bytes() == body      # the folder that was swapped in was not written to
-
-
-@pytestmark_link
-def test_a_folder_that_could_not_be_sampled_by_its_path_is_refused_when_it_opens(tmp_path, monkeypatch):
-    # No sample is not a match: the folder that opened is accepted only when the path check saw the same folder.
+def test_a_folder_that_could_not_be_sampled_by_its_path_is_refused(tmp_path, monkeypatch):
+    # A folder that cannot be looked at by its path is not accepted as checked.
     proj, home, _, body = _cursor_project(tmp_path)
     monkeypatch.setattr(install_clients, "_folder_identity", lambda folder: None)
     with pytest.raises(install_clients.ClientTargetRefused, match="could not be checked by its path"):
         install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
     assert (proj / ".cursor" / "mcp.json").read_bytes() == body
-
-
-def _rerender_setup(tmp_path):
-    proj, home, _, body = _cursor_project(tmp_path)
-    path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
-    seen = path.read_bytes()
-    moved = (json.dumps({"mcpServers": {"probe": ENTRY, "later": {"command": "x"}}}) + "\n").encode()
-    path.write_bytes(moved)      # the file moved after the caller read it
-    return proj, path, seen, moved
-
-
-def _staged(proj):
-    return [p for p in (proj / ".cursor").iterdir() if p.name.startswith(".sg-")]
-
-
-def test_a_changed_input_on_the_descriptor_route_is_refused_and_nothing_is_written_a_second_time(tmp_path):
-    proj, path, seen, moved = _rerender_setup(tmp_path)
-    rendered = []
-    with install._render_from(path, seen, lambda current: rendered.append(current) or b'{"redone": true}\n'):
-        with pytest.raises(install.ConfigConflict, match="Run the command again"):
-            install._atomic_write(path, b'{"first": true}\n')
-    assert rendered == []
-    assert path.read_bytes() == moved
-    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
-
-
-def test_a_stage_that_was_moved_out_of_the_folder_before_a_changed_input_is_refused_keeps_only_its_first_bytes(tmp_path, monkeypatch):
-    proj, path, seen, moved = _rerender_setup(tmp_path)
-    real = install._exclusive
-
-    @contextlib.contextmanager
-    def move_stage_then_lock(lock):
-        _staged(proj)[0].rename(proj / "aside")
-        with real(lock):
-            yield
-
-    monkeypatch.setattr(install, "_exclusive", move_stage_then_lock)
-    with install._render_from(path, seen, lambda current: b'{"redone": true}\n'):
-        with pytest.raises(install.ConfigConflict, match="Run the command again"):
-            install._atomic_write(path, b'{"first": true}\n')
-    assert path.read_bytes() == moved
-    assert (proj / "aside").read_bytes() == b'{"first": true}\n'
-    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
-
-
-def test_a_file_put_at_the_stage_name_before_the_rename_is_refused_and_left_where_it_is(tmp_path, monkeypatch):
-    proj, path, _, _ = _rerender_setup(tmp_path)
-    before = path.read_bytes()
-    real = install._folders_still_checked
-
-    def swap_then_check(p):
-        staged = _staged(proj)[0]
-        staged.rename(proj / "aside")
-        staged.write_bytes(b"put there by somebody else")
-        real(p)
-
-    monkeypatch.setattr(install, "_folders_still_checked", swap_then_check)
-    with pytest.raises(install.ConfigConflict, match="no longer the file that was written") as refused:
-        install._atomic_write(path, b'{"first": true}\n')
-    assert path.read_bytes() == before
-    left = _staged(proj)
-    assert len(left) == 1 and left[0].read_bytes() == b"put there by somebody else"      # the file somebody else put there is not removed
-    assert left[0].name in str(refused.value)
-    assert (proj / "aside").read_bytes() == b'{"first": true}\n'
-
-
-def test_a_stage_that_is_gone_before_the_rename_is_refused_and_the_moved_file_is_untouched(tmp_path, monkeypatch):
-    proj, path, _, _ = _rerender_setup(tmp_path)
-    before = path.read_bytes()
-    real = install._folders_still_checked
-
-    def move_then_check(p):
-        _staged(proj)[0].rename(proj / "aside")
-        real(p)
-
-    monkeypatch.setattr(install, "_folders_still_checked", move_then_check)
-    with pytest.raises(install.ConfigConflict, match="is gone"):
-        install._atomic_write(path, b'{"first": true}\n')
-    assert path.read_bytes() == before
-    assert (proj / "aside").read_bytes() == b'{"first": true}\n'
-    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
-
-
-def test_a_stage_name_that_already_exists_is_never_removed(tmp_path, monkeypatch):
-    proj, path, _, _ = _rerender_setup(tmp_path)
-    taken = proj / ".cursor" / ".sg-aaaaaaaaaaaaaaaa.tmp"
-    taken.write_bytes(b"somebody else's file")
-    monkeypatch.setattr(install.secrets, "token_hex", lambda n: "a" * 16)
-    with pytest.raises(install.ConfigIOError, match="cannot create a temporary file"):
-        install._atomic_write(path, b'{"first": true}\n')
-    assert taken.read_bytes() == b"somebody else's file"
 
 
 # ── the server the proxy starts ──────────────────────────────────────────
