@@ -152,6 +152,33 @@ def test_a_marker_the_installer_did_not_write_is_judged_as_a_plain_entry():
         assert doctor.version_pin(_wrapped("npx", "-y", "some-pkg@1.2.3", form=form), wrapped=False) != NAMED
 
 
+@pytest.mark.parametrize("marker_in", ["key", "env"])
+def test_an_entry_the_installer_really_wrapped_is_judged_by_the_server_it_wraps(tmp_path, marker_in):
+    """End to end: `install` writes the marker for the real proxy entry point, `classify` reads it as WRAPPED, and doctor, asking `classify`
+    itself (no flag passed), says the word of the wrapped server. A doctor that stopped peeling a real marker would say `cannot tell` here."""
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {
+        "pinned": {"command": "npx", "args": ["-y", "some-pkg@1.2.3"]},
+        "floating": {"command": "npx", "args": ["-y", "some-pkg"]},
+        "local": {"command": "/usr/local/bin/mytool", "args": []},
+    }}), encoding="utf-8")
+    artifact = doctor.artifact_path()[0]
+    home = tmp_path / "h" / ".sunglasses"
+    for name in ("pinned", "floating", "local"):
+        _install.install(config, name, artifact=artifact, home=home, marker_in=marker_in)
+    entries = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]
+    for name in entries:
+        assert _install.classify(entries[name], artifact=artifact) == "WRAPPED", name
+    assert doctor.version_pin(entries["pinned"]) == NAMED
+    assert doctor.version_pin(entries["floating"]) == NOT_NAMED
+    assert doctor.version_pin(entries["local"]) == LOCAL
+    # the same words on the lines doctor prints
+    found, unreadable = doctor.read_sources(sources=[("config", config)], artifact=artifact)
+    assert not unreadable
+    assert {e.name: e.pin for e in found} == {"pinned": NAMED, "floating": NOT_NAMED, "local": LOCAL}
+    assert {e.state for e in found} == {"WRAPPED"}
+
+
 def test_the_marker_is_only_read_beside_the_installers_own_start():
     """A marker key and a `--` beside any other command change nothing: the word is the command's own."""
     for command, args in (("echo", ["--", "x"]), ("echo", ["--", "npx", "some-pkg@1.2.3"]),
