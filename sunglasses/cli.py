@@ -4798,7 +4798,8 @@ def _add_client_arguments(parser):
     from .install_clients import CLIENTS, NOT_YET, SCOPES
     parser.add_argument(
         "--client", choices=(*CLIENTS, *NOT_YET),
-        help="Edit the MCP config file of this client instead of ./.mcp.json (not with --config)")
+        help="Edit the MCP config file of this client instead of ./.mcp.json (not with --config). "
+             "gemini-cli is listed but refused for now")
     parser.add_argument(
         "--scope", choices=SCOPES,
         help="With --client: project (the default where the client has a project file) or user (the file in your home folder)")

@@ -328,3 +328,10 @@ def test_gemini_cli_is_refused_before_any_file_is_read_or_written(tmp_path, comm
     done = _run([command, "probe", "--client", "gemini-cli", *scope_args], proj, home)
     assert done.returncode == 2 and "Gemini CLI needs its marker in env, which this release does not write; leave Gemini out for now" in done.stdout, done.stdout + done.stderr[-300:]
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("command", ["install", "uninstall"])
+def test_the_help_of_both_verbs_says_gemini_cli_is_refused_for_now(tmp_path, command):
+    done = _run([command, "--help"], tmp_path, tmp_path)
+    text = " ".join(done.stdout.split())
+    assert done.returncode == 0 and "gemini-cli is listed but refused for now" in text, text[-400:]
