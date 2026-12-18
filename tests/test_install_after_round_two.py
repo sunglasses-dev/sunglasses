@@ -2,6 +2,7 @@
 file is replaced, a folder that cannot be looked at by its path is not accepted, the lock files are owner-only, a default install writes
 the record fields it always had, and an ordinary command whose arguments only look like our launch words is wrapped as it is on main.
 """
+import contextlib
 import json
 import os
 import pathlib
@@ -120,3 +121,44 @@ def test_an_entry_written_by_hand_in_our_launch_form_with_no_marker_is_wrapped_a
     entry = json.loads(path.read_text())["mcpServers"]["probe"]
     assert "x-sunglasses" in entry
     assert entry["args"] == [*install.launch_args(), "--", sys.executable, *install.launch_args(), "--", "echo"]
+
+
+def _run_cli_in_process(monkeypatch, capsys, argv):
+    from sunglasses import cli
+    monkeypatch.setattr(sys, "argv", ["sunglasses", *argv])
+    try:
+        cli.main()
+        code = 0
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 0
+    return code, capsys.readouterr().out
+
+
+@pytestmark_link
+@pytest.mark.parametrize("verb", ["install", "uninstall"])
+def test_a_checked_folder_swapped_for_another_folder_before_the_replace_is_refused_by_the_command_line(tmp_path, monkeypatch, capsys, verb):
+    # The command line takes the path from `checked_client_config_path` and the writer asks for the folders of the string it is given. If
+    # those two strings were not the same, the second look would find nothing pinned and the swap would pass without a word.
+    proj, home, elsewhere, body = _cursor_project(tmp_path)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(proj)
+    if verb == "uninstall":
+        assert _run_cli_in_process(monkeypatch, capsys, ["install", "probe", "--client", "cursor"])[0] == 0
+    config = proj / ".cursor" / "mcp.json"
+    before = config.read_bytes()
+    elsewhere_before = (elsewhere / "mcp.json").read_bytes()
+    real = install._atomic_write
+
+    def swap_then_write(path, data):                 # after everything was read and checked, at the moment of the write
+        _swap_in_a_link(proj, elsewhere)
+        return real(path, data)
+
+    monkeypatch.setattr(install, "_atomic_write", swap_then_write)
+    # Uninstall compares the bytes and the identity it read just before the rename, and that comparison also refuses a swapped folder, with
+    # its own words. It is taken out here so that the row measures the folder pin and nothing else.
+    monkeypatch.setattr(install, "_expect_unchanged", lambda *args, **kwargs: contextlib.nullcontext())
+    code, out = _run_cli_in_process(monkeypatch, capsys, [verb, "probe", "--client", "cursor"])
+    assert code == 2 and "changed after it was checked" in " ".join(out.split()), out
+    assert (proj / ".cursor-real" / "mcp.json").read_bytes() == before                # the folder that was checked was not written
+    assert (elsewhere / "mcp.json").read_bytes() == elsewhere_before                  # nor was the folder that was swapped in
+    assert sorted(p.name for p in elsewhere.iterdir()) == ["mcp.json"]
