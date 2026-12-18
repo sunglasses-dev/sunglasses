@@ -5,6 +5,7 @@ The paths are the ones each vendor's own documentation names, and the same ones 
 chooses a file in the home folder on its own: a client has to be named, and a client that has a project file is read there
 unless `--scope user` says otherwise.
 """
+import os
 import pathlib
 import sys
 
@@ -90,6 +91,7 @@ def checked_client_config_path(client, scope=None, *, home=None, cwd=None, platf
     except ValueError:
         return path
     here = base
+    pins = []
     for part in parts:
         here = here / part
         if _is_link(here):
@@ -100,4 +102,31 @@ def checked_client_config_path(client, scope=None, *, home=None, cwd=None, platf
             raise ClientTargetRefused(
                 f"{here} is a link to {behind}, and {client} reads {path}; a write there would land in that folder. "
                 f"Name the real file with --config <path> and leave out --client")
+        ident = _folder_identity(here)
+        if ident is not None:
+            pins.append((here, ident))
+    _PINNED[str(path)] = tuple(pins)
     return path
+
+
+# The folders checked above, by the file they lead to, with the identity each had when it was checked. `install._atomic_write`
+# looks again at the last instant before it replaces the file. This narrows the window to the moment between that look and the
+# rename; it does not close it, because the write still names the file by its path.
+_PINNED = {}
+
+
+def _folder_identity(folder):
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino)
+
+
+def folders_still_checked(path):
+    """For a file reached through `checked_client_config_path`: the folders on the way are still the folders that were checked.
+    Raises ClientTargetRefused when one is now a link, is gone, or is another folder. A file not reached that way has nothing pinned."""
+    for folder, ident in _PINNED.get(str(path), ()):
+        if _is_link(folder) or _folder_identity(folder) != ident:
+            raise ClientTargetRefused(
+                f"{folder} changed after it was checked, and {path} lies below it; nothing was written")

@@ -49,6 +49,7 @@ import itertools
 import json
 import os
 import pathlib
+import re
 import stat
 import sys
 import tempfile
@@ -65,11 +66,12 @@ MARKER_PLACES = ("key", "env")
 
 
 _META_KEYS = frozenset(("artifact", "sha256", "command"))
+_SHA256 = re.compile(r"[0-9a-f]{64}")      # what an install writes; any other string in that place is somebody else's value
 
 
 def _env_marker(value):
     """The marker an env value holds, or None when it is not one: the JSON text of an object with exactly the three fields an install
-    writes (artifact path, sha256, interpreter path). An empty value, a word, a number, a list, a deeper or a shorter object is somebody
+    writes (artifact path, a sha256 digest, interpreter path). An empty value, a word, a number, a list, a deeper or a shorter object is somebody
     else's variable of the same name and marks nothing."""
     if not isinstance(value, str):
         return None
@@ -77,7 +79,8 @@ def _env_marker(value):
         found = json.loads(value)
     except (ValueError, RecursionError):
         return None
-    if isinstance(found, dict) and set(found) == _META_KEYS and all(isinstance(v, str) for v in found.values()):
+    if (isinstance(found, dict) and set(found) == _META_KEYS and all(isinstance(v, str) for v in found.values())
+            and _SHA256.fullmatch(found["sha256"])):
         return found
     return None
 
@@ -630,6 +633,16 @@ def _exclusive(lock_path):
         fh.close()
 
 
+def _folders_still_checked(p):
+    """A named client's file: the folders that were checked on the way to it (`install_clients.checked_client_config_path`) are
+    still those folders, looked at again just before the rename. Any other file has nothing pinned and passes."""
+    from . import install_clients
+    try:
+        install_clients.folders_still_checked(p)
+    except install_clients.ClientTargetRefused as e:
+        raise _Changed(str(e)) from None
+
+
 def _atomic_write(path, data: bytes):
     """Replace in place, preserving mode. On failure the original is untouched
     and no temp file is left behind. Every OSError on this boundary becomes
@@ -709,6 +722,7 @@ def _atomic_write(path, data: bytes):
                         f"is no longer the same file, so it was replaced and "
                         f"replaced back while we were in flight; writing would "
                         f"discard the work that put those bytes there")
+            _folders_still_checked(p)
             os.replace(tmp, str(p))
     except _Changed as e:
         try:
@@ -2849,6 +2863,12 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
             env = wrapper.get("env", {})
             if not isinstance(env, dict):
                 raise ConfigIOError(f"{target}: the env of {name!r} is not an object")
+            if MARKER_ENV in env:
+                # Not one of ours (an entry that held ours stopped the install above): the user's own value, which the wrapper would replace
+                # while it stands. Refused, so the value stays where the user put it.
+                raise ConfigConflict(
+                    f"{name!r} in {target} already has its own {MARKER_ENV} value in env, and a wrapper for this client keeps its marker "
+                    f"there; nothing is changed")
             wrapper["env"] = {**env, MARKER_ENV: json.dumps(meta, sort_keys=True)}
         else:
             wrapper[MARKER] = meta
@@ -2905,10 +2925,11 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         "original_bytes_path": str(bytes_path),
         "target_path": target_id,
         "entry_existed": entry_existed,
-        "servers_created": servers_created["v"] or _map_held_by_another(home, name, target_id),
         "earlier_sha_before": _earlier_originals(
             home, name, target_id, _digest_bytes(raw)),
     }
+    if servers_created["v"] or _map_held_by_another(home, name, target_id):
+        record["servers_created"] = True        # written only when true: a default install's record has the fields it always had
 
     try:
         _write_private(bytes_path, raw, what="the retained original")
@@ -2966,10 +2987,12 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
             "installed_entry": fresh_wrapper,
             "file_sha_before": _digest_bytes(current),
             "entry_existed": fresh_existed,
-            "servers_created": servers_created["v"] or _map_held_by_another(home, name, target_id),
             "earlier_sha_before": _earlier_originals(
                 home, name, target_id, _digest_bytes(current)),
         })
+        record.pop("servers_created", None)
+        if servers_created["v"] or _map_held_by_another(home, name, target_id):
+            record["servers_created"] = True
         try:
             pending_path.write_text(
                 json.dumps({**record, "state": "pending"}, indent=2, allow_nan=False),
