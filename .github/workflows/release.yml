@@ -305,6 +305,175 @@ jobs:
         run: |
           echo "::error::the registry job failed and the PyPI release is complete and unaffected; re-run this job or publish the entry by hand with mcp-publisher"
 
+  image:
+    name: publish the container image to GitHub's registry
+    # One image of the command-line tool at ghcr.io/sunglasses-dev/sunglasses, tagged with the version and
+    # `latest`. It is built from nothing but the wheel this run built: the hash of dist/ goes into a
+    # requirements file and pip runs in hash-checking mode, so the build fails if PyPI serves a different
+    # file; before that, a step reads the sha256 PyPI states for the wheel and refuses unless it equals the one this
+    # run built. Both are retried a few times while PyPI starts serving the new file. The base image is pinned by
+    # digest in container/Dockerfile. The image is checked (version, a user that is not root, the MCP
+    # handshake) before anything is pushed. No new identity: the run's own token, `packages: write` on this
+    # job alone, and no secret except that token. The job runs only after the upload to PyPI and nothing
+    # waits for it. `continue-on-error` is on the JOB (never on a step), as in `registry` and `stats`: an
+    # image problem must not make a good upload read as a failed release. When a step fails the last step
+    # adds an `::error::` annotation; a cancel, a timeout or a lost runner can stop the job without it, and
+    # between the version push and the latest push. `latest` moves only when PyPI names this tag as its newest
+    # release; the job runs one at a time across release runs, so the decision and the writes are not interleaved
+    # with another run's.
+    # Guarded by tests/test_release_workflow.py.
+    needs: pypi
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Two release runs never write the registry's tags at the same time: the decision about latest and the writes
+    # that follow it happen inside this one serialized job.
+    concurrency:
+      group: ghcr-image
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/sunglasses-dev/sunglasses
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+      - name: Write the hash-checked requirement from the wheel this run built
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          wheel="dist/sunglasses-${VERSION}-py3-none-any.whl"
+          [ -f "$wheel" ] || { echo "::error::no wheel for ${VERSION} in dist/"; exit 1; }
+          ctx="${RUNNER_TEMP}/image-context"
+          mkdir -p "$ctx"
+          digest="$(sha256sum "$wheel" | cut -d' ' -f1)"
+          printf 'sunglasses==%s \\\n    --hash=sha256:%s\n' "$VERSION" "$digest" > "${ctx}/requirements.txt"
+          cp container/Dockerfile "${ctx}/Dockerfile"
+          cat "${ctx}/requirements.txt"
+      - name: Check that PyPI serves the wheel this run built
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          local_hash="$(sha256sum "dist/sunglasses-${VERSION}-py3-none-any.whl" | cut -d' ' -f1)"
+          # PyPI can take a minute to serve a file it accepted a moment ago, so the read is retried a few times.
+          attempt=0
+          until remote_hash="$(curl --fail --silent --show-error "https://pypi.org/pypi/sunglasses/${VERSION}/json" | python3 -c 'import json, sys; print(next(u["digests"]["sha256"] for u in json.load(sys.stdin)["urls"] if u["packagetype"] == "bdist_wheel"))')"; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::PyPI did not answer with a wheel hash for ${VERSION} after ${attempt} tries"
+              exit 1
+            fi
+            echo "attempt ${attempt} refused, retrying in 30s"
+            sleep 30
+          done
+          [ "$remote_hash" = "$local_hash" ] || { echo "::error::PyPI serves a wheel whose sha256 is not the sha256 of the wheel this run built"; exit 1; }
+          echo "PyPI and this run hold the same wheel: ${local_hash}"
+      - name: Build the image, with pip refusing any file whose hash differs
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          ctx="${RUNNER_TEMP}/image-context"
+          # PyPI can take a minute to serve a file it accepted a moment ago, so a failed build is retried a few
+          # times before the job gives up; a wrong hash fails every try.
+          attempt=0
+          until docker build --no-cache \
+              --tag "${IMAGE}:${VERSION}" \
+              --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+              --label "org.opencontainers.image.version=${VERSION}" \
+              --label "org.opencontainers.image.licenses=MIT" \
+              "$ctx"; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::the image did not build after ${attempt} tries"
+              exit 1
+            fi
+            echo "attempt ${attempt} failed, retrying in 30s"
+            sleep 30
+          done
+      - name: Check the image before it is pushed
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Each command's output goes into an assignment of its own, so a failed command stops the step under errexit
+          # even when what it printed looks right; the output is compared afterwards.
+          reported="$(docker run --rm "${IMAGE}:${VERSION}" --version)" || { echo "::error::the image did not run its version command"; exit 1; }
+          [ "$reported" = "sunglasses ${VERSION}" ] || { echo "::error::the image does not report version ${VERSION}"; exit 1; }
+          user_id="$(docker run --rm --entrypoint id "${IMAGE}:${VERSION}" -u)" || { echo "::error::the image did not run the user check"; exit 1; }
+          [ "$user_id" = "10001" ] || { echo "::error::the image does not run as the unprivileged user"; exit 1; }
+          replies="$(printf '%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release","version":"0"}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | docker run -i --rm "${IMAGE}:${VERSION}" mcp)" || { echo "::error::the image did not run as an MCP server"; exit 1; }
+          # The replies are read as JSON-RPC. Each request id is answered once; both replies carry jsonrpc 2.0; the reply to
+          # id 1 holds a result with a protocolVersion; the reply to id 2 holds a result whose tools hold a tool named
+          # exactly scan_text. An error reply for either id never passes, whatever words it contains.
+          REPLIES="$replies" python3 - <<'PY' || { echo "::error::the MCP handshake through the image did not list a tool named scan_text"; exit 1; }
+          import json, os, sys
+          answers = {}
+          for line in os.environ["REPLIES"].splitlines():
+              try:
+                  message = json.loads(line)
+              except ValueError:
+                  continue
+              if isinstance(message, dict) and "id" in message:
+                  key = json.dumps(message["id"])
+                  if key in answers:
+                      sys.exit(1)
+                  answers[key] = message
+          first, second = answers.get("1"), answers.get("2")
+          def plain(message):
+              return isinstance(message, dict) and message.get("jsonrpc") == "2.0" and "error" not in message and isinstance(message.get("result"), dict)
+          first_ok = plain(first) and isinstance(first["result"].get("protocolVersion"), str) and first["result"]["protocolVersion"] != ""
+          tools = second["result"].get("tools") if plain(second) else None
+          second_ok = isinstance(tools, list) and any(isinstance(t, dict) and t.get("name") == "scan_text" for t in tools)
+          sys.exit(0 if first_ok and second_ok else 1)
+          PY
+      - name: Log in to GitHub's registry with this run's own token
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Push the version tag, and latest only when this is PyPI's newest release
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          # `latest` moves only to the newest release on PyPI, so a re-run of an older release cannot move it back.
+          # PyPI's project page can lag behind the file it just accepted, so an older answer is read again a few times.
+          # Nothing is pushed until this is decided.
+          attempt=0
+          while :; do
+            newest="$(curl --fail --silent --show-error "https://pypi.org/pypi/sunglasses/json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"
+            if [ "$newest" = "$VERSION" ]; then move_latest=yes; break; fi
+            if python3 -c 'import sys; sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) > tuple(map(int, sys.argv[2].split("."))) else 1)' "$newest" "$VERSION"; then move_latest=no; break; fi
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::PyPI still names ${newest} as the newest release, which is not ${VERSION}, after ${attempt} tries"
+              exit 1
+            fi
+            echo "attempt ${attempt}: PyPI names ${newest} as newest, retrying in 30s"
+            sleep 30
+          done
+          # The version tag is pushed when PyPI names this release or a newer one; the loop above ends the job otherwise.
+          docker push "${IMAGE}:${VERSION}"
+          if [ "$move_latest" = yes ]; then
+            docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"
+            docker push "${IMAGE}:latest"
+            echo "pushed $(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}") as ${VERSION} and latest" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "pushed $(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}") as ${VERSION}; latest was not moved because PyPI names ${newest} as the newest release" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Say on the run page that the image was not published
+        if: failure()
+        run: |
+          echo "::error::the image job failed and the PyPI release is complete and unaffected; re-run this job"
+
   postcondition:
     name: PyPI holds what this tag builds, compared by content
     # After the upload, rebuild the tag in a fresh clone and compare it with what PyPI
