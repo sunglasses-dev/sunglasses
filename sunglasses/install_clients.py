@@ -131,8 +131,11 @@ def _close(fd):
 
 
 def _check_walks_by_descriptor():
-    return (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
-            and os.rename in os.supports_dir_fd and os.unlink in os.supports_dir_fd)     # os.replace takes the same two descriptors as rename
+    try:
+        os.O_DIRECTORY, os.O_NOFOLLOW
+    except AttributeError:
+        return False
+    return os.open in os.supports_dir_fd and os.rename in os.supports_dir_fd and os.unlink in os.supports_dir_fd     # os.replace takes the same two descriptors as rename
 
 
 _WALKS = _check_walks_by_descriptor()      # asked once, when the module is loaded

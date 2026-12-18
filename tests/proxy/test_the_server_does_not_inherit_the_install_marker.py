@@ -32,17 +32,29 @@ def _env_the_server_gets(tmp_path, monkeypatch, environ):
     return seen["env"]
 
 
+def _ours():
+    """The marker value an install of this package writes into a Gemini entry's env."""
+    import json
+    import sys
+    return json.dumps({"artifact": str(install.resolve_artifact().resolve()), "sha256": "c" * 64, "command": sys.executable})
+
+
 def test_the_marker_is_not_in_the_environment_the_server_starts_with(tmp_path, monkeypatch):
     env = _env_the_server_gets(tmp_path, monkeypatch, {
-        install.MARKER_ENV: '{"python": "/Users/someone/venv/bin/python"}', "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep"})
+        install.MARKER_ENV: _ours(), "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep"})
     assert env != "inherited", "the server starts with the proxy's whole environment"
     assert install.MARKER_ENV not in env
 
 
 def test_every_other_variable_still_reaches_the_server(tmp_path, monkeypatch):
     env = _env_the_server_gets(tmp_path, monkeypatch, {
-        install.MARKER_ENV: "x", "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": ""})
+        install.MARKER_ENV: _ours(), "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": ""})
     assert env == {"PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": ""}
+
+
+def test_a_value_of_the_marker_variable_that_is_the_users_own_reaches_the_server(tmp_path, monkeypatch):
+    env = _env_the_server_gets(tmp_path, monkeypatch, {install.MARKER_ENV: "x", "PATH": "/usr/bin", "EMPTY": ""})
+    assert env == {install.MARKER_ENV: "x", "PATH": "/usr/bin", "EMPTY": ""}
 
 
 def test_a_client_that_sets_no_marker_changes_nothing(tmp_path, monkeypatch):
