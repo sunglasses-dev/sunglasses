@@ -654,8 +654,9 @@ def _atomic_write(path, data: bytes):
     except OSError as e:
         raise ConfigIOError(f"cannot stat {path}: {e}") from e
     # A named client's file was reached through install_clients.checked_client_config_path, which holds the descriptor of the folder it
-    # checked. The temporary file is then made, written, renamed over the file and removed through that descriptor, so none of those
-    # steps looks the folder up by its path a second time. Any other file is written by path, as before.
+    # checked. The temporary file is then made, written, renamed over the file and (only while the name still is the file made) removed
+    # through that descriptor, so none of those steps looks the folder up by its path a second time. On that route an input that changed
+    # before the lock is refused, not rendered again. Any other file is written by path, as before, and rendered again.
     try:
         folder = _checked_folder_fd(p)
     except _Changed as e:
@@ -669,16 +670,23 @@ def _atomic_write(path, data: bytes):
     except OSError as e:
         raise ConfigIOError(f"cannot create a temporary file beside {path}: {e}") from e
 
+    fh = os.fdopen(fd, "wb")          # kept open on the descriptor route until the rename, so the name can be compared with this file
+    opened = os.fstat(fd)
+    stage = (opened.st_dev, opened.st_ino)
+
     def drop_tmp():
+        # The temporary file is removed only when the name still is the file this process created and holds: a name that now is another
+        # file (one put there by somebody else) is left as it is. A name this process never created is never removed.
         try:
             if folder is None:
                 os.unlink(tmp)
             else:
-                os.unlink(tmp, dir_fd=folder)
+                named = os.stat(tmp, dir_fd=folder, follow_symlinks=False)
+                if (named.st_dev, named.st_ino) == stage:
+                    os.unlink(tmp, dir_fd=folder)
         except OSError:
             pass
 
-    fh = os.fdopen(fd, "wb")          # kept open on the descriptor route until the rename: the re-render writes through it, never by the name
     try:
         try:
             fh.write(data)
@@ -697,38 +705,20 @@ def _atomic_write(path, data: bytes):
                     if now != seen:
                         # The file moved between the caller's read and this lock.
                         # Whatever it rendered describes a file that is gone.
-                        data = render_again(now)
-                        # Truncate and rewrite; the mode was set above and
-                        # reopening does not change it, so it is not set twice.
                         if folder is None:
+                            # The path route writes the second render into the same temporary file by its name, as before.
+                            data = render_again(now)
                             with open(tmp, "wb") as again:
                                 again.write(data)
                                 again.flush()
                                 os.fsync(again.fileno())
                         else:
-                            # The new bytes go to a new staged file, never through the handle of the first one. If the first name was
-                            # moved out of the folder, that handle is a file outside it and must not receive them.
-                            try:
-                                named = os.stat(tmp, dir_fd=folder, follow_symlinks=False)
-                            except OSError as e:
-                                raise _Changed(f"the temporary file beside {path} is gone, so the file was not replaced") from e
-                            mine = os.fstat(fh.fileno())
-                            if (named.st_dev, named.st_ino) != (mine.st_dev, mine.st_ino):
-                                raise _Changed(f"the temporary file beside {path} is no longer the file that was written; the file was not replaced")
-                            first_name, first_handle = tmp, fh
-                            tmp = ".sg-" + secrets.token_hex(8) + ".tmp"
-                            try:
-                                fh = os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder), "wb")
-                            finally:
-                                first_handle.close()
-                                try:
-                                    os.unlink(first_name, dir_fd=folder)
-                                except OSError:
-                                    pass
-                            os.fchmod(fh.fileno(), mode)
-                            fh.write(data)
-                            fh.flush()
-                            os.fsync(fh.fileno())
+                            # The descriptor route does not write a second time. The temporary file holds the bytes of the first render only,
+                            # and the command is asked to run again, so no render is ever written through a handle that may belong to a file
+                            # that was moved out of the folder.
+                            raise _Changed(
+                                f"{path} changed between the read and the lock of this install or uninstall, so the file was not replaced. "
+                                f"Run the command again")
                 expectation = _EXPECTED.get(str(p))
                 if expectation is not None:
                     expect_sha, expect_identity = expectation
@@ -756,7 +746,7 @@ def _atomic_write(path, data: bytes):
                         raise _Changed(f"the temporary file beside {path} is gone, so the file was not replaced") from e
                     mine = os.fstat(fh.fileno())
                     if (named.st_dev, named.st_ino) != (mine.st_dev, mine.st_ino):
-                        raise _Changed(f"the temporary file beside {path} is no longer the file that was written; the file was not replaced")
+                        raise _Changed(f"the temporary file {tmp} beside {path} is no longer the file that was written, so the file was not replaced and {tmp} was left as it is")
                     os.replace(tmp, p.name, src_dir_fd=folder, dst_dir_fd=folder)
         finally:
             fh.close()

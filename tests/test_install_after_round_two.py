@@ -2,6 +2,7 @@
 replaced, the descriptor of the checked folder is the one written through, the lock files are owner-only, a default install writes the
 record fields it always had, and an ordinary command whose arguments only look like our launch words is wrapped as it is on main.
 """
+import contextlib
 import json
 import os
 import pathlib
@@ -181,47 +182,86 @@ def _rerender_setup(tmp_path):
     return proj, path, seen, moved
 
 
-def test_the_rerender_is_written_to_a_new_staged_file_and_the_first_one_is_removed(tmp_path):
+def _staged(proj):
+    return [p for p in (proj / ".cursor").iterdir() if p.name.startswith(".sg-")]
+
+
+def test_a_changed_input_on_the_descriptor_route_is_refused_and_nothing_is_written_a_second_time(tmp_path):
     proj, path, seen, moved = _rerender_setup(tmp_path)
-    redone = b'{"redone": true}\n'
-    with install._render_from(path, seen, lambda current: redone):
+    rendered = []
+    with install._render_from(path, seen, lambda current: rendered.append(current) or b'{"redone": true}\n'):
+        with pytest.raises(install.ConfigConflict, match="Run the command again"):
+            install._atomic_write(path, b'{"first": true}\n')
+    assert rendered == []
+    assert path.read_bytes() == moved
+    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
+
+
+def test_a_stage_that_was_moved_out_of_the_folder_before_a_changed_input_is_refused_keeps_only_its_first_bytes(tmp_path, monkeypatch):
+    proj, path, seen, moved = _rerender_setup(tmp_path)
+    real = install._exclusive
+
+    @contextlib.contextmanager
+    def move_stage_then_lock(lock):
+        _staged(proj)[0].rename(proj / "aside")
+        with real(lock):
+            yield
+
+    monkeypatch.setattr(install, "_exclusive", move_stage_then_lock)
+    with install._render_from(path, seen, lambda current: b'{"redone": true}\n'):
+        with pytest.raises(install.ConfigConflict, match="Run the command again"):
+            install._atomic_write(path, b'{"first": true}\n')
+    assert path.read_bytes() == moved
+    assert (proj / "aside").read_bytes() == b'{"first": true}\n'
+    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
+
+
+def test_a_file_put_at_the_stage_name_before_the_rename_is_refused_and_left_where_it_is(tmp_path, monkeypatch):
+    proj, path, _, _ = _rerender_setup(tmp_path)
+    before = path.read_bytes()
+    real = install._folders_still_checked
+
+    def swap_then_check(p):
+        staged = _staged(proj)[0]
+        staged.rename(proj / "aside")
+        staged.write_bytes(b"put there by somebody else")
+        real(p)
+
+    monkeypatch.setattr(install, "_folders_still_checked", swap_then_check)
+    with pytest.raises(install.ConfigConflict, match="no longer the file that was written") as refused:
         install._atomic_write(path, b'{"first": true}\n')
-    assert path.read_bytes() == redone
-    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
-
-
-def test_a_temporary_name_that_is_another_file_by_the_time_of_the_rename_is_refused(tmp_path):
-    proj, path, seen, moved = _rerender_setup(tmp_path)
-
-    def render_and_swap(current):
-        staged = [p for p in (proj / ".cursor").iterdir() if p.name.startswith(".sg-")][0]
-        staged.rename(proj / "aside")
-        staged.write_bytes(b"planted by name")
-        return b'{"redone": true}\n'
-
-    with install._render_from(path, seen, render_and_swap):
-        with pytest.raises(install.ConfigConflict, match="no longer the file that was written"):
-            install._atomic_write(path, b'{"first": true}\n')
-    assert path.read_bytes() == moved
-    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
-    # The file that was moved out of the folder still holds what was first written to it, not the re-render.
+    assert path.read_bytes() == before
+    left = _staged(proj)
+    assert len(left) == 1 and left[0].read_bytes() == b"put there by somebody else"      # the file somebody else put there is not removed
+    assert left[0].name in str(refused.value)
     assert (proj / "aside").read_bytes() == b'{"first": true}\n'
 
 
-def test_a_temporary_name_that_is_gone_when_the_input_changed_is_refused_and_the_moved_file_is_not_written(tmp_path):
-    proj, path, seen, moved = _rerender_setup(tmp_path)
+def test_a_stage_that_is_gone_before_the_rename_is_refused_and_the_moved_file_is_untouched(tmp_path, monkeypatch):
+    proj, path, _, _ = _rerender_setup(tmp_path)
+    before = path.read_bytes()
+    real = install._folders_still_checked
 
-    def render_and_move(current):
-        staged = [p for p in (proj / ".cursor").iterdir() if p.name.startswith(".sg-")][0]
-        staged.rename(proj / "aside")
-        return b'{"redone": true}\n'
+    def move_then_check(p):
+        _staged(proj)[0].rename(proj / "aside")
+        real(p)
 
-    with install._render_from(path, seen, render_and_move):
-        with pytest.raises(install.ConfigConflict, match="is gone"):
-            install._atomic_write(path, b'{"first": true}\n')
-    assert path.read_bytes() == moved
+    monkeypatch.setattr(install, "_folders_still_checked", move_then_check)
+    with pytest.raises(install.ConfigConflict, match="is gone"):
+        install._atomic_write(path, b'{"first": true}\n')
+    assert path.read_bytes() == before
     assert (proj / "aside").read_bytes() == b'{"first": true}\n'
     assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
+
+
+def test_a_stage_name_that_already_exists_is_never_removed(tmp_path, monkeypatch):
+    proj, path, _, _ = _rerender_setup(tmp_path)
+    taken = proj / ".cursor" / ".sg-aaaaaaaaaaaaaaaa.tmp"
+    taken.write_bytes(b"somebody else's file")
+    monkeypatch.setattr(install.secrets, "token_hex", lambda n: "a" * 16)
+    with pytest.raises(install.ConfigIOError, match="cannot create a temporary file"):
+        install._atomic_write(path, b'{"first": true}\n')
+    assert taken.read_bytes() == b"somebody else's file"
 
 
 # ── the server the proxy starts ──────────────────────────────────────────
