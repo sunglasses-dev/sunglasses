@@ -9,11 +9,11 @@ import os
 import pathlib
 import sys
 
-CLIENTS = ("cursor", "windsurf", "gemini-cli", "claude-desktop")
-# Clients that flag an entry key they do not know. For these install keeps its marker in the entry's env (install.MARKER_ENV).
-MARKER_IN_ENV = frozenset({"gemini-cli"})
+CLIENTS = ("cursor", "windsurf", "claude-desktop")
+# A client that is a valid name for --client and is refused with this sentence, before any file is read or written.
+NOT_YET = {"gemini-cli": "Gemini CLI needs its marker in env, which this release does not write; leave Gemini out for now"}
 SCOPES = ("project", "user")
-PROJECT_CLIENTS = ("cursor", "gemini-cli")      # the clients that also read a file in the project folder
+PROJECT_CLIENTS = ("cursor",)      # the clients that also read a file in the project folder
 
 
 class ClientTargetRefused(Exception):
@@ -40,17 +40,17 @@ def client_config_path(client, scope=None, *, home=None, cwd=None, platform=None
     home = pathlib.Path(home) if home is not None else pathlib.Path.home()
     cwd = pathlib.Path(cwd) if cwd is not None else pathlib.Path.cwd()
     platform = platform if platform is not None else sys.platform
+    if client in NOT_YET:
+        raise ClientTargetRefused(NOT_YET[client])
     if client not in CLIENTS:
         raise ClientTargetRefused(f"{client!r} is not a client install knows; it knows {', '.join(CLIENTS)}")
     if scope is not None and scope not in SCOPES:
         raise ClientTargetRefused(f"{scope!r} is not a scope; it is project or user")
     project_files = {
         "cursor": cwd / ".cursor" / "mcp.json",
-        "gemini-cli": cwd / ".gemini" / "settings.json",
     }
     user_files = {
         "cursor": lambda: home / ".cursor" / "mcp.json",
-        "gemini-cli": lambda: home / ".gemini" / "settings.json",
         "windsurf": lambda: home / ".codeium" / "windsurf" / "mcp_config.json",
         "claude-desktop": lambda: _claude_desktop_user_file(home, platform),
     }
@@ -114,7 +114,12 @@ def checked_client_config_path(client, scope=None, *, home=None, cwd=None, platf
         # sampled by path above must be the same folder, or one was swapped between the sampling and the open, and nothing is written.
         sampled = {folder: ident for folder, ident in pins}
         for folder, ident in opened:
-            if sampled.get(folder, ident) != ident:
+            if folder not in sampled:
+                _close(handle)
+                raise ClientTargetRefused(
+                    f"{folder} could not be checked by its path before it was opened, and {client} reads {path}; "
+                    f"nothing was written. Name the real file with --config <path> and leave out --client")
+            if sampled[folder] != ident:
                 _close(handle)
                 raise ClientTargetRefused(
                     f"{folder} was another folder when it was opened than when it was checked, and {client} reads {path}; "

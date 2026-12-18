@@ -36,7 +36,6 @@ import subprocess
 import threading
 import time
 
-from .. import child_env
 from . import bounds, inspection, supervisor, worker
 
 STATUS_COMPLETE = "complete"
@@ -93,8 +92,7 @@ def run(payload, *, binding, argv=None, timeout_ms=None, grace_ms=None,
     if child is None:
         child = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True,
-            env=child_env.scan_child_env())
+            stderr=subprocess.DEVNULL, start_new_session=True)
 
     collected: dict = {}
 
@@ -258,8 +256,7 @@ def _spawn(argv):
         child = subprocess.Popen(
             [*argv, READY_FLAG, str(ready_w)], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            start_new_session=True, pass_fds=(ready_w,),
-            env=child_env.scan_child_env())
+            start_new_session=True, pass_fds=(ready_w,))
     finally:
         os.close(ready_w)
     return child, ready_r

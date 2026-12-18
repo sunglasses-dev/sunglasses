@@ -23,8 +23,6 @@ ENTRY = {"command": "python3", "args": ["-c", "pass"]}
     ("cursor", None, "darwin", CWD / ".cursor" / "mcp.json"),
     ("cursor", "project", "linux", CWD / ".cursor" / "mcp.json"),
     ("cursor", "user", "linux", HOME / ".cursor" / "mcp.json"),
-    ("gemini-cli", None, "linux", CWD / ".gemini" / "settings.json"),
-    ("gemini-cli", "user", "darwin", HOME / ".gemini" / "settings.json"),
     ("windsurf", None, "darwin", HOME / ".codeium" / "windsurf" / "mcp_config.json"),
     ("windsurf", "user", "linux", HOME / ".codeium" / "windsurf" / "mcp_config.json"),
     ("claude-desktop", None, "darwin", HOME / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"),
@@ -71,8 +69,8 @@ def _write(path, doc):
 
 
 @pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="the Claude Desktop row needs a documented system")
-@pytest.mark.parametrize("client, scope", [("cursor", None), ("cursor", "user"), ("gemini-cli", None),
-                                           ("gemini-cli", "user"), ("windsurf", None), ("claude-desktop", None)])
+@pytest.mark.parametrize("client, scope", [("cursor", None), ("cursor", "user"),
+                                           ("windsurf", None), ("claude-desktop", None)])
 def test_install_and_uninstall_round_trip_in_the_named_file(tmp_path, client, scope):
     if client == "claude-desktop" and sys.platform != "darwin":
         pytest.skip("Claude Desktop has a documented file on macOS and Windows only")
@@ -108,8 +106,7 @@ def test_a_client_with_no_project_file_is_refused_at_project_scope(tmp_path):
     assert done.returncode == 2 and "no project config file" in done.stdout
 
 
-ABSENT_FILE_ROWS = [("cursor", None), ("cursor", "project"), ("cursor", "user"), ("gemini-cli", None), ("gemini-cli", "project"),
-                     ("gemini-cli", "user"), ("windsurf", None), ("windsurf", "user"), ("claude-desktop", None), ("claude-desktop", "user")]
+ABSENT_FILE_ROWS = [("cursor", None), ("cursor", "project"), ("cursor", "user"), ("windsurf", None), ("windsurf", "user"), ("claude-desktop", None), ("claude-desktop", "user")]
 
 
 @pytest.mark.parametrize("client, scope", ABSENT_FILE_ROWS)
@@ -185,7 +182,7 @@ def test_the_default_file_is_still_the_project_mcp_json(tmp_path):
     assert done.returncode == 0, done.stderr[-300:]
     assert json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]["probe"] != ENTRY
     assert "--client" not in done.stdout.split("Undo with:")[1].splitlines()[0]
-    assert set(CLIENTS) == {"cursor", "windsurf", "gemini-cli", "claude-desktop"}
+    assert set(CLIENTS) == {"cursor", "windsurf", "claude-desktop"}
 
 
 def _entry_after_install(tmp_path, client):
@@ -198,56 +195,11 @@ def _entry_after_install(tmp_path, client):
     return json.loads(want.read_text())["mcpServers"]["probe"], proj, home
 
 
-def test_gemini_cli_gets_no_entry_key_it_does_not_know(tmp_path):
-    # Gemini CLI 0.59.0 prints "Unrecognized key(s): x-sunglasses" for an extra key in an entry: the marker rides in env there.
-    from sunglasses import install
-    entry, proj, home = _entry_after_install(tmp_path, "gemini-cli")
-    assert set(entry) == {"command", "args", "env"}
-    assert entry["env"]["A"] == "1" and install.MARKER_ENV in entry["env"]
-    assert install.has_marker(entry) and isinstance(install.marker_of(entry), dict)
-    assert install.classify(entry, artifact=install.resolve_artifact()) == "WRAPPED"
-    again = _run(["install", "probe", "--client", "gemini-cli"], proj, home)
-    assert again.returncode == 2 and "already wrapped" in again.stdout
-
-
 @pytest.mark.parametrize("client", ["cursor", "windsurf"])
 def test_the_other_clients_keep_the_marker_where_it_always_was(tmp_path, client):
     from sunglasses import install
     entry, proj, home = _entry_after_install(tmp_path, client)
-    assert install.MARKER in entry and install.MARKER_ENV not in entry["env"]
-
-
-@pytest.mark.parametrize("value", ["", "not json", "test", "1", "[]", "null", '{"artifact": "x"}', '{"artifact": "a", "sha256": "b", "command": 1}',
-                                   '{"artifact": "a", "sha256": "b", "command": "c", "more": "d"}', "[" * 200000],
-                         ids=lambda v: (v[:24] or "empty") + ("..." if len(v) > 24 else ""))
-def test_a_value_that_is_not_our_marker_in_env_is_somebody_elses_variable(value):
-    # SUNGLASSES_WRAPPER is read as our marker only when it holds the three strings an install writes; any other value (empty, a word, a
-    # list, a short or longer object, text nested so deep that the JSON reader gives up) is the user's own variable and marks nothing.
-    from sunglasses import install
-    entry = {"command": "python3", "args": [], "env": {install.MARKER_ENV: value}}
-    assert not install.has_marker(entry) and install.marker_of(entry) is None
-    assert install.classify(entry, artifact=install.resolve_artifact()) == "DIRECT"
-
-
-def test_a_marker_with_the_three_strings_in_env_is_a_marker_that_vouches_for_nothing():
-    from sunglasses import install
-    meta = {"artifact": "/nowhere/__main__.py", "sha256": "0" * 64, "command": "python3"}
-    entry = {"command": "python3", "args": [], "env": {install.MARKER_ENV: json.dumps(meta)}}
-    assert install.has_marker(entry) and install.marker_of(entry) == meta
-    assert install.classify(entry, artifact=install.resolve_artifact()) == "UNVERIFIED"
-
-
-def test_the_version_label_follows_classify_and_a_forged_marker_peels_nothing(tmp_path):
-    # doctor and the agent list name the version of the server a WRAPPED entry wraps. An entry that only carries a marker-shaped value
-    # and our launcher words is UNVERIFIED, so its label is the label of what it starts (the interpreter), not of the server after `--`.
-    from sunglasses import install
-    from sunglasses.proxy import doctor
-    meta = {"artifact": "/nowhere/__main__.py", "sha256": "0" * 64, "command": "python3"}
-    forged = {"command": "python3", "args": [*install.LAUNCH, "--", "npx", "somepackage"],
-              "env": {install.MARKER_ENV: json.dumps(meta)}}
-    assert install.classify(forged, artifact=install.resolve_artifact()) == "UNVERIFIED"
-    assert doctor.version_pin(forged) == doctor.version_pin({"command": "python3", "args": forged["args"]})
-    assert doctor.version_pin(forged) != doctor.version_pin({"command": "npx", "args": ["somepackage"]})
+    assert install.MARKER in entry and "SUNGLASSES_WRAPPER" not in entry["env"]
 
 
 def test_the_map_of_a_file_is_made_only_when_a_client_is_named(tmp_path):
@@ -326,38 +278,9 @@ def test_no_object_and_no_command_to_wrap_is_still_a_refusal_that_changes_nothin
     assert done.returncode == 2 and want.read_bytes() == before
 
 
-def test_gemini_cli_entry_with_an_env_block_keeps_it_and_gets_it_back_byte_for_byte(tmp_path):
-    from sunglasses import install
-    home, proj = tmp_path / "home", tmp_path / "proj"
-    proj.mkdir()
-    want = client_config_path("gemini-cli", None, home=home, cwd=proj)
-    _write(want, {"theme": "dark", "mcpServers": {"probe": {**ENTRY, "env": {"A": "1", "B": "two"}}}})
-    before = want.read_bytes()
-    assert _run(["install", "probe", "--client", "gemini-cli"], proj, home).returncode == 0
-    env = json.loads(want.read_text())["mcpServers"]["probe"]["env"]
-    assert env["A"] == "1" and env["B"] == "two" and install.MARKER_ENV in env and len(env) == 3
-    assert _run(["uninstall", "probe", "--client", "gemini-cli"], proj, home).returncode == 0
-    assert want.read_bytes() == before
-
-
-def test_no_child_the_package_starts_is_handed_the_install_marker(tmp_path, monkeypatch):
-    # The client gives the marker in env to the proxy; the server the proxy starts and the scan and grade workers get the environment without it.
-    import json
-    from sunglasses import child_env, install
-    ours = json.dumps({"artifact": str(install.resolve_artifact().resolve()), "sha256": "b" * 64, "command": sys.executable})
-    store = tmp_path / ".sunglasses" / "proxy" / "installs"        # an install record in this home holds the marker
-    store.mkdir(parents=True)
-    (store / "probe.json").write_text(json.dumps({"installed_entry": {"command": "x", "env": {install.MARKER_ENV: ours}}}))
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv(install.MARKER_ENV, ours)
-    monkeypatch.setenv("KEEP_ME", "1")
-    for env in (child_env.server_child_env(), child_env.scan_child_env()):
-        assert install.MARKER_ENV not in env and env["KEEP_ME"] == "1"
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows; the same check reads reparse points there")
-@pytest.mark.parametrize("client,scope,linked", [("cursor", "project", ".cursor"), ("gemini-cli", "project", ".gemini"),
-                                                 ("windsurf", "user", ".codeium"), ("cursor", "user", ".cursor")])
+@pytest.mark.parametrize("client,scope,linked", [("cursor", "project", ".cursor"), ("windsurf", "user", ".codeium"),
+                                                 ("cursor", "user", ".cursor")])
 @pytest.mark.parametrize("command", ["install", "uninstall"])
 def test_a_folder_that_is_a_link_on_the_way_to_the_client_file_is_refused(tmp_path, client, scope, linked, command):
     # A cloned project can carry `.cursor` as a link to another folder; a write to `<project>/.cursor/mcp.json` would land there.
@@ -392,3 +315,16 @@ def test_a_client_with_no_file_on_this_system_says_so_and_does_not_point_at_a_us
     with pytest.raises(ClientTargetRefused) as refused:
         client_config_path("claude-desktop", "project", home=tmp_path, cwd=tmp_path, platform="linux")
     assert "no documented config file on this system" in str(refused.value) and "--scope user" not in str(refused.value)
+
+
+@pytest.mark.parametrize("command", ["install", "uninstall"])
+@pytest.mark.parametrize("scope_args", [[], ["--scope", "project"], ["--scope", "user"]])
+def test_gemini_cli_is_refused_before_any_file_is_read_or_written(tmp_path, command, scope_args):
+    home, proj = tmp_path / "home", tmp_path / "proj"
+    files = [proj / ".gemini" / "settings.json", home / ".gemini" / "settings.json"]
+    for f in files:
+        _write(f, {"mcpServers": {"probe": ENTRY}})
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    done = _run([command, "probe", "--client", "gemini-cli", *scope_args], proj, home)
+    assert done.returncode == 2 and "Gemini CLI needs its marker in env, which this release does not write; leave Gemini out for now" in done.stdout, done.stdout + done.stderr[-300:]
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before

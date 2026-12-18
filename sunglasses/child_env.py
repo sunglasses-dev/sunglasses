@@ -31,10 +31,7 @@ raised again; one that lands on the line that starts the cleanup leaves the seco
 Two signals that land one right after the other can still defeat both.
 """
 import contextlib
-import json
 import os
-import pathlib
-import re
 
 _TOKEN_ENV = "SUNGLASSES_REPORT_TOKEN"
 
@@ -51,96 +48,10 @@ class ScanOverlap(RuntimeError):
     """A second scan asked to withhold the token while another one still is."""
 
 
-# The marker `sunglasses install` keeps in a server entry's env for a client that rejects an unknown entry key (Gemini CLI). The client
-# gives that env to the proxy process; the server the proxy starts must not inherit it, because it holds the install record.
-_MARKER_ENV = "SUNGLASSES_WRAPPER"
-
-_META_KEYS = frozenset(("artifact", "sha256", "command"))
-_SHA256 = re.compile(r"[0-9a-f]{64}")      # what an install writes; any other string in that place is somebody else's value
-
-
-def marker_object(value):
-    """The marker an env value holds, or None when it is not one: the JSON text of an object with exactly the three fields an install
-    writes (artifact path, a lowercase sha256 digest, interpreter path), each a string. An empty value, a word, a number, a list, a deeper
-    or a shorter object is somebody else's variable of the same name and marks nothing."""
-    if not isinstance(value, str):
-        return None
-    try:
-        found = json.loads(value)
-    except (ValueError, RecursionError):
-        return None
-    if (isinstance(found, dict) and set(found) == _META_KEYS and all(isinstance(v, str) for v in found.values())
-            and _SHA256.fullmatch(found["sha256"])):
-        return found
-    return None
-
-
-_RECORD_CAP = 1 << 20      # a record is a few KB; one this large is not one of ours
-
-
-def marker_recorded(value, home=None, name=None):
-    """Is `value` the marker an install in THIS home wrote? True when a record of the install store (`<home>/proxy/installs/<name>.json` or
-    `.pending`) holds that exact text as the SUNGLASSES_WRAPPER of its installed entry's env; False when none does (no store, no record
-    that holds it); None when the store cannot be read, so nobody can say. With `name`, only the records of that server name are looked at
-    (the install guard knows the name; the proxy does not). Nothing about the value's shape, digest or artifact path is looked at: a
-    marker is ours because an install here wrote it down, not because it looks like one."""
-    if not isinstance(value, str):
-        return False
-    if home is None:
-        from .proxy.serve import install_records_home      # imported here: serve is large and the scan workers import this module
-        home = install_records_home()
-    store = pathlib.Path(home) / "proxy" / "installs"
-    try:
-        names = [f"{name}.json", f"{name}.pending"] if name is not None else sorted(os.listdir(store))
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return None
-    unreadable = False
-    for n in names:
-        if not n.endswith((".json", ".pending")):
-            continue
-        try:
-            with open(store / n, "rb") as f:
-                raw = f.read(_RECORD_CAP + 1)
-            if len(raw) > _RECORD_CAP:
-                raise ValueError("record too large")
-            held = json.loads(raw.decode("utf-8")).get("installed_entry")
-        except FileNotFoundError:
-            continue               # a named record that is not there holds nothing
-        except (OSError, ValueError, RecursionError, AttributeError):
-            unreadable = True      # one record that cannot be read does not decide for the others, but it stops a False
-            continue
-        env = held.get("env") if isinstance(held, dict) else None
-        if isinstance(env, dict) and env.get(_MARKER_ENV) == value:
-            return True
-    return None if unreadable else False
-
-
-def _installer_form(value):
-    """Exactly what an install writes: the three string fields, a lowercase 64-hex digest, and absolute paths for the artifact and the interpreter."""
-    found = marker_object(value)
-    return found is not None and pathlib.PurePath(found["artifact"]).is_absolute() and pathlib.PurePath(found["command"]).is_absolute()
-
-
-def server_child_env():
-    """A copy of this process's environment for the server the proxy starts. The install marker is taken out when an install record in this
-    home holds that exact value, and also when the value is exactly what an install writes (an object of the three string fields, absolute paths for the artifact and the interpreter and a
-    lowercase 64-hex digest), so it is withheld when the record is gone, is in another home or cannot be read. Any other text in that
-    variable is the user's own and reaches the server as it was written."""
-    env = dict(os.environ)
-    value = env.get(_MARKER_ENV)
-    if value is not None and (_installer_form(value) or marker_recorded(value) is True):
-        env.pop(_MARKER_ENV)
-    return env
-
-
 def scan_child_env():
-    """A copy of this process's environment without the report token and without the install marker (the scan and grade workers the
-    proxy and the CLI start are not handed the record of the install either)."""
+    """A copy of this process's environment without the report token."""
     env = dict(os.environ)
     env.pop(_TOKEN_ENV, None)
-    env.pop(_MARKER_ENV, None)
     return env
 
 

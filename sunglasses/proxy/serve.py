@@ -34,7 +34,6 @@ import sys
 import threading
 import time
 
-from .. import child_env
 from . import (approvals, bounds, control, framing, inspection, pump,
                receipts, route, supervisor, worker_process)
 
@@ -310,7 +309,6 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
             upstream_argv,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            env=child_env.server_child_env(),
             start_new_session=True)
     except (OSError, ValueError) as failure:
         # The log is open and no server is running: say what failed, write the

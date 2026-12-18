@@ -4795,9 +4795,9 @@ def cmd_report(args):
 
 
 def _add_client_arguments(parser):
-    from .install_clients import CLIENTS, SCOPES
+    from .install_clients import CLIENTS, NOT_YET, SCOPES
     parser.add_argument(
-        "--client", choices=CLIENTS,
+        "--client", choices=(*CLIENTS, *NOT_YET),
         help="Edit the MCP config file of this client instead of ./.mcp.json (not with --config)")
     parser.add_argument(
         "--scope", choices=SCOPES,
@@ -4873,10 +4873,8 @@ def cmd_install(args):
                   f"{DIM}(the proxy now starts without the current folder on Python's import path){RESET}")
             print(f"  {DIM}Undo with: sunglasses uninstall {args.name}{_client_flags(args)}{RESET}\n")
             sys.exit(0)
-        from .install_clients import MARKER_IN_ENV
         _inst.install(target, args.name, artifact=artifact,
                       home=install_records_home(), argv=args.argv or None,
-                      marker_in="env" if getattr(args, "client", None) in MARKER_IN_ENV else "key",
                       create_map=getattr(args, "client", None) is not None)
     except _inst.ArtifactUnresolved as e:
         print(f"\n  {RED}SUNGLASSES install refused{RESET} — {_shown_message(e)}")

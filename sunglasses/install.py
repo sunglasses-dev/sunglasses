@@ -55,54 +55,9 @@ import sys
 import tempfile
 import time
 
-from . import _launch, child_env
+from . import _launch
 
 MARKER = "x-sunglasses"
-# A client that checks its config against a fixed list of keys flags an entry key it does not know (Gemini CLI 0.59.0 prints
-# "Unrecognized key(s): x-sunglasses"). For that client the marker rides in the entry's env, which every client accepts, under
-# this name, as the same JSON text. Everything that reads a marker reads it through marker_of and has_marker.
-MARKER_ENV = "SUNGLASSES_WRAPPER"
-MARKER_PLACES = ("key", "env")
-
-
-def _env_marker(value):
-    """The marker an env value holds, or None when it is not one (see child_env.marker_object): the JSON text of an object with exactly
-    the three fields an install writes, with a lowercase 64-character hex digest. Any other value is somebody else's variable of the same name."""
-    return child_env.marker_object(value)
-
-
-def _env_marker_recorded(entry, home, name):
-    """True when the entry's env holds a marker-shaped value that the install record of `name` in `home` holds (an install of ours wrote
-    it), or when the entry is plainly a wrapper of ours by its launch (its args start with our launch form and `--`, so a deleted record
-    does not make it somebody else's). A value of that shape that neither says is the user's own. When the records cannot be read nobody
-    can say, and the answer is True: the install is refused rather than nested inside what may be ours."""
-    env = entry.get("env") if isinstance(entry, dict) else None
-    if not isinstance(env, dict) or _env_marker(env.get(MARKER_ENV)) is None:
-        return False
-    args = entry.get("args")
-    if isinstance(args, list) and _is_our_launch(args):
-        return True
-    return child_env.marker_recorded(env.get(MARKER_ENV), home, name) is not False
-
-
-def has_marker(entry):
-    """True when the entry carries our marker: the x-sunglasses key, whatever it holds, or a valid marker in the env."""
-    if not isinstance(entry, dict):
-        return False
-    env = entry.get("env")
-    return MARKER in entry or (isinstance(env, dict) and _env_marker(env.get(MARKER_ENV)) is not None)
-
-
-def marker_of(entry):
-    """What the entry's marker holds: the dict, or whatever else stands there (None when there is no marker)."""
-    if not isinstance(entry, dict):
-        return None
-    if MARKER in entry:
-        return entry[MARKER]
-    env = entry.get("env")
-    if isinstance(env, dict):
-        return _env_marker(env.get(MARKER_ENV))
-    return None
 
 # THE LAUNCH FORM. `-m sunglasses.proxy`, never the artifact's path.
 #
@@ -2640,18 +2595,9 @@ def _could_execute(command) -> bool:
     return isinstance(command, str) and command == sys.executable
 
 
-def records_home():
-    """The home folder install writes its records under for this process (the one `doctor` and the proxy read)."""
-    from .proxy.serve import install_records_home
-    return install_records_home()
-
-
-def classify(entry, *, artifact, home=None, name=None):
+def classify(entry, *, artifact):
     """DIRECT (no wrapper) · WRAPPED (this artifact, and the entry really runs
     it) · UNVERIFIED (a wrapper we cannot vouch for).
-
-    With `home` given (what `doctor` and the agent listing pass), a marker that sits in the entry's env and that no install record in
-    `home` holds is the user's own variable, and the entry is DIRECT. Without it the marker is judged by what it says, as before.
 
     Matching metadata is not enough. With a correct path and digest in
     the marker, a command that differs from the marker's or could not execute
@@ -2661,10 +2607,8 @@ def classify(entry, *, artifact, home=None, name=None):
     """
     if not isinstance(entry, dict):
         return "UNVERIFIED"
-    meta = marker_of(entry)
+    meta = entry.get(MARKER)
     if not isinstance(meta, dict):
-        return "DIRECT"
-    if home is not None and MARKER not in entry and child_env.marker_recorded(entry["env"].get(MARKER_ENV), home, name) is False:
         return "DIRECT"
     try:
         actual = _digest_file(artifact)
@@ -2786,7 +2730,7 @@ def _refuse_symlinked_config(target):
     return True
 
 
-def install(config_path, name, *, artifact, home, argv=None, marker_in="key", create_map=False):
+def install(config_path, name, *, artifact, home, argv=None, create_map=False):
     """Wrap one entry. Validates everything, then mutates recoverably.
 
     The whole transaction runs under one lock on the target, not just the
@@ -2806,7 +2750,7 @@ def install(config_path, name, *, artifact, home, argv=None, marker_in="key", cr
         _refuse_case_alias(home, name)
         with _locked_for(config_path, _lock_path(home, config_path)):
             return _install_locked(config_path, name, artifact=artifact, home=home,
-                                   argv=argv, marker_in=marker_in, create_map=create_map)
+                                   argv=argv, create_map=create_map)
 
 
 def launch_form(entry):
@@ -2825,19 +2769,9 @@ def has_old_launch_wrapper(config_path, name, *, artifact):
         entry = _servers(_parse(_read_bytes(target), target), target).get(name)
     except (OSError, ConfigIOError, ConfigConflict):
         return False
-    return (isinstance(entry, dict) and has_marker(entry)
+    return (isinstance(entry, dict) and MARKER in entry
             and classify(entry, artifact=artifact) == "WRAPPED"
             and launch_form(entry) == "OLD")
-
-
-def marker_place(config_path, name):
-    """Where the wrapper of `name` keeps its marker: "env" when it is in the entry's env, else "key"."""
-    try:
-        target = pathlib.Path(config_path)
-        entry = _servers(_parse(_read_bytes(target), target), target).get(name)
-    except (OSError, ConfigIOError, ConfigConflict):
-        return "key"
-    return "key" if not isinstance(entry, dict) or MARKER in entry or not has_marker(entry) else "env"
 
 
 def rewrite_launch_form(config_path, name, *, artifact, home):
@@ -2847,10 +2781,9 @@ def rewrite_launch_form(config_path, name, *, artifact, home):
     the error says so."""
     if not has_old_launch_wrapper(config_path, name, artifact=artifact):
         raise ConfigConflict(f"{name!r} is not a wrapper in the earlier launch form; nothing to rewrite")
-    place = marker_place(config_path, name)
     uninstall(config_path, name, home=home)
     try:
-        return install(config_path, name, artifact=artifact, home=home, marker_in=place)
+        return install(config_path, name, artifact=artifact, home=home)
     except (ConfigConflict, ConfigIOError) as e:
         raise ConfigConflict(
             f"the earlier wrapper for {name!r} was taken out and the original entry restored, but the "
@@ -2858,9 +2791,7 @@ def rewrite_launch_form(config_path, name, *, artifact, home):
         ) from e
 
 
-def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="key", create_map=False):
-    if marker_in not in MARKER_PLACES:
-        raise ConfigIOError(f"the marker goes in {' or '.join(MARKER_PLACES)}, not {marker_in!r}")
+def _install_locked(config_path, name, *, artifact, home, argv=None, create_map=False):
     artifact = pathlib.Path(artifact)
     try:
         digest = _digest_file(artifact)
@@ -2894,13 +2825,8 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         servers = _servers(doc, target)
 
         # Any marker at all stops us, verified or not (C2-REPEAT, C2-DRIFT).
-        # On the default route an env value of this name stops the install only when the install record of this name in this home holds
-        # that exact text (an install of ours wrote it) or the entry starts our launch form; a value that only has the shape of a marker is
-        # the user's own variable and the install goes on. A wrapper that keeps its marker in env is Gemini's, and there any marker-shaped value stops it, as before.
         existing = servers.get(name)
-        if isinstance(existing, dict) and ((has_marker(existing) and (
-                MARKER in existing or marker_in == "env" or _env_marker_recorded(existing, home, name)))
-                or (isinstance(existing.get("args"), list) and _is_our_launch(existing["args"]))):
+        if isinstance(existing, dict) and MARKER in existing:
             if classify(existing, artifact=artifact) == "WRAPPED":
                 raise ConfigConflict(
                     f"{name!r} is already wrapped in {target}; nothing to do")
@@ -2928,20 +2854,8 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         wrapper["command"] = sys.executable
         wrapper["args"] = [*launch_args(), "--", original_entry["command"],
                            *(original_entry.get("args") or [])]
-        meta = {"artifact": resolved, "sha256": digest, "command": sys.executable}
-        if marker_in == "env":
-            env = wrapper.get("env", {})
-            if not isinstance(env, dict):
-                raise ConfigIOError(f"{target}: the env of {name!r} is not an object")
-            if MARKER_ENV in env:
-                # Not one of ours (an entry that held ours stopped the install above): the user's own value, which the wrapper would replace
-                # while it stands. Refused, so the value stays where the user put it.
-                raise ConfigConflict(
-                    f"{name!r} in {target} already has its own {MARKER_ENV} value in env, and a wrapper for this client keeps its marker "
-                    f"there; nothing is changed")
-            wrapper["env"] = {**env, MARKER_ENV: json.dumps(meta, sort_keys=True)}
-        else:
-            wrapper[MARKER] = meta
+        wrapper[MARKER] = {"artifact": resolved, "sha256": digest,
+                           "command": sys.executable}
         servers[name] = wrapper
         return (original_entry, entry_existed, wrapper,
                 (json.dumps(doc, indent=2, allow_nan=False) + "\n").encode("utf-8"))

@@ -531,7 +531,7 @@ def _judge(command, args, depth):
     return PIN_LOCAL
 
 
-def version_pin(spec, *, wrapped=None, name=None):
+def version_pin(spec):
     """One of the five words above, read from one settings entry and nothing else.
 
     A wrapped entry (it carries our marker and the installer's own start, `-m sunglasses.proxy --`) is judged by the server it wraps, because
@@ -544,8 +544,6 @@ def version_pin(spec, *, wrapped=None, name=None):
     that program fetches, and is not said of a program handed the name of a launcher. An entry with a
     nonblank command is judged by its command even if it also holds a URL (the proxy and the agent list
     read it the same way); a URL string that is blank says nothing. Never raises.
-
-    `wrapped` is the answer of `install.classify` for this entry (True for WRAPPED) when the caller already has it; left out, it is asked here.
     """
     try:
         if not isinstance(spec, dict):
@@ -560,9 +558,7 @@ def version_pin(spec, *, wrapped=None, name=None):
             args = []
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
             return PIN_UNCLEAR                              # arguments that are not a list of words
-        if wrapped is None:
-            wrapped = _install.classify(spec, artifact=artifact_path()[0], home=_install.records_home(), name=name) == WRAPPED
-        if wrapped:
+        if isinstance(spec.get(_install.MARKER), dict):
             # Our own wrapper: the marker AND the exact start the installer writes (`-m sunglasses.proxy --`
             # in one of the three accepted forms). A marker beside any other command is only a key.
             for form in _install._accepted_launches():
@@ -877,11 +873,11 @@ def read_sources(sources=None, artifact=None, artifact_sha=None, hash_of=None):
             unreadable.append(str(path))
             continue
         for name, spec in servers.items():
-            state = _install.classify(spec, artifact=artifact, home=_install.records_home(), name=name)
+            state = _install.classify(spec, artifact=artifact)
             entries.append(Entry(
                 name=name, source=label, state=state,
                 launch=_install.launch_form(spec) if state == WRAPPED and _install.launch_form(spec) == "OLD" else "",
-                pin=version_pin(spec, wrapped=state == WRAPPED), path=str(path), key="mcpServers"))
+                pin=version_pin(spec), path=str(path), key="mcpServers"))
     return entries, unreadable
 
 
