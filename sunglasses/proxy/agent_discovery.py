@@ -251,10 +251,10 @@ def _command_name(command):
     return _safe(name) if name else "?"
 
 
-def _state(spec, artifact):
+def _state(spec, artifact, name=None):
     """`install.classify`'s answer, so this block and `doctor` never disagree."""
     try:
-        return _install.classify(spec, artifact=artifact, home=_install.records_home())
+        return _install.classify(spec, artifact=artifact, home=_install.records_home(), name=name)
     except (TypeError, ValueError, AttributeError, OSError):
         return UNVERIFIED
 
@@ -319,10 +319,10 @@ def _host(url):
 def _server_row(name, spec, artifact, key=""):
     """One server: name, how it is reached, command file name or URL host, the one word the
     entry's own text gives for its version, and the key it sits under. Nothing else."""
-    state = _state(spec, artifact)
+    state = _state(spec, artifact, name if isinstance(name, str) else None)
     row = {"name": _safe(name if isinstance(name, str) else str(name)),
            "transport": "unknown", "via": "", "state": state,
-           "version": _doctor.version_pin(spec, wrapped=state == _doctor.WRAPPED), "key": key}
+           "version": _doctor.version_pin(spec, wrapped=state == _doctor.WRAPPED, name=name if isinstance(name, str) else None), "key": key}
     if not isinstance(spec, dict):
         return row
     command = spec.get("command")

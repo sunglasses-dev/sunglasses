@@ -78,11 +78,12 @@ def marker_object(value):
 _RECORD_CAP = 1 << 20      # a record is a few KB; one this large is not one of ours
 
 
-def marker_recorded(value, home=None):
+def marker_recorded(value, home=None, name=None):
     """Is `value` the marker an install in THIS home wrote? True when a record of the install store (`<home>/proxy/installs/<name>.json` or
     `.pending`) holds that exact text as the SUNGLASSES_WRAPPER of its installed entry's env; False when none does (no store, no record
-    that holds it); None when the store cannot be read, so nobody can say. Nothing about the value's shape, digest or artifact path is
-    looked at: a marker is ours because an install here wrote it down, not because it looks like one."""
+    that holds it); None when the store cannot be read, so nobody can say. With `name`, only the records of that server name are looked at
+    (the install guard knows the name; the proxy does not). Nothing about the value's shape, digest or artifact path is looked at: a
+    marker is ours because an install here wrote it down, not because it looks like one."""
     if not isinstance(value, str):
         return False
     if home is None:
@@ -90,7 +91,7 @@ def marker_recorded(value, home=None):
         home = install_records_home()
     store = pathlib.Path(home) / "proxy" / "installs"
     try:
-        names = sorted(os.listdir(store))
+        names = [f"{name}.json", f"{name}.pending"] if name is not None else sorted(os.listdir(store))
     except FileNotFoundError:
         return False
     except OSError:
@@ -105,6 +106,8 @@ def marker_recorded(value, home=None):
             if len(raw) > _RECORD_CAP:
                 raise ValueError("record too large")
             held = json.loads(raw.decode("utf-8")).get("installed_entry")
+        except FileNotFoundError:
+            continue               # a named record that is not there holds nothing
         except (OSError, ValueError, RecursionError, AttributeError):
             unreadable = True      # one record that cannot be read does not decide for the others, but it stops a False
             continue
@@ -114,13 +117,20 @@ def marker_recorded(value, home=None):
     return None if unreadable else False
 
 
+def _installer_form(value):
+    """Exactly what an install writes: the three string fields, a lowercase 64-hex digest, and absolute paths for the artifact and the interpreter."""
+    found = marker_object(value)
+    return found is not None and pathlib.PurePath(found["artifact"]).is_absolute() and pathlib.PurePath(found["command"]).is_absolute()
+
+
 def server_child_env():
     """A copy of this process's environment for the server the proxy starts. The install marker is taken out when an install record in this
-    home holds that exact value (it is the record of the install); a variable of the same name that no record holds is the user's own and
-    reaches the server as it was written, and so does the value when the store cannot be read (nobody can say it is ours)."""
+    home holds that exact value, and also when the value is exactly what an install writes (an object of the three string fields, absolute paths for the artifact and the interpreter and a
+    lowercase 64-hex digest), so it is withheld when the record is gone, is in another home or cannot be read. Any other text in that
+    variable is the user's own and reaches the server as it was written."""
     env = dict(os.environ)
     value = env.get(_MARKER_ENV)
-    if value is not None and marker_recorded(value) is True:
+    if value is not None and (_installer_form(value) or marker_recorded(value) is True):
         env.pop(_MARKER_ENV)
     return env
 

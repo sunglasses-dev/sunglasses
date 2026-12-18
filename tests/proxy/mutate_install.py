@@ -116,7 +116,7 @@ MUTATIONS = [
      '            if classify(existing, artifact=artifact) == "WRAPPED":\n                return',
      'test_install_never_wraps_the_wrapper'),
     ('C2-DRIFT', 'only a VERIFIED wrapper stops a re-wrap, so drift nests one',
-     'if isinstance(existing, dict) and has_marker(existing) and (\n                MARKER in existing or marker_in == "env" or _env_marker_recorded(existing, home)):',
+     'if isinstance(existing, dict) and ((has_marker(existing) and (\n                MARKER in existing or marker_in == "env" or _env_marker_recorded(existing, home, name)))\n                or (isinstance(existing.get("args"), list) and _is_our_launch(existing["args"]))):',
      'if isinstance(existing, dict) and classify(existing, artifact=artifact) == "WRAPPED":',
      'test_a_wrapper_with_a_changed_digest_is_never_wrapped_again'),
     ('C3', 'the entry-only inverse rebuilds the file and drops unrelated entries',

@@ -71,15 +71,46 @@ def test_a_value_shaped_like_a_marker_that_no_record_in_this_home_holds_is_the_u
     assert path.read_bytes() == before
 
 
-def test_the_text_an_install_record_in_this_home_holds_is_ours_and_refused(tmp_path):
-    # The control of the row above: the marker a real install wrote, now sitting in another entry of a default-route file, is ours.
+def _default_file_with(tmp_path, name, marker, **extra):
+    path = tmp_path / ".mcp.json"
+    path.write_bytes(json.dumps({"mcpServers": {name: {**ENTRY, **extra, "env": {install.MARKER_ENV: marker}}}}).encode())
+    return path
+
+
+def test_the_text_the_install_record_of_that_name_holds_is_ours_and_refused(tmp_path):
+    # The control of the row above: the marker a real install wrote for `probe`, found in the entry `probe` of a default-route file.
     home = tmp_path / "records"
     marker = _recorded_marker(tmp_path, home)
-    path = tmp_path / ".mcp.json"
-    path.write_bytes(json.dumps({"mcpServers": {"other": {**ENTRY, "env": {install.MARKER_ENV: marker}}}}).encode())
+    path = _default_file_with(tmp_path, "probe", marker)
     before = path.read_bytes()
     with pytest.raises(install.ConfigConflict, match="already carries a wrapper|already wrapped"):
-        install.install(str(path), "other", artifact=install.resolve_artifact(), home=str(home))
+        install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
+    assert path.read_bytes() == before
+
+
+def test_a_copy_of_that_text_in_an_entry_of_another_name_is_the_users_own(tmp_path):
+    # The record is of the name `probe`; the same text under the entry `other` is not what an install wrote for `other`.
+    home = tmp_path / "records"
+    marker = _recorded_marker(tmp_path, home)
+    path = _default_file_with(tmp_path, "other", marker)
+    before = path.read_bytes()
+    install.install(str(path), "other", artifact=install.resolve_artifact(), home=str(home))
+    install.uninstall(str(path), "other", home=str(home))
+    assert path.read_bytes() == before
+
+
+def test_a_wrapper_of_ours_whose_record_is_gone_is_still_not_wrapped_again(tmp_path):
+    # The entry starts our launch form and carries the real marker; the record folder was deleted. A second wrapper is not nested in it.
+    import shutil
+    home = tmp_path / "records"
+    _recorded_marker(tmp_path, home)
+    entry = json.loads((tmp_path / "recorded.json").read_text())["mcpServers"]["probe"]
+    shutil.rmtree(home)
+    path = tmp_path / ".mcp.json"
+    path.write_bytes(json.dumps({"mcpServers": {"probe": entry}}).encode())
+    before = path.read_bytes()
+    with pytest.raises(install.ConfigConflict):
+        install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
     assert path.read_bytes() == before
 
 
@@ -95,7 +126,7 @@ def test_the_same_text_with_no_record_in_this_home_is_the_users_own(tmp_path):
 
 def test_a_store_that_cannot_be_read_refuses_the_install_instead_of_nesting(tmp_path, monkeypatch):
     from sunglasses import child_env
-    monkeypatch.setattr(child_env, "marker_recorded", lambda value, home=None: None)
+    monkeypatch.setattr(child_env, "marker_recorded", lambda value, home=None, name=None: None)
     path, home = _config(tmp_path, DIGEST_SHAPED), tmp_path / "records"
     before = path.read_bytes()
     with pytest.raises(install.ConfigConflict):
@@ -361,13 +392,21 @@ def _home_with_record(tmp_path, monkeypatch, value=None):
     return home
 
 
-@pytest.mark.parametrize("value", [DIGEST_SHAPED, _ours()])
-def test_the_upstream_server_gets_a_value_shaped_like_a_marker_that_no_record_holds(tmp_path, monkeypatch, value):
-    # The row after the next is its control: the same variable, held by a record in this home, is taken out.
+@pytest.mark.parametrize("value", [LOOKALIKE, DIGEST_SHAPED, json.dumps({"artifact": "/x/y", "sha256": "A" * 64, "command": "/x/python"}), "[]", "123", "test"])
+def test_the_upstream_server_gets_a_text_that_only_looks_a_little_like_a_marker(tmp_path, monkeypatch, value):
     from sunglasses import child_env
     _home_with_record(tmp_path, monkeypatch)
     monkeypatch.setenv("SUNGLASSES_WRAPPER", value)
     assert child_env.server_child_env()["SUNGLASSES_WRAPPER"] == value
+
+
+@pytest.mark.parametrize("value", [json.dumps({"artifact": "/x/y", "sha256": A_DIGEST, "command": "/x/python"}), _ours()])
+def test_the_upstream_server_does_not_get_exactly_what_an_install_writes_even_when_no_record_holds_it(tmp_path, monkeypatch, value):
+    # The record was deleted, or was written in another home, or the folder cannot be read: the text is still the installer's, so it is withheld.
+    from sunglasses import child_env
+    _home_with_record(tmp_path, monkeypatch)
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", value)
+    assert "SUNGLASSES_WRAPPER" not in child_env.server_child_env()
 
 
 @pytest.mark.parametrize("value", [_ours(), json.dumps({"artifact": "/another/copy/proxy/__main__.py", "sha256": "c" * 64, "command": "/x/python"})])
@@ -389,6 +428,8 @@ def test_the_upstream_server_keeps_a_value_when_the_store_cannot_be_read(tmp_pat
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SUNGLASSES_WRAPPER", "test")
     assert child_env.server_child_env()["SUNGLASSES_WRAPPER"] == "test"
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", _ours())
+    assert "SUNGLASSES_WRAPPER" not in child_env.server_child_env()
 
 
 def test_a_file_that_was_never_checked_has_nothing_pinned(tmp_path):
@@ -396,3 +437,63 @@ def test_a_file_that_was_never_checked_has_nothing_pinned(tmp_path):
     path.write_text(json.dumps({"mcpServers": {"probe": ENTRY}}))
     install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(tmp_path / "records"))
     assert "x-sunglasses" in json.loads(path.read_text())["mcpServers"]["probe"]
+
+
+
+def test_a_copy_of_one_servers_marker_in_another_entry_is_the_users_own_for_doctor_and_the_listing(tmp_path):
+    # seam 3: the install guard already looks at the record of the entry's own name; doctor and the agent listing call classify(entry, home=...),
+    # which must be given the name too, so a user's own copy of probe's marker in an entry called other is DIRECT there, and probe's own entry stays WRAPPED.
+    home = tmp_path / "records"
+    path = tmp_path / "recorded.json"
+    path.write_text(json.dumps({"mcpServers": {"probe": ENTRY}}))
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home), marker_in="env")
+    probe = json.loads(path.read_text())["mcpServers"]["probe"]
+    copy_in_other = {"command": "echo", "env": {install.MARKER_ENV: probe["env"][install.MARKER_ENV]}}
+    art = install.resolve_artifact()
+    assert install.classify(probe, artifact=art, home=str(home), name="probe") == "WRAPPED"        # the control: the entry the record belongs to
+    assert install.classify(copy_in_other, artifact=art, home=str(home), name="other") == "DIRECT"
+
+
+def test_a_second_default_install_over_our_own_launch_form_is_refused_whatever_else_the_entry_carries(tmp_path):
+    # seam 9: no marker anywhere, no record: the args alone say it is our wrapper. The refusal must not wait for a marker to be there.
+    home = tmp_path / "records"
+    path = tmp_path / ".mcp.json"
+    path.write_text(json.dumps({"mcpServers": {"probe": {"command": sys.executable, "args": [*install.launch_args(), "--", "echo", "hi"]}}}))
+    before = path.read_bytes()
+    with pytest.raises(install.ConfigConflict):
+        install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
+    assert path.read_bytes() == before
+
+
+def test_the_same_words_without_the_double_dash_are_an_ordinary_server_and_install(tmp_path):
+    # the control of the row above: only the exact start the installer writes counts as ours
+    home = tmp_path / "records"
+    path = tmp_path / ".mcp.json"
+    path.write_text(json.dumps({"mcpServers": {"probe": {"command": sys.executable, "args": [*install.launch_args(), "echo"]}}}))
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
+    assert "x-sunglasses" in json.loads(path.read_text())["mcpServers"]["probe"]
+
+
+@pytest.mark.parametrize("artifact", ["proxy/__main__.py", "./proxy/__main__.py", "~/venv/proxy/__main__.py"])
+def test_the_upstream_server_gets_the_installer_form_with_a_path_that_is_not_absolute(tmp_path, monkeypatch, artifact):
+    # seam 8 (already true on 320dc6bb; false on 9dededd6): a near form, kept as written
+    from sunglasses import child_env
+    value = json.dumps({"artifact": artifact, "sha256": A_DIGEST, "command": "/x/python"})
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", value)
+    assert child_env.server_child_env()["SUNGLASSES_WRAPPER"] == value
+
+
+def test_the_listing_reads_a_copied_marker_under_another_name_as_the_users_own(tmp_path, monkeypatch):
+    # the agent listing names each entry to the classifier, so a copy of probe's marker in an entry called other reads DIRECT there
+    from sunglasses.proxy import agent_discovery
+    home = tmp_path / "h"
+    path = tmp_path / "recorded.json"
+    path.write_text(json.dumps({"mcpServers": {"probe": ENTRY}}))
+    monkeypatch.setenv("HOME", str(home))
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home / ".sunglasses"), marker_in="env")
+    probe = json.loads(path.read_text())["mcpServers"]["probe"]
+    copy_in_other = {"command": "echo", "env": {install.MARKER_ENV: probe["env"][install.MARKER_ENV]}}
+    art = install.resolve_artifact()
+    assert agent_discovery._state(probe, art, "probe") == "WRAPPED"
+    assert agent_discovery._state(copy_in_other, art, "other") == "DIRECT"

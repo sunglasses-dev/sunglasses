@@ -71,14 +71,18 @@ def _env_marker(value):
     return child_env.marker_object(value)
 
 
-def _env_marker_recorded(entry, home):
-    """True when the entry's env holds a marker-shaped value that an install record in `home` holds (an install of ours wrote it). A value of
-    that shape no record holds is the user's own. When the store cannot be read nobody can say, and the answer is True: the install is
-    refused rather than nested inside what may be ours."""
+def _env_marker_recorded(entry, home, name):
+    """True when the entry's env holds a marker-shaped value that the install record of `name` in `home` holds (an install of ours wrote
+    it), or when the entry is plainly a wrapper of ours by its launch (its args start with our launch form and `--`, so a deleted record
+    does not make it somebody else's). A value of that shape that neither says is the user's own. When the records cannot be read nobody
+    can say, and the answer is True: the install is refused rather than nested inside what may be ours."""
     env = entry.get("env") if isinstance(entry, dict) else None
     if not isinstance(env, dict) or _env_marker(env.get(MARKER_ENV)) is None:
         return False
-    return child_env.marker_recorded(env.get(MARKER_ENV), home) is not False
+    args = entry.get("args")
+    if isinstance(args, list) and _is_our_launch(args):
+        return True
+    return child_env.marker_recorded(env.get(MARKER_ENV), home, name) is not False
 
 
 def has_marker(entry):
@@ -2642,7 +2646,7 @@ def records_home():
     return install_records_home()
 
 
-def classify(entry, *, artifact, home=None):
+def classify(entry, *, artifact, home=None, name=None):
     """DIRECT (no wrapper) · WRAPPED (this artifact, and the entry really runs
     it) · UNVERIFIED (a wrapper we cannot vouch for).
 
@@ -2660,7 +2664,7 @@ def classify(entry, *, artifact, home=None):
     meta = marker_of(entry)
     if not isinstance(meta, dict):
         return "DIRECT"
-    if home is not None and MARKER not in entry and child_env.marker_recorded(entry["env"].get(MARKER_ENV), home) is False:
+    if home is not None and MARKER not in entry and child_env.marker_recorded(entry["env"].get(MARKER_ENV), home, name) is False:
         return "DIRECT"
     try:
         actual = _digest_file(artifact)
@@ -2890,12 +2894,13 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         servers = _servers(doc, target)
 
         # Any marker at all stops us, verified or not (C2-REPEAT, C2-DRIFT).
-        # On the default route an env value of this name stops the install only when an install record in this home holds that exact
-        # text (an install of ours wrote it); a value that only has the shape of a marker is the user's own variable and the install goes
-        # on. A wrapper that keeps its marker in env is Gemini's, and there any marker-shaped value stops it, as before.
+        # On the default route an env value of this name stops the install only when the install record of this name in this home holds
+        # that exact text (an install of ours wrote it) or the entry starts our launch form; a value that only has the shape of a marker is
+        # the user's own variable and the install goes on. A wrapper that keeps its marker in env is Gemini's, and there any marker-shaped value stops it, as before.
         existing = servers.get(name)
-        if isinstance(existing, dict) and has_marker(existing) and (
-                MARKER in existing or marker_in == "env" or _env_marker_recorded(existing, home)):
+        if isinstance(existing, dict) and ((has_marker(existing) and (
+                MARKER in existing or marker_in == "env" or _env_marker_recorded(existing, home, name)))
+                or (isinstance(existing.get("args"), list) and _is_our_launch(existing["args"]))):
             if classify(existing, artifact=artifact) == "WRAPPED":
                 raise ConfigConflict(
                     f"{name!r} is already wrapped in {target}; nothing to do")

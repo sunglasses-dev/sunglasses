@@ -531,7 +531,7 @@ def _judge(command, args, depth):
     return PIN_LOCAL
 
 
-def version_pin(spec, *, wrapped=None):
+def version_pin(spec, *, wrapped=None, name=None):
     """One of the five words above, read from one settings entry and nothing else.
 
     A wrapped entry (it carries our marker and the installer's own start, `-m sunglasses.proxy --`) is judged by the server it wraps, because
@@ -561,7 +561,7 @@ def version_pin(spec, *, wrapped=None):
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
             return PIN_UNCLEAR                              # arguments that are not a list of words
         if wrapped is None:
-            wrapped = _install.classify(spec, artifact=artifact_path()[0], home=_install.records_home()) == WRAPPED
+            wrapped = _install.classify(spec, artifact=artifact_path()[0], home=_install.records_home(), name=name) == WRAPPED
         if wrapped:
             # Our own wrapper: the marker AND the exact start the installer writes (`-m sunglasses.proxy --`
             # in one of the three accepted forms). A marker beside any other command is only a key.
@@ -877,7 +877,7 @@ def read_sources(sources=None, artifact=None, artifact_sha=None, hash_of=None):
             unreadable.append(str(path))
             continue
         for name, spec in servers.items():
-            state = _install.classify(spec, artifact=artifact, home=_install.records_home())
+            state = _install.classify(spec, artifact=artifact, home=_install.records_home(), name=name)
             entries.append(Entry(
                 name=name, source=label, state=state,
                 launch=_install.launch_form(spec) if state == WRAPPED and _install.launch_form(spec) == "OLD" else "",
