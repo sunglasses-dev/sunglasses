@@ -1,6 +1,7 @@
 """Four things an outside read of the named-client install found, each with a row that fails when its fix is taken out.
 
-1. A value that only looks like our marker is the user's own variable on the default path, and the default install's record has the fields it
+1. On the default path a SUNGLASSES_WRAPPER value is ours only when an install record in this home holds that exact text; a value that only
+   looks like our marker (whatever its digest or artifact) is the user's own variable, and the default install's record has the fields it
    always had.
 2. A Gemini wrapper does not replace a SUNGLASSES_WRAPPER value the user put in the entry's env.
 3. The scan workers the proxy starts are really started without the marker (the test starts the child and reads what it saw).
@@ -27,6 +28,14 @@ def _ours(digest=A_DIGEST):
     return json.dumps({"artifact": str(install.resolve_artifact().resolve()), "sha256": digest, "command": sys.executable})
 
 
+def _recorded_marker(tmp_path, home):
+    """What a real install writes: a Gemini-mode install of this package into its own file, with its record in `home`. Returns the env text."""
+    path = tmp_path / "recorded.json"
+    path.write_text(json.dumps({"mcpServers": {"probe": ENTRY}}))
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home), marker_in="env")
+    return json.loads(path.read_text())["mcpServers"]["probe"]["env"][install.MARKER_ENV]
+
+
 def _config(tmp_path, env_value):
     path = tmp_path / ".mcp.json"
     path.write_bytes((json.dumps({"mcpServers": {"probe": {**ENTRY, "env": {install.MARKER_ENV: env_value}}}}, indent=2) + "\n").encode())
@@ -49,9 +58,10 @@ def test_a_value_shaped_like_the_marker_with_no_digest_does_not_stop_a_default_i
 
 
 @pytest.mark.parametrize("value", [DIGEST_SHAPED, json.dumps({"artifact": "demo", "sha256": "A" * 64, "command": "echo"}),
-                                   json.dumps({"artifact": "/x/y", "sha256": A_DIGEST, "command": "/x/python"})])
-def test_a_value_with_a_digest_that_names_no_artifact_of_ours_is_the_users_own_on_the_default_path(tmp_path, value):
-    # The round three input: 64 hex digits of one letter in place of "demo". It installs and undoes as it does on main.
+                                   json.dumps({"artifact": "/x/y", "sha256": A_DIGEST, "command": "/x/python"}), _ours()])
+def test_a_value_shaped_like_a_marker_that_no_record_in_this_home_holds_is_the_users_own_on_the_default_path(tmp_path, value):
+    # The round three input (64 hex digits of one letter in place of "demo") and the round four one (this package's own entry point, written by
+    # hand): no install here wrote them down, so they are the user's variable. It installs and undoes as it does on main.
     path, home = _config(tmp_path, value), tmp_path / "records"
     before = path.read_bytes()
     install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
@@ -61,9 +71,32 @@ def test_a_value_with_a_digest_that_names_no_artifact_of_ours_is_the_users_own_o
     assert path.read_bytes() == before
 
 
-def test_a_value_that_names_this_packages_proxy_entry_point_is_taken_for_ours_and_refused(tmp_path):
-    # The control of the row above: the same shape, with the artifact an install of this package writes, still stops a second wrapper.
-    path, home = _config(tmp_path, _ours()), tmp_path / "records"
+def test_the_text_an_install_record_in_this_home_holds_is_ours_and_refused(tmp_path):
+    # The control of the row above: the marker a real install wrote, now sitting in another entry of a default-route file, is ours.
+    home = tmp_path / "records"
+    marker = _recorded_marker(tmp_path, home)
+    path = tmp_path / ".mcp.json"
+    path.write_bytes(json.dumps({"mcpServers": {"other": {**ENTRY, "env": {install.MARKER_ENV: marker}}}}).encode())
+    before = path.read_bytes()
+    with pytest.raises(install.ConfigConflict, match="already carries a wrapper|already wrapped"):
+        install.install(str(path), "other", artifact=install.resolve_artifact(), home=str(home))
+    assert path.read_bytes() == before
+
+
+def test_the_same_text_with_no_record_in_this_home_is_the_users_own(tmp_path):
+    # An install at another path, or in another home, wrote the marker: this home holds no record of it, so it is not ours to refuse.
+    marker = _recorded_marker(tmp_path, tmp_path / "elsewhere_records")
+    path, home = _config(tmp_path, marker), tmp_path / "records"
+    before = path.read_bytes()
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
+    install.uninstall(str(path), "probe", home=str(home))
+    assert path.read_bytes() == before
+
+
+def test_a_store_that_cannot_be_read_refuses_the_install_instead_of_nesting(tmp_path, monkeypatch):
+    from sunglasses import child_env
+    monkeypatch.setattr(child_env, "marker_recorded", lambda value, home=None: None)
+    path, home = _config(tmp_path, DIGEST_SHAPED), tmp_path / "records"
     before = path.read_bytes()
     with pytest.raises(install.ConfigConflict):
         install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
@@ -91,6 +124,38 @@ def test_a_wrapper_for_gemini_does_not_replace_the_value_the_user_put_in_env(tmp
     with pytest.raises(install.ConfigConflict, match="already has its own|already carries a wrapper|already wrapped"):
         install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home), marker_in="env")
     assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="file modes are not owner-only bits on Windows")
+def test_the_lock_files_and_their_folder_are_owner_only_even_when_an_earlier_build_made_them_wider(tmp_path):
+    home = tmp_path / "records"
+    locks = home / "proxy" / "locks"
+    locks.mkdir(parents=True)
+    os.chmod(str(locks), 0o755)
+    path = tmp_path / ".mcp.json"
+    path.write_text(json.dumps({"mcpServers": {"probe": ENTRY}}))
+    install.install(str(path), "probe", artifact=install.resolve_artifact(), home=str(home))
+    assert (locks.stat().st_mode & 0o777) == 0o700
+    made = list(locks.glob("*.lock"))
+    assert made and all((p.stat().st_mode & 0o777) == 0o600 for p in made)
+
+
+def test_doctor_and_the_listing_read_an_env_marker_by_the_records_of_their_home(tmp_path):
+    # classify is given the home by doctor and the agent listing: a marker in env that no record there holds is a plain entry (DIRECT, as on
+    # main); the same entry in the home that wrote it is WRAPPED; a marker kept under the entry key does not depend on any record.
+    artifact = install.resolve_artifact()
+    written, other = tmp_path / "written", tmp_path / "other"
+    for marker_in, name in (("env", "g"), ("key", "k")):
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps({"mcpServers": {"probe": ENTRY}}))
+        install.install(str(path), "probe", artifact=artifact, home=str(written), marker_in=marker_in) if name == "g" else \
+            install.install(str(path), "probe", artifact=artifact, home=str(tmp_path / "keyhome"), marker_in=marker_in)
+    env_entry = json.loads((tmp_path / "g.json").read_text())["mcpServers"]["probe"]
+    key_entry = json.loads((tmp_path / "k.json").read_text())["mcpServers"]["probe"]
+    assert install.classify(env_entry, artifact=artifact) == "WRAPPED"
+    assert install.classify(env_entry, artifact=artifact, home=str(written)) == "WRAPPED"
+    assert install.classify(env_entry, artifact=artifact, home=str(other)) == "DIRECT"
+    assert install.classify(key_entry, artifact=artifact, home=str(other)) == "WRAPPED"
 
 
 # ── the scan workers the proxy starts ────────────────────────────────────
@@ -218,6 +283,62 @@ def test_the_same_swap_by_path_writes_into_the_folder_behind_the_link(tmp_path, 
     assert (elsewhere / "mcp.json").read_bytes() != body
 
 
+@pytestmark_link
+def test_a_folder_swapped_for_another_real_folder_between_the_sampling_and_the_open_is_refused(tmp_path, monkeypatch):
+    # The identity sampled by path and the folder the descriptor opens must be the same folder. Here the folder is swapped for another real
+    # one right after it is sampled, and put back after the check: the final look by path would see the sampled identity again.
+    proj, home, other, body = _cursor_project(tmp_path)
+    real_identity = install_clients._folder_identity
+    swapped = []
+
+    def sample_then_swap(folder):
+        ident = real_identity(folder)
+        if folder.name == ".cursor" and not swapped:
+            swapped.append(1)
+            (proj / ".cursor").rename(proj / ".cursor-parked")
+            other.rename(proj / ".cursor")
+        return ident
+
+    monkeypatch.setattr(install_clients, "_folder_identity", sample_then_swap)
+    with pytest.raises(install_clients.ClientTargetRefused, match="another folder when it was opened"):
+        install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
+    assert (proj / ".cursor" / "mcp.json").read_bytes() == body      # the folder that was swapped in was not written to
+
+
+def _rerender_setup(tmp_path):
+    proj, home, _, body = _cursor_project(tmp_path)
+    path = install_clients.checked_client_config_path("cursor", "project", home=home, cwd=proj)
+    seen = path.read_bytes()
+    moved = (json.dumps({"mcpServers": {"probe": ENTRY, "later": {"command": "x"}}}) + "\n").encode()
+    path.write_bytes(moved)      # the file moved after the caller read it
+    return proj, path, seen, moved
+
+
+def test_the_rerender_is_written_through_the_file_that_is_held_open(tmp_path):
+    proj, path, seen, moved = _rerender_setup(tmp_path)
+    redone = b'{"redone": true}\n'
+    with install._render_from(path, seen, lambda current: redone):
+        install._atomic_write(path, b'{"first": true}\n')
+    assert path.read_bytes() == redone
+    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
+
+
+def test_a_temporary_name_that_is_another_file_by_the_time_of_the_rename_is_refused(tmp_path):
+    proj, path, seen, moved = _rerender_setup(tmp_path)
+
+    def render_and_swap(current):
+        staged = [p for p in (proj / ".cursor").iterdir() if p.name.startswith(".sg-")][0]
+        staged.rename(proj / "aside")
+        staged.write_bytes(b"planted by name")
+        return b'{"redone": true}\n'
+
+    with install._render_from(path, seen, render_and_swap):
+        with pytest.raises(install.ConfigConflict, match="no longer the file that was written"):
+            install._atomic_write(path, b'{"first": true}\n')
+    assert path.read_bytes() == moved
+    assert sorted(p.name for p in (proj / ".cursor").iterdir()) == ["mcp.json"]
+
+
 # ── the server the proxy starts ──────────────────────────────────────────
 
 def test_the_upstream_server_gets_a_user_value_of_the_marker_variable_as_it_was_written(monkeypatch):
@@ -229,19 +350,45 @@ def test_the_upstream_server_gets_a_user_value_of_the_marker_variable_as_it_was_
     assert (got.get("SUNGLASSES_WRAPPER"), got["KEEP"], got["EMPTY"]) == ("test", "v", "")
 
 
-def test_the_upstream_server_gets_a_value_shaped_like_a_marker_that_names_no_artifact_of_ours(monkeypatch):
-    # The next row is its control: the same variable with the artifact this package writes is taken out.
-    from sunglasses import child_env
-    monkeypatch.setenv("SUNGLASSES_WRAPPER", DIGEST_SHAPED)
-    assert child_env.server_child_env()["SUNGLASSES_WRAPPER"] == DIGEST_SHAPED
+def _home_with_record(tmp_path, monkeypatch, value=None):
+    """A home whose install store holds `value` as the marker of an entry (None: an empty store). Returns the home."""
+    home = tmp_path / "h"
+    store = home / ".sunglasses" / "proxy" / "installs"
+    store.mkdir(parents=True)
+    if value is not None:
+        (store / "probe.json").write_text(json.dumps({"installed_entry": {"command": "x", "env": {"SUNGLASSES_WRAPPER": value}}}))
+    monkeypatch.setenv("HOME", str(home))
+    return home
 
 
-def test_the_upstream_server_does_not_get_the_marker_this_package_wrote(monkeypatch):
+@pytest.mark.parametrize("value", [DIGEST_SHAPED, _ours()])
+def test_the_upstream_server_gets_a_value_shaped_like_a_marker_that_no_record_holds(tmp_path, monkeypatch, value):
+    # The row after the next is its control: the same variable, held by a record in this home, is taken out.
     from sunglasses import child_env
-    monkeypatch.setenv("SUNGLASSES_WRAPPER", _ours())
+    _home_with_record(tmp_path, monkeypatch)
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", value)
+    assert child_env.server_child_env()["SUNGLASSES_WRAPPER"] == value
+
+
+@pytest.mark.parametrize("value", [_ours(), json.dumps({"artifact": "/another/copy/proxy/__main__.py", "sha256": "c" * 64, "command": "/x/python"})])
+def test_the_upstream_server_does_not_get_a_marker_an_install_record_in_this_home_holds(tmp_path, monkeypatch, value):
+    # Whatever path the package that wrote it was at: the record, not the path, says it is ours.
+    from sunglasses import child_env
+    _home_with_record(tmp_path, monkeypatch, value)
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", value)
     monkeypatch.setenv("KEEP", "v")
     got = child_env.server_child_env()
     assert "SUNGLASSES_WRAPPER" not in got and got["KEEP"] == "v"
+
+
+def test_the_upstream_server_keeps_a_value_when_the_store_cannot_be_read(tmp_path, monkeypatch):
+    from sunglasses import child_env
+    home = tmp_path / "h"
+    (home / ".sunglasses" / "proxy").mkdir(parents=True)
+    (home / ".sunglasses" / "proxy" / "installs").write_text("a file where the store should be")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SUNGLASSES_WRAPPER", "test")
+    assert child_env.server_child_env()["SUNGLASSES_WRAPPER"] == "test"
 
 
 def test_a_file_that_was_never_checked_has_nothing_pinned(tmp_path):

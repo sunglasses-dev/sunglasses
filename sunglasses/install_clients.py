@@ -105,11 +105,21 @@ def checked_client_config_path(client, scope=None, *, home=None, cwd=None, platf
         ident = _folder_identity(here)
         if ident is not None:
             pins.append((here, ident))
-    handle = _open_folders(base, parts, client, path)
+    handle, opened = _open_folders(base, parts, client, path)
     old = _FOLDER_FD.pop(str(path), None)
     if old is not None:
         _close(old)
     if handle is not None:
+        # The folders that were really opened are what is pinned: the identity each one has by fstat of its own descriptor. The identity
+        # sampled by path above must be the same folder, or one was swapped between the sampling and the open, and nothing is written.
+        sampled = {folder: ident for folder, ident in pins}
+        for folder, ident in opened:
+            if sampled.get(folder, ident) != ident:
+                _close(handle)
+                raise ClientTargetRefused(
+                    f"{folder} was another folder when it was opened than when it was checked, and {client} reads {path}; "
+                    f"nothing was written. Name the real file with --config <path> and leave out --client")
+        pins = opened
         _FOLDER_FD[str(path)] = handle
     _PINNED[str(path)] = tuple(pins)
     return path
@@ -135,7 +145,8 @@ def _check_walks_by_descriptor():
         os.O_DIRECTORY, os.O_NOFOLLOW
     except AttributeError:
         return False
-    return os.open in os.supports_dir_fd and os.rename in os.supports_dir_fd and os.unlink in os.supports_dir_fd     # os.replace takes the same two descriptors as rename
+    return (os.open in os.supports_dir_fd and os.rename in os.supports_dir_fd and os.unlink in os.supports_dir_fd
+            and os.stat in os.supports_dir_fd and os.stat in os.supports_follow_symlinks)     # os.replace takes the same two descriptors as rename
 
 
 _WALKS = _check_walks_by_descriptor()      # asked once, when the module is loaded
@@ -147,32 +158,37 @@ def _walks_by_descriptor():
 
 def _open_folders(base, parts, client, path):
     """Open `base` (which may be a link: it is where the user is), then each folder below it with no link followed, each one from the
-    descriptor of the one before. Returns the descriptor of the last folder, or None when the system cannot do this or a folder is
-    not there yet (the file is not there either; install refuses that before it writes). A folder that is a link now, or cannot be
-    opened for any other reason, is refused."""
+    descriptor of the one before. Returns (the descriptor of the last folder, [(folder, (device, inode)) read by fstat from each
+    descriptor opened]), or (None, []) when the system cannot do this or a folder is not there yet (the file is not there either;
+    install refuses that before it writes). A folder that is a link now, or cannot be opened for any other reason, is refused."""
     if not _walks_by_descriptor():
-        return None
+        return None, []
     try:
         cur = os.open(str(base), os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
-        return None
+        return None, []
+    opened = []
+    here = base
     try:
         for part in parts:
+            here = here / part
             try:
                 nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur)
             except FileNotFoundError:
                 _close(cur)
-                return None
+                return None, []
             except OSError as e:
                 raise ClientTargetRefused(
                     f"{part} below {base} cannot be opened without following a link ({e.strerror or type(e).__name__}), "
                     f"and {client} reads {path}. Name the real file with --config <path> and leave out --client") from e
             _close(cur)
             cur = nxt
+            info = os.fstat(cur)
+            opened.append((here, (info.st_dev, info.st_ino)))
     except BaseException:
         _close(cur)
         raise
-    return cur
+    return cur, opened
 
 
 def folder_fd(path):

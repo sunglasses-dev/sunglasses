@@ -39,17 +39,27 @@ def _ours():
     return json.dumps({"artifact": str(install.resolve_artifact().resolve()), "sha256": "c" * 64, "command": sys.executable})
 
 
+def _home_that_holds(tmp_path, value):
+    """A home folder whose install store has a record holding `value` (the proxy looks in `~/.sunglasses/proxy/installs`)."""
+    import json
+    store = tmp_path / "h" / ".sunglasses" / "proxy" / "installs"
+    store.mkdir(parents=True)
+    (store / "probe.json").write_text(json.dumps({"installed_entry": {"command": "x", "env": {install.MARKER_ENV: value}}}))
+    return str(tmp_path / "h")
+
+
 def test_the_marker_is_not_in_the_environment_the_server_starts_with(tmp_path, monkeypatch):
     env = _env_the_server_gets(tmp_path, monkeypatch, {
-        install.MARKER_ENV: _ours(), "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep"})
+        install.MARKER_ENV: _ours(), "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "HOME": _home_that_holds(tmp_path, _ours())})
     assert env != "inherited", "the server starts with the proxy's whole environment"
     assert install.MARKER_ENV not in env
 
 
 def test_every_other_variable_still_reaches_the_server(tmp_path, monkeypatch):
+    home = _home_that_holds(tmp_path, _ours())
     env = _env_the_server_gets(tmp_path, monkeypatch, {
-        install.MARKER_ENV: _ours(), "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": ""})
-    assert env == {"PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": ""}
+        install.MARKER_ENV: _ours(), "PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": "", "HOME": home})
+    assert env == {"PATH": "/usr/bin", "MY_SERVER_TOKEN": "keep", "EMPTY": "", "HOME": home}
 
 
 def test_a_value_of_the_marker_variable_that_is_the_users_own_reaches_the_server(tmp_path, monkeypatch):

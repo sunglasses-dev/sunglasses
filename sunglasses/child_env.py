@@ -75,36 +75,53 @@ def marker_object(value):
     return None
 
 
-def is_our_marker(value, artifact):
-    """True when the env value has the shape of a marker AND names this package's proxy entry point as its artifact. A value that only
-    has the shape (an artifact that is some other path) is the user's own."""
-    found = marker_object(value)
-    if found is None:
+_RECORD_CAP = 1 << 20      # a record is a few KB; one this large is not one of ours
+
+
+def marker_recorded(value, home=None):
+    """Is `value` the marker an install in THIS home wrote? True when a record of the install store (`<home>/proxy/installs/<name>.json` or
+    `.pending`) holds that exact text as the SUNGLASSES_WRAPPER of its installed entry's env; False when none does (no store, no record
+    that holds it); None when the store cannot be read, so nobody can say. Nothing about the value's shape, digest or artifact path is
+    looked at: a marker is ours because an install here wrote it down, not because it looks like one."""
+    if not isinstance(value, str):
         return False
+    if home is None:
+        from .proxy.serve import install_records_home      # imported here: serve is large and the scan workers import this module
+        home = install_records_home()
+    store = pathlib.Path(home) / "proxy" / "installs"
     try:
-        return found["artifact"] == str(pathlib.Path(artifact).resolve())
-    except (OSError, ValueError, RuntimeError):
+        names = sorted(os.listdir(store))
+    except FileNotFoundError:
         return False
-
-
-def _this_artifact():
-    from . import install      # imported here: install is large and the scan workers import this module
-    return install.resolve_artifact()
+    except OSError:
+        return None
+    unreadable = False
+    for n in names:
+        if not n.endswith((".json", ".pending")):
+            continue
+        try:
+            with open(store / n, "rb") as f:
+                raw = f.read(_RECORD_CAP + 1)
+            if len(raw) > _RECORD_CAP:
+                raise ValueError("record too large")
+            held = json.loads(raw.decode("utf-8")).get("installed_entry")
+        except (OSError, ValueError, RecursionError, AttributeError):
+            unreadable = True      # one record that cannot be read does not decide for the others, but it stops a False
+            continue
+        env = held.get("env") if isinstance(held, dict) else None
+        if isinstance(env, dict) and env.get(_MARKER_ENV) == value:
+            return True
+    return None if unreadable else False
 
 
 def server_child_env():
-    """A copy of this process's environment for the server the proxy starts. The install marker is taken out when it is ours (it holds the
-    install record); a variable of the same name that is the user's own value reaches the server as it was written. When this build cannot
-    tell (it has no proxy entry point to compare with) the variable is taken out, so the record is never handed on."""
+    """A copy of this process's environment for the server the proxy starts. The install marker is taken out when an install record in this
+    home holds that exact value (it is the record of the install); a variable of the same name that no record holds is the user's own and
+    reaches the server as it was written, and so does the value when the store cannot be read (nobody can say it is ours)."""
     env = dict(os.environ)
     value = env.get(_MARKER_ENV)
-    if value is not None:
-        try:
-            ours = is_our_marker(value, _this_artifact())
-        except Exception:
-            ours = True
-        if ours:
-            env.pop(_MARKER_ENV)
+    if value is not None and marker_recorded(value) is True:
+        env.pop(_MARKER_ENV)
     return env
 
 

@@ -340,11 +340,15 @@ def test_gemini_cli_entry_with_an_env_block_keeps_it_and_gets_it_back_byte_for_b
     assert want.read_bytes() == before
 
 
-def test_no_child_the_package_starts_is_handed_the_install_marker(monkeypatch):
+def test_no_child_the_package_starts_is_handed_the_install_marker(tmp_path, monkeypatch):
     # The client gives the marker in env to the proxy; the server the proxy starts and the scan and grade workers get the environment without it.
     import json
     from sunglasses import child_env, install
     ours = json.dumps({"artifact": str(install.resolve_artifact().resolve()), "sha256": "b" * 64, "command": sys.executable})
+    store = tmp_path / ".sunglasses" / "proxy" / "installs"        # an install record in this home holds the marker
+    store.mkdir(parents=True)
+    (store / "probe.json").write_text(json.dumps({"installed_entry": {"command": "x", "env": {install.MARKER_ENV: ours}}}))
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv(install.MARKER_ENV, ours)
     monkeypatch.setenv("KEEP_ME", "1")
     for env in (child_env.server_child_env(), child_env.scan_child_env()):

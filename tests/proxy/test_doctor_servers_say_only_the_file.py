@@ -153,7 +153,7 @@ def test_a_marker_the_installer_did_not_write_is_judged_as_a_plain_entry():
 
 
 @pytest.mark.parametrize("marker_in", ["key", "env"])
-def test_an_entry_the_installer_really_wrapped_is_judged_by_the_server_it_wraps(tmp_path, marker_in):
+def test_an_entry_the_installer_really_wrapped_is_judged_by_the_server_it_wraps(tmp_path, monkeypatch, marker_in):
     """End to end: `install` writes the marker for the real proxy entry point, `classify` reads it as WRAPPED, and doctor, asking `classify`
     itself (no flag passed), says the word of the wrapped server. A doctor that stopped peeling a real marker would say `cannot tell` here."""
     config = tmp_path / "mcp.json"
@@ -164,6 +164,7 @@ def test_an_entry_the_installer_really_wrapped_is_judged_by_the_server_it_wraps(
     }}), encoding="utf-8")
     artifact = doctor.artifact_path()[0]
     home = tmp_path / "h" / ".sunglasses"
+    monkeypatch.setenv("HOME", str(tmp_path / "h"))      # doctor looks for the records of an env marker in this home
     for name in ("pinned", "floating", "local"):
         _install.install(config, name, artifact=artifact, home=home, marker_in=marker_in)
     entries = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]

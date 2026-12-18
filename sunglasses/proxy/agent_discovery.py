@@ -254,7 +254,7 @@ def _command_name(command):
 def _state(spec, artifact):
     """`install.classify`'s answer, so this block and `doctor` never disagree."""
     try:
-        return _install.classify(spec, artifact=artifact)
+        return _install.classify(spec, artifact=artifact, home=_install.records_home())
     except (TypeError, ValueError, AttributeError, OSError):
         return UNVERIFIED
 

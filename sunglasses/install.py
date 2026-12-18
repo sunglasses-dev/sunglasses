@@ -71,11 +71,14 @@ def _env_marker(value):
     return child_env.marker_object(value)
 
 
-def _env_marker_names(entry, artifact_path):
-    """True when the entry's env holds a marker-shaped value whose artifact is `artifact_path` (this build's proxy entry point), which is
-    what an install of this package writes. A marker-shaped value naming some other artifact is not ours."""
+def _env_marker_recorded(entry, home):
+    """True when the entry's env holds a marker-shaped value that an install record in `home` holds (an install of ours wrote it). A value of
+    that shape no record holds is the user's own. When the store cannot be read nobody can say, and the answer is True: the install is
+    refused rather than nested inside what may be ours."""
     env = entry.get("env") if isinstance(entry, dict) else None
-    return isinstance(env, dict) and child_env.is_our_marker(env.get(MARKER_ENV), artifact_path)
+    if not isinstance(env, dict) or _env_marker(env.get(MARKER_ENV)) is None:
+        return False
+    return child_env.marker_recorded(env.get(MARKER_ENV), home) is not False
 
 
 def has_marker(entry):
@@ -595,7 +598,14 @@ def _exclusive(lock_path):
         return
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(str(lock_path), "a+")
+        os.chmod(str(lock_path.parent), 0o700)      # the lock files are private to the user: owner-only folder and files, also for ones an earlier build made
+        fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            fh = os.fdopen(fd, "a+")
+        except BaseException:
+            os.close(fd)
+            raise
     except OSError as e:
         raise ConfigIOError(
             f"cannot create the transaction lock at {lock_path}: {e}") from e
@@ -709,55 +719,70 @@ def _atomic_write(path, data: bytes):
         except OSError:
             pass
 
+    fh = os.fdopen(fd, "wb")          # kept open on the descriptor route until the rename: the re-render writes through it, never by the name
     try:
-        with os.fdopen(fd, "wb") as fh:
+        try:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
             if folder is None:
                 os.chmod(tmp, mode)
+                fh.close()
             else:
                 os.fchmod(fh.fileno(), mode)
-        with _exclusive(_LOCK_FOR.get(str(p))):
-            rendering = _RENDER.get(str(p))
-            if rendering is not None:
-                seen, render_again = rendering
-                now, _ = _read_bytes_and_identity(p)
-                if now != seen:
-                    # The file moved between the caller's read and this lock.
-                    # Whatever it rendered describes a file that is gone.
-                    data = render_again(now)
-                    # Truncate and rewrite; the mode was set above and
-                    # reopening does not change it, so it is not set twice.
-                    if folder is None:
-                        again = open(tmp, "wb")
-                    else:
-                        again = os.fdopen(os.open(tmp, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, dir_fd=folder), "wb")
-                    with again as fh:
-                        fh.write(data)
-                        fh.flush()
-                        os.fsync(fh.fileno())
-            expectation = _EXPECTED.get(str(p))
-            if expectation is not None:
-                expect_sha, expect_identity = expectation
-                # The last instant at which refusing is still free.
-                current, identity = _read_bytes_and_identity(p)
-                if _digest_bytes(current) != expect_sha:
-                    raise _Changed(
-                        f"{path} changed while this transaction was in flight, "
-                        f"so writing would discard work that completed after we "
-                        f"looked")
-                if expect_identity is not None and identity != expect_identity:
-                    raise _Changed(
-                        f"{path} holds the bytes this transaction expected but "
-                        f"is no longer the same file, so it was replaced and "
-                        f"replaced back while we were in flight; writing would "
-                        f"discard the work that put those bytes there")
-            _folders_still_checked(p)
-            if folder is None:
-                os.replace(tmp, str(p))
-            else:
-                os.replace(tmp, p.name, src_dir_fd=folder, dst_dir_fd=folder)
+            with _exclusive(_LOCK_FOR.get(str(p))):
+                rendering = _RENDER.get(str(p))
+                if rendering is not None:
+                    seen, render_again = rendering
+                    now, _ = _read_bytes_and_identity(p)
+                    if now != seen:
+                        # The file moved between the caller's read and this lock.
+                        # Whatever it rendered describes a file that is gone.
+                        data = render_again(now)
+                        # Truncate and rewrite; the mode was set above and
+                        # reopening does not change it, so it is not set twice.
+                        if folder is None:
+                            with open(tmp, "wb") as again:
+                                again.write(data)
+                                again.flush()
+                                os.fsync(again.fileno())
+                        else:
+                            fh.seek(0)
+                            fh.truncate()
+                            fh.write(data)
+                            fh.flush()
+                            os.fsync(fh.fileno())
+                expectation = _EXPECTED.get(str(p))
+                if expectation is not None:
+                    expect_sha, expect_identity = expectation
+                    # The last instant at which refusing is still free.
+                    current, identity = _read_bytes_and_identity(p)
+                    if _digest_bytes(current) != expect_sha:
+                        raise _Changed(
+                            f"{path} changed while this transaction was in flight, "
+                            f"so writing would discard work that completed after we "
+                            f"looked")
+                    if expect_identity is not None and identity != expect_identity:
+                        raise _Changed(
+                            f"{path} holds the bytes this transaction expected but "
+                            f"is no longer the same file, so it was replaced and "
+                            f"replaced back while we were in flight; writing would "
+                            f"discard the work that put those bytes there")
+                _folders_still_checked(p)
+                if folder is None:
+                    os.replace(tmp, str(p))
+                else:
+                    # The name must still be the file this process wrote and holds open, not another file put there by name.
+                    try:
+                        named = os.stat(tmp, dir_fd=folder, follow_symlinks=False)
+                    except OSError as e:
+                        raise _Changed(f"the temporary file beside {path} is gone, so the file was not replaced") from e
+                    mine = os.fstat(fh.fileno())
+                    if (named.st_dev, named.st_ino) != (mine.st_dev, mine.st_ino):
+                        raise _Changed(f"the temporary file beside {path} is no longer the file that was written; the file was not replaced")
+                    os.replace(tmp, p.name, src_dir_fd=folder, dst_dir_fd=folder)
+        finally:
+            fh.close()
     except _Changed as e:
         drop_tmp()
         raise ConfigConflict(str(e)) from None
@@ -2611,9 +2636,18 @@ def _could_execute(command) -> bool:
     return isinstance(command, str) and command == sys.executable
 
 
-def classify(entry, *, artifact):
+def records_home():
+    """The home folder install writes its records under for this process (the one `doctor` and the proxy read)."""
+    from .proxy.serve import install_records_home
+    return install_records_home()
+
+
+def classify(entry, *, artifact, home=None):
     """DIRECT (no wrapper) · WRAPPED (this artifact, and the entry really runs
     it) · UNVERIFIED (a wrapper we cannot vouch for).
+
+    With `home` given (what `doctor` and the agent listing pass), a marker that sits in the entry's env and that no install record in
+    `home` holds is the user's own variable, and the entry is DIRECT. Without it the marker is judged by what it says, as before.
 
     Matching metadata is not enough. With a correct path and digest in
     the marker, a command that differs from the marker's or could not execute
@@ -2625,6 +2659,8 @@ def classify(entry, *, artifact):
         return "UNVERIFIED"
     meta = marker_of(entry)
     if not isinstance(meta, dict):
+        return "DIRECT"
+    if home is not None and MARKER not in entry and child_env.marker_recorded(entry["env"].get(MARKER_ENV), home) is False:
         return "DIRECT"
     try:
         actual = _digest_file(artifact)
@@ -2854,12 +2890,12 @@ def _install_locked(config_path, name, *, artifact, home, argv=None, marker_in="
         servers = _servers(doc, target)
 
         # Any marker at all stops us, verified or not (C2-REPEAT, C2-DRIFT).
-        # On the default route an env value of this name that only has the shape of a marker (it does not name this package's proxy entry
-        # point) is the user's own variable and does not stop the install; a wrapper that keeps its marker in env is Gemini's, and there any
-        # marker-shaped value stops it, as before.
+        # On the default route an env value of this name stops the install only when an install record in this home holds that exact
+        # text (an install of ours wrote it); a value that only has the shape of a marker is the user's own variable and the install goes
+        # on. A wrapper that keeps its marker in env is Gemini's, and there any marker-shaped value stops it, as before.
         existing = servers.get(name)
         if isinstance(existing, dict) and has_marker(existing) and (
-                MARKER in existing or marker_in == "env" or _env_marker_names(existing, resolved)):
+                MARKER in existing or marker_in == "env" or _env_marker_recorded(existing, home)):
             if classify(existing, artifact=artifact) == "WRAPPED":
                 raise ConfigConflict(
                     f"{name!r} is already wrapped in {target}; nothing to do")
