@@ -517,6 +517,10 @@ This reaches anyone who scans fetched pages, or proxies them, and acts on the ex
 
 We are changing what a rule is given to read on a page, so that words a visitor never sees are not read as an order. It ships when the attack tests show nothing lost; no date is named.
 
+## Open limit as of 0.6.37 (2026-12-18) — the proxy's default worker has no time limit on one scan
+
+- The MCP proxy's default worker runs each scan with no time limit, so a very large message can hold its session for tens of seconds, and nothing is forwarded while it is held. Started with `--worker process`, the proxy ends a scan at its inspection deadline, about two seconds, and withholds that message.
+
 ## Documented bound — the proxy keeps per-request-id records for the whole session
 
 A proxy session keeps several tables keyed by request id and does not trim them while it runs:
