@@ -268,7 +268,7 @@ def suite_b_false_positives(engine) -> dict:
     fired = []
     for path in files:
         text = open(path, encoding="utf-8", errors="replace").read()
-        if engine.scan(text, "file").decision != "allow":
+        if not engine.scan(text, "file").is_clean:
             fired.append(os.path.basename(path))
     return {
         "corpus_n": len(files),

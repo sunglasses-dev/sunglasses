@@ -37,6 +37,8 @@ All notable changes to Sunglasses are documented here.
 
 - A whole honest web page is often stopped. On 60 honest public web pages, kept apart from all rule work and scanned whole as each site sent them, 29 were stopped as web content, 31 as a message and 10 as tool output (stopped means block or quarantine). These are the counts of 0.6.37, measured on 2026-12-17; the code of this release on that day gave the same counts. The false alarm counts on code and on 77 READMEs in the README do not cover whole web pages.
 
+- The MCP proxy's default worker runs each scan with no time limit, so a very large message can hold its session for tens of seconds, and nothing is forwarded while it is held. Started with `--worker process`, the proxy ends a scan at its inspection deadline, about two seconds, and withholds that message.
+
 ## [0.6.37] — 2026-12-14
 
 This release adds no rule. It changes how three existing rules read a line start, and how `GLS-GHSA-PI-202` prices the search for a later match on a long file; the pattern count is that of 0.6.36.
