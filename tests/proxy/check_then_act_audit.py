@@ -66,15 +66,18 @@ INVENTORY = {
     "_install_locked: spare_record.rename(rec_path) #1":
         "Promotion of the marked record when the standby bytes did not "
         "validate.",
-    "_exclusive: open(str(lock_path), \"a+\")":
-        "The lock file itself. Creating it is not a change to recovery state; "
-        "what it protects is taken with flock immediately after.",
     "_claim_take_note: os.open(str(taking), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)":
         "THE atomic claim. O_EXCL is the whole mechanism: the creation is the "
         "question and the file system answers it once.",
     "_reclaim_one: held.rename(bytes_path)":
         "Only after the held bytes hash to what the note recorded, on a note "
         "that passed every part of its validation.",
+    "_exclusive: os.chmod(str(lock_path.parent), 0o700)":
+        "The locks folder is not recovery state. Owner-only is set on every take, so a folder an earlier build made wider is "
+        "narrowed; the same mode again changes nothing.",
+    "_exclusive: os.open(str(lock_path), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)":
+        "The lock file itself, opened with the owner-only mode it keeps. Creating it is not a change to recovery state; what it "
+        "protects is taken with flock immediately after.",
     "_atomic_write: open(tmp, \"wb\")":
         "Our own temp file, before any rename makes it visible.",
     "_atomic_write: os.replace(tmp, str(p))":

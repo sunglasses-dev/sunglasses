@@ -556,7 +556,14 @@ def _exclusive(lock_path):
         return
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(str(lock_path), "a+")
+        os.chmod(str(lock_path.parent), 0o700)      # the lock files are private to the user: owner-only folder and files, also for ones an earlier build made
+        fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            fh = os.fdopen(fd, "a+")
+        except BaseException:
+            os.close(fd)
+            raise
     except OSError as e:
         raise ConfigIOError(
             f"cannot create the transaction lock at {lock_path}: {e}") from e
@@ -585,6 +592,16 @@ def _exclusive(lock_path):
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
     finally:
         fh.close()
+
+
+def _folders_still_checked(p):
+    """A named client's file: the folders that were checked on the way to it (`install_clients.checked_client_config_path`) are
+    still those folders, looked at again just before the rename. Any other file has nothing pinned and passes."""
+    from . import install_clients
+    try:
+        install_clients.folders_still_checked(p)
+    except install_clients.ClientTargetRefused as e:
+        raise _Changed(str(e)) from None
 
 
 def _atomic_write(path, data: bytes):
@@ -666,6 +683,7 @@ def _atomic_write(path, data: bytes):
                         f"is no longer the same file, so it was replaced and "
                         f"replaced back while we were in flight; writing would "
                         f"discard the work that put those bytes there")
+            _folders_still_checked(p)
             os.replace(tmp, str(p))
     except _Changed as e:
         try:
@@ -2348,6 +2366,12 @@ def _earlier_originals(home, name, target_id, sha_before):
     return found
 
 
+def _map_held_by_another(home, name, target_id):
+    """True when another live install on this file made its server map. A second name installed into that map shares it: the map is taken
+    out when the last of them leaves, whichever order they leave in, so the file ends as it began."""
+    return any(rec.get("servers_created") is True for _, rec in _other_records_on(home, name, target_id))
+
+
 def _other_records_on(home, name, target_id):
     """Every other completed install record that describes the same file, as
     (server name, record). A record that cannot be read is skipped."""
@@ -2466,6 +2490,10 @@ def _validate_record(record, name, *, expect_state):
             f"the record for {name!r} has an entry_existed that is not a bool; "
             f"it decides whether uninstall restores an entry or deletes one, so "
             f"a value we cannot read is not a default")
+    if "servers_created" in record and not isinstance(record["servers_created"], bool):
+        raise ConfigConflict(
+            f"the record for {name!r} has a servers_created that is not a bool; it decides whether uninstall "
+            f"removes the mcpServers object, so a value we cannot read is not a default")
     state = record.get("state")
     if state != expect_state:
         raise ConfigConflict(
@@ -2654,7 +2682,7 @@ def _refuse_symlinked_config(target):
     return True
 
 
-def install(config_path, name, *, artifact, home, argv=None):
+def install(config_path, name, *, artifact, home, argv=None, create_map=False):
     """Wrap one entry. Validates everything, then mutates recoverably.
 
     The whole transaction runs under one lock on the target, not just the
@@ -2674,7 +2702,7 @@ def install(config_path, name, *, artifact, home, argv=None):
         _refuse_case_alias(home, name)
         with _locked_for(config_path, _lock_path(home, config_path)):
             return _install_locked(config_path, name, artifact=artifact, home=home,
-                                   argv=argv)
+                                   argv=argv, create_map=create_map)
 
 
 def launch_form(entry):
@@ -2715,7 +2743,7 @@ def rewrite_launch_form(config_path, name, *, artifact, home):
         ) from e
 
 
-def _install_locked(config_path, name, *, artifact, home, argv=None):
+def _install_locked(config_path, name, *, artifact, home, argv=None, create_map=False):
     artifact = pathlib.Path(artifact)
     try:
         digest = _digest_file(artifact)
@@ -2739,6 +2767,13 @@ def _install_locked(config_path, name, *, artifact, home, argv=None):
         not patching up an answer taken from bytes that are gone.
         """
         doc = _parse(current, target)
+        # A config that has no mcpServers object yet (a first run of a client that keeps other settings in the same file) gets
+        # one when the install is naming the command to wrap; the record says so, so uninstall can take it out again.
+        if create_map and argv is not None and isinstance(doc, dict) and "mcpServers" not in doc:
+            doc["mcpServers"] = {}
+            servers_created["v"] = True
+        else:
+            servers_created["v"] = False
         servers = _servers(doc, target)
 
         # Any marker at all stops us, verified or not (C2-REPEAT, C2-DRIFT).
@@ -2777,6 +2812,7 @@ def _install_locked(config_path, name, *, artifact, home, argv=None):
         return (original_entry, entry_existed, wrapper,
                 (json.dumps(doc, indent=2, allow_nan=False) + "\n").encode("utf-8"))
 
+    servers_created = {"v": False}
     original_entry, entry_existed, wrapper, new_raw = derive(raw)
 
     target_id = str(target.resolve())
@@ -2828,6 +2864,8 @@ def _install_locked(config_path, name, *, artifact, home, argv=None):
         "earlier_sha_before": _earlier_originals(
             home, name, target_id, _digest_bytes(raw)),
     }
+    if servers_created["v"] or _map_held_by_another(home, name, target_id):
+        record["servers_created"] = True        # written only when true: a default install's record has the fields it always had
 
     try:
         _write_private(bytes_path, raw, what="the retained original")
@@ -2888,6 +2926,9 @@ def _install_locked(config_path, name, *, artifact, home, argv=None):
             "earlier_sha_before": _earlier_originals(
                 home, name, target_id, _digest_bytes(current)),
         })
+        record.pop("servers_created", None)
+        if servers_created["v"] or _map_held_by_another(home, name, target_id):
+            record["servers_created"] = True
         try:
             pending_path.write_text(
                 json.dumps({**record, "state": "pending"}, indent=2, allow_nan=False),
@@ -3119,7 +3160,11 @@ def _installed_rendering(retained: bytes, name, journal):
         doc = _strict_loads(retained, f"the retained original for {name!r}")
     except ConfigIOError:
         return None
-    if not isinstance(doc, dict) or not isinstance(doc.get("mcpServers"), dict):
+    if not isinstance(doc, dict):
+        return None
+    if "mcpServers" not in doc and journal.get("servers_created") is True:
+        doc["mcpServers"] = {}          # the install made the object; the file it wrote has it
+    if not isinstance(doc.get("mcpServers"), dict):
         return None
     if not isinstance(journal.get("installed_entry"), dict):
         return None
@@ -3306,6 +3351,8 @@ def _uninstall_locked(config_path, name, *, home):
         servers[name] = record["original_entry"]
     else:
         del servers[name]
+    if record.get("servers_created") is True and not servers:
+        del doc["mcpServers"]       # install made the object; with nothing left in it the file goes back to having none
     if retained_failure is not None:
         # ONE AUTHORITY DESCRIPTOR. Re-opening the set-aside copy immediately before
         # the write still leaves two opens: the evidence could be replaced
