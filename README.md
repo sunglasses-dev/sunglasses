@@ -585,7 +585,7 @@ a folder you scan. Two limits of the same kind. If the folder you scan holds sun
 and you start the scan with `python -m sunglasses`, Python can cache sunglasses' own modules there
 at startup, before any scanning code runs; and an image or PDF library that is first loaded
 during the scan and lives inside the folder you scan can be cached there by Python. Set
-`PYTHONDONTWRITEBYTECODE=1` for either case. If the scan is interrupted (`Ctrl+C`) the process
+`PYTHONDONTWRITEBYTECODE=1` for either case. `python -m sunglasses` puts the current folder first on Python's import path, so start the scan with the `sunglasses` command, or with `python -P -m sunglasses` (Python 3.11 and later). If the scan is interrupted (`Ctrl+C`) the process
 exits and the operating system closes its folder handle; a program that calls the scan as a
 library and swallows that interrupt keeps the handle open until it exits.
 

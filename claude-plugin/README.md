@@ -20,7 +20,7 @@ It needs Python 3.9 or newer. The plugin starts the server with `python3` and a 
 
 ## Privacy
 
-The plugin runs one command, `python3 -m sunglasses.mcp`, from the package you installed. It adds no code of its own.
+The plugin runs one command, `python3` with a short start-up line that runs the `sunglasses.mcp` server from the package you installed, without putting the current folder on Python's import path. It adds no code of its own.
 
 The server reads only the text you pass to `scan_text` and the file you name in `scan_file`. The scan runs on your machine. The server opens no network connection and sends nothing anywhere, except that a deep audio or video scan downloads its Whisper model when the scan needs it and no intact copy is cached. It keeps no copy of what it scans. It collects no data, so there is nothing to store, share or retain.
 
