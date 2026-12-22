@@ -32,6 +32,14 @@ TODAY = "2026-12-20"
 
 
 @pytest.fixture(autouse=True)
+def _one_clock(monkeypatch):
+    """Every row of this file runs on one fixed day. A row that gives no day (the command itself) is given TODAY, so no row reads the real
+    date and the licences built here stay in date whatever day the suite runs on."""
+    real = licence._today
+    monkeypatch.setattr(licence, "_today", lambda today=None: real(TODAY if today is None else today))
+
+
+@pytest.fixture(autouse=True)
 def _formula_is_one(monkeypatch):
     """These rows hold the pack to a fixed formula number, so they read the same with or without the grade module beside them."""
     monkeypatch.setattr(licence, "running_formula", lambda: 1)
@@ -317,11 +325,22 @@ def test_every_line_the_command_can_print_is_plain(tmp_path, home, vendor):
 # ---------------------------------------------------------------- the command line
 
 def _dated(vendor, **over):
-    """A licence in date on the real clock, for the rows that run the command itself."""
+    """A licence in date on the fixed day, for the rows that run the command itself."""
     import datetime
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = datetime.date.fromisoformat(TODAY)
     return _licence(vendor, issued=str(today - datetime.timedelta(days=1)),
                     expires=str(today + datetime.timedelta(days=300)), **over)
+
+
+def test_every_row_of_this_file_runs_on_the_one_fixed_day(tmp_path, home, vendor):
+    import datetime
+    assert licence._today(None) == datetime.date.fromisoformat(TODAY)            # the command itself, with no day given
+    source = _write(tmp_path / "licence.json", _dated(vendor))
+    assert _install(home, source, vendor).ok
+    issued = datetime.date.fromisoformat(json.loads(source.read_text())["issued"])
+    assert issued < datetime.date.fromisoformat(TODAY)                          # in date on the fixed day, on any real day
+    before = licence.status(home, today=str(issued - datetime.timedelta(days=1)), trusted_keys=[_raw(vendor)])
+    assert before.lines and "not valid yet" in " ".join(before.lines)          # the bar sees a day before the issue day
 
 
 def _main(monkeypatch, capsys, home, *argv, keys=None):
