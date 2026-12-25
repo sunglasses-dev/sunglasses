@@ -24,6 +24,7 @@ keeps the code the signature check gave. A match with a limit is 3 (1 with --str
 """
 from __future__ import annotations
 
+import itertools
 import hashlib
 import json
 import os
@@ -259,7 +260,7 @@ def read_lists(doc):
     for item in items:
         if (not isinstance(item, dict) or set(item) != {"file", "reason", "why"} or not _plain_name(item["file"])
                 or not isinstance(item["reason"], str) or item["reason"] not in _grade.NOT_GRADED_REASONS
-                or item["why"] != _grade.NOT_GRADED_REASONS[item["reason"]][1]):
+                or not _grade.why_is_written(item["reason"], item["why"])):
             raise ng_shape
         pairs.append((item["file"], item["reason"]))
     if pairs != _grade.not_graded_order(pairs):                         # the grade's own order: cut summaries first, then the rest sorted
@@ -328,7 +329,7 @@ def walk(root, exclude=()):
 
 # Reasons only a run can make: the checks (or the scan) ran on the file and stopped, ran out of time, broke, or cut a line. The receiver's
 # walk runs none of them, so it never writes these; they are compared only when the grade is repeated (--regrade).
-_RUN_MADE = frozenset(("scanner_skip", "checks_stopped", "checks_timed_out", "check_not_finished"))
+_RUN_MADE = frozenset(("scanner_skip", "checks_stopped", "checks_timed_out", "check_not_finished", "list_timed_out"))
 NOT_COMPARED = "not compared without --regrade"
 AT_LEAST = re.compile(r"\(at least [0-9]+ more agent files, not named\)")      # the grade writes this into a name whose count stopped at its ceiling
 
@@ -616,6 +617,14 @@ def _only_the_scan_could_say(key, theirs, mine):
         return _is_count(theirs) and _is_count(mine) and theirs <= mine
     if key == "top_findings":
         return isinstance(theirs, list) and isinstance(mine, list) and all(_listed_or_below_the_cut(m, theirs) for m in mine)
+    if key == "unpriced":
+        if not (isinstance(theirs, dict) and isinstance(mine, dict) and set(theirs) == set(mine)):
+            return False
+        if not all(_is_count(theirs[k]) and _is_count(mine[k]) and theirs[k] >= mine[k] for k in ("count", "critical")):
+            return False                # a repeat that stopped can only have found fewer lines to look at, never more
+        listed = theirs.get("lines") if isinstance(theirs.get("lines"), list) else []
+        cut = _is_count(theirs.get("lines_not_shown")) and theirs["lines_not_shown"] > 0
+        return all(cut or any(_same_json(line, other) for other in listed) for line in (mine.get("lines") or []))
     if key == "sections":
         if not (isinstance(theirs, list) and isinstance(mine, list) and len(theirs) == len(mine)):
             return False
@@ -648,11 +657,11 @@ def _only_the_scan_could_say(key, theirs, mine):
             elif not _same_json(theirs[k], mine[k]):                # every other count is made from the folder alone
                 return False
         return True
-    if key in ("lowered", "orders"):
+    if key == "orders":
         if not (isinstance(theirs, dict) and isinstance(mine, dict) and set(theirs) == set(mine)):
             return False
         for k in theirs:
-            if k == "count" or k == "in_instruction_files":
+            if k == "count":
                 if not (_is_count(theirs[k]) and _is_count(mine[k]) and theirs[k] >= mine[k]):
                     return False
             elif k == "files":
@@ -663,7 +672,7 @@ def _only_the_scan_could_say(key, theirs, mine):
                 # the grade lists the first files only, and the number not listed follows from the count it writes beside them
                 if not (_is_count(theirs[k]) and _is_count(mine[k]) and _is_count(theirs.get("count"))
                         and mine[k] <= theirs[k] <= max(0, theirs["count"] - _grade.MAX_FILES_SHOWN)
-                        and (key == "lowered" or theirs[k] == max(0, theirs["count"] - _grade.MAX_FILES_SHOWN))):
+                        and theirs[k] == max(0, theirs["count"] - _grade.MAX_FILES_SHOWN)):
                     return False
             elif not _same_json(theirs[k], mine[k]):
                 return False
@@ -693,7 +702,7 @@ def _scan_stopped_on_a_file_says(doc):
         return False
 # What a finding moves: the letter and the score, the sections, the findings listed and counted. The cap, the exit, the limits sentence
 # and the banded letter follow from them, and are said only beside one of these (the limits sentences do not follow a finding).
-_FINDINGS_MEMBERS = ("letter", "score", "sections", "top_findings", "lowered", "orders")
+_FINDINGS_MEMBERS = ("letter", "state", "lines_to_read", "score", "sections", "top_findings", "orders", "unpriced")
 _FOLLOWS_THE_FINDINGS = frozenset({"banded_letter", "capped_by", "cap_sentence", "exit"})
 UNFINISHED = "cannot repeat: the scan here did not finish every file"
 
@@ -723,7 +732,11 @@ def _formula_holds(doc):
         sections, checks, scanned, ng = doc["sections"], doc["checks"], doc["scanned"], doc["not_graded"]
         scored = [x["score"] for x in sections if _is_count(x.get("score"))]
         total, with_findings, top = scanned["findings_total"], scanned["files_with_findings"], doc["top_findings"]
-        if not scored or not all(_is_count(x) for x in (total, with_findings)) or len(top) != min(_TOP_FINDINGS, total) \
+        look = doc["state"] == _grade.LOOK_FIRST
+        held = sum(x.get("state") == "scored" and not _is_count(x.get("score")) for x in sections)
+        if held and not doc["lines_to_read"]:
+            return False                  # only a line to read leaves a scored section without its score
+        if not (scored or held) or not all(_is_count(x) for x in (total, with_findings)) or len(top) != min(_TOP_FINDINGS, total) \
                 or (total == 0) != (with_findings == 0) or with_findings > total:
             return False                  # the counts say more findings than the report lists, or a count with no file behind it
         shown = [(i["file"], i["reason"]) for i in ng["files"]]
@@ -739,18 +752,27 @@ def _formula_holds(doc):
         theirs = doc["exit"]
         if not isinstance(theirs, dict) or set(theirs) != {"code", "floor", "below_floor", "incomplete", "left_out_by_flag"}:
             return False
-        critical = any(f.get("severity") == "critical" for f in top)
-        failed = any(r.get("state") == "fail" for r in checks)
+        ordered = bool(doc["orders"]["files"])      # an order to drop earlier instructions is a line to read, whatever its severity; a scan line is not
+        bad = [r for r in checks if r.get("state") == "fail"]
+        if any(not isinstance(r.get("moves_letter"), bool) or r["moves_letter"] and r.get("key") not in _grade.CHECKS_THAT_LOWER for r in bad):
+            return False                  # a check outside the table that lowers a letter is not a report the grade writes
+        failed = any(r["moves_letter"] for r in bad) or ordered and _grade.LETTER_CAUSES[("order to drop earlier instructions", "anywhere")] == "D"
+        downloads, to_read = _grade.b_causes(checks)
+        unproven = ordered or to_read or any(not r["moves_letter"] for r in bad)
         check_open = any(r.get("state") == "not_finished" for r in checks)
         counted = sum(scanned[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered"))
-        for hidden in (_hidden_sets() if cut else [()]):
+        # A section held for a line to read took no points for it: its score is full, or one failed check that does lower the letter less.
+        could = (100, 100 - _grade.CHECK_PENALTY) if failed else (100,)
+        for hidden, fill in ((h, f) for h in (_hidden_sets() if cut else [()]) for f in itertools.product(could, repeat=held)):
             rows = shown + [(f"\0hidden{n}", kind) for n, kind in enumerate(hidden)]
             files, left = _grade.not_graded_by_kind(rows)
-            want_total, banded, letter, capped_by = _grade.letter_and_cap(scored, critical, failed, bool(files or left), counted + len(left), check_open)
+            want_total, banded, letter, capped_by = _grade.letter_and_cap(scored + list(fill), False, failed, bool(files or left), counted + len(left), check_open, downloads, unproven)
             if doc["score"] != want_total or (doc["banded_letter"], doc["letter"], doc["capped_by"], doc["cap_sentence"]) != (
                     banded, letter, capped_by, _grade.CAP_SENTENCES.get(capped_by)):
                 continue
-            if theirs == _grade.exit_facts({"scanned": scanned, "checks": checks, "letter": letter}, rows, floor):
+            if doc["state"] != (_grade.LOOK_FIRST if letter is None else "letter"):
+                continue
+            if theirs == _grade.exit_facts({"scanned": scanned, "checks": checks, "letter": letter, "lines_to_read": doc.get("lines_to_read")}, rows, floor):
                 return True
         return False
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -790,7 +812,7 @@ def regrade(doc, root, patterns, grader=_grade_here):
         return _row("limit", "re-grade", "cannot repeat: " + str(why))
     except (OSError, _grade.GradeInputError):
         return _row("limit", "re-grade", "cannot repeat: the grade could not be made here from this folder")
-    said = f"report: {doc.get('letter') if doc.get('letter') in _grade.LETTER_ORDER else '?'}; here: {mine['letter']}"
+    said = f"report: {doc.get('letter') if doc.get('letter') in _grade.LETTER_ORDER else 'no letter' if doc.get('state') == _grade.LOOK_FIRST else '?'}; here: {mine['letter'] or 'no letter'}"
     unknown = sorted(k for k in doc if k not in mine and k not in _PAID_MEMBERS and k != _attest.MEMBER)
     if not unknown and not [k for k in mine if k not in doc or not _same_json(doc[k], mine[k])]:
         return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the free grade writes; "
@@ -831,6 +853,8 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
     """Compare a verified report document with a folder. Returns a Result."""
     if not isinstance(doc, dict):
         return _cannot("the report is not in the shape this tool's grade writes")
+    from .grade_inputs import folder_as_named
+    root = folder_as_named(os.fspath(root))
     if os.path.islink(root) or not os.path.isdir(root):
         return _cannot("the path is not a plain folder")
     from . import __version__

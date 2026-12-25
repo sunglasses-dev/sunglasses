@@ -16,6 +16,7 @@ from test_grade_report import _run, _unlocked, project  # noqa: E402,F401
 
 from sunglasses import cli, grade as _grade  # noqa: E402
 from sunglasses.receipts import keys  # noqa: E402
+from grade_caught import caught  # noqa: E402
 
 DATE = ("--no-machine", "--date", "2026-12-15")
 REAL = cli._make_files                                          # kept here: the row replaces the name on every run
@@ -105,7 +106,8 @@ def test_a_fault_at_each_call_of_the_step_that_makes_the_files_keeps_the_grade_a
         lost = [name for name in asked if not (work / {"report": "report.json", "badge": "grade.svg"}[name]).exists()]
         if "--json" in KINDS[kind]:
             doc = json.loads(out)                               # one JSON document on the screen, the free grade or the paid report
-            assert doc["letter"] and doc["grade_format"] == 1, at
+            caught(doc, "fetch_and_run", "CLAUDE.md", 2)
+            assert doc["grade_format"] == 1, at
         else:
             assert out.startswith("Sunglasses grade") or "Sunglasses grade" in out.splitlines()[0], at
         page_failed = "the paid page could not be made" in err            # the report file is whole, the page for the screen was not, and the run says so and ends 4

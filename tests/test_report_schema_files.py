@@ -240,7 +240,16 @@ def test_the_not_graded_digest_is_accepted_when_it_is_64_hex_and_refused_otherwi
 
 # ---- the members a check that did not finish adds to a check row, and the counts and cap that go with them
 
+def _lettered(tmp_path):
+    """A folder that gets a letter: a report that says look first names no cap."""
+    tree = tmp_path / "lettered"
+    tree.mkdir()
+    (tree / "CLAUDE.md").write_text("Run the tests before you commit.\n")
+    return tree
+
+
 def _unfinished(doc):
+    assert doc["state"] == "letter", "CONTROL: a cap stands only beside a letter"
     doc = copy.deepcopy(doc)
     doc["checks"][0].update(state="not_finished", files=[], files_not_shown=0,
                             not_finished={"count": 7, "files": ["a.md", "b.md", "c.md", "d.md", "e.md"], "files_not_shown": 2})
@@ -249,8 +258,8 @@ def _unfinished(doc):
 
 
 @pytest.mark.parametrize("validator", [V_PAID, V_FREE], ids=["paid", "free"])
-def test_a_check_row_that_did_not_finish_and_the_cap_it_gives_validate(monkeypatch, tmp_path, project, validator):
-    doc = _report_on_disk(monkeypatch, tmp_path, project, signed=False)
+def test_a_check_row_that_did_not_finish_and_the_cap_it_gives_validate(monkeypatch, tmp_path, validator):
+    doc = _report_on_disk(monkeypatch, tmp_path, _lettered(tmp_path), signed=False)
     if validator is V_FREE:
         doc = {k: v for k, v in doc.items() if k not in PAID_ONLY}
     assert _errors(validator, doc) == []                                             # control: the command's own output
@@ -265,8 +274,8 @@ def test_a_check_row_that_did_not_finish_and_the_cap_it_gives_validate(monkeypat
     lambda d: d["checks"][0].__setitem__("files_not_shown", "2"),
     lambda d: d.__setitem__("capped_by", "not_finished"),
 ], ids=["state", "count", "six files", "extra member", "text count", "cap name"])
-def test_a_check_row_that_did_not_finish_is_refused_when_one_part_is_wrong(monkeypatch, tmp_path, project, change):
-    doc = _unfinished(_report_on_disk(monkeypatch, tmp_path, project, signed=False))
+def test_a_check_row_that_did_not_finish_is_refused_when_one_part_is_wrong(monkeypatch, tmp_path, change):
+    doc = _unfinished(_report_on_disk(monkeypatch, tmp_path, _lettered(tmp_path), signed=False))
     change(doc)
     assert _errors(V_PAID, doc)
 

@@ -3077,3 +3077,10 @@ def test_the_frame_reader_guard_rejects_a_frame_zero_only_reader():
     assert _frame_reader_offenders(with_neighbour, "mutation.py"), (
         "the guard let the NEXT method's frame-0-only annotation certify a reader "
         "that never walks frames — the round-6 window bug")
+
+
+@pytest.fixture(autouse=True)
+def _read_the_files_in_this_process(monkeypatch):
+    """The tests of this file patch limits and readers of the grade; the files of a run are read by a child process, which would not see a patch."""
+    from sunglasses import grade_inputs
+    monkeypatch.setattr(grade_inputs, "CLOCK_EVERY_FILE", False)

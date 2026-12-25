@@ -14,6 +14,7 @@ from sunglasses.receipts import keys                                      # noqa
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import test_grade_report as helper                                        # noqa: E402
 from test_grade_report import project                                     # noqa: E402,F401
+from test_grade import live_run_with_scan                                  # noqa: E402
 
 DOCS = pathlib.Path(__file__).parent.parent / "docs"
 PAID = json.loads((DOCS / "report-card.schema.json").read_text())
@@ -119,8 +120,8 @@ def test_an_id_name_and_category_on_either_side_of_the_limit_give_files_that_val
     keys.init(tmp_path / "home")
     scan = _scan(tmp_path, "R" * length, name="N" * length, category="c" * length)
     report = tmp_path / "report.json"
-    free = _command(monkeypatch, tmp_path, "--from-scan", str(scan), "--no-machine", "--date", "2026-12-15", "--json", state=helper._locked())
-    said = _command(monkeypatch, tmp_path, "--from-scan", str(scan), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    free = _command(monkeypatch, tmp_path, live_run_with_scan(monkeypatch, tmp_path, scan), "--no-machine", "--date", "2026-12-15", "--json", state=helper._locked())
+    said = _command(monkeypatch, tmp_path, live_run_with_scan(monkeypatch, tmp_path, scan), "--no-machine", "--date", "2026-12-15", "--report", str(report))
     assert report.exists(), said[-400:]
     paid = json.loads(report.read_text())
     assert [e.message[:80] for e in V_PAID.iter_errors(paid)] == []
@@ -134,7 +135,7 @@ def test_an_id_with_control_characters_is_spelled_out_in_the_json_the_text_and_t
     keys.init(tmp_path / "home")
     scan = _scan(tmp_path, "GLS-\x1b[31m-X", name="bad\nname‮", category="cat\x07")
     report = tmp_path / "report.json"
-    text = _command(monkeypatch, tmp_path, "--from-scan", str(scan), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    text = _command(monkeypatch, tmp_path, live_run_with_scan(monkeypatch, tmp_path, scan), "--no-machine", "--date", "2026-12-15", "--report", str(report))
     assert "\x1b" not in text and "‮" not in text and "\x07" not in text
     body = report.read_text()
     paid = json.loads(body)
@@ -207,7 +208,7 @@ def test_a_finding_file_name_in_a_saved_scan_is_cut_and_the_report_still_validat
     long_name = "d/" * 9000 + ".mcp.json"                                               # a relative path well past the schema's own limit
     saved = _saved_scan_with_a_long_file_name(tmp_path, long_name)
     report = tmp_path / "r.json"
-    code, out, err = helper._run(monkeypatch, tmp_path, helper._unlocked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15",
+    code, out, err = helper._run(monkeypatch, tmp_path, helper._unlocked(), live_run_with_scan(monkeypatch, tmp_path, saved), "--no-machine", "--date", "2026-12-15",
                                  "--report", str(report))
     assert report.exists() and (code or 0) in (0, 1, 3), (code, err[-200:])
     doc = json.loads(report.read_text())
@@ -221,6 +222,6 @@ def test_a_finding_file_name_in_a_saved_scan_is_cut_and_the_report_still_validat
 def test_a_short_finding_file_name_is_shown_whole_and_a_control_name_with_a_tab_is_escaped_not_cut(monkeypatch, tmp_path):
     import test_grade_report as helper
     saved = _saved_scan_with_a_long_file_name(tmp_path, "a\t/.mcp.json")
-    code, out, err = helper._run(monkeypatch, tmp_path, helper._locked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15", "--json")
+    code, out, err = helper._run(monkeypatch, tmp_path, helper._locked(), live_run_with_scan(monkeypatch, tmp_path, saved), "--no-machine", "--date", "2026-12-15", "--json")
     names = [f["file"] for f in json.loads(out)["top_findings"]]
     assert names == ["a\\t/.mcp.json"]

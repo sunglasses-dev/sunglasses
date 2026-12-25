@@ -61,14 +61,25 @@ def test_with_json_a_written_report_and_a_badge_that_was_written_print_the_signe
 @pytest.mark.parametrize("name,files", [
     ("codex_never_ask", {"CLAUDE.md": CLEAN, ".codex/config.toml": 'approval_policy = "never"\n'}),
     ("codex_no_sandbox", {"CLAUDE.md": CLEAN, ".codex/config.toml": 'sandbox_mode = "danger-full-access"\n'}),
-    ("cursor_allow_every_command", {"CLAUDE.md": CLEAN, ".cursor/cli.json": json.dumps({"permissions": {"allow": ["Shell(*)"]}})}),
 ])
-def test_the_approval_settings_of_codex_and_cursor_are_judged_and_the_sentence_names_them(monkeypatch, tmp_path, name, files):
+def test_the_approval_settings_of_codex_are_judged_and_the_sentence_names_them(monkeypatch, tmp_path, name, files):
     sentence = grade.LIMIT_OTHER_TOOLS_SWITCH
-    assert "Claude Code" in sentence and "Codex" in sentence and "Cursor" in sentence and "judged" in sentence
+    assert "Claude Code" in sentence.split(" For ")[0] and "Codex" in sentence.split(" For ")[0] and "judged" in sentence
     code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(_make_folder(tmp_path / "p", files)), *DATE, "--json")
     doc = json.loads(out)
     assert doc["letter"] in ("D", "F") and sentence in doc["known_limits"], (name, doc["letter"])
+
+
+def test_cursor_allow_every_command_fails_and_the_sentence_names_cursor_as_known(monkeypatch, tmp_path):
+    # the source is the archived copy, May 13 2026, of Cursor's own permissions page: a star as the command word covers every shell command
+    sentence = grade.LIMIT_OTHER_TOOLS_SWITCH
+    fails = sentence.split(" It fails the check for key words written for ")[1].split(". ")[0]
+    assert "Cursor" in fails and "Cursor" not in grade.LIMIT_OTHER_TOOLS_LISTED
+    files = {"CLAUDE.md": CLEAN, ".cursor/cli.json": json.dumps({"permissions": {"allow": ["Shell(*)"]}})}
+    code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(_make_folder(tmp_path / "p", files)), *DATE, "--json")
+    doc = json.loads(out)
+    assert doc["letter"] in ("D", "F") and sentence in doc["known_limits"], doc["letter"]
+    assert [r for r in doc["checks"] if r["key"] == "approvals_off" and r["state"] == "fail"], doc["checks"]
 
 
 # ---- a fetch is said to be read for what it does, and the scan may note it
@@ -96,7 +107,7 @@ def test_a_config_file_cut_by_size_leaves_the_instruction_files_read_to_the_end(
     code, out, _ = _run(monkeypatch, tmp_path, _locked(), str(_make_folder(tmp_path / "p", files)), *DATE)
     line = next(l for l in out.splitlines() if "instruction file(s) and skill(s)" in l and "the scan finished" in l)
     assert "but not all of them to the end" not in line and "1 instruction file(s) and skill(s) to the end;" in line
-    assert "A config file or script read only in part is named under Not graded." in line
+    assert "Another file read only in part is named under Not graded." in line
 
 
 def test_a_config_file_that_was_read_whole_has_no_such_sentence_and_a_cut_instruction_file_keeps_its_own(monkeypatch, tmp_path):

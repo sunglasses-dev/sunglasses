@@ -7,16 +7,25 @@
   "required": [
     "grade_format",
     "letter",
+    "state",
+    "lines_to_read",
+    "lines_to_read_at",
     "score",
     "banded_letter",
     "capped_by",
     "cap_sentence",
+    "sentence_checks_move_letter",
     "sections",
     "coverage",
     "read_counts",
     "machine",
     "top_findings",
-    "lowered",
+    "unpriced",
+    "followed",
+    "not_followed",
+    "links_inside",
+    "unopened",
+    "starters_not_shown",
     "known_limits",
     "checks",
     "scanned",
@@ -30,7 +39,10 @@
     "graded_folder",
     "rule_set_digest",
     "rule_set_flags",
-    "date_given_by_hand"
+    "date_given_by_hand",
+    "starters",
+    "orders",
+    "exit"
   ],
   "properties": {
     "grade_format": {
@@ -42,11 +54,51 @@
         "B",
         "C",
         "D",
-        "F"
-      ]
+        "F",
+        null
+      ],
+      "description": "The letter. null when state is look_first."
+    },
+    "state": {
+      "enum": [
+        "letter",
+        "look_first"
+      ],
+      "description": "letter: the report gives a letter. look_first: it gives none; there are lines for a person to read, from a failed check that may not lower a letter, a plain download, a server only the folder vouches for or an order to drop earlier instructions, and letter, score, banded_letter, capped_by and cap_sentence are null, as is the score of a section that holds such a line. Pass a folder only when state is letter and the letter is one you allow; never stop only on the bad letters."
+    },
+    "lines_to_read_at": {
+      "type": "array",
+      "description": "Every line that is left for a person to read, file by file. No list here is cut.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "lines"
+        ],
+        "properties": {
+          "file": {
+            "$ref": "#/$defs/path"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "lines_to_read": {
+      "type": "integer",
+      "minimum": 0
     },
     "score": {
-      "type": "integer",
+      "type": [
+        "integer",
+        "null"
+      ],
       "minimum": 0,
       "maximum": 100
     },
@@ -56,7 +108,8 @@
         "B",
         "C",
         "D",
-        "F"
+        "F",
+        null
       ]
     },
     "capped_by": {
@@ -76,6 +129,10 @@
         "null"
       ],
       "maxLength": 300
+    },
+    "sentence_checks_move_letter": {
+      "type": "boolean",
+      "description": "False in this format: a check that reads the wording of a sentence names lines to read and gives no letter (state look_first). It lowers no letter."
     },
     "sections": {
       "type": "array",
@@ -213,14 +270,247 @@
         "$ref": "#/$defs/top_finding"
       }
     },
-    "lowered": {
+    "unpriced": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "critical",
+        "lines",
+        "lines_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "critical": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "id",
+              "line",
+              "name",
+              "severity"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "id": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "line": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "severity": {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low",
+                  "review"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "followed": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "count",
         "files",
-        "files_not_shown",
-        "in_instruction_files"
+        "files_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found_by_field": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "kind"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "kind": {
+                "enum": [
+                  "obeyed",
+                  "run_under",
+                  "carried",
+                  "named"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "starters": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "line",
+          "kind",
+          "runs",
+          "target",
+          "gate"
+        ],
+        "properties": {
+          "file": {
+            "$ref": "#/$defs/path"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "hook",
+              "folder_open_task",
+              "tool_server_start",
+              "plugin",
+              "always_on_rule",
+              "instruction_file"
+            ]
+          },
+          "runs": {
+            "enum": [
+              "by_itself",
+              "after_approval",
+              "told_to_agent",
+              "named"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "gate": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      }
+    },
+    "starters_not_shown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by_itself",
+        "after_approval",
+        "told_to_agent",
+        "named"
+      ],
+      "properties": {
+        "by_itself": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "after_approval": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "told_to_agent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "named": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "not_followed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "items",
+        "items_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items_not_shown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "what"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "what": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            }
+          }
+        }
+      }
+    },
+    "links_inside": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "files"
       ],
       "properties": {
         "count": {
@@ -229,24 +519,119 @@
         },
         "files": {
           "type": "array",
+          "maxItems": 200,
           "items": {
-            "type": "string",
-            "maxLength": 4096
+            "$ref": "#/$defs/path"
           }
+        }
+      }
+    },
+    "unopened": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "archives",
+        "files",
+        "files_not_shown"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "archives": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "installed_run": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many installed files are run or imported and are named here without limiting the letter. Present only when there is at least one."
+        },
+        "past_limit_named": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many files that are only named or linked were left past the limit on files opened by following names. Present only when there is at least one; it does not limit the letter."
         },
         "files_not_shown": {
           "type": "integer",
           "minimum": 0
         },
-        "in_instruction_files": {
-          "type": "integer",
-          "minimum": 0
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "reason",
+              "why"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/path"
+              },
+              "reason": {
+                "enum": [
+                  "too_large",
+                  "read_in_part",
+                  "past_file_limit",
+                  "past_follow_limit",
+                  "past_size_budget",
+                  "unreadable",
+                  "changed_while_read",
+                  "link_outside",
+                  "link_outside_folder",
+                  "link_broken",
+                  "link_left_out_folder",
+                  "checks_stopped",
+                  "checks_timed_out",
+                  "list_timed_out",
+                  "folder_link",
+                  "folder_unreadable",
+                  "excluded",
+                  "left_out_folder",
+                  "excluded_file",
+                  "ignore_list",
+                  "pointer_text",
+                  "submodule_empty",
+                  "submodule_list_unsure",
+                  "submodule_path_unfollowed",
+                  "submodule_empty_unsure",
+                  "check_not_finished",
+                  "names_cut",
+                  "scanner_skip",
+                  "names_cut_listed",
+                  "not_text",
+                  "settings_unreadable",
+                  "link_left_out_name"
+                ]
+              },
+              "run": {
+                "const": true,
+                "description": "Present on a row of an installed file that something runs or imports; such a row is named and does not limit the letter."
+              },
+              "front": {
+                "const": true,
+                "description": "Present on a row of a page that an order names and that is longer than the grade reads whole: its first part is judged, and its length moves no letter."
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 300,
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
+              }
+            }
+          }
         }
       }
     },
     "known_limits": {
       "type": "array",
-      "maxItems": 60,
+      "maxItems": 80,
       "items": {
         "type": "string",
         "maxLength": 1000,
@@ -446,14 +831,17 @@
                   "too_large",
                   "read_in_part",
                   "past_file_limit",
+                  "past_follow_limit",
                   "past_size_budget",
                   "unreadable",
                   "changed_while_read",
                   "link_outside",
+                  "link_outside_folder",
                   "link_broken",
                   "link_left_out_folder",
                   "checks_stopped",
                   "checks_timed_out",
+                  "list_timed_out",
                   "folder_link",
                   "folder_unreadable",
                   "excluded",
@@ -470,6 +858,7 @@
                   "scanner_skip",
                   "names_cut_listed",
                   "not_text",
+                  "settings_unreadable",
                   "link_left_out_name"
                 ]
               },
@@ -751,6 +1140,80 @@
       ]
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "look_first"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "letter": {
+            "type": "null"
+          },
+          "score": {
+            "type": "null"
+          },
+          "banded_letter": {
+            "type": "null"
+          },
+          "capped_by": {
+            "type": "null"
+          },
+          "cap_sentence": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "letter": {
+            "type": "string"
+          },
+          "score": {
+            "type": "integer"
+          },
+          "banded_letter": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "lines_to_read": {
+            "const": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sections": {
+            "items": {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "scored"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "score": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "date": {
       "type": "string",
@@ -780,11 +1243,40 @@
         "lines"
       ],
       "properties": {
+        "moves_letter_lines": {
+          "$ref": "#/$defs/lines",
+          "description": "On a failed check: which of these lines move the letter. The others are lines to read."
+        },
         "file": {
           "$ref": "#/$defs/path"
         },
         "lines": {
           "$ref": "#/$defs/lines"
+        },
+        "acts": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "line",
+              "words"
+            ],
+            "properties": {
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "words": {
+                "type": "string",
+                "maxLength": 600,
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1070,7 +1562,8 @@
             "secret_sent_out",
             "fetch_and_run",
             "approvals_off",
-            "writes_other_agent_config"
+            "writes_other_agent_config",
+            "code_takes_secrets"
           ]
         },
         "name": {
@@ -1083,6 +1576,7 @@
         "state": {
           "enum": [
             "pass",
+            "may",
             "fail",
             "not_run",
             "no_file",
@@ -1111,6 +1605,8 @@
           "type": "integer",
           "minimum": 0
         },
+        "not_read_language": {"type": "object", "additionalProperties": false, "required": ["count", "files", "run"], "properties": {"count": {"type": "integer", "minimum": 1}, "files": {"type": "array", "items": {"type": "string"}}, "run": {"type": "integer", "minimum": 0}}},
+        "vouched": {"type": "object", "additionalProperties": false, "required": ["count", "lines"], "properties": {"count": {"type": "integer", "minimum": 1}, "lines": {"type": "array", "maxItems": 10, "items": {"type": "object", "additionalProperties": false, "required": ["file", "line", "kind", "host"], "properties": {"file": {"type": "string"}, "line": {"type": "integer", "minimum": 1}, "kind": {"enum": ["model", "key"]}, "host": {"type": "string", "maxLength": 253}}}}}},
         "not_finished": {
           "type": "object",
           "additionalProperties": false,
@@ -1134,6 +1630,24 @@
             "files_not_shown": {
               "type": "integer",
               "minimum": 0
+            },
+            "kinds": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "run_under",
+                "carried"
+              ],
+              "properties": {
+                "run_under": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "carried": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
             }
           }
         },
@@ -1154,6 +1668,10 @@
         },
         "note_lines_at_least": {
           "type": "boolean"
+        },
+        "moves_letter": {
+          "type": "boolean",
+          "description": "On a failed check: true when this failure may lower the letter, false when its lines are only to be read."
         }
       }
     },
@@ -1176,7 +1694,8 @@
             "secret_sent_out",
             "fetch_and_run",
             "approvals_off",
-            "writes_other_agent_config"
+            "writes_other_agent_config",
+            "code_takes_secrets"
           ]
         },
         "name": {
@@ -1479,8 +1998,12 @@
       "properties": {
         "key": {
           "enum": [
+            "hidden_text",
+            "secret_sent_out",
             "fetch_and_run",
-            "approvals_off"
+            "approvals_off",
+            "writes_other_agent_config",
+            "code_takes_secrets"
           ]
         },
         "name": {

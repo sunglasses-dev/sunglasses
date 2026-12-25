@@ -21,19 +21,13 @@ from test_grade_report import project                                     # noqa
 from sunglasses import attest, cli, report_date                           # noqa: E402
 from sunglasses.receipts import keys                                      # noqa: E402
 
-CASES = [pytest.param(False, False, id="clock-live"), pytest.param(True, False, id="typed-live"),
-         pytest.param(False, True, id="clock-saved"), pytest.param(True, True, id="typed-saved")]
+CASES = [pytest.param(False, False, id="clock-live"), pytest.param(True, False, id="typed-live")]
 
 
 def _args(tmp_path, project, by_hand, saved):
-    base = ["--from-scan", str(_saved(tmp_path))] if saved else [str(project)]
+    assert not saved                                  # the command grades no saved scan; old documents are read by the tests of verify
+    base = [str(project)]
     return base + ["--no-machine"] + (["--date", "2026-12-15"] if by_hand else [])
-
-
-def _saved(tmp_path):
-    path = tmp_path / "saved.json"
-    path.write_text(json.dumps(test_grade._scan((test_grade.FILE_OF["mcp_servers"], [("M-1", "low")]))))
-    return path
 
 
 @pytest.mark.parametrize("by_hand,saved", CASES)

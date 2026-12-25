@@ -18,8 +18,10 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from test_grade_report import _run, _locked, _unlocked, project            # noqa: E402,F401
+import test_grade                                                           # noqa: E402
 from sunglasses import __version__, licence, packfile                       # noqa: E402
 from sunglasses.receipts import keys, wire                                  # noqa: E402
+from grade_caught import caught  # noqa: E402
 
 ARGS = ("--no-machine", "--date", "2026-12-15")
 STORED = pathlib.Path(__file__).parent / "fixtures" / "free_grade_base.txt"
@@ -87,6 +89,7 @@ def test_the_free_text_stays_the_stored_text_when_a_report_is_asked_for_and_none
 def test_the_free_json_is_the_stored_json_byte_for_byte_with_and_without_a_report_asked_for(monkeypatch, tmp_path, project):
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--json")
     assert out == expected_json()
+    caught(json.loads(out), "fetch_and_run", "CLAUDE.md", 2)                    # the stored bytes hold no letter and the failed line
     code, out, err = _run(monkeypatch, tmp_path, _locked(), str(project), *ARGS, "--json", "--report", str(tmp_path / "r.json"))
     assert code == 4 and out == expected_json_exit_4("report")                  # the one thing that moved is the exit member, not one byte of the grade
 
@@ -136,16 +139,16 @@ def _saved_scan(tmp_path):
 def test_the_whole_command_starts_no_process_and_makes_no_connection_signed(monkeypatch, tmp_path, guarded):
     keys.init(tmp_path / "home")
     report, saved = tmp_path / "r.json", _saved_scan(tmp_path)
-    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), test_grade.live_run_with_scan(monkeypatch, tmp_path, saved), "--no-machine", "--date", "2026-12-15", "--report", str(report))
     assert (code or 0) in (0, 1, 3) and "attestation" in json.loads(report.read_text()) and guarded == []
 
 
 def test_the_whole_command_starts_no_process_and_makes_no_connection_unsigned_and_locked(monkeypatch, tmp_path, guarded):
     saved = _saved_scan(tmp_path)
-    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15",
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), test_grade.live_run_with_scan(monkeypatch, tmp_path, saved), "--no-machine", "--date", "2026-12-15",
                           "--report", str(tmp_path / "a.json"))
     assert (code or 0) in (0, 1, 3) and "unsigned" in json.loads((tmp_path / "a.json").read_text())
-    code, out, err = _run(monkeypatch, tmp_path, _locked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15",
+    code, out, err = _run(monkeypatch, tmp_path, _locked(), test_grade.live_run_with_scan(monkeypatch, tmp_path, saved), "--no-machine", "--date", "2026-12-15",
                           "--report", str(tmp_path / "b.json"))
     assert code == 4 and guarded == []
 
@@ -167,7 +170,10 @@ def test_on_a_live_folder_exactly_one_child_starts_the_scan_of_the_staged_copy_a
     code, out, err = _run(monkeypatch, tmp_path, _unlocked(), str(project), *ARGS, "--report", str(tmp_path / "r.json"))
     assert (code or 0) in (0, 1, 3) and (tmp_path / "r.json").exists()
     prefix = _launch.child_argv("sunglasses")
-    assert len(started) == 1, started                                          # one child, not "some children of a known kind"
+    clock = [a for a in started if a[:len(prefix)] != prefix]                  # the one isolated interpreter that reads the files of the run, under a deadline (grade_clock)
+    started = [a for a in started if a[:len(prefix)] == prefix]
+    assert len(started) == 1, started                                          # one child starts the scan, not "some children of a known kind"
+    assert len(clock) <= 1 and all(a[1:4] == ["-I", "-S", "-B"] for a in clock), clock
     argv = started[0]
     assert argv[:len(prefix)] == prefix and argv[len(prefix):len(prefix) + 2] == ["scan", "--dir"] and argv[-1] == "--json"
     assert len(argv) == len(prefix) + 4 and argv[0] == sys.executable
@@ -258,17 +264,17 @@ def test_a_good_licence_with_a_refused_pack_gives_the_free_grade_and_exit_4_and_
     assert len(err.strip().splitlines()) == 1 and "no report was written" in err
 
 
-# ---- the whole command through the REAL licence and pack loader, under the same guard (a saved scan: no child may start at all)
+# ---- the whole command through the REAL licence and pack loader, under the same guard (chosen findings: no child may start at all)
 
 def _saved_run(monkeypatch, tmp_path, saved, report):
-    """Like `_plain_run` for a saved scan: the real loader reads the paid folder, and nothing is replaced."""
+    """Like `_plain_run` for chosen findings: the real loader reads the paid folder, and nothing is replaced."""
     import io
     from sunglasses import cli
     monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path / "home"))
     out, err = io.StringIO(), io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stderr", err)
-    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", "--from-scan", str(saved), *ARGS, "--report", str(report)])
+    monkeypatch.setattr(sys, "argv", ["sunglasses", "grade", test_grade.live_run_with_scan(monkeypatch, tmp_path, saved), *ARGS, "--report", str(report)])
     try:
         code = cli.main()
     except SystemExit as exc:
@@ -324,23 +330,22 @@ def _scored_and_lowered_scan(tmp_path):
     return path
 
 
-def test_one_real_command_with_scored_and_lowered_findings_keeps_the_grade_and_publishes_exactly_the_scored_set(monkeypatch, tmp_path):
+def test_one_real_command_with_scored_and_lowered_findings_keeps_the_grade_and_publishes_the_scored_set_in_the_paid_view(monkeypatch, tmp_path):
     keys.init(tmp_path / "home")
     saved = _scored_and_lowered_scan(tmp_path)
-    _, free_json, _ = _run(monkeypatch, tmp_path, _locked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15", "--json")
+    _, free_json, _ = _run(monkeypatch, tmp_path, _locked(), test_grade.live_run_with_scan(monkeypatch, tmp_path, saved), "--no-machine", "--date", "2026-12-15", "--json")
     free = json.loads(free_json)
     report = tmp_path / "r.json"
-    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), "--from-scan", str(saved), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    code, out, err = _run(monkeypatch, tmp_path, _unlocked(), test_grade.live_run_with_scan(monkeypatch, tmp_path, saved), "--no-machine", "--date", "2026-12-15", "--report", str(report))
     paid = json.loads(report.read_text())
     assert (paid["letter"], paid["score"]) == (free["letter"], free["score"])                      # the paid grade is the free grade
     scored = {(f["id"], f["severity"]) for f in free["top_findings"]}
     assert scored == {("A-1", "critical"), ("M-1", "high"), ("M-2", "low")}                          # the lowered two never entered the score
     assert {(f["id"], f["severity"]) for f in paid["findings_all"]} == scored and paid["findings_not_shown"] == 0
-    assert paid["lowered"] == free["lowered"] and paid["lowered"]["count"] == 2
-    for name in ("A-1", "M-1", "M-2"):
+    assert paid["unpriced"] == free["unpriced"] and paid["unpriced"]["count"] == 5          # the lowered two are lines to look at with the other three
+    assert {e["id"] for e in paid["unpriced"]["lines"] if e["severity"] == "review"} == {"A-2", "M-3"}
+    for name in ("A-1", "M-1", "M-2", "A-2", "M-3"):
         assert name in out
-    for name in ("A-2", "M-3"):
-        assert name not in out and name not in report.read_text()
 
 
 def test_the_same_row_sees_a_lowered_finding_that_is_scored_instead(monkeypatch, tmp_path):
@@ -350,7 +355,7 @@ def test_the_same_row_sees_a_lowered_finding_that_is_scored_instead(monkeypatch,
     path = tmp_path / "scored.json"
     path.write_text(json.dumps(test_grade._scan((test_grade.FILE_OF["mcp_servers"], [("M-1", "high"), ("M-3", "medium")]))))
     report = tmp_path / "r.json"
-    _run(monkeypatch, tmp_path, _unlocked(), "--from-scan", str(path), "--no-machine", "--date", "2026-12-15", "--report", str(report))
+    _run(monkeypatch, tmp_path, _unlocked(), test_grade.live_run_with_scan(monkeypatch, tmp_path, path), "--no-machine", "--date", "2026-12-15", "--report", str(report))
     assert {f["id"] for f in json.loads(report.read_text())["findings_all"]} == {"M-1", "M-3"}
 
 

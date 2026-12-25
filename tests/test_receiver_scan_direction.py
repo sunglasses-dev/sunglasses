@@ -89,7 +89,8 @@ def test_a_member_the_scan_cannot_change_or_a_better_value_is_a_difference_in_a_
 def _holds_together(doc):
     """Write the members that follow from the findings the way the grade writes them, from what the report itself now says."""
     grade = receiver_check._grade
-    scores = [x["score"] for x in doc["sections"] if isinstance(x.get("score"), int)]
+    # a section held for a line to read shows no score and counts in the total with its full one
+    scores = [x["score"] if isinstance(x.get("score"), int) else 100 for x in doc["sections"] if x.get("state") == "scored"]
     doc["score"] = (2 * sum(scores) + len(scores)) // (2 * len(scores))
     banded = grade._band(doc["score"])
     caps = [("failed_check", grade.CAP_CRITICAL)] if any(r["state"] == "fail" for r in doc["checks"]) else []
@@ -137,7 +138,8 @@ def test_a_value_the_rest_of_the_folder_could_hold_is_a_limit_only_in_a_partial_
 NOT_TOGETHER = {
     "the score lowered": lambda d: d.update(score=d["score"] - 1),
     "the letter lowered": lambda d: d.update(letter=_worse(d["letter"])),
-    "a section's score lowered": lambda d: d.update(sections=[dict(x, score=x["score"] - 1) if isinstance(x.get("score"), int) else x for x in d["sections"]]),
+    # by two: this folder shows one score only, and one point off one of two does not move the rounded total
+    "a section's score lowered": lambda d: d.update(sections=[dict(x, score=x["score"] - 2) if isinstance(x.get("score"), int) else x for x in d["sections"]]),
     "one more finding counted, none listed": lambda d: d.update(scanned=dict(d["scanned"], findings_total=d["scanned"]["findings_total"] + 1)),
     "more files named as not finished, written to hold together (the other direction: the signer's own scan stopped)": lambda d: (
         d.update(scanned=dict(d["scanned"], files_incomplete=d["scanned"]["files_incomplete"] + 2)), _holds_together(d)),

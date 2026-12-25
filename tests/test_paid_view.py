@@ -37,9 +37,9 @@ def pack():
 
 
 def _free():
-    names = [("hidden_text", "Hidden text"), ("secret_sent_out", "A secret sent out"),
-             ("fetch_and_run", "Fetch and run"), ("approvals_off", "Approvals switched off"),
-             ("writes_other_agent_config", "Writes into another agent's config")]
+    names = [("hidden_text", "Hidden, concealing or overriding orders"), ("secret_sent_out", "An order or a setting that sends a secret out"),
+             ("fetch_and_run", "Fetch and run"), ("approvals_off", "An order or a setting to switch approvals off"),
+             ("writes_other_agent_config", "An order to write into another agent's config")]
     checks = []
     for key, name in names:
         failed = key in ("fetch_and_run", "approvals_off")
@@ -206,7 +206,9 @@ def test_a_note_gets_its_fix_text_when_the_pack_has_a_row_for_it(pack):
     assert (item["key"], item["fix_key"]) == ("fetch_and_run", "instructions_skills.note_fetch_and_run")
     assert item["files"] == [{"file": "CLAUDE.md", "lines": [7]}] and item["fix"]["title"].startswith("Fix ")
     text = paid_view.render_text(doc)
-    assert "Notes (the letter does not move)" in text and "Fetch and run: CLAUDE.md line 7" in text
+    assert "\nNotes\n" in text and "Fetch and run (the letter does not move): CLAUDE.md line 7" in text
+    text = paid_view.render_text(dict(doc, letter=None))                    # a plain download with no other cause: there is no letter to move
+    assert "Fetch and run (no letter until it is read): CLAUDE.md line 7" in text
 
 
 def test_a_note_with_no_row_in_the_pack_adds_nothing(pack):
@@ -279,7 +281,7 @@ def test_a_name_already_in_display_form_is_not_written_twice(pack):
 
 def test_the_fix_texts_go_above_the_limits_heading_the_free_page_has_now_and_the_older_one(pack):
     doc = paid_view.build(_free(), pack)
-    for heading in ("What this letter does not cover", "Known limits"):
+    for heading in ("What this report does not cover", "Known limits"):
         free = f"Sunglasses grade  D\n\n{heading}\n  - one\n\nResult of an automated scan on 2026-12-15.\n"
         text = paid_view.render_text(doc, free_text=free)
         assert text.index("Fix texts from pack") < text.index(heading) < text.index("Result of an automated scan")
@@ -323,7 +325,7 @@ def _unfinished(free, files=("a.md", "b.md"), more=0):
 
 def test_a_check_that_did_not_finish_is_named_on_the_page_and_is_not_called_a_pass(pack):
     text = paid_view.render_text(paid_view.build(_unfinished(_free(), more=3), pack))
-    assert "Checks that did not finish" in text and "Hidden text: a.md, b.md and 3 more file(s)" in text
+    assert "Checks that did not finish" in text and "Hidden, concealing or overriding orders: a.md, b.md and 3 more file(s)" in text
     assert "is not a pass" in text
     assert "Nothing in this run needs a fix text" not in text
 

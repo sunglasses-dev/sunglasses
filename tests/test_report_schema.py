@@ -141,14 +141,14 @@ def test_the_date_zone_is_named_and_is_the_one_the_grade_writes(report):
     assert _errors(report)                         # the member is required
 
 
-def test_the_lowered_list_carries_how_many_files_it_leaves_out(report):
-    assert report["lowered"]["files_not_shown"] == 0 and _errors(report) == []
-    report["lowered"]["files_not_shown"] = 7
+def test_the_lines_to_look_at_carry_how_many_lines_they_leave_out(report):
+    assert report["unpriced"]["lines_not_shown"] == 0 and _errors(report) == []
+    report["unpriced"]["lines_not_shown"] = 7
     assert _errors(report) == []
     for bad in (-1, "7", 1.5, None):
-        report["lowered"]["files_not_shown"] = bad
+        report["unpriced"]["lines_not_shown"] = bad
         assert _errors(report), bad
-    del report["lowered"]["files_not_shown"]
+    del report["unpriced"]["lines_not_shown"]
     assert _errors(report)
 
 

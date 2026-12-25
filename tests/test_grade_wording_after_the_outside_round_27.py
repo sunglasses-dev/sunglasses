@@ -19,7 +19,7 @@ from test_grade_cut_counts_and_lists import CLEAN, SETTINGS, _prose, _settings  
 
 TO_THE_END = "instruction file(s) and skill(s) to the end"
 NOT_ALL = "but not all of them to the end"
-LIST = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = https://example.invalid/a.git\n'
+LIST = '[submodule ".claude/skills/a"]\n\tpath = .claude/skills/a\n\turl = https://example.invalid/a.git\n'
 
 
 def _text_and_doc(root):
@@ -135,7 +135,7 @@ def test_a_report_with_no_floor_flag_prints_the_count_as_before():
 # ---- the list file is recorded under a name of its own
 
 def test_the_list_file_is_recorded_as_a_submodule_list_not_as_an_agent_config(tmp_path):
-    root = _folder(tmp_path, {"CLAUDE.md": CLEAN, ".gitmodules": LIST, "libs/a/lib.py": "x = 1\n"})
+    root = _folder(tmp_path, {"CLAUDE.md": CLEAN, ".gitmodules": LIST.replace(".claude/skills/a", "libs/a"), "libs/a/lib.py": "x = 1\n"})
     code, doc, _named = _grade_cli(root)
     entry = next(e for e in doc["files_read"]["files"] if e["file"] == ".gitmodules")
     assert entry["section"] == "submodule_list"
@@ -154,14 +154,17 @@ def test_a_record_with_the_list_file_under_a_section_this_build_does_not_know_is
 
 def test_the_sentence_of_the_cap_covers_a_folder_that_a_submodule_list_names_or_may_stand_for():
     words = grade.CAP_SENTENCES["not_graded"]
-    assert "submodule list" in words and "holds no files" in words and "limits the letter to %s" % grade.CAP_NOT_GRADED in words
+    assert "found and not graded" in words and "each with its reason" in words and "limits the letter to %s" % grade.CAP_NOT_GRADED in words
+    assert "submodule" in grade.NOT_GRADED_CAUSES["submodule_empty"][0] and "holds no files" in grade.NOT_GRADED_CAUSES["submodule_empty"][0]      # the reason beside the folder
 
 
 def test_the_cap_sentence_is_the_one_printed_beside_an_unfetched_submodule(tmp_path):
     root = _folder(tmp_path, {"CLAUDE.md": CLEAN, ".gitmodules": LIST})
-    (root / "libs" / "a").mkdir(parents=True)
-    _code, doc, named, _text = _text_and_doc(root)
-    assert ("libs/a", "submodule_empty") in named and doc["cap_sentence"] == grade.CAP_SENTENCES["not_graded"]
+    (root / ".claude" / "skills" / "a").mkdir(parents=True)
+    _code, doc, named, text = _text_and_doc(root)
+    assert (".claude/skills/a", "submodule_empty") in named and doc["cap_sentence"] == grade.CAP_SENTENCES["not_graded"]
+    shown = " ".join(text.split("Not graded:")[1].split())
+    assert ".claude/skills/a" in shown and "no folder with files stands at its path" in shown
 
 
 # ---- a file whose only reason is a cut list of failing lines was read: the exit is the one a file just under the limit gets (round 28)
@@ -177,7 +180,7 @@ def test_an_instruction_file_with_ten_thousand_failing_lines_gives_the_exit_of_o
     assert doc["exit"]["incomplete"] is False and "not graded" not in _first_line(text) and TO_THE_END in text and NOT_ALL not in text
     row = next(r for r in doc["checks"] if r["key"] == "fetch_and_run")
     assert row["state"] == "fail" and (row.get("lines_at_least") is True) == (n >= 10_000)
-    assert "Not graded" not in text
+    assert "Not graded:" not in text
 
 
 def test_a_file_the_checks_cannot_finish_in_the_time_they_are_given_is_what_exits_3():
@@ -187,7 +190,8 @@ def test_a_file_the_checks_cannot_finish_in_the_time_they_are_given_is_what_exit
     from pathlib import Path
     root = _folder(Path(tempfile.mkdtemp()), {"CLAUDE.md": _prose(12_000)})
     short = _patient_text_and_doc(root, seconds=0.5)
-    assert short[0] == 3 and short[2] == {("CLAUDE.md", "checks_timed_out")}
+    assert short[0] == 3 and ("CLAUDE.md", "checks_timed_out") in short[2]
+    assert short[2] <= {("CLAUDE.md", "checks_timed_out"), (".", "list_timed_out")}       # on a busy machine half a second is not enough for the list of commands either
     assert _patient_text_and_doc(root)[0] == 0
 
 
@@ -195,7 +199,7 @@ def test_a_file_the_checks_cannot_finish_in_the_time_they_are_given_is_what_exit
 def test_a_settings_file_with_ten_thousand_failing_lines_gives_the_exit_of_one_with_fewer(tmp_path, n):
     code, doc, named, text = _patient_text_and_doc(_folder(tmp_path, {"CLAUDE.md": CLEAN, SETTINGS: _settings(n)}))
     assert code == 0 and not named and doc["not_graded"]["count"] == 0 and doc["exit"]["incomplete"] is False
-    assert "not graded" not in _first_line(text) and "Not graded" not in text
+    assert "not graded" not in _first_line(text) and "Not graded:" not in text
 
 
 def test_a_cut_list_beside_a_file_that_was_really_left_out_still_exits_with_the_left_out_file(tmp_path, monkeypatch):

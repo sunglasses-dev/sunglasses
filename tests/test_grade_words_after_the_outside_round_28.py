@@ -15,7 +15,7 @@ from sunglasses import grade, grade_inputs as gi  # noqa: E402
 from test_grade_agent_places import HONEST, _folder, _grade_cli  # noqa: E402
 
 REFUSED = '[submodule "s"]\n\tpath = libs\\141\n'                  # a section git reads and this reader does not take: the list is named, no path is read from it
-PLAIN = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = https://example.invalid/a.git\n'
+PLAIN = '[submodule ".claude/skills/a"]\n\tpath = .claude/skills/a\n\turl = https://example.invalid/a.git\n'
 SKIPPED_SENTENCE = grade.LIMIT_FILES_SKIPPED
 OLD_WORDS = "named and " + "not " + "re" + "ad"              # the words this round took out of the reason
 
@@ -29,7 +29,7 @@ def _doc_text(root):
 
 def test_the_cap_sentence_names_a_list_the_grade_is_unsure_of():
     sentence = grade.CAP_SENTENCES["not_graded"]
-    assert "a submodule list this grade is unsure of, or one that names a path it cannot follow, was named" in sentence and sentence.endswith("limits the letter to D.")
+    assert "found and not graded, or not graded in full (listed below under Not graded, each with its reason)" in sentence and sentence.endswith("limits the letter to D.")
 
 
 def test_a_refused_list_alone_gives_d_exit_three_and_that_cap_sentence(tmp_path):
@@ -88,8 +88,8 @@ def test_the_words_for_a_submodule_path_say_no_folder_with_files_stands_there():
 
 
 def test_a_plain_file_at_the_path_is_named_and_not_called_a_folder_that_holds_no_files(tmp_path):
-    _code, doc, named, text = _doc_text(_folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": PLAIN, "libs/a": "not a folder\n"}))
-    assert ("libs/a", "submodule_empty") in named and "no folder with files stands at its path" in text and "holds no files here" not in text
+    _code, doc, named, text = _doc_text(_folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": PLAIN, ".claude/skills/a": "not a folder\n"}))
+    assert (".claude/skills/a", "submodule_empty") in named and "no folder with files stands at its path" in text and "holds no files here" not in text
 
 
 # ---- C28-7: a very long path in the list is printed cut, as other long names are
@@ -97,8 +97,8 @@ def test_a_plain_file_at_the_path_is_named_and_not_called_a_folder_that_holds_no
 def test_a_path_of_ninety_thousand_characters_is_printed_cut_on_the_page_and_in_the_json(tmp_path):
     long_path = "a" * 90_001
     code, doc, _named, text = _doc_text(_folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": '[submodule "s"]\n\tpath = %s\n' % long_path}))
-    assert code == 3 and all(len(line) < 1000 for line in text.splitlines())
-    names = [e["file"] for e in doc["not_graded"]["files"]]
+    assert code == 0 and all(len(line) < 1000 for line in text.splitlines())          # a path of a plain folder is listed apart, and cut the same
+    names = [e["file"] for e in doc["unopened"]["files"]]
     assert len(names) == 1 and len(names[0]) <= grade.MAX_SHOWN_PATH and names[0].endswith("…")
 
 
@@ -111,12 +111,12 @@ def test_the_limits_sentence_names_a_folder_with_only_stray_files_and_a_list_rea
 
 
 def test_a_folder_with_only_a_stray_file_grades_a_as_the_sentence_says(tmp_path):
-    code, doc, named, _text = _doc_text(_folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": PLAIN, "libs/a/stray.txt": "x\n"}))
+    code, doc, named, _text = _doc_text(_folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": PLAIN, ".claude/skills/a/stray.txt": "x\n"}))
     assert (code, doc["letter"], named) == (0, "A", set()) and grade.LIMIT_SUBMODULES in doc["known_limits"]
 
 
 def test_the_same_folder_with_nothing_in_it_is_named(tmp_path):
     root = _folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": PLAIN})
-    (root / "libs" / "a").mkdir(parents=True)
+    (root / ".claude" / "skills" / "a").mkdir(parents=True)
     code, doc, named, _text = _doc_text(root)
-    assert code == 3 and named == {("libs/a", "submodule_empty")}
+    assert code == 3 and named == {(".claude/skills/a", "submodule_empty")}

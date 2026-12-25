@@ -63,7 +63,7 @@ def test_the_page_says_how_many_lines_of_a_failing_check_it_does_not_list():
 
 def test_a_failing_check_with_every_line_listed_says_nothing_about_lines_left_out():
     doc = _fail_doc(range(1, 11))
-    assert "not shown" not in grade.render_text(doc)
+    assert "line(s) not shown" not in grade.render_text(doc)
 
 
 def test_the_page_says_how_many_lines_of_a_note_it_does_not_list():

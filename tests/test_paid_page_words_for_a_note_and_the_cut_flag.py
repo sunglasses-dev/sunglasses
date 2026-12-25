@@ -40,7 +40,7 @@ def _free(monkeypatch, tmp_path, body, budget):
 def test_one_note_line_with_no_room_is_not_a_floor_and_the_paid_page_does_not_call_it_a_failure(monkeypatch, tmp_path):
     out, report = _paid(monkeypatch, tmp_path, NOTE, 0)
     assert report["note_fixes"] and not any(f.get("lines_at_least") for f in report["note_fixes"])
-    assert "at least" not in out.split("Notes (the letter does not move)")[1] and "that failed" not in out
+    assert "at least" not in out.split("\nNotes\n")[1] and "that failed" not in out
 
 
 def test_one_failing_line_with_no_room_and_nothing_dropped_is_not_a_floor(monkeypatch, tmp_path):
@@ -53,7 +53,7 @@ def test_a_real_cut_of_note_lines_says_at_least_in_note_words_and_never_failed(m
     out, report = _paid(monkeypatch, tmp_path, NOTE * 4, 0)
     notes = [f for f in report["note_fixes"] if f.get("lines_at_least")]
     assert notes and all(f["lines_not_shown"] == 0 for f in notes)
-    part = out.split("Notes (the letter does not move)")[1]
+    part = out.split("\nNotes\n")[1]
     assert "The check noted at least these lines." in part and "that failed" not in part
 
 

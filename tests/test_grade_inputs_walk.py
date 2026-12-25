@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -56,9 +57,9 @@ def test_a_folder_link_is_never_the_start_of_a_walk(tmp_path, monkeypatch, kind)
     exclude = ("skipme",) if kind == "excluded" else ()
     staged = grade_inputs.stage_files(str(folder), str(tmp_path / "stage"), exclude=exclude)
     assert os.fspath(folder / name) not in starts
-    names = [n for n, _r in staged.not_graded]
+    names = [n for n, _r in staged.not_graded + staged.unopened]
     assert not any("outside" in n or "deep" in n for n in names), names
-    assert (name, "link_left_out_name" if kind == "pruned_name" else "folder_link") in staged.not_graded      # every link to a folder is named
+    assert (name, "link_left_out_name" if kind == "pruned_name" else "link_outside") in staged.not_graded + staged.unopened      # every link that leaves the folder is named once, whatever stands there
 
 
 def test_a_link_to_an_excluded_folder_still_counts_the_pattern_as_used(tmp_path):
@@ -118,13 +119,16 @@ def test_an_excluded_folder_with_a_part_that_cannot_be_listed_is_not_called_a_fo
     assert ("skip/locked", "folder_unreadable") in staged.not_graded and staged.unreadable >= 1
 
 
-def test_a_link_inside_an_excluded_folder_is_named_and_not_followed(tmp_path):
+def test_a_link_out_inside_an_excluded_folder_is_not_followed_and_is_the_same_whatever_stands_there(tmp_path):
     outside = _tree(tmp_path / "outside", {"CLAUDE.md": "outside\n"})
     folder = _tree(tmp_path / "f", {"CLAUDE.md": "x\n", "skip/ok.txt": "y\n"})
     os.symlink(str(outside), str(folder / "skip" / "inner"))
     staged = grade_inputs.stage_files(str(folder), str(tmp_path / "stage"), exclude=("skip",))
-    assert ("skip/inner", "folder_link") in staged.not_graded
-    assert not any("outside" in n for n, _r in staged.not_graded)
+    assert [(n, r) for n, r in staged.not_graded if r == "excluded"] == [("skip", "excluded")]
+    assert not any("outside" in n or "inner" in n for n, _r in staged.not_graded + staged.unopened)
+    shutil.rmtree(tmp_path / "outside")                      # the answer does not depend on what stands outside
+    again = grade_inputs.stage_files(str(folder), str(tmp_path / "stage2"), exclude=("skip",))
+    assert (again.not_graded, again.unopened) == (staged.not_graded, staged.unopened)
 
 
 # ---- the scan's own skips are named by file ---------------------------------------------------------------------

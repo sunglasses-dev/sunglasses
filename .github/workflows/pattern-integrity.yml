@@ -196,8 +196,9 @@ jobs:
     permissions:
       contents: read
     # A hang must fail, not wait. Set from the first hosted measurement, not
-    # from local arithmetic (ASTRA round 1); tighten once measured.
-    timeout-minutes: 150
+    # from local arithmetic; tighten once measured. Measured on
+    # run 51765228588: the same part took 84 and 121 minutes on two runners.
+    timeout-minutes: 180
     env:
       SUNGLASSES_REQUIRE_FAST: "1"
     # Four parts that together are exactly the fast suite (tests/ci_shard.py,
