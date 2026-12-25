@@ -1,4 +1,7 @@
 """One code question reads one file once: the five answers about it come from the same reading (a big file was read five times and timed out)."""
+import gc
+import hashlib
+import threading
 import time
 
 from sunglasses import grade_clock, grade_code
@@ -59,16 +62,60 @@ def test_what_a_caller_changes_is_not_kept(monkeypatch):
     assert len(reads) == 1
 
 
-def test_the_question_costs_about_one_reading(monkeypatch):
-    text = "import os\n" + "".join("def f%d(value):\n    name_%d = os.path.join(value, 'part', str(%d))\n    return name_%d\n" % (n, n, n, n) for n in range(1500))
+MANY_FUNCTIONS = "import os\n" + "".join(
+    "def f%d(value):\n    name_%d = os.path.join(value, 'part', str(%d))\n    return name_%d\n" % (n, n, n, n) for n in range(1500))
+
+
+def cost(work):
+    """What one piece of work costs this thread, with the collector off. A worker that has run thousands of tests holds millions of objects and
+    may hold threads: one full collection of those objects costs as much as several readings and lands in whichever measurement is running."""
+    on = gc.isenabled()
+    gc.disable()
+    try:
+        start = time.thread_time()
+        work()
+        return time.thread_time() - start
+    finally:
+        if on:
+            gc.enable()
+
+
+def reading_and_question(monkeypatch):
+    """(one reading, the whole question about the same file)."""
     monkeypatch.setattr(grade_code, "_KEPT", None, raising=False)
-    start = time.process_time()
-    grade_code._read_once(text, "a.py", set())
-    one = time.process_time() - start
-    start = time.process_time()
-    ask(text)
-    whole = time.process_time() - start
-    assert whole < 2.5 * one + 0.2, "one reading %.2fs, the whole question %.2fs" % (one, whole)
+    one = cost(lambda: grade_code._read_once(MANY_FUNCTIONS, "a.py", set()))
+    return one, cost(lambda: ask(MANY_FUNCTIONS))
+
+
+def about_one_reading(one, whole):
+    return whole < 2.5 * one + 0.2
+
+
+def test_the_question_costs_about_one_reading(monkeypatch):
+    one, whole = reading_and_question(monkeypatch)
+    assert about_one_reading(one, whole), "one reading %.2fs, the whole question %.2fs" % (one, whole)
+
+
+def test_the_bar_is_red_when_the_file_is_read_again_for_every_question(monkeypatch):
+    monkeypatch.setattr(grade_code, "_read", lambda text, path, hosts, printed=None, image=False:
+                        grade_code._read_file(text, path, hosts, printed, image))
+    one, whole = reading_and_question(monkeypatch)
+    assert not about_one_reading(one, whole), "one reading %.2fs, the whole question %.2fs" % (one, whole)
+
+
+def test_the_bar_charges_neither_the_collector_nor_another_thread():
+    on = []
+    cost(lambda: on.append(gc.isenabled()))
+    assert on == [False] and gc.isenabled()
+    stop = threading.Event()
+    busy = threading.Thread(target=lambda: [hashlib.sha256(bytes(1 << 20)).digest() for _ in iter(stop.is_set, True)])
+    busy.start()
+    try:
+        spent = cost(lambda: time.sleep(0.5))
+    finally:
+        stop.set()
+        busy.join()
+    assert spent < 0.1, "%.2fs" % spent
 
 
 def test_many_names_of_a_start_place_are_looked_up_quickly(monkeypatch):
