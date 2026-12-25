@@ -38,6 +38,7 @@ from . import grade_say as _say
 BY_ITSELF, AFTER_APPROVAL, TOLD_TO_AGENT, NAMED_ONLY = "by_itself", "after_approval", "told_to_agent", "named"
 MAX_ROWS = 200                      # rows printed for the whole folder; every command is followed whether or not its row is printed
 MAX_CANDIDATES = 400                # command lines read from the prose of one file
+MAX_SECOND_LOOK = 20_000            # command lines of one file that are followed, those past the limit above with them; past this they are not read
 # the ways a skill's own text writes "the folder of this skill" before a path in it; read as the folder of the file that holds the command
 _SKILL_FOLDER = re.compile(r"""["']?(?:\$\{(?:CLAUDE_)?SKILL_(?:DIR|ROOT)\}|\$(?:CLAUDE_)?SKILL_(?:DIR|ROOT)(?![A-Za-z0-9_])|\{(?:baseDir|base_dir|skillDir|skill_dir|SKILL_DIR)\}"""
                            r"""|<(?:this[ _-](?:skill(?:'s)?[ _-])?|skill[ _-])(?:dir|directory|folder|root|path)>)["']?(?=/)""", re.I)
@@ -235,7 +236,7 @@ def _always_on(rel, text):
     return False
 
 
-def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, longs=None):
+def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, longs=None, long_limit=MAX_CANDIDATES):
     """[(line number, command line, the words before it, the words after it)] for the lines of a fenced block and the code spans of a text. The words before a
     span are those of its paragraph, and of the line that opens its list; for a line of a fenced block they are None, and the words after it are the language
     the block is tagged with. `long_lines`, a list, gets the number of each line that could hold a command and is too long to be read. `intros`, a dict, gets for
@@ -245,7 +246,7 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
     held = out if longs is None else longs
 
     def room():
-        return max(0, limit + 1 - len(out) if longs is None else MAX_CANDIDATES + 1 - len(longs))        # one more than is read, so a cut is seen
+        return max(0, limit + 1 - len(out) if longs is None else long_limit + 1 - len(longs))        # one more than is read, so a cut is seen
     para, intro, tag = "", "", ""
     last, opened = "", 0
     for no, line in enumerate(text.splitlines(), 1):
@@ -501,7 +502,7 @@ def _a_name_alone(command):
     return bool(_follow._PATTERN.search(command)) or words[0].strip("\"'").lower().endswith(_follow._NEVER_A_PROGRAM)
 
 
-def _command_lines(rel, text, cap):
+def _command_lines(rel, text, cap, long_cap=MAX_CANDIDATES):
     """([(command, line, whether it is run or ordered)] of a text, how many command lines were found, the numbers of the lines too long to be read, the
     commands of the first that are ordered read and nowhere run, how many of the given ones a long line alone holds, whether long lines hold more than are
     read). A line that is run or ordered anywhere
@@ -510,11 +511,11 @@ def _command_lines(rel, text, cap):
     from .grade import is_in_a_skill          # grade imports this module's users: taken at the call
     if is_in_a_skill(rel):
         text = _SKILL_FOLDER.sub(".", text)
-    found = _prose_commands(text, cap + 1, long_lines, longs=longs)
+    found = _prose_commands(text, cap + 1, long_lines, longs=longs, long_limit=long_cap)
     lines, ran, elsewhere = {}, set(), _follow._rooted_elsewhere(text)
     short = set()
     read_now = found[:cap]
-    for index, (no, command, lead, tail) in enumerate(read_now + longs[:MAX_CANDIDATES]):
+    for index, (no, command, lead, tail) in enumerate(read_now + longs[:long_cap]):
         if command.strip() in elsewhere:          # another project's file of that name: nothing of this folder is started
             continue
         run = _run_form(command, True, tail not in _SHELL_TAGS) if lead is None else _run_form(command, False) or _ordered(lead, tail)
@@ -526,7 +527,7 @@ def _command_lines(rel, text, cap):
         if index < len(read_now):
             short.add(command)
     reads = {command for command, (_no, run) in lines.items() if run and command not in ran}
-    return [(command, no, run) for command, (no, run) in lines.items()], len(found), long_lines, reads, len(lines) - len(short), len(longs) > MAX_CANDIDATES
+    return [(command, no, run) for command, (no, run) in lines.items()], len(found), long_lines, reads, len(lines) - len(short), len(longs) > long_cap
 
 
 def _long_line_note(long_lines):
@@ -534,16 +535,52 @@ def _long_line_note(long_lines):
             % (MAX_PROSE_LINE_CHARS, long_lines[0], " and %d more" % (len(long_lines) - 1) if long_lines[1:] else ""))
 
 
-def page_orders(rel, text, resolver, budget, long_orders=None):
+def cut_lines(rel, text, cap):
+    """(the command lines of a text that the limit on listed lines left out, each as (command, run or ordered, only a long line gives it), whether there are
+    more than are followed). The limit cuts what is listed: these are followed like the others, after them."""
+    first = {command for command, _no, _run in _command_lines(rel, text, cap)[0]}
+    lines, found, _long, _reads, of_long, long_cut = _command_lines(rel, text, MAX_SECOND_LOOK, MAX_SECOND_LOOK)
+    start_of_long = len(lines) - of_long
+    return ([(command, run, number >= start_of_long) for number, (command, _no, run) in enumerate(lines) if command not in first],
+            found > MAX_SECOND_LOOK or long_cut)
+
+
+def cut_root(rel, number, command, run, long, listing, resolver):
+    """The follow root of one line past the limit on listed lines, or None when it leads to no file. It is followed as a listed line of its file is; `listing`
+    is a file whose lines give rows."""
+    named, asked = not run, command
+    if listing:
+        asked = command if run else _named_words(command)
+        named = not run or _a_name_alone(command)
+    elif run:
+        named = _a_name_alone(command)
+    key = "%s#starter%d%s" % (rel, number, _follow.LATE if long else "")
+    if (listing or run) and _runs_a_file(rel, asked, resolver):
+        return (key + (_follow.NAMED if named else ""), _follow.COMMAND_KIND, asked)
+    if run and _follow.names_a_file_not_opened(resolver, command, rel):
+        return (key, _follow.COMMAND_KIND, command)          # followed so the file is listed as left out
+    return None
+
+
+_NOT_FOLLOWED_WORDS = "more than %d command lines in this file; the ones past that are not read" % MAX_SECOND_LOOK
+
+
+def page_orders(rel, text, resolver, budget, long_orders=None, past=None):
     """What the lines of a followed page run, read as in an agent file: ([(command, only named)], lines read, notes). No row is listed for them. `long_orders`, a
-    list, gets the ones only a long line gives, which are then not in the first list."""
+    list, gets the ones only a long line gives, which are then not in the first list. `past`, a list, gets (text, limit) when the limit left lines out, and
+    None when there are more than are followed."""
     cap = max(0, min(MAX_CANDIDATES, budget))
     lines, found, long_lines, _reads, of_long, long_cut = _command_lines(rel, text, cap)
     notes = [_long_line_note(long_lines)] if long_lines else []
     if long_cut or (found > cap and cap == MAX_CANDIDATES):
-        notes.append("more than %d command lines in this file; the ones past that are not read" % MAX_CANDIDATES)
+        notes.append("more than %d command lines in this file; the ones past that are not listed" % MAX_CANDIDATES)
     if found > cap and cap < MAX_CANDIDATES:
-        notes.append("the limit on command lines read for the whole folder was reached; the ones past it in this file are not read")
+        notes.append("the limit on command lines listed for the whole folder was reached; the ones past it in this file are not listed")
+    if past is not None and (long_cut or found > cap):
+        past.append((text, cap))
+        if found > MAX_SECOND_LOOK:
+            past.append(None)
+            notes.append(_NOT_FOLLOWED_WORDS)
     short, long_only = ([(command, _a_name_alone(command)) for command, _no, run in part
                          if run and (_runs_a_file(rel, command, resolver) or _follow.names_a_file_not_opened(resolver, command, rel))]
                         for part in (lines[:len(lines) - of_long], lines[len(lines) - of_long:]))
@@ -702,7 +739,7 @@ def _mcp_approved(texts, mcp_rel, name):
     return None
 
 
-def starters(roots, tasks, resolver, judged=None):
+def starters(roots, tasks, resolver, judged=None, later=None, over=None):
     """(rows, follow roots, names not followed).
 
     roots     [(relative path, kind, text)] of the obeyed and run-under files the path rules named
@@ -710,6 +747,8 @@ def starters(roots, tasks, resolver, judged=None):
     rows      [(file, line, kind, runs, target, gate)], the kinds of TABLE, each file by its fields
     follow roots   [(name, COMMAND_KIND, command line)] for the rows whose target is not already followed through its own file
     judged    a list that gets (file, line, command) of every listed row that holds a command: the checks read each one
+    later     a list that gets (file, text, limit, whether its lines give rows) for each file a limit on listed lines cut
+    over      a list that gets each file with more command lines than are followed
     """
     judged = [] if judged is None else judged
     rows, extra, notes = [], [], []
@@ -721,15 +760,24 @@ def starters(roots, tasks, resolver, judged=None):
     texts = {rel.lower(): text for rel, _kind, text in roots}
     others = []                                                       # obeyed files that give no row
 
+    cut_now = []                                                       # (file, text, limit) of the same file when the limit on listed lines cut it
+
     def command_lines(rel, text):
         """_command_lines of a text within the two limits on command lines; what is cut is said."""
         nonlocal cut_by_total
         cap = max(0, min(MAX_CANDIDATES, budget[0]))
         lines, found, long_lines, reads, of_long, long_cut = _command_lines(rel, text, cap)
         if long_cut or (found > cap and cap == MAX_CANDIDATES):
-            notes.append((rel, "more than %d command lines in this file; the ones past that are not read" % MAX_CANDIDATES))
+            notes.append((rel, "more than %d command lines in this file; the ones past that are not listed" % MAX_CANDIDATES))
         if found > cap and cap < MAX_CANDIDATES:
             cut_by_total = True
+        cut_now.clear()
+        if later is not None and (long_cut or found > cap):
+            cut_now.append((rel, text, cap))
+            if found > MAX_SECOND_LOOK:
+                notes.append((rel, _NOT_FOLLOWED_WORDS))
+                if over is not None:
+                    over.append(rel)
         if long_lines:
             notes.append((rel, _long_line_note(long_lines)))
         budget[0] -= len(lines) - of_long
@@ -779,6 +827,7 @@ def starters(roots, tasks, resolver, judged=None):
                         extra.append((root(rel, command) + ("" if run else _follow.NAMED), _follow.COMMAND_KIND, asked))
                     elif run and _follow.names_a_file_not_opened(resolver, command, rel):
                         extra.append((root(rel, command), _follow.COMMAND_KIND, command))          # followed so the file is listed as left out
+                later.extend(job + (True,) for job in cut_now) if later is not None else None
             elif kind == "obeyed":
                 others.append((rel, text))
     for rel, text in others:                                        # a skill, a command or an agent file: what its lines run is followed; no row is listed
@@ -786,6 +835,7 @@ def starters(roots, tasks, resolver, judged=None):
         for command, _no, run in command_lines(rel, text):
             if run and (_runs_a_file(rel, command, resolver) or _follow.names_a_file_not_opened(resolver, command, rel)):
                 extra.append((root(rel, command) + (_follow.NAMED if _a_name_alone(command) else ""), _follow.COMMAND_KIND, command))
+        later.extend(job + (False,) for job in cut_now) if later is not None else None
     for rel, text in tasks:
         for line, commands in _task_rows(rel, text):
             if commands is None:
@@ -796,7 +846,7 @@ def starters(roots, tasks, resolver, judged=None):
                 judged.extend((rel, line, c) for c in commands)
                 extra.extend((f"{rel}#starter{len(extra) + i}", _follow.COMMAND_KIND, c) for i, c in enumerate(commands))
     if budget[0] <= 0 or cut_by_total:
-        notes.append((".", "more command lines in rule and instruction files than the grade reads (%d); the rest are not read" % MAX_CANDIDATES_TOTAL))
+        notes.append((".", "more command lines in rule and instruction files than the grade lists (%d); the rest are not listed" % MAX_CANDIDATES_TOTAL))
     rows.sort(key=lambda r: (GROUPS.index(r[3]), r[0], r[1], r[2], r[4]))
     if len(rows) > MAX_ROWS:
         notes.append((".", "more than %d things that start a run; the rest are not listed" % MAX_ROWS))          # the cut itself is made where the rows are counted (grade)

@@ -64,7 +64,7 @@
         "letter",
         "look_first"
       ],
-      "description": "letter: the report gives a letter. look_first: it gives none; there are lines for a person to read, from a failed check that may not lower a letter, a plain download, a server only the folder vouches for or an order to drop earlier instructions, and letter, score, banded_letter, capped_by and cap_sentence are null, as is the score of a section that holds such a line. Pass a folder only when state is letter and the letter is one you allow; never stop only on the bad letters."
+      "description": "letter: the report gives a letter. look_first: it gives none; there are lines for a person to read, from a failed check that may not lower a letter, a plain download, a server only the folder vouches for or an order to drop earlier instructions, or command lines that were not read in time (named in not_followed), and letter, score, banded_letter, capped_by and cap_sentence are null, as is the score of a section that holds such a line. Pass a folder only when state is letter and the letter is one you allow; never stop only on the bad letters."
     },
     "lines_to_read_at": {
       "type": "array",

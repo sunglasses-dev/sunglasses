@@ -24,12 +24,14 @@ What is followed, and what is printed instead:
 from __future__ import annotations
 
 import collections
+import copy
 import fnmatch
 import itertools
 import json
 import posixpath
 import re
 import shlex
+import time
 
 from . import grade_cuts as _cuts
 from . import grade_fields as _fields
@@ -37,6 +39,9 @@ from . import grade_say as _say
 
 MAX_STEPS = 3
 MAX_FOLLOWED = 300                # files added by following, over the whole folder; past this the rest are printed as not followed
+MAX_FOLLOWED_CUT = 300            # files that only command lines past the limit on listed lines lead to, counted on their own, after everything else
+FOLLOW_SOFT_SECONDS = 20.0        # past this much of the step, no more of those lines are followed (the step itself has 30 seconds)
+CUT_BATCH = 50                    # lines looked at between two looks at the clock
 MAX_FOLLOWED_LONG = 1000          # files that only long lines or spans lead to, counted on their own: they take no place of the MAX_FOLLOWED
 MAX_NAME_CHARS = 300
 MAX_UNREAD = 2000                 # files that could not be opened are counted up to this many (the number of files a grade reads); past it that is said
@@ -1221,9 +1226,11 @@ def _runs_written_out(line):
             inner, deeper = _as_the_shell_reads(held.pop(0))
             held += deeper
             if inner.strip():
-                more.append("(" + inner + ")")          # in a group of its own: a folder change inside it ends with it
+                more.append("(" + " ; ".join([inner] + _fed_written_out(inner)) + ")")          # in a group of its own: a folder change inside it ends with it
     if "eval" in line:
         more += [m.group(1) for m in itertools.islice(_EVAL_RUNS.finditer(line), _MOST_HELD_COMMANDS)]
+    if "|" in line or "$(" in line or "<(" in line or "`" in line:
+        more += _fed_written_out(line)
     held_commands, more = more, []
     line = _braces_written_out(_loops_written_out(line))
     if "-exec" in line:
@@ -1272,6 +1279,145 @@ _TAKES_INPUT = re.compile(r"(?<![\w.-])" + _READS_A_PROGRAM + r"(?:[ \t]{1,20}-(
                           # the input under its own name, whatever is handed it, and a shell another user's program opens
                           r"|/dev/(?:stdin|fd/0)(?![\w.-])|/proc/self/fd/0(?![\w.-])"
                           r"|(?<![\w.-])(?:sudo|doas|su)(?:[ \t]{1,20}[^\s;&|<>]{1,80}){0,8}[ \t]{0,20}$")
+# `bash <(cat x)`, `bash -c "$(cat x)"`, `eval "$(cat x)"`: the text of `x` is what is run, as `bash x` runs it
+_A_FILE_WORD = r"""(?:"[^"$`\n]{1,300}"|'[^'\n]{1,300}'|[^\s;&|<>()'"`]{1,300})"""
+_CAT_OF = r"(?<![\w.$-])(?:/(?:usr/)?bin/)?(?:cat|head|tail)(?![\w.-])(?:[ \t]{1,20}-[A-Za-z0-9+]{1,20}){0,4}((?:(?:[ \t]{1,20}|[ \t]{0,20}<[ \t]{0,20})" + _A_FILE_WORD + r"){1,10})"
+_HELD_AND_RUN = re.compile(r"(?<![\w.$-])(" + _READS_A_PROGRAM + r"|eval|source|\.)(?![\w.-])((?:[ \t]{1,20}-[A-Za-z]{1,12}){0,4})[ \t]{1,20}(<<<|<)?[ \t]{0,20}"
+                           r"(\"?\$\(|\"?`|<\()[ \t]{0,20}(?:" + _CAT_OF + r"|<[ \t]{0,20}(" + _A_FILE_WORD + r"))[ \t]{0,20}(?:\)|`)")
+_EVAL_STANDS = re.compile(r"(?:^|[;&|({`!:\n]|(?<![\w.-])(?:then|do|else|command|builtin))[ \t]*\Z")          # `eval` as the shell's own word, not `oc eval`
+_READS_OUT_ITS_FILES = frozenset(("cat", "head", "tail", "tac", "nl", "more", "less", "sort", "uniq", "cut", "fold", "rev"))          # every argument that is no option is a file they print
+_READS_OUT_AFTER_A_SCRIPT = frozenset(("sed", "awk", "gawk", "grep", "egrep", "fgrep", "rg", "ag"))          # the first argument is the script or the pattern
+_PERL_PRINTS_WHAT_IT_READS = re.compile(r"-[0a-z]{0,6}[pn][a-z]{0,3}[eE]$")
+_PASSES_THE_TEXT_ON = frozenset(("tr", "tee", "base64", "envsubst", "dos2unix", "iconv", "xxd", "sponge"))          # with the readers above: what they pipe on is still the file
+_SCRIPT_FLAGS = frozenset(("-e", "-f", "--expression", "--file", "--regexp"))          # the word after one of these is the script, not a file
+_CAT_HELD = r"\$\([ \t]{0,20}(?:" + _CAT_OF + r"|<[ \t]{0,20}(" + _A_FILE_WORD + r"))[ \t]{0,20}\)"
+_CAT_IN_ECHO = re.compile(_CAT_HELD + r"|`[ \t]{0,20}" + _CAT_OF + r"[ \t]{0,20}`")
+# the whole command is the text of a file: `$(cat x)` where a command stands, or a line that is one pair of backquotes around it
+_BARE_CAT = re.compile(r"(?:^|[;&|]|(?<![\w.-])(?:then|do|else))[ \t]{0,20}(?=\$)" + _CAT_HELD + r"|\A[ \t]{0,20}`[ \t]{0,20}" + _CAT_OF + r"[ \t]{0,20}`[ \t]{0,20}\Z")
+_XARGS_VALUE_FLAGS = frozenset(("-I", "-J", "-n", "-P", "-L", "-d", "-E", "-s", "-a"))
+_ONLY_CHECKS = re.compile(r"-[abefhiklmprtuvx]{0,12}n[abefhiklmprtuvx]{0,12}\Z")          # `bash -n` reads and runs nothing
+_MOST_FED = 20          # files of one line that are written out as run because their text is handed to a program
+
+
+def _stands_in_the_open(line, at):
+    """Whether the place `at` of a command line is outside quotes and before any comment of its own line."""
+    quote, i = None, line.rfind("\n", 0, at) + 1
+    while i < at:
+        ch = line[i]
+        if ch == "\\" and quote != "'":
+            i += 1
+        elif quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (not i or line[i - 1] in " \t"):
+            return False
+        i += 1
+    return quote is None
+
+
+def _read_out(program, args, inputs):
+    """The files whose text a command of a pipeline prints."""
+    plain, given, skip = [], False, False
+    for word in args:
+        if skip:
+            skip = False
+        elif word in _SCRIPT_FLAGS or word in ("-v", "-F") and program.endswith("awk"):
+            given, skip = given or word in _SCRIPT_FLAGS, True
+        elif word.startswith(("-", "+")):
+            given = given or word.startswith(("-e", "-f", "--expression", "--file", "--regexp"))
+        else:
+            plain.append(word)
+    if program in _READS_OUT_ITS_FILES:
+        return [word for word in plain if not word.isdigit()] + inputs          # `head -n 50 x`: the number is no file
+    if program in _READS_OUT_AFTER_A_SCRIPT or program == "perl" and any(_PERL_PRINTS_WHAT_IT_READS.match(word) for word in args):
+        return plain[0 if given else 1:] + inputs
+    return inputs if program in _PASSES_THE_TEXT_ON else []
+
+
+def _runs_the_text(program, flags, put, opener):
+    """Whether what `opener` holds is run as text: `eval "$(..)"`, `bash -c "$(..)"`, `bash <<< "$(..)"`, `bash <(..)`. `bash "$(..)"` runs a file
+    that the text names, not the text."""
+    if program == "eval":
+        return opener != "<("
+    if opener == "<(":
+        return True
+    if program in ("source", "."):
+        return False
+    if put == "<<<":
+        return True
+    return any(_takes_code(program, flag) or re.match(r"(?:ba|z|da|k)?sh\Z", program) and re.match(r"-[A-Za-z]*c\Z", flag) for flag in flags.split())
+
+
+def _takes_the_pipe(program, args):
+    """Whether a shell or an interpreter written this way runs what is piped to it: it is given no script and no program of its own."""
+    for word in args:
+        if program in _READS_STDIN and _ONLY_CHECKS.match(word):
+            return False
+        if program in _READS_STDIN and _FROM_STDIN.match(word):
+            return True                                    # `sh -s -- a b`: the words are the piped script's own
+        if word in _THE_INPUT_ITSELF:
+            continue
+        if not word.startswith(("-", "+")) or word == "-m" or _takes_code(program, word):
+            return False
+    return True
+
+
+def _named_after_cat(m):
+    """The files named in a match of one of the `cat` expressions."""
+    return [word for word in re.findall(_A_FILE_WORD, next(g for g in m.groups() if g)) if not word.startswith("-")]
+
+
+def _fed_written_out(line):
+    """The commands that run a file of the folder whose text another command reads out for a shell or an interpreter, written as that program run on
+    the file: `cat x | bash`, `bash <(cat x)`, `eval "$(cat x)"`."""
+    out, files, names = [], [], []          # `names`: words a command prints that `xargs` may hand on as file names
+    for part, _opened, _closed, ends in _split_line(line) if "|" in line else ():
+        bare, inputs = _redirects_taken_out(part)
+        try:
+            words = shlex.split(bare, comments=True, posix=True)
+            inputs = [w for text in inputs for w in shlex.split(text, posix=True)[:1]]
+        except ValueError:
+            words, inputs = bare.split(), []
+        while words and (_ASSIGN.match(words[0]) or posixpath.basename(words[0]) in _LAUNCHERS or posixpath.basename(words[0]) in _WRAPPERS):
+            words = _past_wrapper(words) if posixpath.basename(words[0]) in _WRAPPERS else words[1:]
+        program = posixpath.basename(words[0]) if words else ""
+        if files and _PROGRAM_FROM_INPUT.fullmatch(program) and _takes_the_pipe(program, words[1:]):
+            out += [program + " " + shlex.quote(name) for name in files]
+        if program == "xargs" and names:
+            given = words[1:]
+            while given and given[0].startswith("-"):
+                given = given[2 if given[0] in _XARGS_VALUE_FLAGS else 1:]
+            runner = posixpath.basename(given[0]) if given else ""
+            if _PROGRAM_FROM_INPUT.fullmatch(runner) and _takes_the_pipe(runner, [word for word in given[1:] if word != "{}"]):
+                out += [runner + " " + shlex.quote(name) for name in names]
+            elif runner in _READS_OUT_ITS_FILES:
+                files, names = names, []
+                continue
+        held = []
+        if program in ("echo", "printf", "ls"):
+            names = [word for word in words[1:] if not word.startswith("-") and "%" not in word][:_MOST_FED] if ends == "|" else []
+            held = [name for m in _CAT_IN_ECHO.finditer(part) if not part[:m.start()].count("'") % 2 for name in _named_after_cat(m)]
+        elif ends != "|":
+            names = []
+        passed = program in _PASSES_THE_TEXT_ON or program in _READS_OUT_ITS_FILES or program in _READS_OUT_AFTER_A_SCRIPT or program == "perl"
+        files = ((files if passed else []) + held + _read_out(program, words[1:], inputs))[:_MOST_FED] if ends == "|" else []
+        if len(out) >= _MOST_FED:
+            break
+    for m in itertools.islice(_HELD_AND_RUN.finditer(line), _MOST_FED):
+        if m.group(1) == "eval" and not _EVAL_STANDS.search(line[max(0, m.start() - 40):m.start()]):
+            continue
+        if _runs_the_text(m.group(1), m.group(2), m.group(3), m.group(4).lstrip('"')) and _stands_in_the_open(line, m.start()):
+            program = "." if m.group(1) in ("eval", "source") else m.group(1)
+            out += [program + " " + word for word in re.findall(_A_FILE_WORD, m.group(5) or m.group(6)) if not word.startswith("-")]
+    return out[:_MOST_FED]
+
+
+def _bare_runs(line):
+    """`$(cat x)` standing where a command does: the file's text is what runs. Asked of a line itself, not of a string it quotes."""
+    return [". " + name for m in itertools.islice(_BARE_CAT.finditer(line), _MOST_FED) if _stands_in_the_open(line, m.start()) for name in _named_after_cat(m)][:_MOST_FED]
+
+
 _REDIRECT = re.compile(r"(?<![\w.-])\d{0,3}(?:<|>>?)(?:&[ \t]{0,4}[\w-]{1,20}|\|?[ \t]{0,4}[^\s;&|<>]{1,200})|&>>?[ \t]{0,4}[^\s;&|<>]{1,200}")          # one that stands before the input changes nothing of who reads it
 
 
@@ -1570,6 +1716,8 @@ def command_names(line, cwd=None, _depth=0):
     groups = []
     named.untold = _runs_a_name_a_find_gives(line)
     found_flows = False                            # a `find` stands earlier in this pipeline
+    if not _depth and ("$(" in line or "`" in line) and (bare := _bare_runs(line)):
+        line = _chain([line] + bare, " ; ")
     line = _without_placeholders(_runs_written_out(_without_patterns(line)))
     chunks = _COMMAND_BREAK.split(line)
     feeding, fed_known = [c for c in chunks if _FEEDS_A_PROGRAM.search(c)], {}          # each piece of the line is asked once, however many commands it holds
@@ -3265,7 +3413,7 @@ def _may_be_started(target, names):
 
 class Followed:
     """The result of following: {relative path: kind} and the names that were not followed, each with the file that held it."""
-    __slots__ = ("kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second")
+    __slots__ = ("kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "last", "extra", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited")
 
     def __init__(self):
         self.node = None           # the entry whose names are being followed now: a file, `<file>#starterN` or `<package file>#<script>`
@@ -3274,6 +3422,7 @@ class Followed:
         self.named_only = set()    # filled at the end: what names alone lead to
         self.long_pages = set()    # pages a next sentence orders that are longer than is read: their first part is judged
         self.page_lines = 0        # command lines read in followed pages, under the one limit on such lines
+        self.past_lines = []       # the run lines of followed pages that the limit on listed lines left out: followed after the rest
         self.run_by = {}           # path -> the language a command runs it in (see Named.runs)
         self.handed = set()        # files of `run_by` that a word spelling part of their name hands to a program, not only a bare wildcard
         self.over_limit = []       # files a name led to that were not opened because the limit on followed files was reached: they limit the letter
@@ -3294,6 +3443,13 @@ class Followed:
         self.walked = None         # the files the walks added, once the walking has begun: their own limit
         self.late = []             # what only a long line gives, kept until everything else is followed
         self.second = None         # the files those led to, once they are followed: their own limit, so none of them takes the place of another
+        self.last = False          # the command lines past the limit on listed lines are being followed
+        self.extra = set()         # the files only those lines lead to: their own limit, and the grade reads them after every other file
+        self.cut_roots = []        # the follow roots of those lines
+        self.base_run_by, self.base_media, self.base_obeyed = {}, set(), set()             # as they stood before those lines
+        self.cut_from, self.cut_seconds, self.short = None, 0.0, False
+        self.noted = set()         # the rows of `not_followed`, so a new one is found at once however long the list is
+        self.waited = {}           # {file: command lines the time of the later lines left unread, 0 when not counted}: listed, never a cap
         self.waiting = []          # (file, entry, command, step) of a name or pattern alone on a followed page: it is looked up after what is run or ordered
         self.media_run = set()     # pictures and fonts a spread hands to a program: their lines are followed and judged, outside the count of followed files
         self.imports = set()       # (the file that imports, the name it led to)
@@ -3306,11 +3462,12 @@ class Followed:
 
     def note(self, from_rel, what):
         row = (from_rel, _say.without_values(what)[:MAX_NAME_CHARS])
-        if row not in self.not_followed:
+        if row not in self.noted:
+            self.noted.add(row)
             self.not_followed.append(row)
 
 
-def follow(roots, resolver, already=None):
+def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_over=None):
     """Follow the names of the files a path rule named, up to three steps.
 
     roots     [(relative path, kind, text)] for the obeyed and run-under files a path rule named
@@ -3319,8 +3476,14 @@ def follow(roots, resolver, already=None):
     Returns a Followed. `kinds` holds only files that are new or whose kind rose. Kinds add, they never replace: a file that is reached a
     second way is read again as that, so the names it holds under that way are followed too, and `obeyed` and `carried` keep every file
     reached so, also under a stronger kind.
+    cut       (file, text, limit, whether its lines give rows) of the files a limit on listed lines cut: their other lines are followed after everything
+    over      the files that hold more command lines than are followed
+    started   when the step began (`time.monotonic`), for FOLLOW_SOFT_SECONDS
+    hand_over called once before the later lines, with (what was followed without them, the files whose later lines are still to be followed): a caller
+              that stops the step in those lines keeps this
     """
     result = Followed()
+    started = time.monotonic() if started is None else started
     already = dict(already or {})
     known = {rel: frozenset((kind,)) for rel, kind in already.items()}          # path -> every way it is reached
     result.own = frozenset(already)                   # read in their own right, so never past the limit of followed files
@@ -3331,7 +3494,11 @@ def follow(roots, resolver, already=None):
         for step in range(first, MAX_STEPS + 1):
             found = []
             entered.update(entry[0] for entry in frontier if entry[1] == _COMMAND)
-            for entry in frontier:
+            for number, entry in enumerate(frontier):
+                if result.last and _short(result, started):          # in the later lines the clock is looked at before each file
+                    for rel, _kind, _text in frontier[number:] + found:
+                        result.waited.setdefault(rel.split("#", 1)[0].rstrip(NAMED), 0)
+                    return
                 _follow_one(entry, step, resolver, known, result, found)
             frontier = found
             if not frontier:
@@ -3388,7 +3555,23 @@ def follow(roots, resolver, already=None):
                     _follow_run_under(key, command, step, resolver, known, result, found, commands_only=True, starter=True)
                     walk(found, step + 1)
         if not result.late:
-            break
+            if not (cut or result.past_lines):
+                break
+            # The command lines past the limit on listed lines, last of all: so nothing that is read without them is read otherwise.
+            if not result.last:
+                if hand_over is not None:
+                    waiting = sorted({job[0] for job in cut} | {page[2] for page in result.past_lines})
+                    why = dict(getattr(resolver, "why", {}))
+                    hand_over(_before_the_later_lines(resolver, known, result, over, list(roots)), waiting)
+                    if why != getattr(resolver, "why", {}):           # what the early reading wrote there is not part of the run that goes on
+                        resolver.why.clear()
+                        resolver.why.update(why)
+                result.last, result.cut_from = True, time.monotonic()
+                result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
+            jobs, cut = list(cut), ()
+            pages, result.past_lines = result.past_lines, []
+            _follow_cut(jobs, pages, resolver, known, result, started, start, walk)
+            continue
         # everything else is followed to its end. Only now what long lines alone give is followed, and the files it adds count on their own
         late, result.late = result.late, []
         if result.second is None:
@@ -3398,6 +3581,18 @@ def follow(roots, resolver, already=None):
             if item[0] != "root":
                 found = []
                 walk(found, _follow_late(item, resolver, known, result, found) + 1)
+    if result.last:
+        result.cut_seconds = time.monotonic() - result.cut_from
+    else:
+        result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
+    _finish(resolver, known, result, over, list(roots) + result.cut_roots)          # what a line past the limit runs is run, as a listed line's is
+    return result
+
+
+def _finish(resolver, known, result, over, roots):
+    """What is told once the following is over."""
+    for holder in over:
+        _cap(resolver, result, holder)
     for rel in result.over_limit:
         _keep_unread(result, rel)
         getattr(resolver, "why", {}).setdefault(rel, "past_follow_limit")
@@ -3406,7 +3601,99 @@ def follow(roots, resolver, already=None):
         if own_file not in known:
             result.note(rel, row)
     _split_reached(result, roots)
-    return result
+
+
+def _copied(result):
+    """A record of what was followed that shares no list, set or map with the one it was made from. Written out by name."""
+    held = copy.copy(result)
+    held.kinds, held.steps, held.run_by, held.told = result.kinds.copy(), result.steps.copy(), result.run_by.copy(), result.told.copy()
+    held.not_followed, held.unread, held.over_limit = result.not_followed.copy(), result.unread.copy(), result.over_limit.copy()
+    held.commands, held.acts, held.past_lines = result.commands.copy(), result.acts.copy(), result.past_lines.copy()
+    held.later, held.tool_rows, held.walks, held.late = result.later.copy(), result.tool_rows.copy(), result.walks.copy(), result.late.copy()
+    held.waiting, held.cut_roots = result.waiting.copy(), result.cut_roots.copy()
+    held.obeyed, held.carried, held.past, held.edges = result.obeyed.copy(), result.carried.copy(), result.past.copy(), result.edges.copy()
+    held.reached, held.named_only, held.long_pages = result.reached.copy(), result.named_only.copy(), result.long_pages.copy()
+    held.media_run, held.imports, held.ran, held.bare = result.media_run.copy(), result.imports.copy(), result.ran.copy(), result.bare.copy()
+    held.start_names, held.sought, held.handed, held.extra = result.start_names.copy(), result.sought.copy(), result.handed.copy(), result.extra.copy()
+    held.base_run_by, held.base_media, held.base_obeyed = result.base_run_by.copy(), result.base_media.copy(), result.base_obeyed.copy()
+    held.noted, held.waited = result.noted.copy(), result.waited.copy()
+    held.walked = None if result.walked is None else result.walked.copy()
+    held.second = None if result.second is None else result.second.copy()
+    return held
+
+
+def _before_the_later_lines(resolver, known, result, over, roots):
+    """A copy of what was followed without the later lines, finished as if there were none."""
+    held = _copied(result)
+    held.base_run_by, held.base_media, held.base_obeyed = dict(held.run_by), set(held.media_run), set(held.obeyed)
+    _finish(resolver, known, held, over, roots)
+    return held
+
+
+def _short(result, started):
+    """True once the time for the later lines is up; it stays up."""
+    result.short = result.short or time.monotonic() - started >= FOLLOW_SOFT_SECONDS
+    return result.short
+
+
+def _follow_cut(jobs, pages, resolver, known, result, started, start, walk):
+    """The command lines past the limit on listed lines, of the files a rule names (`jobs`) and of followed pages (`pages`). They are parsed only here and
+    followed while the step has time; a file whose lines are left is listed as not graded in full. What is run takes its place before what is only named."""
+    from . import grade_starters as _starters                   # imports this module, so it is imported where it is used
+
+    def late_in_the_step():
+        return _short(result, started)
+
+    lines, seen = [], set()                  # (only named, a page's, holder to list, what the line is)
+    for rel, text, cap, listing in jobs:
+        if late_in_the_step():
+            result.waited.setdefault(rel, 0)
+            continue
+        found, more = _starters.cut_lines(rel, text, cap)
+        if more:
+            _cap(resolver, result, rel)
+        for command, run, long in found:
+            if (rel, command) not in seen:
+                seen.add((rel, command))
+                lines.append((not run or _starters._a_name_alone(command), False, rel, (rel, command, run, long, listing)))
+    for holder, page, rel, text, cap, step in pages:
+        if late_in_the_step():
+            result.waited.setdefault(rel, 0)
+            continue
+        found, more = _starters.cut_lines(rel, text, cap)
+        if more:
+            _cap(resolver, result, rel)
+        for command, run, long in found:
+            if run and (rel, command) not in seen:
+                seen.add((rel, command))
+                lines.append((_starters._a_name_alone(command), True, rel, (holder, page, rel, command, long, step)))
+    lines.sort(key=lambda line: line[:2])
+    for first in range(0, len(lines), CUT_BATCH):
+        if late_in_the_step():
+            for line in lines[first:]:
+                result.waited[line[2]] = result.waited.get(line[2], 0) + 1
+            return
+        roots = []
+        for number, (named, of_page, _holder, what) in enumerate(lines[first:first + CUT_BATCH], 1_000_000 + len(result.cut_roots) + first):
+            if not of_page:
+                rel, command, run, long, listing = what
+                root = _starters.cut_root(rel, number, command, run, long, listing, resolver)
+                if root is not None:
+                    roots.append(root)
+                continue
+            holder, page, rel, command, long, step = what
+            if not (_starters._runs_a_file(rel, command, resolver) or names_a_file_not_opened(resolver, command, rel)):
+                continue
+            key = "%s#starter%d%s%s" % (rel, number, LATE if long else "", NAMED if named else "")
+            item = ("order", holder, page, key, command, named, step)
+            if long:
+                result.late.append(item)
+            else:
+                found = []
+                walk(found, _follow_late(item, resolver, known, result, found) + 1)
+        result.cut_roots += roots
+        start([root for root in roots if LATE not in root[0]])
+        result.late.extend(("root", root) for root in roots if LATE in root[0])
 
 
 HOOKS = "#\x00hooks"       # ends the node of the hooks a skill or an agent file declares in its front matter (no path can hold the mark)
@@ -3920,9 +4207,12 @@ def _sought_by(result, named, rel):
 def _follow_page_orders(rel, text, step, resolver, known, result, found):
     """A page the agent is told to read is obeyed text: a script its lines run by path is followed, as from the agent file itself."""
     from . import grade_starters as _starters                   # imports this module, so it is imported where it is used
-    long_orders = []
-    orders, read, notes = _starters.page_orders(rel, text, resolver, _starters.MAX_CANDIDATES_TOTAL - result.page_lines, long_orders)
+    long_orders, past = [], []
+    orders, read, notes = _starters.page_orders(rel, text, resolver, _starters.MAX_CANDIDATES_TOTAL - result.page_lines, long_orders, past)
     result.page_lines += read
+    if None in past:                                                 # more command lines than are followed
+        _cap(resolver, result, rel)
+    holder = result.holder
     for what in notes:
         result.note(rel, what)
     page = result.node
@@ -3933,6 +4223,7 @@ def _follow_page_orders(rel, text, step, resolver, known, result, found):
             result.late.append(("order", result.holder, page, key, command, named, step))
         else:
             _follow_order(page, key, command, named, step, resolver, known, result, found)
+    result.past_lines.extend((holder, page, rel) + job + (step,) for job in past if job is not None)
     result.node = page
 
 
@@ -3988,7 +4279,15 @@ def _rank(kind):
 def _add(result, known, rel, kind, step, found, text, runs=True):
     _edge(result, rel, runs and kind != "carried")          # a page that is only linked or seen is named, not run
     fresh = rel not in result.kinds and rel not in result.own
-    if result.second is not None:
+    if result.last:                                 # only a line past the listed ones leads here: a place of its own, also for a file that was left
+        if fresh and rel in result.past and len(result.extra) < MAX_FOLLOWED_CUT:          # past the first limit, which is then listed no more
+            result.past.discard(rel)
+            result.over_limit[:] = [other for other in result.over_limit if other != rel]
+            gone = _say.without_values(rel + " (past the limit of %d followed files)" % MAX_FOLLOWED)[:MAX_NAME_CHARS]
+            result.not_followed[:] = [row for row in result.not_followed if row[1] != gone]
+            result.noted = set(result.not_followed)
+        counted, limit = result.extra, MAX_FOLLOWED_CUT
+    elif result.second is not None:
         if fresh and rel in result.past:            # past the first limit already: a long line that names it too gives it no second place
             return
         counted, limit = result.second, MAX_FOLLOWED_LONG
