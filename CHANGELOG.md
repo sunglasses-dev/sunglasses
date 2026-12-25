@@ -5,6 +5,10 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.38] — 2026-12-25
+
+This release adds `sunglasses grade`, which reads the files an agent obeys in a folder and gives an A, a D, or no letter with the words Look first. It adds no scan rule; the pattern count is that of 0.6.37.
+
 ### Added
 
 - **`sunglasses grade PATH` reads the files an agent obeys in a folder and gives an A, a D, or no letter with the words Look first.** It reads agent settings and hooks, instruction files and skills, and MCP server lists in the places it knows, runs six checks over them, and names the file and line of what it finds. With `--fail-below A`, `B`, `C` or `D` the exit status is 1 when the letter is below it or there are lines to read. `docs/report-card.md` describes it.

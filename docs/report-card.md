@@ -123,12 +123,12 @@ $ sunglasses licence install LICENCE_FILE --pack PACK_FILE
   Pack installed.
 $ sunglasses receipts init
   Receipt key created.
-  fingerprint  6292902e83134378dde25406de90b640ace87feb027a1f8b13608a87c9e2f8fa
+  fingerprint  d4d770aeae73c075388345e41d34784a54e77c99a4cf75cafd5451a300435f70
   Keep this fingerprint somewhere other than this machine. The key beside a log gives portability, not trust. (shortened: two lines on checking follow)
 $ sunglasses grade --report report.json
-Sunglasses grade  D  (80 of 100)   2026-12-15 UTC   sunglasses 0.6.37   Exit 0: nothing in scope went unread.
+Sunglasses grade  Look first: 1 line to read   2026-12-25 UTC   sunglasses 0.6.38   Exit 0: nothing in scope went unread.
   ...the page, then the fix texts from your pack...
-Signed with your receipts key, fingerprint 6292902e83134378dde25406de90b640ace87feb027a1f8b13608a87c9e2f8fa. Write it down somewhere other than this machine. (shortened: the line goes on with the verify command)
+Signed with your receipts key, fingerprint d4d770aeae73c075388345e41d34784a54e77c99a4cf75cafd5451a300435f70. Write it down somewhere other than this machine. (shortened: the line goes on with the verify command)
 Report written to report.json
 $ sunglasses verify report.json --key-fp <YOUR-PIN>
   (the five rows, shortened)
