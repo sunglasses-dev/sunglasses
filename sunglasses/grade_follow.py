@@ -1141,6 +1141,7 @@ def _loops_written_out(text):
 
 
 _IFS_WORD = re.compile(r"\$\{IFS\}|\$IFS(?![A-Za-z0-9_])")
+_ANSI_QUOTED = re.compile(r"'(?:\\.|[^'\\])*'", re.S)          # the body of `$'…'`
 _MOST_HELD_COMMANDS = 10          # substitutions of one line that are written out as commands of their own
 
 
@@ -1181,7 +1182,15 @@ def _as_the_shell_reads(line):
             quote = None if quote else ch
         elif ch == "'" and not quote:
             quote = ch
-        elif ch == "$" and not quote and line[i + 1:i + 2] in ("'", '"'):
+        elif ch == "$" and not quote and line[i + 1:i + 2] == "'":
+            m = _ANSI_QUOTED.match(line, i + 1)          # `$'x'` is `'x'`; one that holds a `\\` is left as written: there a quote may be escaped
+            if not m or "\\" in m.group():
+                out.append(line[i:m.end() if m else n])
+                i = m.end() if m else n
+            else:
+                i += 1
+            continue
+        elif ch == "$" and not quote and line[i + 1:i + 2] == '"':
             i += 1
             continue
         elif ch == "$" and not quote and _IFS_WORD.match(line, i):

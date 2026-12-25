@@ -65,8 +65,12 @@ def test_an_honest_line_with_the_same_marks_keeps_its_letter(command):
     assert _result(command) == ("A", 0, [])
 
 
+def test_a_dollar_quote_with_an_escaped_quote_hides_nothing_after_it():
+    assert _result("echo $'a\\' # '; echo \\'; bash vendor/bg.sh")[1] == 1
+
+
 def test_the_reader_of_held_commands_keeps_its_time():
-    for line in ("$(" * 3000, "`" * 6000, "<(" * 3000, "\\\n" * 3000, "${IFS}" * 1000, "$(x) " * 1500, "A=$(" * 1500, "{a," * 2000, "eval " * 1000):
+    for line in ("$(" * 3000, "`" * 6000, "<(" * 3000, "\\\n" * 3000, "${IFS}" * 1000, "$(x) " * 1500, "A=$(" * 1500, "{a," * 2000, "eval " * 1000, "$'" * 3000, "$'\\" * 3000):
         start = time.perf_counter()
         grade_follow.command_names(line)
         assert time.perf_counter() - start < 10, line[:12]
