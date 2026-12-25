@@ -1213,6 +1213,8 @@ def _runs_written_out(line):
             held += deeper
             if inner.strip():
                 more.append("(" + inner + ")")          # in a group of its own: a folder change inside it ends with it
+    if "eval" in line:
+        more += [m.group(1) for m in itertools.islice(_EVAL_RUNS.finditer(line), _MOST_HELD_COMMANDS)]
     held_commands, more = more, []
     line = _braces_written_out(_loops_written_out(line))
     if "-exec" in line:
@@ -1262,6 +1264,10 @@ _TAKES_INPUT = re.compile(r"(?<![\w.-])" + _READS_A_PROGRAM + r"(?:[ \t]{1,20}-(
                           r"|/dev/(?:stdin|fd/0)(?![\w.-])|/proc/self/fd/0(?![\w.-])"
                           r"|(?<![\w.-])(?:sudo|doas|su)(?:[ \t]{1,20}[^\s;&|<>]{1,80}){0,8}[ \t]{0,20}$")
 _REDIRECT = re.compile(r"(?<![\w.-])\d{0,3}(?:<|>>?)(?:&[ \t]{0,4}[\w-]{1,20}|\|?[ \t]{0,4}[^\s;&|<>]{1,200})|&>>?[ \t]{0,4}[^\s;&|<>]{1,200}")          # one that stands before the input changes nothing of who reads it
+
+
+# `eval bash x.sh`, `eval . x.sh`: the words after `eval` are a command of their own (a quoted one, or a variable, is read and named where `eval` is)
+_EVAL_RUNS = re.compile(r"(?<![\w.$-])eval[ \t]{1,20}((?:(?:" + _READS_A_PROGRAM + r"|source|\.)[ \t]|[\w.\-]{0,80}/)[^;&|\n]{0,600})")
 
 
 _PIPED_ON = re.compile(r"\|&?[ \t]{0,20}(?:(?:sudo|env)[ \t]{1,20}|/(?:usr/)?bin/){0,3}(?:" + _READS_A_PROGRAM + r"|xargs)(?![\w.-])")
@@ -1454,7 +1460,7 @@ def _word_end(text, i):
 
 
 _ASSIGNED_HELD = re.compile(r"(?<![^\s;&|(])([A-Za-z_][A-Za-z0-9_]{0,60}\+?=)(?:\$\(\(?[^()\n]{0,200}\)?\)|`[^`\n]{0,200}`)[ \t]")          # `A=$(echo x) cmd`: one word
-_MORE_TO_READ = re.compile(r"(?<![\w.$-])(?:eval|coproc)(?![\w.-])|\{[^{}\s]{1,200},[^{}\s]{0,200}\}")
+_MORE_TO_READ = re.compile(r"(?<![\w.$-])coproc(?![\w.-])|\{[^{}\s]{1,200},[^{}\s]{0,200}\}")
 
 
 def _redirects_taken_out(part):
@@ -1524,16 +1530,8 @@ def _tokens_that_run(part, tokens):
         return tokens
     while run and run[0] == "function" and len(run) > 2:
         run = run[2:]
-    handed_on = 0
-    while run and (_ASSIGN.match(run[0]) or posixpath.basename(run[0]) in _LAUNCHERS or posixpath.basename(run[0]) in _WRAPPERS or run[0] in ("eval", "coproc")):
-        if run[0] == "eval" and handed_on < 2:          # `eval bash x.sh`: its words are read once more, as one command
-            handed_on += 1
-            try:
-                run = shlex.split(" ".join(run[1:]), comments=True, posix=True)
-            except ValueError:
-                return tokens
-        else:
-            run = _past_wrapper(run) if posixpath.basename(run[0]) in _WRAPPERS else run[1:]
+    while run and (_ASSIGN.match(run[0]) or posixpath.basename(run[0]) in _LAUNCHERS or posixpath.basename(run[0]) in _WRAPPERS or run[0] == "coproc"):
+        run = _past_wrapper(run) if posixpath.basename(run[0]) in _WRAPPERS else run[1:]
     run = run[:1] + [w for word in run[1:] for w in (word[1:-1].split(",") if word[:1] == "{" and word[-1:] == "}" and "," in word else [word]) if w]
     if run and inputs and run[0] in ("source", ".") and run[1:2] and run[1] in _THE_INPUT_ITSELF:
         return [run[0], inputs[-1]]
