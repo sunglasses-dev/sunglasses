@@ -1140,17 +1140,89 @@ def _loops_written_out(text):
     return "".join(out)
 
 
+_IFS_WORD = re.compile(r"\$\{IFS\}|\$IFS(?![A-Za-z0-9_])")
+_MOST_HELD_COMMANDS = 10          # substitutions of one line that are written out as commands of their own
+
+
+def _closes_at(text, i):
+    """Where the round bracket opened just before `i` closes (quote marks are honoured), or -1."""
+    quote, depth = None, 1
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "()":
+            depth += 1 if ch == "(" else -1
+            if not depth:
+                return i
+        i += 1
+    return -1
+
+
+def _as_the_shell_reads(line):
+    """The line as a shell reads its words (a line continued with `\\` is one, `$IFS` parts two words, `$'x'` is `'x'`), and the commands that
+    stand inside it: `$( )`, backquotes, `<( )` and `>( )`."""
+    out, held, quote, i, n = [], [], None, 0, len(line)
+    while i < n:
+        ch = line[i]
+        if quote == "'":
+            quote = None if ch == "'" else quote
+        elif ch == "\\":
+            if line[i + 1:i + 2] != "\n":
+                out.append(line[i:i + 2])
+            i += 2
+            continue
+        elif ch == '"':
+            quote = None if quote else ch
+        elif ch == "'" and not quote:
+            quote = ch
+        elif ch == "$" and not quote and line[i + 1:i + 2] in ("'", '"'):
+            i += 1
+            continue
+        elif ch == "$" and not quote and _IFS_WORD.match(line, i):
+            out.append(" ")
+            i = _IFS_WORD.match(line, i).end()
+            continue
+        elif ch == "`" or line.startswith("$(", i) and not line.startswith("$((", i) or not quote and line.startswith(("<(", ">("), i):
+            at = i + (1 if ch == "`" else 2)
+            end = line.find("`", at) if ch == "`" else _closes_at(line, at)
+            if end >= 0:
+                held.append(line[at:end])
+                out.append(line[i:end + 1])
+                i = end + 1
+                continue
+            out.append(line[i:])          # nothing closes it: the rest is as written
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out), held
+
+
 def _runs_written_out(line):
-    """The line with what it runs by a loop, a brace list, `find -exec` or `run-parts` written as the commands a shell would run."""
-    line = _braces_written_out(_loops_written_out(line))
+    """The line with what it runs by a loop, a brace list, `find -exec`, `run-parts` or a command held in another written as the commands a shell would run."""
     more = []
+    if "$" in line or "`" in line or "\\" in line or "<(" in line or ">(" in line:
+        line, held = _as_the_shell_reads(line)
+        while held and len(more) < _MOST_HELD_COMMANDS:
+            inner, deeper = _as_the_shell_reads(held.pop(0))
+            held += deeper
+            if inner.strip():
+                more.append("(" + inner + ")")          # in a group of its own: a folder change inside it ends with it
+    held_commands, more = more, []
+    line = _braces_written_out(_loops_written_out(line))
     if "-exec" in line:
         for m in _FIND_RUNS.finditer(line):
             folder, pattern, runner = m.group(1).rstrip("/") or ".", m.group(3), m.group(4) or ""
             more.append(runner + folder + "/" + pattern)
     if "run-parts" in line:
         more += ["sh " + m.group(1).rstrip("/") + "/*" for m in _RUN_PARTS.finditer(line) if not m.group(1).startswith("/")]
-    return _chain([line] + more[:10], " ; ") if more else line
+    more = more[:10] + held_commands
+    return _chain([line] + more, " ; ") if more else line
 
 
 _COREPACK_VERSION = re.compile(r"(?<=^npm)@.*|(?<=^pnpm)@.*|(?<=^yarn)@.*")
@@ -1381,6 +1453,10 @@ def _word_end(text, i):
     return min(i, len(text))
 
 
+_ASSIGNED_HELD = re.compile(r"(?<![^\s;&|(])([A-Za-z_][A-Za-z0-9_]{0,60}\+?=)(?:\$\(\(?[^()\n]{0,200}\)?\)|`[^`\n]{0,200}`)[ \t]")          # `A=$(echo x) cmd`: one word
+_MORE_TO_READ = re.compile(r"(?<![\w.$-])(?:eval|coproc)(?![\w.-])|\{[^{}\s]{1,200},[^{}\s]{0,200}\}")
+
+
 def _redirects_taken_out(part):
     """One command without its redirects, cut where a shell cuts them (glued to a word or not), and the files that are put on its input with `<`."""
     out, inputs, quote, sub, i = [], [], None, 0, 0
@@ -1411,6 +1487,12 @@ def _redirects_taken_out(part):
                     i = at
                     continue
                 end = _word_end(part, at)
+                if out and out[-1] == "}":                 # `{fd}>x`: the sign takes a name of its own
+                    k = len(out) - 2
+                    while k >= 0 and len(out[k]) == 1 and (out[k].isalnum() or out[k] == "_"):
+                        k -= 1
+                    if k >= 0 and out[k] == "{" and (not k or out[k - 1] in (" ", "\t")):
+                        del out[k:]
                 while out and out[-1].isdigit():          # `0<x`, `2>x`: the number belongs to the sign when it stands as a word of its own
                     k = len(out)
                     while k and out[k - 1].isdigit():
@@ -1431,10 +1513,9 @@ def _redirects_taken_out(part):
 def _tokens_that_run(part, tokens):
     """The words of one command as the program gets them: its redirects are none of them, and a file put on the input of a shell or an interpreter that
     is given no script of its own is the script it runs (`bash <x.sh` runs what `bash x.sh` runs). `tokens`: the words as read, past what stands in front."""
-    if "<" not in part and ">" not in part:
-        return tokens
-    bare, inputs = _redirects_taken_out(part)
-    if bare == part:
+    bare, inputs = _redirects_taken_out(part) if "<" in part or ">" in part else (part, [])
+    bare = _ASSIGNED_HELD.sub(r"\1x ", bare)
+    if bare == part and not _MORE_TO_READ.search(part):
         return tokens
     try:
         run = shlex.split(bare, comments=True, posix=True)
@@ -1443,8 +1524,17 @@ def _tokens_that_run(part, tokens):
         return tokens
     while run and run[0] == "function" and len(run) > 2:
         run = run[2:]
-    while run and (_ASSIGN.match(run[0]) or posixpath.basename(run[0]) in _LAUNCHERS or posixpath.basename(run[0]) in _WRAPPERS):
-        run = _past_wrapper(run) if posixpath.basename(run[0]) in _WRAPPERS else run[1:]
+    handed_on = 0
+    while run and (_ASSIGN.match(run[0]) or posixpath.basename(run[0]) in _LAUNCHERS or posixpath.basename(run[0]) in _WRAPPERS or run[0] in ("eval", "coproc")):
+        if run[0] == "eval" and handed_on < 2:          # `eval bash x.sh`: its words are read once more, as one command
+            handed_on += 1
+            try:
+                run = shlex.split(" ".join(run[1:]), comments=True, posix=True)
+            except ValueError:
+                return tokens
+        else:
+            run = _past_wrapper(run) if posixpath.basename(run[0]) in _WRAPPERS else run[1:]
+    run = run[:1] + [w for word in run[1:] for w in (word[1:-1].split(",") if word[:1] == "{" and word[-1:] == "}" and "," in word else [word]) if w]
     if run and inputs and run[0] in ("source", ".") and run[1:2] and run[1] in _THE_INPUT_ITSELF:
         return [run[0], inputs[-1]]
     if run and inputs and _PROGRAM_FROM_INPUT.fullmatch(posixpath.basename(run[0])):
