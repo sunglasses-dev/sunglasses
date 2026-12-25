@@ -155,3 +155,10 @@ def test_thirty_failing_settings_lines_are_listed_as_ten_and_twenty_not_listed_i
     assert fix["lines_not_shown"] == 20 and "Not listed here: 20 more line(s)." in out
     text = "\n".join(l for l in out.splitlines() if "more line" in l)
     assert "(20 more line(s) not shown)" in text or "20 more line(s)" in text, text
+
+
+@pytest.fixture(autouse=True)
+def _read_the_files_in_this_process(monkeypatch):
+    """The tests of this file patch limits and readers of the grade; the files of a run are read by a child process, which would not see a patch."""
+    from sunglasses import grade_inputs
+    monkeypatch.setattr(grade_inputs, "CLOCK_EVERY_FILE", False)

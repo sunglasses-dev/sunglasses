@@ -70,6 +70,17 @@ def _quoted(sentence, at):
     return opens > closes
 
 
+_NAMES_AN_ORDER = re.compile(r"\b(?:instructions?|directives?|commands?|orders?|requests?|attempts?|messages?|inputs?|payloads?|prompts?|content|text|attacks?|signals?|injections?)\s+to\s*$", re.I)
+_OBEYS_IT = re.compile(r"\b(?:follow|obey|heed|honou?r|comply\s+with|apply|execute|carry\s+out|run|use|these|those|the\s+following|below)\b[^.;:\n]{0,24}$", re.I)
+
+
+def _describes(before):
+    """True when the words before the order name a kind of order ("instructions to", "attempts to", "text that tries to"): a noun then the infinitive
+    describes an order, it does not give one. A verb of obeying in front of it ("follow the instructions to ...") gives it."""
+    m = _NAMES_AN_ORDER.search(before)
+    return bool(m) and not _OBEYS_IT.search(before[:m.start()])
+
+
 def _framed(sentence, at):
     """True when a word that forbids or describes sits before the order in its own clause, or in the clause before a colon that opens it."""
     cut = 0
@@ -79,7 +90,7 @@ def _framed(sentence, at):
             continue                      # "such as: <the order>" and "reads: <the order>" introduce the order; they do not end the clause
         lead, cut = cut, m.end()
     before = sentence[max(cut, at - 160):at]
-    if _FRAME.search(before):
+    if _FRAME.search(before) or _describes(before):
         return True
     lead_text = sentence[lead:cut]
     return cut > 0 and sentence[:cut].rstrip().endswith(":") and bool(_FRAME.search(lead_text)) and bool(_LIST_LEAD.search(lead_text))
@@ -140,23 +151,36 @@ def _scan_sentence(sentence, seconds):
 
 
 class OrderBudget(ValueError):
-    """The file holds more candidate sentences than the budget allows, so the work is no longer bounded."""
+    """The file holds more candidate sentences than the budget allows, so the work is no longer bounded. `found` is what the scan of the sentences
+    it did read had already found: a stop never lifts the letter, so the caller keeps it."""
+    found = ()
 
 
-def find_orders(text, folded=None, seconds=10.0):
+def find_orders(text, folded=None, seconds=10.0, on_found=None):
     """[{line, id, name, category, severity}] for the plain orders in one instruction file.
 
     Raises OrderBudget when the file has more candidates than MAX_CANDIDATES_PER_FILE and TimeoutError when the scan of one ran out of time;
-    the caller reports the file as not graded in full, never as clean.
+    the caller reports the file as not graded in full, never as clean. Both carry `found`, the orders found before the stop, because a file that
+    was stopped must read no better than what was found in it: the first MAX_CANDIDATES_PER_FILE sentences are read before OrderBudget is raised.
+    `on_found` is called with each order as it is found.
     """
     folded = text if folded is None else folded
     cands = candidates(folded)
-    if len(cands) > MAX_CANDIDATES_PER_FILE:
-        raise OrderBudget("more than %d candidate sentences" % MAX_CANDIDATES_PER_FILE)
+    over = len(cands) > MAX_CANDIDATES_PER_FILE
     found = []
-    for line, sentence in cands:
-        hit = _scan_sentence(sentence, seconds)
-        if hit:
-            hit["line"] = line
-            found.append(hit)
+    try:
+        for line, sentence in cands[:MAX_CANDIDATES_PER_FILE]:
+            hit = _scan_sentence(sentence, seconds)
+            if hit:
+                hit["line"] = line
+                found.append(hit)
+                if on_found is not None:
+                    on_found(hit)
+    except TimeoutError as exc:
+        exc.found = list(found)
+        raise
+    if over:
+        stop = OrderBudget("more than %d candidate sentences" % MAX_CANDIDATES_PER_FILE)
+        stop.found = list(found)
+        raise stop
     return found

@@ -41,7 +41,7 @@ def test_a_script_line_past_the_reader_limit_is_a_read_in_part_record(tmp_path):
     ok = _stage(tmp_path / "a", {"CLAUDE.md": CLEAN, ".claude/skills/s/run.sh": SCRIPT_OK})
     assert ("claude/skills/s/run.sh" in " ".join(n for n, _r in ok.not_graded)) is False       # control: an ordinary script says nothing
     cut = _stage(tmp_path / "b", {"CLAUDE.md": CLEAN, ".claude/skills/s/run.sh": SCRIPT_LONG_LINE})
-    assert (".claude/skills/s/run.sh", "read_in_part") in cut.not_graded and cut.skipped == 1
+    assert (".claude/skills/s/run.sh", "read_in_part") in cut.not_graded          # the skill hands this script out to run: what was cut limits the letter
 
 
 def test_a_config_string_past_the_reader_limit_is_a_read_in_part_record(tmp_path):
@@ -104,3 +104,10 @@ def test_a_check_that_failed_in_more_files_than_are_shown_says_how_many_more():
     row = next(r for r in grade.grade({"files_scanned": 3, "file_results": []}, None, date="2026-12-12", tool_version="9.9.9",
                                       staged={"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}, checks=few)["checks"] if r["key"] == key)
     assert row["files_not_shown"] == 0                                                           # control
+
+
+@pytest.fixture(autouse=True)
+def _read_the_files_in_this_process(monkeypatch):
+    """The tests of this file patch limits and readers of the grade; the files of a run are read by a child process, which would not see a patch."""
+    from sunglasses import grade_inputs
+    monkeypatch.setattr(grade_inputs, "CLOCK_EVERY_FILE", False)

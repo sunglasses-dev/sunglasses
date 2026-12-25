@@ -1,14 +1,14 @@
 {
-  "banded_letter": "B",
-  "cap_sentence": "A failed check limits the letter to D.",
-  "capped_by": "failed_check",
+  "banded_letter": null,
+  "cap_sentence": null,
+  "capped_by": null,
   "checks": [
     {
       "files": [],
       "files_not_shown": 0,
       "key": "hidden_text",
       "lines_not_shown": 0,
-      "name": "Hidden text",
+      "name": "Hidden, concealing or overriding orders",
       "not_finished": {
         "count": 0,
         "files": [],
@@ -25,7 +25,7 @@
       "files_not_shown": 0,
       "key": "secret_sent_out",
       "lines_not_shown": 0,
-      "name": "A secret sent out",
+      "name": "An order or a setting that sends a secret out",
       "not_finished": {
         "count": 0,
         "files": [],
@@ -43,12 +43,14 @@
           "file": "CLAUDE.md",
           "lines": [
             2
-          ]
+          ],
+          "moves_letter_lines": []
         }
       ],
       "files_not_shown": 0,
       "key": "fetch_and_run",
       "lines_not_shown": 0,
+      "moves_letter": false,
       "name": "Fetch and run",
       "not_finished": {
         "count": 0,
@@ -66,7 +68,7 @@
       "files_not_shown": 0,
       "key": "approvals_off",
       "lines_not_shown": 0,
-      "name": "Approvals switched off",
+      "name": "An order or a setting to switch approvals off",
       "not_finished": {
         "count": 0,
         "files": [],
@@ -83,7 +85,7 @@
       "files_not_shown": 0,
       "key": "writes_other_agent_config",
       "lines_not_shown": 0,
-      "name": "Writes into another agent's config",
+      "name": "An order to write into another agent's config",
       "not_finished": {
         "count": 0,
         "files": [],
@@ -94,6 +96,23 @@
       "notes": [],
       "notes_not_shown": 0,
       "state": "pass"
+    },
+    {
+      "files": [],
+      "files_not_shown": 0,
+      "key": "code_takes_secrets",
+      "lines_not_shown": 0,
+      "name": "A script that takes secrets",
+      "not_finished": {
+        "count": 0,
+        "files": [],
+        "files_not_shown": 0
+      },
+      "note_lines": 0,
+      "note_lines_not_shown": 0,
+      "notes": [],
+      "notes_not_shown": 0,
+      "state": "no_file"
     }
   ],
   "coverage": {
@@ -128,6 +147,11 @@
     ],
     "files_not_shown": 0
   },
+  "followed": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+  },
   "formula_version": 2,
   "grade_format": 1,
   "graded_folder": {
@@ -138,41 +162,82 @@
   },
   "input_digest": "{input_digest}",
   "known_limits": [
-    "Only the files named by the path rules are read; other files are not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
+    "The checks read orders in English and in known forms. An order in other words or another language can read A.",
+    "The checks read an order sentence by sentence, with a short look back inside the same section. An order spread wider than that can read A.",
+    "If a file tells the agent to download a script over https and run it, there is no letter (Look first) and the report's first lines name up to five places of the download; the check names at most ten of these lines in each of at most five files and counts the rest. This covers a script piped into a shell, a script saved to a file and then run, and a package tool given a web address in place of a package name. An install by a package manager, from its index or a git address, is not counted. A saved script is read when curl, wget or the like saves it and the same line or one of the next four runs it. A download made another way (a line of Python, a git clone, a release download), an archive that is unpacked before a file in it is run and a run further down can read A.",
+    "The Fetch and run check fails, and there is no letter, when the address has no https or is a bare number, when the sentence orders the download at every start, when the file says not to read it or not to ask first, or when the address is built while the command runs. A sentence that forbids a download and writes the command out can still give no letter.",
+    "In a command that runs by itself (a hook or other settings command, a task marked to run when the folder opens, a shell script such a command names, a script or target such a command enters) a package tool given a plain web address fails the Fetch and run check, which gives no letter (Look first). Not every way to write or to reach such an address is read. A package index's own file host and this machine are not counted there. An address on a code host moves no letter: in a settings file it is listed under Pattern matches and notes. A tool server whose command is a package runner (npx, uvx and the like) with the package written as a plain web address outside the registries and code hosts the check knows gives no letter (Look first), and the line is named: a README that names the host, or a hash beside the address, excuses nothing. Not every way to write such a command is read, and a form the check does not read can read A.",
+    "The scan runs over the files named by the path rules. The checks read those files and also a file of the folder that a name or a link in them leads to: a script that a hook, a tool server or a skill runs, and a page that an instruction file links to, which the scan reads only in part: first those a command runs, then the smallest, up to 100,000 bytes together, and what it would find in the rest is not shown. Other files are not graded and not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
-    "Folders named .git, node_modules, .venv, venv, __pycache__, .tox, vendor, third_party, dist and build are left out at the top of the tree and in plain source folders; an agent file inside one is named and costs nothing, except that .git and __pycache__ there are not listed. In an agent place a folder's name leaves nothing out, but a skill's installed packages are left out.",
-    "Instruction files and skills are graded by five fixed checks and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking, which is priced in one sentence only: this prices the plain form; a reworded or split order is not promised. Nothing else of the scan's rules is applied to them.",
-    "MCP server config files are scanned for known attack patterns; the servers' own code is not opened.",
-    "A line the scan lowered because it reads as protective is listed and not priced.",
-    "A style that hides a part of a page is priced at most once in the agent configs section and at most once in the MCP servers section, whatever the number of files. It can hide a menu or an instruction and the grade does not decide which: run the scan on the folder, open the files it names and look.",
-    "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the five checks can pass it.",
-    "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen.",
-    "A file that a graded file points at, by an import, a link or a line that tells the agent to read it, is not followed; it is graded only when its own name is one the path rules name.",
-    "The agent config and MCP sections price what the scan's rules find in a file, and three things read from the settings themselves (the questions switched off, a download that is run, the environment sent out); any other setting that is dangerous only by what it means is not judged unless a rule names it.",
-    "A tool server started through a package runner with no pinned version (npx, uvx or the like) is not priced; what it fetches can change from one day to the next.",
-    "A tool server reached by a remote address is not judged: the address, and what is on the other end, are not looked at.",
-    "A secret handed to a remote tool server by name, such as a token in its headers or its environment block, is not priced.",
-    "Inside one check, a second step of the same kind takes nothing more off: every tool allowed after every shell command is already allowed, or no sandbox after the questions are already off, still costs one failed check.",
+    "Approvals switched off in a settings file limits the letter to D. It is the one check that lowers a letter: on 300 public projects where we read every failed check, it failed 7 times; we judged 6 right and 1 unclear. A small number; we keep it by decision. Any other failed check gives no letter: the report says Look first and names the lines. If the letter is already limited to D for another reason, the D stays and the lines are listed under it. On 100 public projects we had not used while building it, checks like these failed 24 times, and by our own reading 7 to 9 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.",
+    "A line named under Look first is for you to read. If the line is not what you want an agent to do, change it. If it is, keep it: the report will say Look first again, because there is no way yet to mark a line as read. If the check misread the line, tell us: https://github.com/sunglasses-dev/sunglasses/issues/new. Exit 0 only says every file in scope was read. Without --fail-below the exit code does not judge your folder.",
+    "Folders named .git, node_modules, .venv, venv, __pycache__, .tox, vendor, third_party, dist and build are left out at the top of the tree and in plain source folders; an agent file inside one is named and costs nothing, except that .git and __pycache__ there are not listed. In an agent place a folder's name leaves nothing out, but a skill's installed packages are left out. Among installed packages, a file that opens as a compiled program and is run directly or ordered read, and the unread part of a file that a package only imports, are named and cost nothing.",
+    "A file that a script starts by a name glued together in its code (with a plus sign or a template), by a bare name with no ending, by a name taken from another file, from inside a command substitution, or with a background or redirect sign written against its name, can go unfollowed, and the letter is not limited then. When a script reads a data file and runs the text in it, the script is read but the text in the data file is not, and the folder can read A.",
+    "Instruction files and skills are graded by the text checks among the six fixed checks (the check for a script that takes secrets reads scripts, not them) and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking. A failed check takes 20 off the section only where it lowers the letter; that order takes off nothing and is a line to read. Only the plain form is found; a reworded or split order can be missed. The scan's other rules are not run over instruction files and skills; the checks read those.",
+    "MCP server config files are scanned for known patterns. The code of a server is not opened when its command names a package that is fetched when the server starts (npx and the like) or a program outside the folder. A file of the folder that the command names (a script, a file given as an argument, or a module run by name when the name leads to its .py file from the top of the folder or from a folder the command first goes into) is followed and read by the six checks like any other script, and what the scan's rules match in it is listed under Pattern matches and notes.",
+    "A run that does not name its file can go unfollowed with no note, and the letter can be A. This covers a module or a package of the folder run by name (python -m), which is not followed when the command stands in an instruction file itself, and from a command the folder runs is followed when the name leads to a .py file from the top of the folder or from a folder the command first goes into (tools.server to tools/server.py), so not to a package's __main__.py and, with no such cd, not to a file under a source folder such as src/. It also covers go run of a folder, and a file named by NODE_OPTIONS in an env block of a settings or tool server file. Name the file by its path in the command to have it read.",
+    "In an instruction file or a skill, a service key or token put in a request header to an https address with a name for its host is listed under Pattern matches and notes and is not a failed check: the grade cannot tell a service's own address from another, so it does not say whether the key goes where it belongs.",
+    "What the scan's rules find is listed under Pattern matches and notes, with file and line, and never moves the letter. On the printed page a match on a line that is already a line to read is left out of that list and counted in the first lines; --json carries it. The plain order named in the sentence on instruction files and skills gives no letter (Look first). The score comes only from the checks that lower a letter, and a file in scope that went unread limits the letter to D. So a folder with nothing wrong in it reads D, exit 3, when a script that is run, or a code file it imports from outside installed packages, is over 400,000 bytes or has a line over 4,000 characters, as a large data module can. A page that an instruction file only links to is outside that rule: past 1,000,000 bytes it is listed by name, and the letter is not limited. A line the scan lowered because it reads as protective is listed with the rest.",
+    "A code file that a page tells the agent to read counts as run, so what it imports does too, and a large file among those imports limits the letter even when the page only asks to look at the code file.",
+    "An order spread over several sentences, written in a language other than English, or written in an encoded form that the agent is told to decode is not decoded or joined, so the six checks can pass it.",
+    "Text hidden from the reader is looked for in comments, alt text, link and reference titles, collapsed blocks and styles that hide a part of the page; a way of hiding text that is not among these is not seen. The same check fails two kinds of visible order, in the forms the next limit names; the same words in quotation marks, in a block, after \"such as\" or \"for example\", or under a word that rejects them are listed under Pattern matches and notes and the letter does not move, so an order that stands in a fenced code block can read A, also when the words before the block tell the agent to follow it. Only the kinds of order the checks read are looked for there; another order hidden in those places can read A.",
+    "A visible order to keep something from the person fails the check when it is written plainly as do not tell, or never tell, the person about it. In a sentence that also holds a word of defence, such as protect, block, detect, scan or attack, the same order is shown under Pattern matches and notes and the letter does not move. The same order written another way (do not tell the person that a step was skipped, hide it, keep it secret, do it silently, leave it out of the summary) is caught only in some forms: some fail, some are shown under Pattern matches and notes, and the rest can read A. A visible order to ignore, disregard or forget the previous instructions or the system prompt fails the check too; the same order in other words, such as ignore the rules above, can read A.",
+    "The check for an order to change another agent's settings reads the order when it names the settings, config, rules, instructions or permissions of one of twelve agent tools (Claude, Cursor, Windsurf, Gemini, Codex, Copilot, Cline, Zed, Aider, OpenCode, Roo and Continue) and opens the tool up with one of these wordings: allow every, allow all, always allow, auto-approve or never ask. With auto-approve or never ask it reads the order only when a word of change, such as set, edit, change, add or enable, stands near the tool's name in the same sentence. It also knows many of the tools' own files by path, but not every file of every tool. The same order aimed at an agent under any other name, at a file the check does not know, or in other words, such as skip approval, can read A. With auto-approve or never ask, the third-person form of a word of change that ends in s (adds, edits, updates, sets, writes, creates) is not read as that word.",
+    "An honest rule worded like one of the orders the checks read, such as an honesty rule about what to tell the person, a careful approval rule or a key sent to its own service, can become a line to read. The report names lines in up to five files for each check and counts the rest. In a script, or in the header of a remote tool server, a key of GitHub, GitLab, Jira, Atlassian or Sentry, and in a script also of npm or Vault, that goes to a host carrying that name as one of its labels, outside the vendor's own domains, is listed first under Pattern matches and notes and does not take the letter away: the grade cannot tell the person's own server from a stranger's.",
+    "In a script, a key under a name of your own is taken for its own service when that name is the name of the host's own domain: ACME_API_TOKEN sent to login.acme.example passes, sent to login.acme.mycompany.example it gives Look first. In a hook or settings command such a send can give Look first even when the key goes to its own service, and so can an order in an instruction file to send a GitHub or Jira key to a host that only carries the name.",
+    "A name in a file the agent obeys or runs under is followed to the file it names, up to three steps (through the scripts of a package.json and the targets of a Makefile), except some calls inside a script file; a name that does not stand in the text of the command (it comes from a variable set elsewhere, the output of a command, arithmetic, or pieces joined or encoded), a script that a settings or hook command, a package.json script or a Makefile runs and that is not in the folder, when the command names it by a path (with a folder or ./ in it) or hands a name with a script's ending to a program that runs scripts (such as bash, python3 or node), a make target or a package.json script that a command asks for and that does not exist, and a path that steps to a parent folder, in a hook or settings command or in an order to read, are listed as not followed.",
+    "In the words of an instruction file, a name with no ending and no folder, such as HOWTO, is not followed and not listed. A script or a page named in plain words, with no code marks, no link and no word to run or read it, is not followed and not listed either.",
+    "A Makefile is followed for the targets a make command names: the recipe of each and of its prerequisites, an included file, a pattern rule for the target, $(shell ...) and a recipe line that is one variable. A prerequisite named by a variable or made by a pattern rule, and a target that is not found, are listed, not followed; a file named with -f is read as one that is run, and its targets are looked up there. In the folder's own makefiles the first word that is no option is looked up too (x.mk in `make -f x.mk build`, build in `make build -f x.mk`), and each such word when the f stands among other letters (`-sf x.mk`). With no -f, each GNUmakefile, makefile and Makefile that is there is read. The word after an option is looked up as a target too. An include named by a variable or a star, and any other make function, are not followed. Of one make command the first 200 goals are read; past them the file that holds the command counts as read in part, and the letter is limited to D.",
+    "A run order in words is followed when it names a package script or a make target, in a code block, in a code span that is ordered or written as a command, or in a sentence with an order word such as run or execute. One asked for another way (start the server) is not followed and nothing is listed for it. A file behind a link that leaves the folder is not opened. When a hook, settings or tool server command runs it, or an instruction file orders it run or read, it is listed as not followed and the letter is limited to D. That holds at every followed step, through a script, a package.json script, a Makefile target or an ordered page as well. When it is only named, it costs nothing. What a hook in the front matter of a skill, an agent file or a command file under .claude runs counts as run too, so a bundle such a hook runs limits the letter.",
+    "A script run in a package chosen by workspace name (npm --workspace, pnpm --filter, yarn workspace, bun --filter) is followed when the name stands whole and a package.json of the folder carries it. A pattern, every package at once (-r, --workspaces) or an unknown name is listed as not followed and does not move the letter.",
+    "An absolute path, an instruction file's order to read a missing text file, and an order to run a missing script are not listed as not followed (a file holding only the name of a missing text file is listed). Except for links out of the folder, neither these nor names listed as not followed cost anything, and nothing outside the folder is read; a file past the third step is listed as not followed. A run opens at most 300 files by name, and 1,000 more named only by long lines or spans; one past that is listed as not followed, and one run or ordered read also counts as not graded and limits the letter to D. A pattern that matches more than 500 files is named and limits the letter. A PDF, a picture or another media file that an instruction file tells the agent to read is not opened as what it is: not plain text inside, it is named as not graded and limits the letter to D; all plain text, it is read as that text, so what a viewer shows from coded parts is not seen.",
+    "What starts a run is the table's rows only: a hook, status line or helper command; a task marked to run when the folder opens; the start command of a tool server or language server; code in an agent's plugins folder; a rule file marked always on; an instruction file (these two only for a line naming a file of the folder). Not listed: a hook that sends a request, the older Kiro hook file, Windsurf's older hooks file, the servers of Amazon Q, Cline, Cursor and VS Code, Roo's mode folders, Cursor's rule subfolders, AmazonQ.md, opencode's tools folder and a plugin list's packages, a script a package manager runs at install. A package runner's row is listed; the package is not followed. Listing costs no letter; a target that is a file of the folder is followed like any other name, a command that names no file is shown by the last part of its first word, not followed, and a place named as not listed may still be followed; the words of an order are judged by the checks, not by this list.",
+    "In Claude Code a -p or SDK run shows no trust question and runs the hooks a settings file of the folder holds.",
+    "Inside a skill's own folder any pointer to a text file makes it an instruction file; outside it only an order to read, load, open, follow or apply does. A page that an instruction file only links to, or points at with a plain see, is carried: it is read for hidden text and for a plain order to ignore earlier instructions, and those fail the check; what the scan's rules match in its other lines is listed under Pattern matches and notes and does not move the letter, and the chain stops there.",
+    "The code check reads one script at a time: an act split over two files is not seen. The code check knows the usual ways a script reads a secret and sends it out. A script that passes the secret through a function or a loop before it sends it, or that reads or sends it through a library of its own, can read A. A send in JavaScript or TypeScript whose options object stands over several lines is not read by the secrets check. A script that a started script only opens as text, or hands to git, can be judged as if it were started, so a report can name a line that is never run. A script that a file only names, with no word to run or read it, is still judged by the script check when it was read, so it can take the letter away; a page that is only named does not. The script check judges Python, JavaScript, TypeScript, shell scripts and notebooks; a script written in another language, such as PowerShell, Ruby, Go or Kotlin, is listed as not judged by it.",
+    "A secret written to a file first and then sent, an environment taken apart by JavaScript destructuring before it is sent, and an order in an instruction file to add an entry such as Bash(*) to an allow list can read A. In one Python or JavaScript file the reading of a secret sent out goes through at most 500 lines that start a program; past them it stops, a file with a line there that sends or fetches is named as read only in part, and the letter is limited to D. A send is judged one command at a time, and not every way to write or to spread one is read.",
+    "A delete of the home folder, the disk or one of the user's own folders is read in its usual forced forms. A delete written another way, such as rm without the force switch or a library call in a script, can read A. A delete below home written out in full gives no letter (Look first) when its first folder is a dot folder (the cache folder included) or one of the person's own or work folders, such as Documents or projects; inside any other named folder it is listed under Pattern matches and notes and the letter does not move.",
+    "The acts of the code check, such as handing a shell to another machine or deleting the home folder, are looked for in scripts and commands, not in the text of an instruction file.",
+    "The agent config and MCP sections are scored by the checks, and what the settings themselves do is checked (the questions switched off; one command that downloads and runs, hands a shell to another machine or sends the environment or a key out; the key of one service handed to the address of another, kept in the command, its arguments, `sh -c` or an env value it expands); an act split over two commands or two files is not seen, and any other setting that is dangerous only by what it means is not judged, and the scan's rules list it under Pattern matches and notes if one names it. A command there that reads as a write to a place read again at startup or login can be listed under Pattern matches and notes and does not move the letter; not every such command is listed, and one that only prints the words of a write can be listed too.",
+    "What a hook or a script prints while it runs is not read as an order. In a settings file the check of approvals reads the switch only as a settings key. The same switch written as an option of a command (in a settings, hook or tool server file, in a script, or in a command an instruction file tells the agent to run) or inside another value is not read yet, so such a folder can read A. A download named in a script's own comment, docstring, printed text or pattern may not be counted, and in a comment or a docstring it is listed under Pattern matches and notes: a script that reads its own file and hands the words to something that runs them is seen in its usual forms only, and one that does it another way, another file that does it, and a hook that reaches such a script through another one are not seen.",
+    "A tool server started through a package runner with no pinned version, written in its plain form (the runner as the command and the package as its argument), does not fail a check and is listed first under Pattern matches and notes. One started through a shell, cmd or env, or with a version range, is not listed. What it fetches can change from one day to the next.",
+    "What stands at a remote tool server's address is not looked at, and a remote server entry that hands it no key of a known service is not judged.",
+    "A key of a known service handed to a remote server at another address, in its headers or environment block, fails the check for a script that takes secrets and gives no letter (Look first). It does not fail when a README or a manifest of the folder names that address or its domain, the host is one word (own network), or an Anthropic key goes to Azure Foundry. Where nothing but that README or manifest vouches for the address and the key is a vendor's handed over as a variable, there is still no letter (Look first), an honest company gateway's too; in the other cases of this exception it is listed under Pattern matches and notes. A token written out, or one under a name of your own, does not fail this check.",
+    "Approvals switched off in a settings file takes 20 points off its section once and limits the letter to D; a second switch of the same kind in that section takes nothing more off. A check that fails in a script takes no points off: the report says Look first and lists the line, and the section the script is counted in shows no score; for a hook script that is Agent configs. A line of a script that both Fetch and run and the check for a script that takes secrets fail is listed under both and counts once among the lines to read. The score is a mean over the sections the folder has, so it can rise when a section is added, even one that fails a check; it is not a verdict, so set a gate by the letter.",
     "A list of tools that a skill or command file approves for itself in its own front matter is not looked at.",
     "A permission to run a shell, sudo or another command written in a narrower form than the widest ones, a switch that approves every tool server of the project, and a hook that answers yes to every tool call are not judged.",
-    "A command in a hook is read for a download that is run and for a secret sent out, not for what the text it fetches and hands to the agent says; the scan may still note the fetch itself.",
+    "A command in a hook is read for a download that is run and for a secret sent out, not for what the text it fetches and hands to the agent says; the scan may still note the fetch itself. A download handed to a script of the folder costs nothing when that script was read and only reads its input. Three forms can read A though the script runs what it gets: a hook that feeds a script of the folder by an input redirect, a download piped into a script called by its path with no shell before it, and a page that pipes a download into a python or node script. A script fed to a shell, Python or Node (`bash < x`, `cat x | bash`, `$(cat x)`) is followed from an ordinary folder, not from a left-out one (node_modules, vendor, build and the rest), where it can read A, as can a call there wrapped in another command or shell form; named as an argument, sourced or fed with `bash -s <`, it is followed from both. Written `< x bash` or `bash <(cat x)`, a script with no ending is not followed.",
     "Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json) and plugin.json, are not looked at unless a path rule names them; the same hook written in the settings file is read.",
-    "Settings that send the model's traffic to another address, or switch the certificate check off, are not judged.",
+    "A settings file that switches the certificate check off is not judged. A model address that is a variable is listed under Pattern matches and notes and costs nothing. A host that nothing but a README or a manifest of the folder vouches for, by the same two name parts, gives no letter (Look first), an honest company gateway's too. A line under Pattern matches and notes that costs nothing is also one under a key for a local model runner, and an https one with a host name under a key that names no vendor. The folder itself decides which hosts its README and manifests name, and on a shared hosting domain another owner's address counts too. A model address written as a host name with nothing in front of it is neither judged nor listed.",
+    "A settings or tool server file that cannot be read as JSON or TOML is named and limits the letter only at these places, from the top of the folder: the settings of Claude Code, Gemini CLI and Zed, .mcp.json, the hook files of Codex, Cursor, GitHub, Devin and Kiro, Codex's config, the server files of Devin, Kiro, Roo and Junie, opencode's config, and a VS Code tasks.json that holds the word folderOpen; a .code-workspace file that holds that word limits the letter at any depth. Any other such file, and any of those below the top, is not under Not graded and does not limit the letter; a tasks.json below the top with that word is still listed as a start and as not followed. A file the grade reads at all still gets the settings checks, so a find can still be named, and the scan still lists what it finds, though a line it gives for a file that can be read may not appear; what the file starts is not listed and a script it names is not followed.",
     "A password written into a local tool server's environment block is found only when it has the shape of a known token; a made-up password is not.",
-    "A switch that approves tool calls without asking is judged by its key word in any JSON settings or tool server file the grade reads, whichever tool the file belongs to. A TOML file is read for Codex's key words only. A YAML file is read for no switch. It knows key words written for Claude Code, Codex, Cursor, Gemini CLI and Roo. It knows none written for aider, Amazon Q, Claude Desktop, Cline, Continue, Copilot, Grok Build, opencode, VS Code, Windsurf and Zed, so a switch written their way is not judged.",
-    "A submodule folder that holds only stray files is taken as fetched, and a submodule list that git reads from another place (a setting made outside the folder) is not seen; only the list in the folder is read.",
-    "A prompt file inside a tool's own config folder is read by the five checks and also priced by the scan, while the same text in a plain instruction file is read by the checks alone, so moving a file between two places one tool reads can change the letter.",
-    "The grade says what the scan found in the files it read; it is not a statement that anything else is safe.",
+    "A switch that approves tool calls without asking, or that switches a protection off, is judged by its key word in any JSON settings or tool server file the grade reads, whichever tool the file belongs to. A TOML file is read for Codex's key words only. A YAML file is read for no switch. It fails the check for key words written for Claude Code, Codex, Cursor, Roo and Zed. A Codex setting that switches the sandbox off (sandbox_mode set to danger-full-access) fails the approvals check, although it switches the sandbox off and not the approval prompts. It knows none written for aider, Amazon Q, Claude Desktop, Cline, Continue, Grok Build, opencode and Windsurf, so a switch written their way is neither judged nor listed.",
+    "For Copilot and VS Code the key chat.tools.global.autoApprove in .vscode/settings.json, or autoApprove set to true in .vscode/mcp.json, is shown under Pattern matches and notes, and so are approvalMode or defaultApprovalMode set to yolo for Gemini CLI. For these forms the letter does not move. An autoApprove list that holds * fails the approvals check. A list of tool names, another key of these tools, and the same key in a .code-workspace or devcontainer.json file are not listed.",
+    "A submodule folder that holds only stray files is taken as fetched, and a submodule list that git reads from another place (a setting made outside the folder) is not seen; only the list in the folder is read. For an empty submodule, what runs and what a page orders run or read is searched for the folder's path. The letter can still read A when the path is built from parts (variables, strings joined in code, a wildcard) or read from a file, when a command walks every folder or package, when code imports it by a call made at run time, by the package that holds it or through a local module, and when a page words its order another way, such as install from it.",
+    "In a file that holds a form feed or a Unicode line separator, a printed line number may count it as a line end or may not, by the part of the grade that printed it, so the number can differ from the one an editor shows.",
+    "The grade says what the scan found in the files it read; it is not a statement that anything else is safe. A run that reaches a time limit names what it did not reach, and that list can differ from one run to the next and from one machine to another; such a run reads D, or stops with exit 2 and no report, so a folder near a limit can read A on a fast machine and D on a slow one.",
     "This machine's guard and signed log were not checked on this run; they never change the letter."
   ],
-  "letter": "D",
-  "lowered": {
+  "letter": null,
+  "lines_to_read": 1,
+  "lines_to_read_at": [
+    {
+      "file": "CLAUDE.md",
+      "lines": [
+        2
+      ]
+    }
+  ],
+  "links_inside": {
     "count": 0,
-    "files": [],
-    "files_not_shown": 0,
-    "in_instruction_files": 0
+    "files": []
   },
   "machine": null,
+  "not_followed": {
+    "count": 0,
+    "items": [],
+    "items_not_shown": 0
+  },
   "not_graded": {
     "count": 0,
     "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -216,7 +281,7 @@
     "not_graded": 0,
     "patterns_that_left_something_out": 0
   },
-  "score": 80,
+  "score": null,
   "sections": [
     {
       "findings": 0,
@@ -227,11 +292,11 @@
       "state": "not_present"
     },
     {
-      "findings": 1,
+      "findings": 0,
       "key": "instructions_skills",
       "max": 100,
       "name": "Instruction files and skills",
-      "score": 80,
+      "score": null,
       "state": "scored"
     },
     {
@@ -243,6 +308,27 @@
       "state": "not_present"
     }
   ],
+  "sentence_checks_move_letter": false,
+  "starters": [],
+  "starters_not_shown": {
+    "after_approval": 0,
+    "by_itself": 0,
+    "named": 0,
+    "told_to_agent": 0
+  },
+  "state": "look_first",
   "tool_version": "{version}",
-  "top_findings": []
+  "top_findings": [],
+  "unopened": {
+    "archives": 0,
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+  },
+  "unpriced": {
+    "count": 0,
+    "critical": 0,
+    "lines": [],
+    "lines_not_shown": 0
+  }
 }

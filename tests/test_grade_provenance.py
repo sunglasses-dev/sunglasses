@@ -721,13 +721,11 @@ def test_the_flags_of_the_command_are_in_the_document(folder):
     assert flags["no_machine"] is True and flags["from_scan"] is False
 
 
-def test_a_grade_from_a_saved_scan_says_no_folder_was_read(tmp_path):
+def test_a_saved_scan_is_refused_so_no_grade_says_a_folder_was_read_for_it(tmp_path):
     scan = tmp_path / "scan.json"
-    finding = {"id": "GLS-X-001", "name": "n", "severity": "low", "category": "c", "matched_text": "x"}
-    scan.write_text(json.dumps({"files_scanned": 1, "files_incomplete": 0, "file_results": [
-        {"file": ".mcp.json", "decision": "allow", "threats": 1, "findings": [finding]}]}))
-    doc = json.loads(_run("--from-scan", str(scan), "--json", "--date", DATE)[1])
-    assert doc["graded_folder"] == gp.no_folder() and doc["rule_set_flags"]["from_scan"] is True
+    scan.write_text(json.dumps({"files_scanned": 0, "file_results": []}))
+    code, out = _run("--from-scan", str(scan), "--json", "--date", DATE)[:2]
+    assert code == 2 and json.loads(out)["graded"] is False
 
 
 @needs_git

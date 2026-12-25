@@ -164,7 +164,7 @@ def test_the_count_of_findings_not_shown_changed(signed):
 def test_the_letter_the_score_and_the_input_digest_are_bound(signed):
     paid, fp = signed
     _refused_by_digest(_tampered(paid, lambda d: d.__setitem__("letter", "A")), fp)
-    _refused_by_digest(_tampered(paid, lambda d: d.__setitem__("score", 100)), fp)
+    _refused_by_digest(_tampered(paid, lambda d: d.__setitem__("score", d["score"] - 1)), fp)
     _refused_by_digest(_tampered(paid, lambda d: d.__setitem__("input_digest", "1" * 64)), fp)
 
 

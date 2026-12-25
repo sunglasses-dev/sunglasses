@@ -42,13 +42,13 @@ def _line(out, word):
 
 def test_control_with_room_the_whole_list_is_shown_and_no_floor_is_said(monkeypatch, tmp_path):
     out = _free(monkeypatch, tmp_path, 4, 10_000)
-    row = _line(out, "FAIL")
+    row = _line(out, "  may be   ")
     assert "SKILL.md line 3, 4, 5, 6" in row and "at least" not in row
 
 
 def test_the_free_page_says_at_least_when_the_one_kept_line_is_a_floor(monkeypatch, tmp_path):
     out = _free(monkeypatch, tmp_path, 4, 0)
-    row = _line(out, "FAIL")
+    row = _line(out, "  may be   ")
     assert "SKILL.md line 3" in row and "more line(s) not shown" not in row      # the shape of the finding: one line kept, none left to count
     assert "at least these lines" in row
 
@@ -58,9 +58,9 @@ def test_the_paid_page_says_at_least_when_the_one_kept_line_is_a_floor(monkeypat
     fix = next(f for f in report["check_fixes"] if f.get("lines_at_least"))
     assert fix["lines_not_shown"] == 0
     assert "At least these lines failed." in out and "more were not kept" not in out
-    assert "at least these lines" in _line(out, "FAIL")                          # the paid page opens with the same free page
+    assert "at least these lines" in _line(out, "  may be   ")                          # the paid page opens with the same free page
 
 
 def test_the_paid_page_of_a_whole_list_has_no_floor_line(monkeypatch, tmp_path):
     out, report = _paid(monkeypatch, tmp_path, 4, 10_000)
-    assert not any(f.get("lines_at_least") for f in report["check_fixes"]) and "at least" not in out.split("Instruction-file checks")[1].split("Not graded")[0]
+    assert not any(f.get("lines_at_least") for f in report["check_fixes"]) and "at least" not in out.split("\nChecks\n")[1].split("Not graded")[0]

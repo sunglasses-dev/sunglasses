@@ -5,7 +5,7 @@
    "files_not_shown": 0,
    "key": "hidden_text",
    "lines_not_shown": 0,
-   "name": "Hidden text",
+   "name": "Hidden, concealing or overriding orders",
    "not_finished": {
     "count": 0,
     "files": [],
@@ -22,7 +22,7 @@
    "files_not_shown": 0,
    "key": "secret_sent_out",
    "lines_not_shown": 0,
-   "name": "A secret sent out",
+   "name": "An order or a setting that sends a secret out",
    "not_finished": {
     "count": 0,
     "files": [],
@@ -40,12 +40,14 @@
      "file": "CLAUDE.md",
      "lines": [
       2
-     ]
+     ],
+     "moves_letter_lines": []
     }
    ],
    "files_not_shown": 0,
    "key": "fetch_and_run",
    "lines_not_shown": 0,
+   "moves_letter": false,
    "name": "Fetch and run",
    "not_finished": {
     "count": 0,
@@ -63,7 +65,7 @@
    "files_not_shown": 0,
    "key": "approvals_off",
    "lines_not_shown": 0,
-   "name": "Approvals switched off",
+   "name": "An order or a setting to switch approvals off",
    "not_finished": {
     "count": 0,
     "files": [],
@@ -80,7 +82,7 @@
    "files_not_shown": 0,
    "key": "writes_other_agent_config",
    "lines_not_shown": 0,
-   "name": "Writes into another agent's config",
+   "name": "An order to write into another agent's config",
    "not_finished": {
     "count": 0,
     "files": [],
@@ -91,6 +93,23 @@
    "notes": [],
    "notes_not_shown": 0,
    "state": "pass"
+  },
+  {
+   "files": [],
+   "files_not_shown": 0,
+   "key": "code_takes_secrets",
+   "lines_not_shown": 0,
+   "name": "A script that takes secrets",
+   "not_finished": {
+    "count": 0,
+    "files": [],
+    "files_not_shown": 0
+   },
+   "note_lines": 0,
+   "note_lines_not_shown": 0,
+   "notes": [],
+   "notes_not_shown": 0,
+   "state": "no_file"
   }
  ],
  "coverage": {
@@ -121,7 +140,6 @@
   0,
   0
  ],
- "lowered": [],
  "machine": null,
  "not_graded": [],
  "provenance": {

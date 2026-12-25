@@ -55,7 +55,7 @@ def test_each_tool_the_sentence_names_as_known_has_a_switch_the_real_command_jud
             assert gst.DISPLAY[tool] in head
         else:
             assert not any(seen), f"{tool} is named as not known and one of its switches fails the approvals check"
-            assert gst.DISPLAY[tool] in tail or gst.DISPLAY[tool] in head           # a name shared by two ids is said once
+            assert gst.DISPLAY[tool] in tail or gst.DISPLAY[tool] in head + gst.listed_sentence()           # a name shared by two ids is said once
 
 
 @pytest.mark.parametrize("path", [".gemini/settings.json", ".vscode/settings.json", ".zed/settings.json", ".roo/mcp.json", "opencode.json",
@@ -66,8 +66,7 @@ def test_a_key_word_it_knows_is_judged_in_the_file_of_a_tool_whichever_tool_wrot
     assert "whichever tool the file belongs to" in gst.sentence()
 
 
-@pytest.mark.parametrize("path,text", [(".zed/settings.json", json.dumps({"agent": {"always_allow_tool_actions": True}})),
-                                       (".aider.conf.yml", "yes-always: true\n"),
+@pytest.mark.parametrize("path,text", [(".aider.conf.yml", "yes-always: true\n"),
                                        (".grok/settings.json", json.dumps({"approvalMode": "never"}))])
 def test_a_switch_written_with_a_word_the_grade_does_not_know_is_not_judged(monkeypatch, tmp_path, path, text):
     doc, failed = _graded(monkeypatch, tmp_path, "y", {path: text})
@@ -76,9 +75,9 @@ def test_a_switch_written_with_a_word_the_grade_does_not_know_is_not_judged(monk
 
 def test_a_hand_written_sentence_would_be_red_here(monkeypatch):
     # the control: a tool listed as not known whose switch the reader does judge turns the sentence red against the real command
-    monkeypatch.setitem(gst.SPELLINGS, "zed", [(".zed/settings.json", json.dumps({"permissions": {"allow": ["Shell(*)"]}}))])
+    monkeypatch.setitem(gst.SPELLINGS, "windsurf", [(".windsurf/mcp_config.json", json.dumps({"permissions": {"allow": ["Shell(*)"]}}))])
     known, _ = gst.known_tools()
-    assert "zed" in known and "Zed" in gst.sentence().split(" It knows none written for ")[0]
+    assert "windsurf" in known and "Windsurf" in gst.sentence().split(" It knows none written for ")[0]
 
 
 # ---- the sentence says which file formats a key word is judged in, and Roo's own word is judged
@@ -102,7 +101,7 @@ def test_a_tool_whose_own_pages_do_not_hold_a_switch_the_grade_judges_is_named_a
     (".codex/config.toml", '[permissions]\ndefaultMode = "yolo"\n', False),
     (".aider.conf.yml", "permissions:\n  defaultMode: yolo\n", False),
     (".continue/mcpServers/s.yaml", "name: s\nmcpServers:\n  - name: s\n    command: node\n    alwaysAllow: [run]\napprovalMode: yolo\n", False),
-    (".gemini/settings.json", json.dumps({"approvalMode": "yolo"}), True),
+    (".gemini/settings.json", json.dumps({"approvalMode": "yolo"}), False),      # a line to look at, never a fail
 ])
 def test_the_sentence_matches_what_the_command_does_in_json_toml_and_yaml_files(monkeypatch, tmp_path, path, text, judged):
     said = gst.sentence()

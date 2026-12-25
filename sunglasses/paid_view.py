@@ -215,10 +215,12 @@ def _fix_sections(doc: dict) -> list:
             lines += _fix_lines(item["fix"]) if item["fix"] else ["    No fix text in this pack for this check."]
         lines.append("")
     if doc["note_fixes"]:
-        lines.append("Notes (the letter does not move)")
+        lines.append("Notes")
         for item in doc["note_fixes"]:
             where = _where(item["files"])
-            lines.append(f"  {item['name']}: {where}")
+            moves = ("no letter until it is read" if str(item.get("fix_key", "")).endswith("note_fetch_and_run") and not doc["letter"]
+                     else "the letter does not move")
+            lines.append(f"  {item['name']} ({moves}): {where}")
             if _not_shown(item, noted=True):
                 lines.append(_not_shown(item, noted=True))
             lines += _fix_lines(item["fix"])
@@ -305,7 +307,7 @@ def _nothing_selected(doc):
 
 
 # The heading the free page puts before the limits (the new one first); the fix texts go right above it.
-_LIMITS_HEADINGS = ("\nWhat this letter does not cover\n", "\nKnown limits\n")
+_LIMITS_HEADINGS = ("\nWhat this report does not cover\n", "\nKnown limits\n")
 
 
 def date_statement(doc: dict) -> str:
@@ -330,7 +332,15 @@ def render_text(doc: dict, free_text: str = None) -> str:
             if at >= 0:
                 return free_text[:at + 1] + fixes + free_text[at + 1:]
         return free_text + "\n" + fixes
-    lines = [f"Report Card, paid view. {said}", f"Letter {doc['letter']}.", ""]
+    lines = [f"Report Card, paid view. {said}", f"Letter {doc['letter']}." if doc["letter"] else "No letter: look first."]
+    lines.append("")
     lines += _fix_sections(doc)
-    lines += ["What this letter does not cover"] + [f"  - {t}" for t in doc.get("known_limits", [])]
+    limits = list(doc.get("known_limits", []))
+    top = []
+    for start in ("The checks read orders in English and in known forms.", "The checks read an order sentence by sentence"):
+        if limits and limits[0].startswith(start):
+            top.append(limits.pop(0))
+    if top:
+        lines += top + [""]
+    lines += ["What this report does not cover"] + [f"  - {t}" for t in limits]
     return "\n".join(lines) + "\n"

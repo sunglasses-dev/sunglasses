@@ -12,6 +12,7 @@ import sys
 import pytest
 
 from sunglasses import grade_provenance as gp
+from grade_caught import caught  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed here")
@@ -127,7 +128,8 @@ def test_a_real_agent_file_beside_the_same_folder_is_graded_and_names_nothing(tm
     """Control for the two rows above."""
     root = _folder(tmp_path / "p", {"CLAUDE.md": CLEAN, ".claude/commands/x.md": FAILING})
     code, doc = _grade(root, tmp_path_factory)
-    assert doc["letter"] == "D" and not [e for e in doc["not_graded"]["files"] if e["reason"] == "pointer_text"]
+    caught(doc, "fetch_and_run", ".claude/commands/x.md", 4)
+    assert not [e for e in doc["not_graded"]["files"] if e["reason"] == "pointer_text"]
 
 
 def _with_submodule(path, fetched):
@@ -144,8 +146,8 @@ def _with_submodule(path, fetched):
 @needs_git
 def test_a_submodule_folder_with_nothing_in_it_is_named_and_the_grade_is_not_complete(tmp_path, tmp_path_factory):
     code, doc = _grade(_with_submodule(tmp_path / "s", fetched=False), tmp_path_factory)
-    assert code == 3
-    assert [(e["file"], e["reason"]) for e in doc["not_graded"]["files"]] == [("sub", "submodule_empty")]
+    assert code == 0                                      # a submodule of a plain folder is listed apart and does not limit the letter
+    assert [(e["file"], e["reason"]) for e in doc["unopened"]["files"]] == [("sub", "submodule_empty")]
     assert doc["graded_folder"]["commit_dirty"] is None
 
 

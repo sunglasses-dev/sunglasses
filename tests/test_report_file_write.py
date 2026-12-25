@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import pytest
 
 from sunglasses import cli
+from grade_caught import caught  # noqa: E402
 
 PAID = {"letter": "B", "note": "é€", "list": list(range(50))}
 
@@ -431,7 +432,8 @@ def test_an_error_in_preparing_the_paid_report_still_prints_the_free_grade_and_e
     assert code == 4 and not report.exists()
     if mode:
         doc = json.loads(out)
-        assert doc["letter"] and doc["exit"]["code"] == 4 and doc["exit"]["not_written"] == "report"
+        caught(doc, "fetch_and_run", "CLAUDE.md", 2)                          # the free grade is still whole: no letter, the failed line
+        assert doc["exit"]["code"] == 4 and doc["exit"]["not_written"] == "report"
     else:
         assert _free_first(out) and out.rstrip().splitlines()[-1] == "Exit 4: the grade was made and the report was not written."
     assert "the paid report could not be prepared" in err and err.count("exit 4") == 1

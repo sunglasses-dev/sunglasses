@@ -170,7 +170,9 @@ def test_with_json_a_page_that_cannot_be_made_prints_a_small_document_with_the_c
         argv += [flag, str(tmp_path / ("report.json" if flag == "--report" else "g.svg"))]
     code, out, err = _run(monkeypatch, tmp_path, _unlocked() if licensed else _locked(), *argv)
     doc = json.loads(out)                                                # never an empty page with a code of 0
-    assert doc["page"] == "not made" and doc["letter"] and doc["score"] is not None
+    # the project's failed check lowers no letter: the small document says look first and carries no letter and no number
+    assert doc["page"] == "not made" and (doc["state"], doc["letter"], doc["score"]) == ("look_first", None, None)
+    assert "Sunglasses grade look first: " in err
     assert doc["exit"]["code"] == (code or 0)
     lost = "--report" in asked and not licensed
     assert (code or 0) == (4 if lost else doc["exit"]["code"]) and ("not_written" in doc["exit"]) == lost
@@ -232,7 +234,7 @@ def test_ctrl_c_is_one_line_and_no_traceback_and_leaves_nothing(monkeypatch, tmp
     assert code == 130 and out == "" and "Traceback" not in err
     assert err.strip().splitlines() == ["sunglasses grade: interrupted; the run ended where it was and no part of a file was left."], err
     assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == [] 
-    assert not report.exists() and (not badge.exists() or badge.read_text().startswith("<svg"))          # a file that was whole before the interrupt stays whole
+    assert not report.exists() and (not badge.exists() or badge.read_text().startswith("<!-- sunglasses grade badge -->\n<svg"))          # a file that was whole before the interrupt stays whole
 
 
 def test_the_help_says_what_ctrl_c_does_and_what_a_kill_signal_leaves(capsys, monkeypatch):

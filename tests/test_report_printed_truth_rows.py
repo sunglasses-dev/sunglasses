@@ -39,10 +39,10 @@ def test_the_clock_date_is_said_as_the_scan_date(monkeypatch, tmp_path, project)
     assert FIXED in out and "entered by hand" not in out and SAVED not in out
 
 
-def test_a_saved_scan_says_the_scan_date_is_not_known(monkeypatch, tmp_path, project):
+def test_a_saved_scan_is_refused_and_no_report_is_written(monkeypatch, tmp_path, project):
     saved = _saved_scan(monkeypatch, tmp_path, project)
     code, out, err, report = _report(monkeypatch, tmp_path, "--from-scan", str(saved), "--date", "2026-12-15", name="r2.json")
-    assert SAVED in out and BY_HAND in out and FIXED not in out
+    assert code == 2 and not report.exists() and "the six checks need the files" in out + err
 
 
 @pytest.mark.parametrize("by_hand, saved, expect", [

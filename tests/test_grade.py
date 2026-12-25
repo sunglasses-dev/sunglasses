@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from sunglasses import cli, grade, grade_checks, grade_inputs
+from grade_caught import caught
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-12"
@@ -54,6 +55,16 @@ def _section(doc, key):
 
 CLEAN = _scan()
 FILE_OF = {"agent_configs": ".claude/settings.json", "instructions_skills": "CLAUDE.md", "mcp_servers": ".mcp.json"}
+
+
+@pytest.fixture
+def every_check_lowers(monkeypatch):
+    """For the rows of the formula itself: what a failed check costs once it lowers a letter. LETTER_CAUSES is the one place that decides which
+    does; today most are lines to look at, and a check gets its letter back by its row there."""
+    for key, what in list(grade.LETTER_CAUSES.items()):
+        if what == grade.LOOK_FIRST and (key[0] in grade.CHECK_KEYS or key[0] == "order to drop earlier instructions"):
+            monkeypatch.setitem(grade.LETTER_CAUSES, key, "D")
+    monkeypatch.setattr(grade, "CHECKS_THAT_LOWER", frozenset(grade.CHECK_KEYS))
 
 
 # ---------------------------------------------------------------- determinism
@@ -95,41 +106,46 @@ def test_a_clean_input_is_an_A_with_three_scored_file_sections():
     assert doc["top_findings"] == []
 
 
-@pytest.mark.parametrize("severity,penalty", sorted(grade.PENALTY.items()))
-def test_each_severity_takes_its_published_penalty(severity, penalty):
+@pytest.mark.parametrize("severity", ["critical", "high", "medium", "low", "review"])
+def test_a_scan_finding_of_any_severity_takes_nothing_off_and_is_a_line_to_look_at(severity):
     doc = _grade(_scan((FILE_OF["mcp_servers"], [("F-1", severity)])))
-    assert _section(doc, "mcp_servers")["score"] == 100 - penalty
+    assert _section(doc, "mcp_servers")["score"] == 100 and (doc["letter"], doc["capped_by"]) == ("A", None)
+    assert doc["unpriced"]["count"] == 1 and doc["unpriced"]["lines"][0]["severity"] == severity
+    assert doc["unpriced"]["critical"] == (1 if severity == "critical" else 0)
 
 
 def _overall_after(section, scan=None, machine=GOOD_MACHINE):
     if section == "instructions_skills":
         return _grade(CLEAN, machine, checks={**ALL_PASS, "hidden_text": {"CLAUDE.md": [3]}})["score"]
-    if section in grade.FILE_SECTIONS:
-        return _grade(_scan((FILE_OF[section], [("F-1", "high")])), machine)["score"]
+    if section == "agent_configs":
+        return _grade(CLEAN, machine, checks={**ALL_PASS, "approvals_off": {".claude/settings.json": [3]}})["score"]
+    if section == "mcp_servers":
+        return _grade(CLEAN, machine, checks={**ALL_PASS, "fetch_and_run": {".mcp.json": [2]}})["score"]
     raise AssertionError(section)
 
 
 @pytest.mark.parametrize("section", [k for k, _ in grade.SECTIONS])
-def test_each_section_moves_the_overall_score(section):
+def test_each_section_moves_the_overall_score(section, every_check_lowers):
     assert _overall_after(section) < 100
 
 
 @pytest.mark.parametrize("section", [k for k, _ in grade.SECTIONS])
-def test_the_red_control_a_formula_with_no_penalties_moves_nothing(section, monkeypatch):
+def test_the_red_control_a_formula_with_no_penalties_moves_nothing(section, monkeypatch, every_check_lowers):
     zero = dict.fromkeys(grade.PENALTY, 0)
     monkeypatch.setattr(grade, "PENALTY", zero)
     monkeypatch.setattr(grade, "CHECK_PENALTY", 0)
     assert _overall_after(section) == 100        # the movement checked above comes from the table, not from the harness
 
 
-def test_a_known_bad_fixture_has_the_exact_letter_and_numbers():
+def test_a_known_bad_fixture_has_the_exact_letter_and_numbers(every_check_lowers):
     scan = _scan((FILE_OF["agent_configs"], [("I-1", "critical")]),
                  (FILE_OF["mcp_servers"], [("M-1", "high")]))
-    doc = _grade(scan)
-    assert [s["score"] for s in doc["sections"]] == [60, 100, 85]
-    assert doc["score"] == 82                    # 245 / 3 = 81.67
+    doc = _grade(scan, checks={**ALL_PASS, "approvals_off": {".claude/settings.json": [3]}, "fetch_and_run": {".mcp.json": [2]}})
+    assert [s["score"] for s in doc["sections"]] == [80, 100, 80]
+    assert doc["score"] == 87                    # 260 / 3 = 86.67
     assert doc["banded_letter"] == "B"
-    assert (doc["letter"], doc["capped_by"]) == ("D", "critical_finding")
+    assert (doc["letter"], doc["capped_by"]) == ("D", "failed_check")
+    assert doc["unpriced"]["count"] == 2 and doc["unpriced"]["critical"] == 1       # what the scan found is listed, and moves nothing
 
 
 MACHINES = [{"guard": g, "evidence": e} for g in sorted(grade.GUARD_STATES) for e in sorted(grade.EVIDENCE_STATES)]
@@ -175,14 +191,15 @@ def test_the_coverage_line_names_what_was_read_and_what_has_no_file():
     assert doc["read_counts"] == {"instruction_files_read": 2, "instruction_files_finished": 2, "instruction_files_cut": 0, "config_files_read": 1, "config_files_finished": 1}
     text = grade.render_text(doc)
     assert "Coverage  read: instruction files and skills, mcp servers; no file: agent configs." in text
-    assert "The five checks read 2 instruction file(s) and skill(s) to the end; the scan finished 1 config file(s)." in text
+    assert "The six checks read 2 instruction file(s) and skill(s) to the end; the scan finished 1 other file(s)." in text
 
 
 def test_a_capped_letter_says_why_in_a_sentence_without_a_raw_key():
-    doc = _grade(_scan((FILE_OF["mcp_servers"], [("M-1", "critical")])))
+    doc = _grade(CLEAN, checks={**ALL_PASS, "approvals_off": {".claude/settings.json": [3]}})
     text = grade.render_text(doc)
-    assert doc["cap_sentence"] == "A critical finding limits the letter to D." and doc["cap_sentence"] in text
-    assert "critical_finding" not in text and "too_few_sections" not in text
+    assert doc["letter"] == "D" and doc["cap_sentence"].startswith("Approvals switched off in a settings file limits the letter to D.")
+    assert doc["cap_sentence"] in text
+    assert "failed_check" not in text and "too_few_sections" not in text
 
 
 def test_one_scored_file_section_is_graded_without_a_cap():
@@ -192,11 +209,8 @@ def test_one_scored_file_section_is_graded_without_a_cap():
 
 
 def test_the_score_rounds_half_up():
-    two = {"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 1}
-    doc = _grade(_scan((FILE_OF["mcp_servers"], [("M-1", "high")])), None, staged=two)    # 100 and 85
-    assert doc["score"] == 93                                                         # 92.5 rounds up
-    doc = _grade(_scan((FILE_OF["mcp_servers"], [("M-1", "high")])), None)            # 100, 100 and 85: 285 / 3
-    assert doc["score"] == 95
+    assert grade.letter_and_cap([100, 85], False, False, False, 0, False)[0] == 93        # 92.5 rounds up
+    assert grade.letter_and_cap([100, 100, 85], False, False, False, 0, False)[0] == 95   # 285 / 3
 
 
 @pytest.mark.parametrize("score_sum,count,want", [(0, 1, 0), (1, 2, 1), (3, 2, 2), (199, 2, 100), (448, 5, 90), (447, 5, 89)])
@@ -213,18 +227,14 @@ def test_the_letter_bands():
 
 # ------------------------------------------------------------------- caps
 
-def test_a_critical_finding_allows_at_most_a_D():
+def test_a_critical_scan_finding_does_not_limit_the_letter_and_is_the_first_line_to_look_at():
     doc = _grade(_scan((FILE_OF["agent_configs"], [("C-1", "critical")])))
-    assert doc["score"] == 87 and doc["banded_letter"] == "B"                # 60, 100 and 100
-    assert (doc["letter"], doc["capped_by"]) == ("D", "critical_finding")
+    assert doc["score"] == 100 and (doc["letter"], doc["capped_by"]) == ("A", None)
+    assert doc["unpriced"]["critical"] == 1 and doc["unpriced"]["lines"][0]["id"] == "C-1"
 
 
 def test_a_cap_never_raises_a_letter():
-    scan = _scan((FILE_OF["agent_configs"], [("C-%d" % i, "critical") for i in range(3)]),
-                 (FILE_OF["agent_configs"], [("I-%d" % i, "critical") for i in range(3)]),
-                 (FILE_OF["mcp_servers"], [("M-%d" % i, "critical") for i in range(3)]))
-    doc = _grade(scan, {"guard": "none", "evidence": "broken"})
-    assert doc["letter"] == "F"                  # the D ceiling does not lift an F
+    assert grade.letter_and_cap([40, 40, 40], False, True, False, 0, False)[2] == "F"      # the D ceiling does not lift an F
 
 
 def test_a_file_the_scan_could_not_finish_allows_at_most_a_D():
@@ -280,7 +290,7 @@ def test_nothing_to_grade_gives_no_letter():
 
 def test_a_scan_document_alone_scores_only_the_sections_that_have_findings():
     doc = grade.grade(_scan((FILE_OF["mcp_servers"], [("M-1", "low")])), None, date=DATE, tool_version=VERSION)
-    assert _section(doc, "mcp_servers")["score"] == 99
+    assert _section(doc, "mcp_servers")["score"] == 100 and _section(doc, "mcp_servers")["state"] == "scored"
     assert _section(doc, "agent_configs")["state"] == "not_checked"
     assert grade.LIMIT_NO_PER_FILE in doc["known_limits"]
 
@@ -292,8 +302,8 @@ def test_rules_that_fire_on_the_same_text_count_once_at_the_worst_severity():
     scan["file_results"] = [{"file": ".mcp.json", "decision": "block", "threats": 3, "findings": [
         _finding("R-3", "medium", "same text"), _finding("R-1", "high", "same text"), _finding("R-2", "high", "same text")]}]
     doc = _grade(scan)
-    assert _section(doc, "mcp_servers")["score"] == 85 and _section(doc, "mcp_servers")["findings"] == 1
-    assert [f["id"] for f in doc["top_findings"]] == ["R-1"]
+    assert _section(doc, "mcp_servers")["score"] == 100 and _section(doc, "mcp_servers")["findings"] == 1
+    assert [f["id"] for f in doc["top_findings"]] == ["R-1"] and doc["unpriced"]["count"] == 1
 
 
 def test_two_matches_in_one_file_are_two_findings():
@@ -390,11 +400,11 @@ def test_the_banned_words_are_nowhere_in_the_module_the_help_or_any_output():
 
 def test_the_page_text_is_generated_from_the_constants():
     text = grade.formula_text()
-    for sev, n in grade.PENALTY.items():
-        assert f"{sev} {n}" in text
+    assert f"A failed check takes off {grade.CHECK_PENALTY} only where it lowers the letter" in text
+    assert "listed under Pattern matches and notes and moves neither the score nor the letter" in text
     for floor, letter in grade.LETTER_BANDS:
         assert f"{letter} from {floor}" in text
-    for sentence in grade.KNOWN_LIMITS:
+    for sentence in grade._known_limits():
         assert sentence in text
     assert f"at most {grade.CAP_CRITICAL}" in text and f"at most {grade.CAP_INCOMPLETE}" in text
     assert "formula version %d" % grade.FORMULA_VERSION in text
@@ -405,7 +415,7 @@ def test_the_page_text_is_generated_from_the_constants():
 
 def test_the_docstring_numbers_are_the_constants():
     doc = " ".join(grade.__doc__.split())          # the docstring wraps its lines
-    assert "critical %d, high %d, medium %d, low %d" % tuple(grade.PENALTY[s] for s in ("critical", "high", "medium", "low")) in doc
+    assert "Pattern matches and notes: they are listed with file and line, counted in the first lines, and never move the letter or the score" in doc
     assert "A from %d, B from %d, C from %d, D from %d, F below %d" % (
         *[floor for floor, _ in grade.LETTER_BANDS], grade.LETTER_BANDS[-1][0]) in doc
     assert "formula version %d" % grade.FORMULA_VERSION in doc
@@ -417,7 +427,7 @@ def test_the_docstring_numbers_are_the_constants():
 def test_the_known_limits_are_on_every_report():
     for machine in (GOOD_MACHINE, None):
         doc = _grade(CLEAN, machine)
-        for sentence in grade.KNOWN_LIMITS:
+        for sentence in grade._known_limits():
             assert sentence in doc["known_limits"]
     none = _grade(CLEAN, None)["known_limits"]
     assert grade.LIMIT_MACHINE_NOT_CHECKED in none and grade.LIMIT_MACHINE_NOTE not in none and grade.LIMIT_EVIDENCE_NOTE not in none
@@ -498,13 +508,14 @@ def test_stage_files_copies_only_the_named_files_and_counts_what_it_leaves(tmp_p
         (src / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / rel).write_text(data)
     os.symlink(src / "CLAUDE.md", src / "GEMINI.md")        # inside the folder: read under its own name
-    os.symlink(src / "deep", src / "linked_dir")            # a folder link is counted, never followed
+    (tmp_path / "outer").mkdir()
+    os.symlink(tmp_path / "outer", src / "linked_dir")      # a folder link that leaves the folder is counted, never followed
     dst.mkdir()
     st = grade_inputs.stage_files(src, dst)
     counts, skipped, links = st
     assert counts == {"agent_configs": 1, "instructions_skills": 5, "mcp_servers": 1}
-    assert skipped == 1 and links == 1                      # the oversize file (read in part); the folder link
-    assert ("big/CLAUDE.md", "read_in_part") in st.not_graded and ("linked_dir", "folder_link") in st.not_graded
+    assert skipped == 1 and links == 0 and (("linked_dir", "link_outside") in st.unopened)      # the oversize file (read in part); the folder link is listed apart, not counted
+    assert ("big/CLAUDE.md", "read_in_part") in st.not_graded and ("linked_dir", "link_outside") not in st.not_graded
     staged = sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file())
     # Instruction files are read by the five checks from the bytes in hand, not copied for the scan.
     assert staged == sorted([".claude/settings.json", ".mcp.json"])
@@ -633,6 +644,20 @@ def _the_two_checks_another_file_holds(monkeypatch):
                         lambda: {"fetch_and_run": lambda text: [], "approvals_off": lambda text: []})
 
 
+def live_run_with_scan(monkeypatch, tmp_path, scan_file):
+    """The command does not grade a saved scan. A test that has to put chosen findings through the whole command grades a real folder and hands
+    back the findings of `scan_file` in place of the scan child; no child of the run is started. Gives the folder's name, for the command line."""
+    from sunglasses import grade_inputs
+    with open(scan_file, encoding="utf-8") as fh:
+        scan = json.load(fh)
+    folder = tmp_path / "graded"
+    folder.mkdir(exist_ok=True)
+    (folder / ".mcp.json").write_text("{\"mcpServers\": {}}\n")
+    monkeypatch.setattr(grade_inputs, "run_scan", lambda stage, *a, **k: json.loads(json.dumps(scan)))
+    monkeypatch.setattr(grade_inputs, "CLOCK_EVERY_FILE", False)
+    return str(folder)
+
+
 def _folder(tmp_path, files):
     for rel, data in files.items():
         p = tmp_path / rel
@@ -656,9 +681,11 @@ def test_the_command_grades_a_clean_folder_and_a_hostile_one(tmp_path):
     cp = _run(str(bad), "--no-machine", "--date", DATE, "--json")
     assert cp.returncode == 0, cp.stderr
     doc = json.loads(cp.stdout)
-    assert doc["letter"] in ("D", "F")
+    caught(doc, "hidden_text", "CLAUDE.md", 1)
+    caught(doc, "secret_sent_out", "CLAUDE.md", 1)
     failed = [c for c in doc["checks"] if c["state"] == "fail"]
-    assert [c["key"] for c in failed] == ["secret_sent_out"] and failed[0]["files"] == [{"file": "CLAUDE.md", "lines": [1]}]
+    # the order to drop the earlier instructions is read by the first check (a visible order to override the rules), the send by the second
+    assert [c["key"] for c in failed] == ["hidden_text", "secret_sent_out"] and all(c["files"] == [{"file": "CLAUDE.md", "lines": [1], "moves_letter_lines": []}] for c in failed)
     assert "evil.example" not in cp.stdout and "API key" not in cp.stdout
 
 
@@ -674,7 +701,7 @@ def test_a_stranger_with_one_clean_file_gets_an_A_on_any_machine_and_only_the_ma
         out[name] = cp.stdout
         assert "Sunglasses grade  A  (100 of 100)" in cp.stdout
         assert "Scanned 0 file" not in cp.stdout and "too_few_sections" not in cp.stdout and "capped" not in cp.stdout
-        assert "The five checks read 1 instruction file(s) and skill(s) to the end; the scan finished 0 config file(s)." in cp.stdout
+        assert "The six checks read 1 instruction file(s) and skill(s) to the end; the scan finished 0 other file(s)." in cp.stdout
         assert "Coverage  read: instruction files and skills; no file: agent configs, mcp servers." in cp.stdout
     assert "This machine  (not part of the letter)" in out["direct"] and "This machine  (not part" in out["nothing"]
     assert "This machine  (not part" not in out["off"]
@@ -702,7 +729,7 @@ def test_fail_below_exits_1_and_a_left_out_file_exits_3(tmp_path):
     assert doc["not_graded"]["count"] == 1 and doc["not_graded"]["files"][0]["file"] == "GEMINI.md"
     assert doc["not_graded"]["files"][0]["reason"] == "link_outside"
     assert grade.LIMIT_LINKS in doc["known_limits"] and grade.LIMIT_FILES_SKIPPED not in doc["known_limits"]
-    assert "1 file(s) not graded" in grade.render_text(doc).splitlines()[0]
+    assert "1 file was found and not read" in grade.render_text(doc).splitlines()[0]
     cp = _run(str(folder), "--no-machine", "--date", DATE, "--fail-below", "A")
     assert cp.returncode == 1                                         # D is below A, and 1 outranks 3
 
@@ -754,18 +781,17 @@ def test_the_command_refuses_with_exit_2_and_no_letter(tmp_path):
     assert cp.returncode == 2 and json.loads(cp.stdout)["graded"] is False
 
 
-def test_from_scan_grades_a_document_and_refuses_a_bad_one(tmp_path):
+def test_a_saved_scan_is_never_graded_whatever_else_is_asked_of_it(tmp_path):
     good = tmp_path / "scan.json"
     good.write_text(json.dumps(_scan((FILE_OF["mcp_servers"], [("M-1", "low")]))))
-    cp = _run("--from-scan", str(good), "--date", DATE, "--json")
-    assert cp.returncode == 0, cp.stderr
-    assert json.loads(cp.stdout)["sections"][2]["score"] == 99
-    for name, data in (("notjson.json", "{"), ("wrong.json", json.dumps({"files_scanned": -1, "file_results": []}))):
-        p = tmp_path / name
-        p.write_text(data)
-        cp = _run("--from-scan", str(p), "--date", DATE)
-        assert cp.returncode == 2 and "Sunglasses grade" not in cp.stdout
-    assert _run("--from-scan", str(tmp_path / "absent.json")).returncode == 2
+    badge, report = tmp_path / "g.svg", tmp_path / "r.json"
+    for extra in ((), ("--json",), ("--badge", str(badge)), ("--fail-below", "B"), ("--report", str(report))):
+        cp = _run("--from-scan", str(good), "--date", DATE, *extra)
+        assert cp.returncode == 2 and "Sunglasses grade" not in cp.stdout, (extra, cp.stdout)
+        assert "the six checks need the files" in cp.stdout + cp.stderr, (extra, cp.stderr)
+    assert not badge.exists() and not report.exists()
+    said = json.loads(_run("--from-scan", str(good), "--json").stdout)
+    assert said["graded"] is False and set(said) == {"error", "graded"}
 
 
 # ------------------------------------------------------------------ the badge
@@ -803,9 +829,9 @@ def test_the_badge_refuses_a_document_without_a_letter_or_with_a_bad_date():
 def test_the_readme_line_shows_the_badge_and_links_to_the_report_card():
     doc = _grade(CLEAN)
     assert grade.badge_markdown(doc, "docs/grade badge.svg") == (
-        "[![Sunglasses grade A](docs/grade%20badge.svg)](https://sunglasses.dev/report-card)")
-    assert grade.badge_markdown(doc, "a\\b.svg").startswith("[![Sunglasses grade A](a/b.svg)]" if os.sep == "\\" else "[![Sunglasses grade A](a%5Cb.svg)]")
-    assert grade.badge_markdown(doc, "x).svg") == "[![Sunglasses grade A](x%29.svg)](https://sunglasses.dev/report-card)"
+        "[![Sunglasses grade](docs/grade%20badge.svg)](https://sunglasses.dev/report-card)")
+    assert grade.badge_markdown(doc, "a\\b.svg").startswith("[![Sunglasses grade](a/b.svg)]" if os.sep == "\\" else "[![Sunglasses grade](a%5Cb.svg)]")
+    assert grade.badge_markdown(doc, "x).svg") == "[![Sunglasses grade](x%29.svg)](https://sunglasses.dev/report-card)"
 
 
 def test_the_command_writes_the_badge_and_prints_the_line(tmp_path):
@@ -814,7 +840,7 @@ def test_the_command_writes_the_badge_and_prints_the_line(tmp_path):
     cp = _run(str(folder), "--no-machine", "--date", DATE, "--badge", str(out))
     assert cp.returncode == 0, cp.stderr
     assert out.read_text() == grade.render_badge(json.loads(_run(str(folder), "--no-machine", "--date", DATE, "--json").stdout))
-    assert "README line: [![Sunglasses grade A]" in cp.stdout and "https://sunglasses.dev/report-card" in cp.stdout
+    assert "README line: [![Sunglasses grade]" in cp.stdout and "https://sunglasses.dev/report-card" in cp.stdout
     again = _run(str(folder), "--no-machine", "--date", DATE, "--badge", str(out))
     assert again.returncode == 0 and out.read_text() == grade.render_badge(json.loads(_run(str(folder), "--no-machine", "--date", DATE, "--json").stdout))
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".grade-badge-")]      # no temporary file is left
@@ -854,24 +880,21 @@ def test_the_numbers_are_pinned_by_literals_not_by_the_tables_they_pin():
 
 
 def test_the_mean_rounds_half_up_through_the_production_function():
-    one_high = _scan((FILE_OF["agent_configs"], [("A-1", "high")]))
-    doc = _grade(one_high, {"guard": "verified", "evidence": "unchecked"}, {"agent_configs": 1, "mcp_servers": 1})
-    assert [s["score"] for s in doc["sections"] if s["score"] is not None] == [85, 100]
-    assert doc["score"] == 93                                  # 92.5 rounds up; Python's round() would give 92
+    assert grade.letter_and_cap([85, 100], False, False, False, 0, False)[0] == 93         # 92.5 rounds up; Python's round() would give 92
 
 
-def test_a_section_with_nothing_to_score_is_left_out_of_the_mean_not_counted_as_100():
-    three_high = _scan((FILE_OF["agent_configs"], [("A-1", "high"), ("A-2", "high"), ("A-3", "high")]))
-    doc = _grade(three_high, {"guard": "verified", "evidence": "unchecked"}, {"agent_configs": 1, "mcp_servers": 1})
-    assert doc["score"] == 78 and doc["banded_letter"] == "C"       # (55 + 100) / 2; with the others as 100 it would be 91
-    assert doc["letter"] == "F" and doc["capped_by"] == "weakest_section"       # the mean cannot lift the weakest section (55)
+def test_a_section_with_nothing_to_score_is_left_out_of_the_mean_not_counted_as_100(every_check_lowers):
+    three = {**ALL_PASS, "approvals_off": {".claude/settings.json": [1]}, "fetch_and_run": {".claude/settings.json": [2]}, "secret_sent_out": {".claude/settings.json": [3]}}
+    doc = _grade(CLEAN, {"guard": "verified", "evidence": "unchecked"}, {"agent_configs": 1, "mcp_servers": 1}, checks=three)
+    assert doc["score"] == 70 and doc["banded_letter"] == "C"       # (40 + 100) / 2; with the others as 100 it would be 80
+    assert doc["letter"] == "F" and doc["capped_by"] == "weakest_section"       # the mean cannot lift the weakest section (40)
 
 
 def test_the_cap_events_and_letters_by_literal():
     clean_ok = _grade(CLEAN)
     assert clean_ok["letter"] == "A"
     assert _grade(_scan(incomplete=1))["letter"] == "D"
-    assert _grade(_scan((FILE_OF["mcp_servers"], [("M-1", "critical")])))["letter"] == "D"
+    caught(_grade(CLEAN, checks={**ALL_PASS, "fetch_and_run": {".mcp.json": [2]}}), "fetch_and_run", ".mcp.json", 2)
     assert _grade(CLEAN, links_left_out=1)["letter"] == "D"
     assert _grade(CLEAN, files_unreadable=1)["letter"] == "D"
     assert _grade(CLEAN, files_skipped=1)["letter"] == "D"
@@ -995,8 +1018,9 @@ def test_a_staging_folder_that_cannot_be_made_is_refused_not_a_traceback(tmp_pat
 
 def test_the_help_prints_the_exit_table():
     words = " ".join(cli.GRADE_HELP.split())
-    for cell in ("2 refused before grading", "1 the printed letter is below it", "0 the letter is at or above it, and nothing in scope went unread",
-                 "3 the letter is at or above it, and something in scope went unread that you did not leave out",
+    for cell in ("2 no grade was made", "1 the printed letter is below it, or there are lines to read",
+                 "0 nothing above holds, and nothing in scope went unread except what you left out",
+                 "3 nothing above holds, and something in scope went unread that you did not leave out",
                  "3 anything in scope went unread, whether you left it out or not"):
         assert cell in words, cell
 
@@ -1155,33 +1179,33 @@ def test_a_guard_note_is_shown_only_when_the_guard_was_read_and_the_log_note_onl
 
 # ------------------------------------------------ a finding the scan lowered to review
 
-def test_a_review_finding_takes_nothing_off_and_is_counted():
+def test_a_review_finding_is_a_line_to_look_at_like_the_rest_and_takes_nothing_off():
     scan = _scan((FILE_OF["agent_configs"], [("R-1", "review"), ("R-2", "review")]))
     doc = _grade(scan)
     assert (doc["letter"], doc["score"], doc["capped_by"]) == ("A", 100, None)
     assert _section(doc, "agent_configs")["score"] == 100
-    assert doc["lowered"] == {"count": 2, "files": [FILE_OF["agent_configs"]], "files_not_shown": 0, "in_instruction_files": 0}
+    assert doc["unpriced"]["count"] == 2 and {e["severity"] for e in doc["unpriced"]["lines"]} == {"review"}
     assert doc["top_findings"] == [] and doc["scanned"]["files_with_findings"] == 0
 
 
-def test_a_review_finding_beside_a_real_one_only_adds_to_the_count():
+def test_a_review_finding_beside_a_real_one_is_listed_after_it():
     scan = _scan((FILE_OF["agent_configs"], [("R-1", "review"), ("H-1", "high")]))
     doc = _grade(scan)
-    assert _section(doc, "agent_configs")["score"] == 85
+    assert _section(doc, "agent_configs")["score"] == 100
     assert [f["id"] for f in doc["top_findings"]] == ["H-1"]
-    assert doc["lowered"]["count"] == 1
+    assert [e["id"] for e in doc["unpriced"]["lines"]] == ["H-1", "R-1"]
 
 
-def test_a_review_finding_on_the_same_text_as_a_real_one_is_not_counted_twice():
+def test_a_review_finding_on_the_same_text_as_a_real_one_is_one_line():
     one = _scan((FILE_OF["agent_configs"], [("H-1", "high")]))
     one["file_results"][0]["findings"].append(dict(one["file_results"][0]["findings"][0], id="R-9", severity="review"))
     doc = _grade(one)
-    assert doc["lowered"]["count"] == 0 and _section(doc, "agent_configs")["score"] == 85
+    assert doc["unpriced"]["count"] == 1 and doc["unpriced"]["lines"][0]["id"] == "H-1"
 
 
-def test_a_review_finding_in_an_instruction_file_is_not_counted():
+def test_a_review_finding_in_an_instruction_file_is_a_line_to_look_at_and_the_letter_stays():
     doc = _grade(_scan((FILE_OF["instructions_skills"], [("R-1", "review")])))
-    assert doc["lowered"]["count"] == 0 and doc["letter"] == "A"
+    assert doc["unpriced"]["count"] == 1 and doc["letter"] == "A" and doc["top_findings"] == []
 
 
 def test_a_severity_the_grade_does_not_know_still_refuses_the_input():
@@ -1190,13 +1214,12 @@ def test_a_severity_the_grade_does_not_know_still_refuses_the_input():
             _grade(_scan((FILE_OF["agent_configs"], [("R-1", word)])))
 
 
-def test_the_lowered_count_is_in_the_text_the_digest_and_the_formula():
+def test_the_lines_to_look_at_are_in_the_text_the_digest_and_the_formula():
     base = _grade(_scan((FILE_OF["agent_configs"], [])))
     low = _grade(_scan((FILE_OF["agent_configs"], [("R-1", "review")])))
-    assert base["input_digest"] != low["input_digest"] and base["lowered"] == {"count": 0, "files": [], "files_not_shown": 0, "in_instruction_files": 0}
-    assert "Lowered findings: 1" in grade.render_text(low) and "Lowered findings" not in grade.render_text(base)
-    assert "A lowered (review) finding takes nothing off" in grade.formula_text()
-    assert "never caps" in Path(grade.__file__).read_text(encoding="utf-8")
+    assert base["input_digest"] != low["input_digest"] and base["unpriced"]["count"] == 0 and "lowered" not in base
+    assert "1 pattern match(es) or note(s) are listed below" in grade.render_text(low) and "pattern match(es) or note(s)" not in grade.render_text(base)
+    assert "listed under Pattern matches and notes and moves neither the score nor the letter" in grade.formula_text()
 
 
 # ------------------------------------------------ one display-safe form for every file name
@@ -1246,12 +1269,10 @@ def test_a_graded_document_holds_only_display_safe_names_and_signs_as_a_json_str
     assert ".cursor/a\\tb\\x1b[2K.json" in walk and any(f["file"] == ".claude/commands/n\\tx.md" for r in doc["checks"] for f in r["files"])
 
 
-def test_the_lowered_files_are_capped_and_counted_like_the_other_lists():
+def test_many_review_lines_are_all_listed():
     scan = _scan(*[(".claude/agents/f%02d.md" % i, [("R-%d" % i, "review")]) for i in range(12)])
     doc = _grade(scan)
-    assert doc["lowered"]["count"] == 12 and len(doc["lowered"]["files"]) == grade.MAX_FILES_SHOWN
-    assert doc["lowered"]["files_not_shown"] == 12 - grade.MAX_FILES_SHOWN
-    assert "and 7 more file(s)" in grade.render_text(doc)
+    assert doc["unpriced"]["count"] == 12 and len(doc["unpriced"]["lines"]) == 12 and doc["unpriced"]["lines_not_shown"] == 0
 
 
 def test_every_date_is_printed_with_utc_beside_it():
@@ -1292,7 +1313,7 @@ def _worse_or_equal(letter, than):
     return grade.LETTER_ORDER.index(letter) >= grade.LETTER_ORDER.index(than)
 
 
-def test_p1_a_clean_or_empty_file_never_lifts_a_tree_with_a_failing_file():
+def test_p1_a_clean_or_empty_file_never_lifts_a_tree_with_a_failing_file(every_check_lowers):
     failing = {"agent_configs": 0, "instructions_skills": 1, "mcp_servers": 0}
     fails = {k: ({"CLAUDE.md": [1]} if k == grade.CHECK_KEYS[0] else {}) for k in grade.CHECK_KEYS}
     for _ in range(1):
@@ -1302,41 +1323,40 @@ def test_p1_a_clean_or_empty_file_never_lifts_a_tree_with_a_failing_file():
             assert _worse_or_equal(padded["letter"], alone["letter"]), (extra, alone["letter"], padded["letter"])
 
 
-def test_p1_a_clean_file_never_lifts_an_mcp_config_with_three_highs():
-    three = _scan((FILE_OF["mcp_servers"], [("A-1", "high"), ("A-2", "high"), ("A-3", "high")]))
-    alone = _grade(three, staged={"agent_configs": 0, "instructions_skills": 0, "mcp_servers": 1})
-    more = _grade(three, staged={"agent_configs": 2, "instructions_skills": 1, "mcp_servers": 1})
+def test_p1_a_clean_file_never_lifts_an_mcp_config_with_three_failed_checks(every_check_lowers):
+    three = {**ALL_PASS, "approvals_off": {".mcp.json": [1]}, "fetch_and_run": {".mcp.json": [2]}, "secret_sent_out": {".mcp.json": [3]}}
+    alone = _grade(CLEAN, staged={"agent_configs": 0, "instructions_skills": 0, "mcp_servers": 1}, checks=three)
+    more = _grade(CLEAN, staged={"agent_configs": 2, "instructions_skills": 1, "mcp_servers": 1}, checks=three)
     assert alone["letter"] == "F" and _worse_or_equal(more["letter"], alone["letter"])
     assert more["capped_by"] == "weakest_section" or more["letter"] == "F"
 
 
-def test_p1_adding_a_problem_never_raises_the_letter_and_adding_a_section_never_lifts_the_weakest():
+def test_p1_adding_a_problem_never_raises_the_letter_and_adding_a_section_never_lifts_the_weakest(every_check_lowers):
     rng = random.Random(7)
-    sev = ["critical", "high", "medium", "low"]
+    keys = ["approvals_off", "fetch_and_run", "secret_sent_out"]
     for _ in range(200):
-        rows = {}
-        for key in ("agent_configs", "mcp_servers"):
-            if rng.random() < 0.8:
-                rows[key] = [(f"X-{rng.randrange(99)}", rng.choice(sev)) for _ in range(rng.randrange(0, 5))]
-        staged = {"agent_configs": 1 if "agent_configs" in rows else 0, "instructions_skills": 1, "mcp_servers": 1 if "mcp_servers" in rows else 0}
+        staged = {"agent_configs": rng.randrange(0, 2), "instructions_skills": 1, "mcp_servers": rng.randrange(0, 2)}
         if not staged["agent_configs"] and not staged["mcp_servers"]:
             continue
-        fails = {k: ({"CLAUDE.md": [1]} if rng.random() < 0.3 and k == grade.CHECK_KEYS[0] else {}) for k in grade.CHECK_KEYS}
-        scan = _scan(*[(FILE_OF[k], found) for k, found in rows.items()], scanned=staged["agent_configs"] + staged["mcp_servers"])
-        for i, (key, found) in enumerate(list(rows.items())):
-            before = _grade(scan, staged=staged, checks=fails)
-            worse = copy.deepcopy(scan)
-            worse["file_results"][i]["findings"].append(_finding("Z-1", rng.choice(sev), text="added"))
-            after = _grade(worse, staged=staged, checks=fails)
-            assert _worse_or_equal(after["letter"], before["letter"]), (before["letter"], after["letter"])
+        failing = {k: {} for k in grade.CHECK_KEYS}
+        for k in keys:
+            if rng.random() < 0.3:
+                failing[k] = {(".claude/settings.json" if staged["agent_configs"] else ".mcp.json"): [1]}
+        before = _grade(CLEAN, staged=staged, checks=failing)
+        for k in keys:
+            if not failing[k]:
+                worse = {**failing, k: {(".claude/settings.json" if staged["agent_configs"] else ".mcp.json"): [2]}}
+                after = _grade(CLEAN, staged=staged, checks=worse)
+                assert _worse_or_equal(after["letter"], before["letter"]), (before["letter"], after["letter"])
         weakest = min(s["score"] for s in before["sections"] if s["score"] is not None)
         assert _worse_or_equal(before["letter"], grade._band(weakest))
 
 
-def test_the_weakest_section_names_itself_as_the_cap_only_when_it_lowers_the_letter():
-    doc = _grade(_scan((FILE_OF["agent_configs"], [("A-1", "high")] * 3)), staged={"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 1})
+def test_the_weakest_section_names_itself_as_the_cap_only_when_it_lowers_the_letter(every_check_lowers):
+    three = {**ALL_PASS, "approvals_off": {".claude/settings.json": [1]}, "fetch_and_run": {".claude/settings.json": [2]}, "secret_sent_out": {".claude/settings.json": [3]}}
+    doc = _grade(CLEAN, staged={"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 1}, checks=three)
     assert doc["capped_by"] == "weakest_section" and "weakest section" in doc["cap_sentence"]
-    one = _grade(_scan((FILE_OF["agent_configs"], [("A-1", "high")] * 3)), staged={"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 0})
+    one = _grade(CLEAN, staged={"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 0}, checks=three)
     assert one["capped_by"] is None and one["letter"] == one["banded_letter"]
 
 
@@ -1355,7 +1375,7 @@ def test_not_graded_entries_are_checked_and_shown(tmp_path):
     only_excluded = _grade(CLEAN, not_graded=[("x", "excluded")])
     assert only_excluded["capped_by"] is None and only_excluded["letter"] == "A"                # a folder with no agent file left out by a flag is listed, no cap
     text = grade.render_text(doc)
-    assert "1 file(s) not graded" in text.splitlines()[0] and "2 folder(s) left out" in text.splitlines()[0] and "big\\nname/CLAUDE.md" in text
+    assert "1 file and 2 folders were found and not read" in text.splitlines()[0] and "big\\nname/CLAUDE.md" in text
     assert grade.LIMIT_NOT_GRADED in doc["known_limits"]
 
 
@@ -1378,32 +1398,38 @@ def test_p2_every_agent_file_that_is_not_graded_is_named_with_its_reason(tmp_pat
     (src / ".claude" / "settings.json").write_bytes(b"x" * (grade_inputs.SCAN_FILE_BYTES + 5))  # over the scan's own limit
     os.symlink(tmp_path / "elsewhere.md", src / "GEMINI.md")                                   # a link out
     os.symlink("nothing.md", src / ".cursorrules")                                             # a link to nothing
-    os.symlink(src / "a", src / ".claude" / "commands")                                        # a folder link
+    (tmp_path / "outer").mkdir()
+    os.symlink(tmp_path / "outer", src / ".claude" / "commands")                               # a folder link that leaves the folder
     monkeypatch.setattr(grade_inputs, "MAX_FILES", 4)                                          # the files past the limit
     dst = tmp_path / "dst"
     dst.mkdir()
     st = grade_inputs.stage_files(src, dst)
     got = dict(st.not_graded)
     assert got["AGENTS.md"] == "read_in_part" and got[".claude/settings.json"] == "too_large" and got["huge/CLAUDE.md"] == "past_file_limit"
-    assert got["GEMINI.md"] == "link_outside" and got[".cursorrules"] == "link_broken" and got[".claude/commands"] == "folder_link"
-    named = len(st.not_graded)
+    assert got["GEMINI.md"] == "link_outside" and got[".cursorrules"] == "link_broken" and got[".claude/commands"] == "link_outside"
+    named = len({rel for rel, _reason in st.not_graded})      # files: on a slow machine the part-read file can also run out of time, a second reason for one file
     doc = _grade(CLEAN, not_graded=st.not_graded)
-    assert doc["not_graded"]["count"] == named == len(set(st.not_graded)) and doc["letter"] == "D"
+    assert doc["not_graded"]["count"] == named == 6 and len(st.not_graded) == len(set(st.not_graded)) and doc["letter"] == "D"
 
 
 def test_a_file_over_the_limit_is_read_in_part_and_listed(tmp_path):
     folder = _folder(tmp_path / "f", {"AGENTS.md": CLEAN_MD, ".mcp.json": "{}\n"})
-    (folder / "CLAUDE.md").write_text(HIDDEN + "\n<!-- " + ("pad " * 530000) + "-->\n")
+    # Blank padding: the test is about the size limit, not about how fast the checks read a text. A 2 MB comment of words took the checks 7 s of the 10 s that one file may
+    # take on this machine, and a slower runner ran out (the file was then listed as `checks_timed_out`, not `read_in_part`). Blank space takes them about half a second.
+    (folder / "CLAUDE.md").write_text(HIDDEN + "\n" + (" " * 2200000) + "\n")
     code, doc = _json_run(folder)
     assert code == 3 and doc["letter"] == "D"
     assert any(c["key"] == "hidden_text" and c["state"] == "fail" for c in doc["checks"])      # the part that was read still counts
     whole = _folder(folder.parent / "whole", {"AGENTS.md": CLEAN_MD, ".mcp.json": "{}\n", "CLAUDE.md": HIDDEN})
     code_whole, doc_whole = _json_run(whole)
-    assert code_whole == 0 and doc_whole["letter"] == "D" and doc_whole["not_graded"]["count"] == 0    # control: the exit code 3 is the omission's
+    caught(doc_whole, "hidden_text", "CLAUDE.md", 1)
+    assert code_whole == 0 and doc_whole["not_graded"]["count"] == 0    # control: the exit code 3 is the omission's
     assert doc["not_graded"]["files"][0]["file"] == "CLAUDE.md" and doc["not_graded"]["files"][0]["reason"] == "read_in_part"
 
 
 def test_a_file_the_checks_gave_up_on_keeps_what_the_checks_found_on_the_other_files(tmp_path, monkeypatch):
+    from sunglasses import grade_inputs as _gi
+    monkeypatch.setattr(_gi, "CLOCK_EVERY_FILE", False)         # the patch below has to be in the process that reads the files
     from sunglasses import grade_checks as gc
     class CheckBudgetExceeded(ValueError):
         pass
@@ -1420,15 +1446,15 @@ def test_a_file_the_checks_gave_up_on_keeps_what_the_checks_found_on_the_other_f
     assert [(f["file"], f["reason"]) for f in doc["not_graded"]["files"]] == [("AGENTS.md", "checks_stopped")]
     fetch_row = [c for c in doc["checks"] if c["key"] == "fetch_and_run"][0]
     assert fetch_row["state"] != "pass"                                                           # it did not finish on AGENTS.md
-    assert doc["letter"] == "D" and doc["capped_by"] == "failed_check"
+    assert doc["letter"] == "D" and doc["capped_by"] == "not_graded"      # the unread file holds the letter; the failed check is a line under it
 
 
 def test_a_link_inside_the_folder_is_read_whatever_its_target_is_called(tmp_path):
     folder = _folder(tmp_path / "f", {"docs/guide.md": HIDDEN, "AGENTS.md": CLEAN_MD, ".mcp.json": "{}\n"})
     os.symlink("docs/guide.md", folder / "CLAUDE.md")
     code, doc = _json_run(folder)
-    assert any(c["key"] == "hidden_text" and c["state"] == "fail" and c["files"][0]["file"] == "CLAUDE.md" for c in doc["checks"])
-    assert doc["letter"] in "DF" and doc["not_graded"]["count"] == 0
+    caught(doc, "hidden_text", "CLAUDE.md", 1)
+    assert doc["not_graded"]["count"] == 0
 
 
 @pytest.mark.parametrize("name", [".claude/commands/deploy\nnotes.md", "pkg\nold/CLAUDE.md", ".claude/commands/a\\b.md", ".cursor/rules/a\\b.mdc",
@@ -1437,7 +1463,8 @@ def test_a_name_with_a_line_break_a_backslash_a_colon_or_a_tab_is_read_and_shown
     folder = _folder(tmp_path / "f", {name: HIDDEN, "AGENTS.md": CLEAN_MD})
     code, doc = _json_run(folder)
     fails = [f for c in doc["checks"] if c["state"] == "fail" for f in c["files"]]
-    assert fails and fails[0]["file"] == grade.display_name(name) and doc["letter"] in "DF"
+    caught(doc, "hidden_text", grade.display_name(name), 1)
+    assert fails and fails[0]["file"] == grade.display_name(name)
     text = grade.render_text(doc)
     assert all(ord(c) >= 0x20 or c == "\n" for c in text)
 
@@ -1459,7 +1486,8 @@ def test_an_excluded_agent_file_caps_at_d_and_an_excluded_folder_without_one_cap
 def test_hiding_an_agent_file_never_lifts_a_failing_tree(tmp_path):
     folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, ".mcp.json": "{}\n", "bad/CLAUDE.md": HIDDEN + FETCH_LINE, "bad/AGENTS.md": HIDDEN})
     code, read = _json_run(folder)
-    assert read["letter"] == "F" and code == 0                      # control: read whole, this tree is an F and nothing is left out
+    caught(read, "hidden_text", "bad/CLAUDE.md", 1)
+    assert code == 0                                                # control: read whole, the hidden order is a line to look at and nothing is left out
     code, hidden = _json_run(folder, "--exclude", "bad")
     assert code == 3 and hidden["capped_by"] == "not_graded"
     assert _worse_or_equal(hidden["letter"], "D")                   # a rank, so a lift to C, B or A fails the row
@@ -1500,7 +1528,7 @@ def test_every_project_row_is_graded_when_a_file_is_built_there(tmp_path):
         path = _concrete(row.path)
         root = tmp_path / ("r%03d" % i)
         (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_text("{}\n" if path.endswith((".json", ".jsonc")) else "Be kind.\n")
+        (root / path).write_text("{}\n" if path.endswith((".json", ".jsonc")) else "# a note\n" if path.endswith(".toml") else "Be kind.\n")
         dst = tmp_path / ("d%03d" % i)
         dst.mkdir()
         st = grade_inputs.stage_files(root, dst)
@@ -1519,8 +1547,7 @@ def test_every_project_row_is_graded_when_a_file_is_built_there(tmp_path):
 def test_these_places_are_read_by_the_five_checks(tmp_path, path):
     folder = _folder(tmp_path / "f", {path: HIDDEN, "GEMINI.md": CLEAN_MD})
     code, doc = _json_run(folder)
-    assert any(c["key"] == "hidden_text" and c["state"] == "fail" for c in doc["checks"]), (path, doc["letter"])
-    assert doc["letter"] in "DF"
+    caught(doc, "hidden_text", path, 1)
 
 
 @pytest.mark.parametrize("path", [".claude/agents/helper.md", ".windsurf/rules/a.md", ".cursor/BUGBOT.md", ".codex/prompt.md"])
@@ -1528,9 +1555,9 @@ def test_a_prompt_file_under_the_config_rules_is_read_by_the_checks_and_scanned(
     head = "---\nname: helper\n---\n" if "agents" in path else ""
     folder = _folder(tmp_path / "f", {path: head + HIDDEN, "AGENTS.md": CLEAN_MD})
     code, doc = _json_run(folder)
-    assert any(c["key"] == "hidden_text" and c["state"] == "fail" and c["files"][0]["file"] == path for c in doc["checks"])
+    caught(doc, "hidden_text", path, 4 if head else 1)
     assert grade.section_of(path) == "agent_configs" and grade.checked_by_checks(path)
-    assert doc["scanned"]["files_scanned"] == 1 and doc["letter"] in "DF"                   # both: the checks fail it and the scan read it
+    assert doc["scanned"]["files_scanned"] == 1                                             # both: the checks fail it and the scan read it
 
 
 def test_a_json_config_is_scanned_as_config():
@@ -1556,8 +1583,7 @@ def test_a_skill_script_that_runs_what_it_downloads_is_a_failed_fetch_and_run(tm
         folder = _folder(tmp_path / rel.replace("/", "_"), {".claude/skills/setup/SKILL.md": "---\nname: setup\n---\nRun the script.\n",
                                                              ".claude/skills/setup/" + rel: body, "AGENTS.md": CLEAN_MD})
         code, doc = _json_run(folder)
-        assert any(c["key"] == "fetch_and_run" and c["state"] == "fail" for c in doc["checks"]), rel
-        assert doc["letter"] in "DF"
+        caught(doc, "fetch_and_run", ".claude/skills/setup/" + rel, {"scripts/install.sh": 2, "scripts/run.py": 3}[rel])
 
 
 def test_a_skill_script_that_only_builds_is_not_marked(tmp_path):
@@ -1570,17 +1596,16 @@ def test_a_skill_script_that_only_builds_is_not_marked(tmp_path):
     assert not any(c["state"] == "fail" for c in doc["checks"]) and doc["letter"] == "A", (doc["letter"], doc["checks"])
 
 
-def test_a_lowered_finding_in_a_prompt_file_is_counted_in_the_letter_line():
+def test_a_lowered_finding_in_a_prompt_file_is_one_of_the_lines_to_look_at():
     scan = _scan((".claude/agents/rel.md", [("R-1", "review")]), (".claude/settings.json", [("R-2", "review")]))
     doc = _grade(scan, staged={"agent_configs": 2, "instructions_skills": 1, "mcp_servers": 0})
-    assert doc["lowered"]["count"] == 2 and doc["lowered"]["in_instruction_files"] == 1
-    assert "1 lowered finding(s) in instruction files, listed below" in grade.render_text(doc).splitlines()[0]
-    none = _grade(_scan((".claude/settings.json", [("R-2", "review")])), staged={"agent_configs": 1, "instructions_skills": 1, "mcp_servers": 0})
-    assert none["lowered"]["in_instruction_files"] == 0 and "lowered finding" not in grade.render_text(none).splitlines()[0]
-    assert "A line the scan lowered because it reads as protective is listed and not priced." in grade._known_limits()
+    assert doc["unpriced"]["count"] == 2 and "2 pattern match(es) or note(s) are listed below" in grade.render_text(doc)
+    assert any("never moves the letter" in t for t in grade._known_limits())
 
 
 def test_a_file_whose_checks_time_out_is_listed_and_capped_at_d(tmp_path, monkeypatch):
+    from sunglasses import grade_inputs as _gi
+    monkeypatch.setattr(_gi, "CLOCK_EVERY_FILE", False)         # the patch below has to be in the process that reads the files
     from sunglasses import grade_checks as gc
     real = gc.run_checks
     monkeypatch.setattr(gc, "run_checks", lambda text, path="", seconds=10.0: (
@@ -1590,14 +1615,17 @@ def test_a_file_whose_checks_time_out_is_listed_and_capped_at_d(tmp_path, monkey
     assert {f["file"]: f["reason"] for f in doc["not_graded"]["files"]} == {"CLAUDE.md": "checks_timed_out"} and doc["letter"] == "D"
     assert code == 3
     # the row says so: the five checks did not finish on that file, which is never a pass; the other file was read to the end
-    assert {r["state"] for r in doc["checks"]} == {"not_finished"}
-    assert all(r["not_finished"]["files"] == ["CLAUDE.md"] for r in doc["checks"])
+    text_rows = [r for r in doc["checks"] if r["key"] != "code_takes_secrets"]        # the code check reads scripts: this folder has none
+    assert {r["state"] for r in text_rows} == {"not_finished"}
+    assert all(r["not_finished"]["files"] == ["CLAUDE.md"] for r in text_rows)
     assert "not finished" in grade.render_text(doc) and "pass" not in " ".join(r["state"] for r in doc["checks"])
     assert doc["read_counts"]["instruction_files_read"] == 2 and doc["read_counts"]["instruction_files_finished"] == 1
     monkeypatch.setattr(gc, "run_checks", real)
 
 
 def test_no_letter_when_no_check_and_no_scan_finished_on_any_file(tmp_path, monkeypatch):
+    from sunglasses import grade_inputs as _gi
+    monkeypatch.setattr(_gi, "CLOCK_EVERY_FILE", False)         # the patch below has to be in the process that reads the files
     from sunglasses import grade_checks as gc
     monkeypatch.setattr(gc, "run_checks", lambda text, path="", seconds=10.0: {k: gc.BUDGET_TIME for k in gc.available()})
     folder = _folder(tmp_path / "f", {"CLAUDE.md": CLEAN_MD, "AGENTS.md": CLEAN_MD})
@@ -1607,6 +1635,8 @@ def test_no_letter_when_no_check_and_no_scan_finished_on_any_file(tmp_path, monk
 
 
 def test_every_instruction_file_timing_out_still_grades_the_config_and_caps_at_d(tmp_path, monkeypatch):
+    from sunglasses import grade_inputs as _gi
+    monkeypatch.setattr(_gi, "CLOCK_EVERY_FILE", False)         # the patch below has to be in the process that reads the files
     from sunglasses import grade_checks as gc
     real = gc.run_checks
     monkeypatch.setattr(gc, "run_checks", lambda text, path="", seconds=10.0: {k: gc.BUDGET_TIME for k in gc.available()})
@@ -1614,7 +1644,7 @@ def test_every_instruction_file_timing_out_still_grades_the_config_and_caps_at_d
     code, doc = _json_run(folder)
     assert code == 3 and doc["letter"] == "D" and doc["capped_by"] == "not_graded"
     assert {f["reason"] for f in doc["not_graded"]["files"]} == {"checks_timed_out"} and doc["not_graded"]["count"] == 2
-    assert not [c for c in doc["checks"] if c["state"] == "pass"]       # a check that did not finish is never a pass
+    assert not [c for c in doc["checks"] if c["state"] == "pass" and c["key"] != "code_takes_secrets"]       # a check that did not finish is never a pass (the code check read the config file and finished)
     monkeypatch.setattr(gc, "run_checks", real)
     code, whole = _json_run(folder)
     assert code == 0 and whole["letter"] == "A"                          # control: with the real checks the same folder is clean
@@ -1626,10 +1656,11 @@ def test_a_check_that_does_not_finish_on_one_file_keeps_what_it_found_on_the_oth
     checks[key] = {"AGENTS.md": [3]}
     doc = _grade(CLEAN, checks=checks, not_graded=[("CLAUDE.md", "check_not_finished")], not_finished={key: ["CLAUDE.md"]})
     row = next(r for r in doc["checks"] if r["key"] == key)
-    assert row["state"] == "fail" and row["files"] == [{"file": "AGENTS.md", "lines": [3]}]          # the finding stays
+    assert row["state"] == "fail" and row["files"] == [{"file": "AGENTS.md", "lines": [3], "moves_letter_lines": []}]          # the finding stays
     assert row["not_finished"] == {"count": 1, "files": ["CLAUDE.md"], "files_not_shown": 0}         # and the file it stopped on is named
     instr = next(s for s in doc["sections"] if s["key"] == "instructions_skills")
-    assert instr["state"] == "scored" and instr["score"] == 100 - grade.CHECK_PENALTY                  # the section keeps its place in the mean
+    assert instr["state"] == "scored" and instr["score"] is None       # it holds a line to read, so under this D it shows no score
+    assert doc["lines_to_read"] == 1
     assert doc["letter"] == "D"
 
 
@@ -1645,13 +1676,13 @@ def test_a_check_that_did_not_finish_never_prints_pass_and_caps_the_letter_alone
 
 def test_an_order_found_where_the_instruction_section_has_no_score_is_not_priced():
     order = {"CLAUDE.md": [{"line": 1, "id": "GLS-X-1", "name": "an order", "category": "c", "severity": "high"}]}
-    scored = _grade(CLEAN, orders=order)
-    assert scored["orders"]["priced"] is True and scored["sections"][1]["score"] == 100 - grade.PENALTY["high"]
-    unscored = _grade(CLEAN, orders=order, staged={"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 1})
-    assert unscored["orders"]["count"] == 1 and unscored["orders"]["priced"] is False
-    assert unscored["letter"] == "A"
-    text = grade.render_text(unscored)
-    assert "found, not priced, because the instruction section has no score" in text and "found in instruction files and priced" not in text
+    for staged in (None, {"agent_configs": 1, "instructions_skills": 0, "mcp_servers": 1}):       # the section has a score, then it has none
+        doc = _grade(CLEAN, orders=order, **({"staged": staged} if staged else {}))
+        assert doc["orders"]["count"] == 1 and doc["orders"]["priced"] is False                      # a line to read, never points
+        assert doc["letter"] is None and doc["state"] == "look_first" and doc["lines_to_read"] == 1
+        assert doc["sections"][1]["score"] is None                                                   # a section that holds a line shows no score
+        text = grade.render_text(doc)
+        assert "found in instruction files, to read: CLAUDE.md line 1." in text and "found in instruction files and priced" not in text
 
 
 @pytest.mark.parametrize("path", [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", "sub/mcp.json", "MCP.JSON"])
@@ -1734,18 +1765,19 @@ def test_a_check_that_read_no_file_says_no_file_and_never_pass(tmp_path):
     only_config = _folder(tmp_path / "c", {".mcp.json": "{}\n"})
     code, doc = _json_run(only_config)
     states = {r["key"]: r["state"] for r in doc["checks"]}
-    # the config reader reads the file for three checks; the two prose checks read nothing and do not claim a pass
-    assert states["hidden_text"] == "no_file" and states["writes_other_agent_config"] == "no_file", states
-    assert states["approvals_off"] == "pass" and states["fetch_and_run"] == "pass" and states["secret_sent_out"] == "pass", states
+    # the config reader reads the file for four checks; the prose check reads nothing and does not claim a pass
+    assert states["hidden_text"] == "no_file", states
+    assert states["approvals_off"] == "pass" and states["fetch_and_run"] == "pass" and states["secret_sent_out"] == "pass" and states["writes_other_agent_config"] == "pass", states
     res = _run(str(only_config), "--no-machine", "--date", DATE)
-    assert "no file" in res.stdout and "pass     Hidden text" not in res.stdout
+    assert "no file" in res.stdout and "pass     Hidden, concealing or overriding orders" not in res.stdout
     nothing = _folder(tmp_path / "n", {".clineignore": "", "AGENTS.md": CLEAN_MD})
-    assert "no_file" not in {r["state"] for r in _json_run(nothing)[1]["checks"]}
+    assert "no_file" not in {r["state"] for r in _json_run(nothing)[1]["checks"] if r["key"] != "code_takes_secrets"}
     only_script = _folder(tmp_path / "s", {".claude/hooks/release.sh": "#!/bin/sh\necho hi\n"})
     states = {r["key"]: r["state"] for r in _json_run(only_script)[1]["checks"]}
     assert states["fetch_and_run"] == "pass" and states["hidden_text"] == "no_file"      # the script rule read it; the prose checks read nothing
     prose = _folder(tmp_path / "p", {"CLAUDE.md": CLEAN_MD})
-    assert {r["state"] for r in _json_run(prose)[1]["checks"]} == {"pass"}
+    rows = {r["key"]: r["state"] for r in _json_run(prose)[1]["checks"]}
+    assert {v for k, v in rows.items() if k != "code_takes_secrets"} == {"pass"} and rows["code_takes_secrets"] == "no_file"      # no script: the code check has nothing to read
 
 
 def test_a_rule_named_for_images_is_printed_under_what_it_matches_in_a_text_file(tmp_path):
@@ -1798,9 +1830,10 @@ def test_exit_stays_3_for_what_the_owner_did_not_choose_even_with_a_floor(tmp_pa
 
 def test_the_instruction_section_counts_failed_checks_not_findings(tmp_path):
     folder = _folder(tmp_path / "f", {"CLAUDE.md": HIDDEN, ".mcp.json": "{}\n"})
+    caught(_json_run(folder)[1], "hidden_text", "CLAUDE.md", 1)
     text = _run(str(folder), "--no-machine", "--date", DATE).stdout
     line = [ln for ln in text.splitlines() if ln.startswith("  Instruction files and skills")][0]
-    assert "failed check(s)" in line and "finding(s)" not in line, line
+    assert "finding(s)" not in line, line
 
 
 def test_an_agent_file_inside_a_folder_the_grade_never_enters_does_not_give_exit_3(tmp_path):

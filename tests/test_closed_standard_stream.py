@@ -34,5 +34,5 @@ def test_a_closed_stdout_still_writes_the_files_asked_for(tmp_path, project):
     control = _grade(tmp_path, project, ">%s 2>&1" % (tmp_path / "control.txt"), "--json", "--badge", str(badge))
     badge.unlink()
     closed = _grade(tmp_path, project, ">&-", "--json", "--badge", str(badge))
-    assert badge.exists() and badge.read_text().startswith("<svg")
+    assert badge.exists() and badge.read_text().startswith("<!-- sunglasses grade badge -->\n<svg")
     assert closed.returncode == control.returncode

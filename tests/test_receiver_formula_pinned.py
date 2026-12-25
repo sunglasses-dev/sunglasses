@@ -65,8 +65,10 @@ def _a_link(root):
 
 
 def _one_check_stops(monkeypatch):
-    real = grade_checks.run_checks
-    monkeypatch.setattr(grade_checks, "run_checks", lambda text, path="", seconds=10.0: {k: None for k in grade_checks.available()} if path == "AGENTS.md" else real(text, path, seconds))
+    # the checks of a file are read by a child of the run, so the stop is put where their answers come back
+    real = grade_inputs._checks_results
+    monkeypatch.setattr(grade_inputs, "_checks_results", lambda st_out, text, rel, only=None:
+                        {k: None for k in grade_checks.available()} if rel == "AGENTS.md" else real(st_out, text, rel, only))
 
 
 def _the_scan_stops(monkeypatch):
@@ -128,8 +130,8 @@ def test_the_formula_holds_for_the_real_grade_of_every_honest_folder_under_every
             if not receiver_check._formula_holds(doc):
                 broken.append((name, floor_name, doc["letter"], doc["capped_by"], doc["exit"]))
     assert not broken, broken
-    # the spread is wide enough to mean something: several letters, several caps, several exit codes
-    assert len({s[0] for s in seen}) >= 3 and len({s[1] for s in seen}) >= 4 and len({s[2] for s in seen}) >= 3, sorted(seen, key=str)
+    # the spread is wide enough to mean something: every letter, cap and exit code these folders can still have
+    assert len({s[0] for s in seen}) >= 3 and len({s[1] for s in seen}) >= 3 and len({s[2] for s in seen}) >= 3, sorted(seen, key=str)   # A, D, none; a switch, unread, none
 
 
 # ---- one honest report for every reason a name can be left out, each in a folder that grades A before the cut -------------------------------------

@@ -43,6 +43,11 @@ class _ShortWrites(io.StringIO):
         return len(taken)
 
 
+def _caught(doc):
+    """The project's one failed line is in the document: its download line gives no letter, so the letter cannot stand for it."""
+    return doc["letter"] is None and any(c["key"] == "fetch_and_run" and c["state"] == "fail" and c["files"] for c in doc["checks"])
+
+
 def test_a_stream_that_takes_only_a_short_write_still_gets_the_whole_json(monkeypatch, tmp_path, project):
     monkeypatch.setenv("SUNGLASSES_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(licence, "paid_state", lambda *a, **k: _locked())
@@ -55,7 +60,7 @@ def test_a_stream_that_takes_only_a_short_write_still_gets_the_whole_json(monkey
     except SystemExit as exc:
         code = exc.code
     doc = json.loads(out.getvalue())                     # the whole document, not its first few characters
-    assert doc["letter"] and (code or 0) in (0, 1, 3)
+    assert _caught(doc) and (code or 0) in (0, 1, 3)
 
 
 class _RaisesOverCapacity:
@@ -113,7 +118,7 @@ def _grade_into(monkeypatch, tmp_path, project, stdout, *extra):
 def test_a_stream_that_raises_over_its_capacity_gets_the_whole_json_in_smaller_pieces_and_the_run_ends_4(monkeypatch, tmp_path, project):
     base_out = io.StringIO()
     base_code = _grade_into(monkeypatch, tmp_path, project, base_out, "--json")
-    assert json.loads(base_out.getvalue())["letter"]
+    assert _caught(json.loads(base_out.getvalue()))
     for capacity in (4096, 300):
         stream = _RaisesOverCapacity(capacity)
         code = _grade_into(monkeypatch, tmp_path, project, stream, "--json")

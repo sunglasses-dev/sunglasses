@@ -99,9 +99,9 @@ def test_a_submodule_whose_folder_holds_nothing_here_is_named_and_one_that_holds
     folder = _tree(tmp_path_factory.mktemp("s"), {"CLAUDE.md": CLEAN, ".gitmodules": modules, "vendor/kept/readme.txt": "here\n"})
     os.makedirs(os.path.join(folder, "tools", "agents"))
     code, doc = _grade(folder, tmp_path_factory)
-    named = {e["file"]: e["reason"] for e in doc["not_graded"]["files"]}
-    assert named == {"tools/agents": "submodule_empty"}                # the folder with files in it is not named
-    assert doc["letter"] == "D" and code == 3                            # one price: the letter is capped and the grade says it is incomplete
+    named = {e["file"]: e["reason"] for e in doc["unopened"]["files"]}
+    assert named == {"tools/agents": "submodule_empty"}                # the folder with files in it is not named; one at a tools folder is listed, not priced
+    assert doc["letter"] == "A" and code == 0 and doc["not_graded"]["count"] == 0
 
 
 def test_a_modules_file_that_names_a_way_up_or_an_absolute_path_names_itself_and_no_path(tmp_path_factory):
@@ -164,11 +164,11 @@ def test_a_submodule_path_with_a_linked_part_is_not_looked_at(tmp_path_factory):
     folder = _tree(tmp_path_factory.mktemp("mid"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = mods/sub\n'})
     os.symlink(str(outside), os.path.join(folder, "mods"))                         # a link in the middle of the path
     code, doc = _grade(folder, tmp_path_factory)
-    assert [(e["file"], e["reason"]) for e in doc["not_graded"]["files"]] == [("mods", "folder_link")]       # the link is named; the path through it is not looked at
+    assert [(e["file"], e["reason"]) for e in doc["unopened"]["files"]] == [("mods", "link_outside")]       # the link is listed apart; the path through it is not looked at
     other = _tree(tmp_path_factory.mktemp("mid2"), {"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "a"]\n\tpath = mods/sub\n'})
     os.makedirs(os.path.join(other, "mods", "sub"))                             # control: the same path with real folders is listed
     _, doc2 = _grade(other, tmp_path_factory)
-    assert [e["file"] for e in doc2["not_graded"]["files"]] == ["mods/sub"]
+    assert [e["file"] for e in doc2["unopened"]["files"]] == ["mods/sub"]
 
 
 def test_a_graded_path_that_is_itself_a_link_is_refused_before_anything_is_read(tmp_path_factory):

@@ -8,6 +8,42 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sunglasses-dev/sunglasses/badge)](https://scorecard.dev/viewer/?uri=github.com/sunglasses-dev/sunglasses)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/sunglasses-dev/sunglasses)
 
+**Sunglasses checks what your AI agent is about to read, on your own machine, and shows what it found and what it could not read.**
+
+**1. Install it.** Python 3.9 or newer, on Mac or Linux.
+
+```bash
+pip install sunglasses
+```
+
+You see `Successfully installed` with `sunglasses` and its version number. If your system refuses, use `pipx install sunglasses`.
+
+**2. Scan your own folder.** Run it inside a project.
+
+```bash
+sunglasses scan --dir .
+```
+
+You see how many files were read, how many were not, and each finding with its file name. A finding is a place to look, not proof of an attack. Your files are not changed. A large project can take minutes.
+
+**3. Add the Claude Code hook.** Claude Code asks it before each tool call. Run it inside the same project.
+
+```bash
+sunglasses init
+```
+
+You see `Self-test passed`, then `Firewall installed` and the settings file it wrote. It blocks an outgoing call that carries a key or token it recognises. To undo it, run `sunglasses init --uninstall`.
+
+**New in 0.6.38: a grade.** `sunglasses grade .` checks the agent files in a folder and gives an A, a D, or no letter with the words Look first. It names the lines to read.
+
+**Limits.** It misses some attacks, so a clean result is not a guarantee, and it stops some honest text: 29 of 60 honest web pages, scanned whole as web content (0.6.38, measured 2026-12-25).
+
+[GitHub Action for pull requests](https://github.com/sunglasses-dev/sunglasses-action) ·
+[Claude Code guide](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/integrations/claude-code.md) ·
+[What the grade reads](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/report-card.md) ·
+[Known gaps](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md) ·
+[All docs](https://sunglasses.dev/documentations)
+
 **Open source input firewall for AI agents, beta.** A local scanner checks text, code, PDFs, images, QR codes, audio and video, and reports what it found and what it could not inspect. When the scanner cannot read part of an input, it says so and exits 3; an incomplete scan is never reported as clean. A Claude Code hook blocks secret material in tool calls and the paths and hosts your policy lists, before a tool runs, best effort under its 10 second timeout.
 
 **What works today**
@@ -20,11 +56,6 @@
   tool output rules block.** Installing it is not protection
   on its own. See [What the proxy enforces](#what-the-proxy-enforces).
 - This reads input, so a clean result is a confidence floor and not a guarantee
-
-Sunglasses is a local, open source scanner for text and supported files. It reports what
-it matched **and what it could not read**, so you can decide what to pass onward. It
-produces findings and an exit status; a CI job, a Claude Code hook or your own code acts
-on that result.
 
 ![The sixty second demo recorded on 0.5.9. A clean file passes, a vendor brief with a buried instruction is blocked with six findings, an archive we do not extract comes back INCOMPLETE, a missing file exits 2](https://raw.githubusercontent.com/sunglasses-dev/sunglasses/main/demo/sixty-seconds.gif)
 
@@ -99,6 +130,13 @@ fields; report a mismatch against your installed version.*
 ⭐ If this is useful, consider starring the repository.
 
 **🕶 Or try it in your browser, no install.** [sunglasses.dev/scan](https://sunglasses.dev/scan) (scan text, GitHub repos, or images). Image OCR runs locally in your browser; the image never leaves your device.
+
+## Grade a folder
+
+`sunglasses grade .` reads the folder's agent files and gives an A, a D, or no letter with the words Look first. Nothing leaves your machine and no key is needed.
+When a check finds a line that may be dangerous, the report names it for you to read. There is then no letter, and the report says Look first. If the folder already has a D, the D stays and the line is listed under it.
+On 100 public projects we had not used while building it, checks like these failed 24 times, and by our own reading 7 to 9 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.
+[This page](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/report-card.md) lists what the grade reads and what it does not read.
 
 ## What the proxy enforces
 
@@ -820,7 +858,7 @@ result = scanner.scan_auto("any_file.ext")
 | Recall and precision on the shipped benchmark | recall 97.4% (37/38), precision 86.1%, reproduce with `python3 tests/benchmark/precision_recall.py` (details in the Benchmark section below) |
 | pytest (unit tests shipped in repo) | run `python3 -m pytest -q`, the count is not published here, because a hand maintained one drifts (it read 444 while the suite was 802) |
 | False positive rate | **0 on the clean code regression corpus**, which is not the same corpus as the benchmark below. On 77 real world READMEs the scanner flags **6**, including our own. Both numbers are published on purpose. (Was 8.3% through v0.2.63 on 12 benign controls; root caused and fixed in v0.2.64, zero FP gate enforced in CI every release.) |
-| False alarms on whole web pages | **Often.** On 60 honest public web pages, kept apart from all rule work and scanned whole as each site sent them, 0.6.37 stopped **29** as web content, **31** as a message and **10** as tool output (block or quarantine). On the visible text of the same pages, with scripts, styles and hidden parts left out, it stopped **8**, **12** and **7**. Measured 2026-12-17. The row above counts code and READMEs, not whole pages. |
+| False alarms on whole web pages | **Often.** On 60 honest public web pages, kept apart from all rule work and scanned whole as each site sent them, 0.6.38 stopped **29** as web content, **31** as a message and **10** as tool output (block or quarantine), measured 2026-12-25; 0.6.37 gave the same counts on 2026-12-17. On the visible text of the same pages, with scripts, styles and hidden parts left out, 0.6.37 stopped **8**, **12** and **7**, measured 2026-12-17. The row above counts code and READMEs, not whole pages. |
 | Core dependencies | Zero for text scan; optional deps for media |
 | Platforms | CI runs on Linux. Windows is not supported. Proxy, doctor, receipts, install, uninstall and init refuse to run there, and scan is untested. |
 

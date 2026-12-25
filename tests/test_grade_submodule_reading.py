@@ -30,7 +30,7 @@ def _staged(tmp_path, files, empty=(), text=None, raw=None, reasons=("submodule_
     for rel in empty:
         (root / rel).mkdir(parents=True, exist_ok=True)
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
-    return root, [n for n in staged.not_graded if n[1] in reasons], staged
+    return root, [n for n in staged.not_graded + staged.unopened if n[1] in reasons], staged
 
 
 # ---- a list read with certainty: the paths name the folders, an unfetched submodule is named, a fetched one is not
@@ -111,8 +111,18 @@ def test_an_unfetched_submodule_costs_the_letter_and_ends_3(tmp_path):
     root = _folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": PLAIN})
     (root / "libs" / "a").mkdir(parents=True)
     code, doc, named = _grade_cli(root)
-    assert ("libs/a", "submodule_empty") in named and code == 3 and doc["exit"]["incomplete"] is True
-    assert doc["letter"] == "D" and doc["capped_by"] == "not_graded"
+    # a submodule of a library folder is listed under the unopened member and does not move the letter; at an agent place it does
+    assert ("libs/a", "submodule_empty") not in named and code == 0 and doc["letter"] == "A"
+    assert [(e["file"], e["reason"]) for e in doc["unopened"]["files"]] == [("libs/a", "submodule_empty")]
+
+
+def test_an_unfetched_submodule_at_an_agent_place_costs_the_letter_and_ends_3(tmp_path):
+    text = '[submodule "s"]\n\tpath = .claude/skills/shared\n\turl = https://example.invalid/s.git\n'
+    root = _folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": text})
+    (root / ".claude" / "skills" / "shared").mkdir(parents=True)
+    code, doc, named = _grade_cli(root)
+    assert (".claude/skills/shared", "submodule_empty") in named and code == 3 and doc["exit"]["incomplete"] is True
+    assert doc["letter"] == "D" and doc["capped_by"] == "not_graded" and doc["unopened"]["count"] == 0
 
 
 def test_with_no_submodule_list_no_empty_folder_is_ever_named(tmp_path):
@@ -216,7 +226,8 @@ def test_the_reviewers_case_with_the_folder_empty_is_named_and_costs_the_letter(
     root = _folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": '[submodule "s"]\n\tpath = "dir "\n\turl = ../s\n'})
     (root / "dir ").mkdir()
     code, doc, named = _grade_cli(root)
-    assert ("dir ", "submodule_empty") in named and code == 3 and doc["letter"] == "D"
+    assert ("dir ", "submodule_empty") not in named and code == 0 and doc["letter"] == "A"
+    assert [e["file"] for e in doc["unopened"]["files"]] == ["dir "]                 # listed, unopened: a folder of a library is not an agent place
 
 
 # ---- a list outside the allow-list: named, and then every empty folder is named with the same sentence
@@ -267,7 +278,8 @@ def test_an_honest_checkout_with_a_list_outside_the_allow_list_and_an_ordinary_e
     root = _folder(tmp_path, {"CLAUDE.md": HONEST, ".gitmodules": '[submodule "s"]\n\tpath = "q\\163ub"\n', "qsub/lib.py": "x = 1\n"})
     (root / "logs").mkdir()
     code, doc, named = _grade_cli(root)
-    assert ("logs", "submodule_empty_unsure") in named and (".gitmodules", "submodule_list_unsure") in named and code == 3
+    assert (".gitmodules", "submodule_list_unsure") in named and code == 3                 # the list itself cannot be relied on: that costs
+    assert [e["file"] for e in doc["unopened"]["files"]] == ["logs"]                          # an ordinary folder it might name is listed, not priced
 
 
 def test_the_sentence_of_both_unsure_reasons_is_the_one_sentence():
@@ -413,9 +425,21 @@ def test_a_path_that_is_not_text_names_the_list_and_the_rest_of_it_is_read(tmp_p
 def test_a_link_to_nothing_at_the_path_is_named(tmp_path):
     root = _folder(tmp_path, {".gitmodules": PLAIN})
     (root / "libs").mkdir()
-    os.symlink(str(tmp_path / "nothing-here"), str(root / "libs" / "a"))
+    os.symlink("nothing-here", str(root / "libs" / "a"))
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
-    assert ("libs/a", "submodule_empty") in staged.not_graded
+    assert ("libs/a", "submodule_empty") in staged.not_graded + staged.unopened
+
+
+def test_a_link_out_at_the_path_is_named_once_whatever_stands_outside(tmp_path):
+    root = _folder(tmp_path, {".gitmodules": PLAIN})
+    (root / "libs").mkdir()
+    os.symlink(str(tmp_path / "nothing-here"), str(root / "libs" / "a"))
+    absent = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
+    assert ("libs/a", "link_outside") in absent.not_graded + absent.unopened
+    (tmp_path / "nothing-here").mkdir()
+    (tmp_path / "nothing-here" / "x.txt").write_text("x\n")
+    there = gi.stage_files(str(root), str(tmp_path / "stage2"), observe_only=True)
+    assert (there.not_graded, there.unopened) == (absent.not_graded, absent.unopened)
 
 
 def test_a_link_to_a_plain_file_at_the_path_is_named(tmp_path):
@@ -423,7 +447,7 @@ def test_a_link_to_a_plain_file_at_the_path_is_named(tmp_path):
     (root / "libs").mkdir()
     os.symlink(str(root / "elsewhere.txt"), str(root / "libs" / "a"))
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
-    assert ("libs/a", "submodule_empty") in staged.not_graded
+    assert ("libs/a", "submodule_empty") in staged.not_graded + staged.unopened
 
 
 def test_a_link_to_a_folder_at_the_path_is_the_walks_own_row_and_not_this_one(tmp_path):
@@ -431,15 +455,25 @@ def test_a_link_to_a_folder_at_the_path_is_the_walks_own_row_and_not_this_one(tm
     (root / "libs").mkdir()
     os.symlink(str(root / "real"), str(root / "libs" / "a"))
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
-    assert ("libs/a", "submodule_empty") not in staged.not_graded
-    assert any(n[1] == "folder_link" for n in staged.not_graded)
+    assert ("libs/a", "submodule_empty") not in staged.not_graded + staged.unopened
+    assert staged.links_inside == ["libs/a"] and not any(n[1] == "folder_link" for n in staged.not_graded)      # inside, nothing left out: no row, no limit
 
 
 def test_a_link_to_nothing_in_the_way_to_the_path_is_named(tmp_path):
     root = _folder(tmp_path, {".gitmodules": PLAIN})
-    os.symlink(str(tmp_path / "nothing-here"), str(root / "libs"))
+    os.symlink("nothing-here", str(root / "libs"))
     staged = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
-    assert ("libs/a", "submodule_empty") in staged.not_graded
+    assert ("libs/a", "submodule_empty") in staged.not_graded + staged.unopened
+
+
+def test_a_link_out_in_the_way_to_the_path_is_named_once_whatever_stands_outside(tmp_path):
+    root = _folder(tmp_path, {".gitmodules": PLAIN})
+    os.symlink(str(tmp_path / "nothing-here"), str(root / "libs"))
+    absent = gi.stage_files(str(root), str(tmp_path / "stage"), observe_only=True)
+    assert ("libs", "link_outside") in absent.not_graded + absent.unopened
+    (tmp_path / "nothing-here").mkdir()
+    there = gi.stage_files(str(root), str(tmp_path / "stage2"), observe_only=True)
+    assert (there.not_graded, there.unopened) == (absent.not_graded, absent.unopened)
 
 
 def test_the_sentence_for_the_reason_says_what_the_grade_saw():

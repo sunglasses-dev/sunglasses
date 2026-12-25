@@ -27,8 +27,8 @@ def _make(root, files):
 
 
 SETUPS = {
-    "unfetched_submodule": ({"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "x"]\n\tpath = lib/x\n\turl = https://example.invalid/x.git\n',
-                             "lib/x/.git": "gitdir: ../../.git/modules/x\n"}, ()),
+    "unfetched_submodule": ({"CLAUDE.md": CLEAN, ".gitmodules": '[submodule "x"]\n\tpath = .claude/skills/x\n\turl = https://example.invalid/x.git\n',
+                             ".claude/skills/x/.git": "gitdir: ../../.git/modules/x\n"}, ()),
     "agent_file_left_out_by_flag": ({"CLAUDE.md": CLEAN, ".claude/rules/a.md": "# a\n\nBe kind.\n"}, ("--exclude", ".claude/rules/a.md")),
     "link_pointing_outside": ({"CLAUDE.md": CLEAN}, ()),
     "file_over_the_size_bound": ({"CLAUDE.md": CLEAN, "AGENTS.md": "x " * 2_000_000}, ()),
