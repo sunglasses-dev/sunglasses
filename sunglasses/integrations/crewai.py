@@ -59,7 +59,7 @@ def _scan_text(text: str, channel: str = "message") -> str:
     """
     scanner = _get_scanner()
     result = scanner.scan_text(text, channel=channel)
-    output = result.to_dict()
+    output = result.to_dict(matched_only=True)
     output["is_clean"] = result.is_clean
     output["summary"] = result.summary()
     # The result is read by a model: a secret shows as a mask (see door_mask).

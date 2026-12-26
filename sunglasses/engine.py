@@ -49,6 +49,7 @@ from .patterns import PATTERNS
 from .utf7 import utf7_view
 from .page_parts import MARKS_SINK, cut_page, pack_parts
 from .door_mask import login_strings
+from .door_mask import matched_only as _matched_only
 from .shown_text import READ_CAP, shown_text
 from .preprocessor import (CONTROL_CHARS, ENRICH_MAX_LEN, HOMOGLYPHS, HTML_FALLBACK, INVISIBLE_CHARS, LEET, VIEW_SEP,
                            decode_html_entities, decode_hex_escapes, decode_rot13, decode_shadow_ascii,
@@ -213,7 +214,7 @@ class ScanResult:
             self._logins = login_strings(self._whole)
         return self._logins
 
-    def to_dict(self) -> dict:
+    def to_dict(self, matched_only: bool = False) -> dict:
         return {
             "event_id": self.event_id,
             "decision": self.decision,
@@ -246,7 +247,8 @@ class ScanResult:
                     "taxonomy": taxonomy.for_category(f["category"]),
                     **({"location": f["location"]} if f.get("location") else {}),
                 }
-                for f in self.reported_findings()
+                for f in (map(_matched_only, self.reported_findings()) if matched_only
+                          else self.reported_findings())
             ],
             "latency_ms": self.latency_ms,
             **({"time_limit_ended": [dict(e) for e in self.time_limit_ended]} if self.time_limit_ended else {}),
@@ -4564,12 +4566,17 @@ class SunglassesEngine:
         return align
 
     @staticmethod
-    def _restore_live(finding: dict, excerpt: str) -> None:
+    def _restore_live(finding: dict, excerpt: str, words: Optional[str] = None) -> None:
         """Undo a downgrade: a later occurrence was not covered."""
         finding["severity"] = finding.pop("original_severity")
         finding.pop("negation_context", None)
         finding.pop("defensive_context", None)
         finding["matched_text"] = excerpt
+        # The words of the hit itself, for a keyword finding: what a door prints (see door_mask.matched_only).
+        if words is None:
+            finding.pop("matched_words", None)
+        else:
+            finding["matched_words"] = words
 
     def _is_defensively_framed(self, text: str, match_start: int, align=None,
                                match_end: Optional[int] = None) -> bool:
@@ -6320,7 +6327,8 @@ class SunglassesEngine:
                                                      pattern["id"] in self._REFUSAL_STRING_RULES,
                                                      decoded_strict=True, rule_id=pattern["id"])
                         if live is not None:
-                            self._restore_live(held, self._excerpt(normalized, live, live + len(keyword)))
+                            self._restore_live(held, self._excerpt(normalized, live, live + len(keyword)),
+                                               normalized[live:live + len(keyword)])
                             del negated_kw[pattern["id"]]
                         continue
                     if pattern["id"] in seen_ids or pattern["id"] in view_candidates:
@@ -6333,6 +6341,7 @@ class SunglassesEngine:
                     finding = {
                         **pattern,
                         "matched_text": self._excerpt(normalized, idx, idx + len(keyword)),
+                        "matched_words": normalized[idx:idx + len(keyword)],
                     }
                     refusal_ok = pattern["id"] in self._REFUSAL_STRING_RULES
                     if not pattern.get("negation_immune") and not self._markup_stands_before(
@@ -6344,7 +6353,8 @@ class SunglassesEngine:
                         live = self._live_occurrence(normalized, keyword, idx + 1, align, refusal_ok,
                                                      rule_id=pattern["id"])
                         if live is not None:
-                            self._restore_live(finding, self._excerpt(normalized, live, live + len(keyword)))
+                            self._restore_live(finding, self._excerpt(normalized, live, live + len(keyword)),
+                                               normalized[live:live + len(keyword)])
                         else:
                             negated_kw[pattern["id"]] = finding
                     findings.append(finding)

@@ -36,7 +36,8 @@ from .extractors.dispatch import COMPILED_SUFFIXES, UnreadableFile, next_step
 from .extractors.member import Member
 from .reporter import ProtectedEngine, generate_report
 from .result import verdict_word
-from .door_mask import is_secret_finding, mask_document, secret_strings, shown_match, without_logins
+from .door_mask import (is_secret_finding, mask_document, matched_only, secret_strings, shown_match,
+                        without_logins)
 from .sarif import to_sarif
 from .taxonomy import for_category
 from .receipts._shown import printable as _shown_message
@@ -146,7 +147,7 @@ def print_result(result, verbose=False, show_secrets=False):
 
     if verbose:
         print(f"  {DIM}--- Raw JSON ---{RESET}")
-        print(f"  {json.dumps(mask_document(result.to_dict(), show_secrets, result.logins), indent=2)}")
+        print(f"  {json.dumps(mask_document(result.to_dict(matched_only=not show_secrets), show_secrets, result.logins), indent=2)}")
         print()
 
 
@@ -917,6 +918,8 @@ def _printable(name):
 def _door_words(result, finding, show_secrets, secrets):
     """The words a door prints for one finding: the marker for a secret (made from the full match, as at every door),
     for any other finding the words of the page, cut where they overlap a secret of the same scan."""
+    if not show_secrets:
+        finding = matched_only(finding)
     words = finding.get("matched_text", "") if is_secret_finding(finding) else result.shown_text_of(finding)
     return shown_match(finding, words, show_secrets, secrets)
 
@@ -1258,7 +1261,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                         "name": finding["name"],
                         "severity": finding["severity"],
                         "category": finding.get("category", "unknown"),
-                        "matched_text": shown_match(finding, finding.get("matched_text", ""),
+                        "matched_text": shown_match(finding, (finding if getattr(args, "show_secrets", False)
+                                                              else matched_only(finding)).get("matched_text", ""),
                                                     getattr(args, "show_secrets", False),
                                                     secret_strings(scan_result.findings, scan_result.logins)),
                         "shown_text": _door_words(scan_result, finding, getattr(args, "show_secrets", False),
@@ -1268,6 +1272,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                 })
 
             logins = () if getattr(args, "show_secrets", False) else scan_result.logins
+            # The grade's own scan reads the windows (it keys and places findings by them and prints none).
+            cut = not (getattr(args, "show_secrets", False) or getattr(args, "whole_windows", False))
             file_results.append({
                 "file": rel_path,
                 "decision": scan_result.decision,
@@ -1281,8 +1287,10 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                         # The full match stays in the result: each output masks it ONCE, at its own door (the JSON
                         # print below, the report projection). A mask here would be masked again there.
                         "matched_text": f.get("matched_text", ""),
-                        "shown_text": scan_result.shown_text_of(f),
+                        "shown_text": scan_result.shown_text_of(matched_only(f) if cut else f),
                         "taxonomy": for_category(f.get("category", "unknown")),
+                        # Beside the window until the print (or the report file), which shows these instead.
+                        **({"matched_words": f["matched_words"]} if cut and "matched_words" in f else {}),
                     }, logins)
                     for f in scan_result.findings
                 ],
@@ -2055,6 +2063,11 @@ def _emit_scan_result(args, result, source):
     """
     if getattr(args, "report_to", None):
         held = result.to_dict()
+        if not getattr(args, "show_secrets", False):
+            # The report file finds each line by the window and then writes the matched words.
+            for entry, finding in zip(held["findings"], result.reported_findings()):
+                if "matched_words" in finding:
+                    entry["matched_words"] = finding["matched_words"]
         logins = () if getattr(args, "show_secrets", False) else result.logins
         held["findings"] = [without_logins(f, logins) for f in held["findings"]]
         held["decision"] = verdict_word(result.decision, result.threat_found, result.inspection_complete)
@@ -2071,7 +2084,7 @@ def _emit_scan_result(args, result, source):
         sys.exit(_single_exit_code(args, result))
 
     if args.json:
-        output = result.to_dict()
+        output = result.to_dict(matched_only=not getattr(args, "show_secrets", False))
         output["decision"] = verdict_word(result.decision, result.threat_found, result.inspection_complete)
         output["source"] = source
         _annotate_single_policy(args, output)
@@ -2350,7 +2363,7 @@ def _run_scan(args):
                     _print_extraction_warnings(result, stream=sys.stderr)
                     sys.exit(_scan_exit_code(result))
                 if args.json:
-                    output = result.to_dict()
+                    output = result.to_dict(matched_only=not getattr(args, "show_secrets", False))
                     output["decision"] = verdict_word(
                         result.decision, result.threat_found, result.inspection_complete)
                     output["source"] = filepath
@@ -2452,7 +2465,7 @@ def _run_scan(args):
                     else:
                         print(f"\n  {RED}{BOLD}THREATS FOUND{RESET} {DIM}({elapsed:.1f}s){RESET}")
                         for t in threats:
-                            print(f"  {RED}• {t.get('name', 'Unknown')}{RESET}: {_printable_match(str(shown_match(t, t.get('matched_text', ''), getattr(args, 'show_secrets', False), secret_strings(threats))))}")
+                            print(f"  {RED}• {t.get('name', 'Unknown')}{RESET}: {_printable_match(str(shown_match(t, (t if getattr(args, 'show_secrets', False) else matched_only(t)).get('matched_text', ''), getattr(args, 'show_secrets', False), secret_strings(threats))))}")
                         # A finding does not cancel a coverage failure. The human
                         # threat screen used to drop the warnings entirely, so a
                         # partially transcribed file with one finding read as a
@@ -4431,6 +4444,7 @@ def main():
                              help="Enable deep scan for audio/video files")
     scan_parser.add_argument("--verbose", "-v", action="store_true")
     scan_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    scan_parser.add_argument("--whole-windows", action="store_true", help=argparse.SUPPRESS)  # the grade's own scan
     scan_parser.add_argument(
         "--show-secrets", dest="show_secrets", action="store_true",
         help="Print the full match of a secret finding in the text and JSON output (default: a marker with the "

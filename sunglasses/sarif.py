@@ -21,7 +21,7 @@ from typing import Iterable, Optional
 
 from . import __version__, taxonomy
 from ._time_limit import LIMIT_ID
-from .door_mask import secret_strings, shown_match
+from .door_mask import matched_only, secret_strings, shown_match
 
 _SARIF_SCHEMA = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json"
 _SARIF_VERSION = "2.1.0"
@@ -209,7 +209,7 @@ def _build_result(finding: dict, artifact_uri: str, artifact_index: int, secrets
     severity = finding.get("severity", "medium")
     # A secret is never written in full into a SARIF file (an upload to code scanning keeps the value after the
     # code is cleaned): the marker, with no option to turn it off.
-    matched = shown_match(finding, finding.get("matched_text", ""), False, secrets)
+    matched = shown_match(finding, matched_only(finding).get("matched_text", ""), False, secrets)
     if finding["id"] == LIMIT_ID:
         # the sentence that names the rule or the scan, never the machine word in `reason`
         message = finding.get("description") or finding.get("name", finding["id"])

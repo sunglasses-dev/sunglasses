@@ -2911,7 +2911,7 @@ def _split_unopened(st, scan=None):
 
 def run_scan(stage_dir, runner=_run, renamed=None):
     """The scan document for the staged folder; `renamed` is Staged.renamed, so a file copied under another folder name is named as it is."""
-    cmd = _child("scan", "--dir", os.fspath(stage_dir), "--json")
+    cmd = _child("scan", "--dir", os.fspath(stage_dir), "--json", "--whole-windows")
     try:
         cp = runner(cmd, SCAN_TIMEOUT_S)
     except subprocess.TimeoutExpired:
