@@ -26,8 +26,6 @@ from sunglasses import cli  # noqa: E402
 from sunglasses.proxy import agent_discovery, approvals, commands  # noqa: E402
 from sunglasses.receipts._shown import name_is_escaped, shown_name  # noqa: E402
 
-SHA = "a" * 64
-DIGEST = "b" * 64
 ESC, CR, LF, BIDI = "\x1b", "\r", "\n", "‮"
 HOSTILE = "evil" + ESC + "[2J" + LF + "FORGED approved" + CR + BIDI
 
@@ -103,14 +101,20 @@ def test_a_long_name_is_still_cut_with_a_digest():
 
 def _approve(root):
     out, err = io.StringIO(), io.StringIO()
-    code = commands._approve("srv", {"snapshot": SHA, "state-root": str(root)}, out, err,
+    sha = next((root / "captures").glob("*.json")).name.split(".")[1]
+    code = commands._approve("srv", {"snapshot": sha, "state-root": str(root)}, out, err,
                              confirm=lambda: False)
     return code, out.getvalue(), err.getvalue()
 
 
 def _capture(root, tools):
-    store = approvals.Store(root, server_id="srv")
-    store.capture(SHA, {"sha256": SHA, "tools_by_name": {n: {"descriptor_sha256": DIGEST} for n in tools}})
+    # As the proxy writes one: `approve` works both hashes out again from the pages it shows.
+    from sunglasses.proxy import snapshot
+
+    pages = [{"tools": [{"name": n} for n in tools]}]
+    sha = snapshot._snapshot_sha(pages)
+    bound = {n: {"descriptor_sha256": snapshot._descriptor_sha({"name": n})} for n in tools}
+    approvals.Store(root, server_id="srv").capture(sha, {"sha256": sha, "tools_by_name": bound, "pages": pages})
 
 
 def test_approve_shows_a_name_and_its_spelling_as_two_different_rows(tmp_path):

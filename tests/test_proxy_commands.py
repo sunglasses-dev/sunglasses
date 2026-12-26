@@ -84,14 +84,26 @@ def test_approve_refuses_when_there_is_no_capture_to_have_seen(tmp_path):
     assert "no stored capture" in err.getvalue()
 
 
-def _capture(tmp_path):
-    from sunglasses.proxy import approvals
+_PAGES = [{"tools": [{"name": "read_text_file"}]}]
 
+
+def _sha():
+    from sunglasses.proxy import snapshot
+
+    return snapshot._snapshot_sha(_PAGES)
+
+
+def _capture(tmp_path):
+    from sunglasses.proxy import approvals, snapshot
+
+    # As the proxy writes one: `approve` works both hashes out again from the pages it shows.
+    pages = _PAGES
+    sha = _sha()
     store = approvals.Store(tmp_path, server_id="review-id")
-    store.capture("a" * 64, payload={
-        "sha256": "a" * 64,
-        "tools_by_name": {"read_text_file": {"descriptor_sha256": "b" * 64}},
-        "pages": [{"tools": [{"name": "read_text_file"}]}]})
+    store.capture(sha, payload={
+        "sha256": sha,
+        "tools_by_name": {"read_text_file": {"descriptor_sha256": snapshot._descriptor_sha(pages[0]["tools"][0])}},
+        "pages": pages})
     return store
 
 
@@ -101,7 +113,7 @@ def test_approve_will_not_record_that_nobody_looked(tmp_path):
     what the library's `write_without_human` refuses."""
     store = _capture(tmp_path)
     out, err = io.StringIO(), io.StringIO()
-    code = commands.main(["approve", "review-id", "--snapshot", "a" * 64,
+    code = commands.main(["approve", "review-id", "--snapshot", _sha(),
                           "--state-root", str(tmp_path)],
                          stdout=out, stderr=err, confirm=lambda: None)
     assert code == commands.EXIT_FAULT
@@ -114,17 +126,17 @@ def test_approve_shows_the_descriptors_before_asking(tmp_path):
     `viewed` records a look at nothing."""
     _capture(tmp_path)
     out, err = io.StringIO(), io.StringIO()
-    commands.main(["approve", "review-id", "--snapshot", "a" * 64,
+    commands.main(["approve", "review-id", "--snapshot", _sha(),
                    "--state-root", str(tmp_path)],
                   stdout=out, stderr=err, confirm=lambda: False)
     shown = out.getvalue()
     assert "read_text_file" in shown
-    assert "a" * 64 in shown
+    assert _sha() in shown
 
 
 def test_a_person_saying_no_does_not_approve(tmp_path):
     store = _capture(tmp_path)
-    code = commands.main(["approve", "review-id", "--snapshot", "a" * 64,
+    code = commands.main(["approve", "review-id", "--snapshot", _sha(),
                           "--state-root", str(tmp_path)],
                          stdout=io.StringIO(), stderr=io.StringIO(),
                          confirm=lambda: False)
@@ -136,13 +148,13 @@ def test_a_person_saying_yes_writes_the_record(tmp_path):
     """The positive control. Without it the row above is satisfied by a command
     that never approves anything."""
     store = _capture(tmp_path)
-    code = commands.main(["approve", "review-id", "--snapshot", "a" * 64,
+    code = commands.main(["approve", "review-id", "--snapshot", _sha(),
                           "--state-root", str(tmp_path)],
                          stdout=io.StringIO(), stderr=io.StringIO(),
                          confirm=lambda: True)
     assert code == commands.EXIT_OK
     assert store.read()["approved_by"] == "human"
-    assert store.read()["snapshot_sha256"] == "a" * 64
+    assert store.read()["snapshot_sha256"] == _sha()
 
 
 def test_approve_finds_the_capture_from_an_unrelated_directory(tmp_path, monkeypatch):
@@ -166,7 +178,7 @@ def test_approve_finds_the_capture_from_an_unrelated_directory(tmp_path, monkeyp
                       or (tmp_path / "elsewhere").exists() else tmp_path)
 
     store = _capture(home / ".sunglasses" / "proxy")
-    code = commands.main(["approve", "review-id", "--snapshot", "a" * 64],
+    code = commands.main(["approve", "review-id", "--snapshot", _sha()],
                          stdout=io.StringIO(), stderr=io.StringIO(),
                          confirm=lambda: True)
     assert code == commands.EXIT_OK
@@ -198,7 +210,7 @@ def test_the_real_prompt_refuses_to_ask_a_pipe(tmp_path, monkeypatch):
     """
     store = _capture(tmp_path)
     monkeypatch.setattr(sys, "stdin", _Stdin(tty=False, line="y\n"))
-    code = commands.main(["approve", "review-id", "--snapshot", "a" * 64,
+    code = commands.main(["approve", "review-id", "--snapshot", _sha(),
                           "--state-root", str(tmp_path)],
                          stdout=io.StringIO(), stderr=io.StringIO())
     assert code == commands.EXIT_FAULT
@@ -215,7 +227,7 @@ def test_the_real_prompt_reads_what_the_person_typed(tmp_path, monkeypatch,
     answer approves. Anything else, including an empty line, is no."""
     store = _capture(tmp_path)
     monkeypatch.setattr(sys, "stdin", _Stdin(tty=True, line=typed))
-    code = commands.main(["approve", "review-id", "--snapshot", "a" * 64,
+    code = commands.main(["approve", "review-id", "--snapshot", _sha(),
                           "--state-root", str(tmp_path)],
                          stdout=io.StringIO(), stderr=io.StringIO())
     assert (code == commands.EXIT_OK) is approved

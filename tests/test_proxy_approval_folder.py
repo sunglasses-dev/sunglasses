@@ -11,10 +11,12 @@ import os
 
 import pytest
 
-from sunglasses.proxy import approvals, commands, doctor
+from sunglasses.proxy import approvals, commands, doctor, snapshot
 
-SHA = "a" * 64
-TOOLS = {"read": {"descriptor_sha256": "b" * 64}}
+# As the proxy writes a capture: `approve` works both hashes out again from the pages it shows.
+PAGES = [{"tools": [{"name": "read"}]}]
+SHA = snapshot._snapshot_sha(PAGES)
+TOOLS = {"read": {"descriptor_sha256": snapshot._descriptor_sha(PAGES[0]["tools"][0])}}
 
 
 def _capture(root, server_id, folder):
@@ -23,7 +25,7 @@ def _capture(root, server_id, folder):
     os.chdir(folder)
     try:
         store = approvals.Store(root, server_id=server_id)
-        store.capture(SHA, {"sha256": SHA, "tools_by_name": TOOLS})
+        store.capture(SHA, {"sha256": SHA, "tools_by_name": TOOLS, "pages": PAGES})
     finally:
         os.chdir(old)
     return store
@@ -64,7 +66,7 @@ def test_the_approval_record_carries_the_folder(tmp_path):
 def test_an_old_capture_without_a_folder_says_unknown_and_still_approves(tmp_path):
     store = approvals.Store(tmp_path / "root", server_id="s" * 32)
     (store.captures / f"{'s' * 32}.{SHA}.json").write_text(
-        json.dumps({"sha256": SHA, "tools_by_name": TOOLS}))
+        json.dumps({"sha256": SHA, "tools_by_name": TOOLS, "pages": PAGES}))
     code, out, _err = _approve(tmp_path / "root", "s" * 32)
     assert code == 0 and "unknown (recorded before folders were kept)" in out
 
@@ -260,7 +262,7 @@ def _approved_from(root, folder):
     try:
         sid = serve._identity(ARGV)
         approvals.Store(root, server_id=sid, command_stem=serve._command_stem(ARGV)).capture(
-            SHA, {"sha256": SHA, "tools_by_name": TOOLS})
+            SHA, {"sha256": SHA, "tools_by_name": TOOLS, "pages": PAGES})
     finally:
         os.chdir(old)
     _approve(root, sid)
@@ -393,7 +395,7 @@ def test_the_store_the_proxy_really_starts_with_knows_the_command_and_the_folder
                stdin=io.BytesIO(b""), stdout=io.BytesIO(), stderr=io.StringIO())
     assert made and all(s.command_stem == serve._command_stem(upstream) for s in made)
     assert all(s.folder == str(here) for s in made)
-    made[0].capture(SHA, {"sha256": SHA, "tools_by_name": TOOLS})
+    made[0].capture(SHA, {"sha256": SHA, "tools_by_name": TOOLS, "pages": PAGES})
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)

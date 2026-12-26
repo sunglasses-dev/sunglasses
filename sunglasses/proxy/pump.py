@@ -377,6 +377,7 @@ class Session:
         self._upstream = upstream
         self._pgid = pgid
         self._strict = strict
+        self.server_info = None          # the name and version the client was given, for the capture
         self._watcher = None
         # The exit-vs-answer wake (see `_exit_aware`); None until a reader that
         # can wait on a real pipe asks for it.
@@ -2176,6 +2177,7 @@ class Session:
                         "inspection", rule=cause.rule,
                         kind="INITIALIZE_RESULT_WITHHELD")
             return None
+        self.server_info = connect.get("serverInfo")      # what crossed, for the approval capture
         return (_json.dumps(rebuilt, separators=(",", ":"), allow_nan=False) + "\n").encode()
 
     def _respond_upstream(self, request_id, reason, rule="S1"):

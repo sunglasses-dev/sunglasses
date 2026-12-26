@@ -18,10 +18,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from sunglasses.proxy import approvals, commands  # noqa: E402
+from sunglasses.proxy import approvals, commands, snapshot  # noqa: E402
 
-SHA = "a" * 64
-DIGEST = "b" * 64
 HEADER_LINES = 4            # server+snapshot (2), folder (1), tool count (1)
 ESC, BEL, CR, NUL, LF = (chr(c) for c in (27, 7, 13, 0, 10))
 
@@ -37,15 +35,24 @@ HOSTILE = {
 }
 
 
-def _capture(root, tools):
+def _digest(name):
+    return snapshot._descriptor_sha({"name": name})
+
+
+def _capture(root, tools, digests=None):
+    """A capture as the proxy writes one: `approve` works both hashes out again from the pages."""
+    pages = [{"tools": [{"name": n} for n in tools]}]
+    sha = snapshot._snapshot_sha(pages)
+    bound = {n: {"descriptor_sha256": (digests or {}).get(n) or _digest(n)} for n in tools}
     store = approvals.Store(root, server_id="srv")
-    store.capture(SHA, {"sha256": SHA, "tools_by_name": {n: {"descriptor_sha256": DIGEST} for n in tools}})
+    store.capture(sha, {"sha256": sha, "tools_by_name": bound, "pages": pages})
     return store
 
 
 def _approve(root, answer=False):
     out, err = io.StringIO(), io.StringIO()
-    code = commands._approve("srv", {"snapshot": SHA, "state-root": str(root)}, out, err,
+    sha = next((root / "captures").glob("*.json")).name.split(".")[1]
+    code = commands._approve("srv", {"snapshot": sha, "state-root": str(root)}, out, err,
                              confirm=lambda: answer)
     return code, out.getvalue(), err.getvalue()
 
@@ -59,15 +66,16 @@ def test_a_hostile_tool_name_prints_no_raw_control_character_and_one_line(tmp_pa
     _capture(tmp_path, [HOSTILE[label], "read_file"])
     _code, out, _err = _approve(tmp_path)
     assert _unprintable(out) == []
-    assert len(out.splitlines()) == HEADER_LINES + 2        # exactly one line per tool: nothing forged
+    rows = out.splitlines()[HEADER_LINES:]                  # what stands under a tool is indented further
+    assert len([r for r in rows if not r.startswith("    ")]) == 2      # one line per tool: nothing forged
     assert "[escaped]" in out                                # the line says it is not the whole name
 
 
 def test_a_plain_name_prints_unchanged_with_no_marker(tmp_path):
     _capture(tmp_path, ["read_file", "write_file"])
     _code, out, _err = _approve(tmp_path)
-    assert f"  read_file  {DIGEST[:16]}\n" in out
-    assert f"  write_file  {DIGEST[:16]}\n" in out
+    assert f"  read_file  {_digest('read_file')[:16]}\n" in out
+    assert f"  write_file  {_digest('write_file')[:16]}\n" in out
     assert "[escaped]" not in out and "[shortened]" not in out
 
 
@@ -92,11 +100,10 @@ def test_the_approval_still_binds_the_real_name_and_digest(tmp_path):
     code, _out, _err = _approve(tmp_path, answer=True)
     assert code == commands.EXIT_OK
     record = json.loads((tmp_path / "approvals" / "srv.json").read_text())
-    assert record["tools"] == {name: {"descriptor_sha256": DIGEST}}
+    assert record["tools"] == {name: {"descriptor_sha256": _digest(name)}}
 
 
-def test_a_digest_that_is_not_hex_text_is_escaped_too(tmp_path):
-    store = approvals.Store(tmp_path, server_id="srv")
-    store.capture(SHA, {"sha256": SHA, "tools_by_name": {"t": {"descriptor_sha256": ESC + "[2J" + "c" * 20}}})
-    _code, out, _err = _approve(tmp_path)
-    assert _unprintable(out) == []
+def test_a_digest_that_is_not_hex_text_never_reaches_the_screen(tmp_path):
+    _capture(tmp_path, ["t"], digests={"t": ESC + "[2J" + "c" * 20})
+    code, out, err = _approve(tmp_path)
+    assert code == commands.EXIT_FAULT and _unprintable(out + err) == [] and "c" * 20 not in out + err
