@@ -381,7 +381,7 @@ def _tool_scan_text(arguments):
     # The JSON this door hands a model is the same result with a marker in place of a found secret: the server
     # has no option to print the full match, because nothing at the other end of this door is a person reading
     # their own terminal (see door_mask).
-    result_dict = mask_document(result.to_dict())
+    result_dict = mask_document(result.to_dict(), False, result.logins)
 
     # Build a human-readable summary + JSON
     # threat_found, not is_clean: a truncated-but-findingless scan must not render
@@ -405,7 +405,7 @@ def _tool_scan_text(arguments):
             + (f", {_unfinished}" if _unfinished else "")
             + f", severity: {result.severity} ({result.latency_ms}ms)"
         )
-        secrets = secret_strings(result.findings)
+        secrets = secret_strings(result.findings, result.logins)
         for i, f in enumerate(result.findings[:MAX_FINDINGS], 1):
             summary += f"\n  {i}. [{f['severity'].upper()}] {f['name']}"
             if f.get("matched_text"):
@@ -533,7 +533,7 @@ def _tool_scan_file(arguments):
         notice = ""
 
     # The same door rule as scan_text: a found secret leaves this server as its marker, never as the key.
-    door = mask_document(result)
+    door = mask_document(result, False, getattr(scanner, "logins", ()))   # of the text the scan read (see door_mask)
     output = _fit(_door_document(door), header=_off_note(why) + notice) if isinstance(door, dict) \
         else _off_note(why) + notice + json.dumps(door, indent=2, default=str)
     return {

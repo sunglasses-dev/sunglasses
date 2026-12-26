@@ -48,6 +48,7 @@ from .validators import VALIDATORS
 from .patterns import PATTERNS
 from .utf7 import utf7_view
 from .page_parts import MARKS_SINK, cut_page, pack_parts
+from .door_mask import login_strings
 from .shown_text import READ_CAP, shown_text
 from .preprocessor import (CONTROL_CHARS, ENRICH_MAX_LEN, HOMOGLYPHS, HTML_FALLBACK, INVISIBLE_CHARS, LEET, VIEW_SEP,
                            decode_html_entities, decode_hex_escapes, decode_rot13, decode_shadow_ascii,
@@ -101,6 +102,9 @@ class ScanResult:
         # The page a report quotes from (see shown_text.py): kept only for a result with findings, and only
         # as far as shown_text reads it.
         self.page_text = raw_input[:READ_CAP] if findings else ""
+        # The logins of the WHOLE scanned text (see door_mask), read when a door first asks.
+        self._whole = raw_input if findings else ""
+        self._logins = None
         self.normalized_input = normalized_input[:200]
         self.channel = channel
         self.latency_ms = round(latency_ms, 2)
@@ -201,6 +205,13 @@ class ScanResult:
             survivor["also_matched"] = [f["id"] for f in group if f is not best]
             reported.append(survivor)
         return reported
+
+    @property
+    def logins(self) -> tuple:
+        """What every door cuts from the words it prints. Not part of the result's document."""
+        if self._logins is None:
+            self._logins = login_strings(self._whole)
+        return self._logins
 
     def to_dict(self) -> dict:
         return {

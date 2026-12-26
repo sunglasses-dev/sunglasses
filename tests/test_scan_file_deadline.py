@@ -382,7 +382,9 @@ def test_every_value_a_scan_result_holds_crosses_to_the_parent(rig, worker_cls):
     """The transported fields are spelled out; this fails the day `ScanResult` grows one."""
     from sunglasses.engine import SunglassesEngine
     result = SunglassesEngine().scan_file(str(_file(rig, THREAT)))
-    assert set(worker_cls._plain(result)) == set(vars(result))
+    # The whole scanned text stays in the child: it is read for the logins alone, and those cross.
+    held = set(vars(result)) - {"_whole", "_logins"}
+    assert set(worker_cls._plain(result)) == held | {"logins"}
 
 
 def test_the_oserror_names_the_child_can_send_are_all_rebuilt(worker_cls):

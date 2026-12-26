@@ -63,7 +63,7 @@ def _scan_text(text: str, channel: str = "message") -> str:
     output["is_clean"] = result.is_clean
     output["summary"] = result.summary()
     # The result is read by a model: a secret shows as a mask (see door_mask).
-    return json.dumps(mask_document(output), indent=2)
+    return json.dumps(mask_document(output, False, result.logins), indent=2)
 
 
 def _try_crewai_tool():

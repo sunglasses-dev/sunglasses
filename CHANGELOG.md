@@ -5,6 +5,10 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **Some logins written on a line that a scan rule matched are now cut from what the scan prints.** A scan report quotes the matched words, and those words can hold a password or a token. A set of forms taken from the manuals of common command line programs is masked (in an address, after a program's flag, in a variable of the environment, in a header or a cookie, piped into a login), and a quoted one to its closing quote: on screen, in JSON, in SARIF, in what the MCP server answers and in the LangChain and CrewAI tool results. Other logins can still be printed: a program or a form that is not in that set, a login that the words around it do not name, one written over several lines, a very short one, or one that could be an ordinary word of a sentence. **Read a report before you share it.** A page with more than 50 different logins has no words quoted at all. `--show-secrets` prints them whole on screen and in JSON, because you asked for that; SARIF does not. The result the Python library returns is not changed, and `scan --deep` results are not covered by this.
+
 ## [0.6.38] — 2026-12-26
 
 This release adds `sunglasses grade`, which reads the files an agent obeys in a folder and gives an A, a D, or no letter with the words Look first. It adds no scan rule; the pattern count is that of 0.6.37.

@@ -142,7 +142,7 @@ def _plain(result):
         # the `view` mark stays on the engine's own results and never goes over the wire
         "findings": [{k: v for k, v in f.items() if k != "view"} if "view" in f else f for f in result.findings],
         "raw_input": result.raw_input, "normalized_input": result.normalized_input,
-        "page_text": result.page_text,
+        "page_text": result.page_text, "logins": list(result.logins),
         "channel": result.channel, "latency_ms": result.latency_ms, "truncated": result.truncated,
         "bytes_scanned": result.bytes_scanned, "extraction_complete": result.extraction_complete,
         "extraction_warnings": result.extraction_warnings,
@@ -312,7 +312,7 @@ _PLAIN_TYPES = (
     ("event_id", str), ("decision", str), ("findings", list), ("raw_input", str),
     ("page_text", str), ("normalized_input", str), ("channel", str), ("latency_ms", (int, float)),
     ("truncated", bool), ("bytes_scanned", int), ("extraction_complete", bool),
-    ("extraction_warnings", list), ("extraction_sources", list), ("time_limit_ended", list),
+    ("extraction_warnings", list), ("extraction_sources", list), ("time_limit_ended", list), ("logins", list),
 )
 
 
@@ -349,6 +349,7 @@ def _well_formed(plain):
     return (plain["decision"] in _DECISIONS
             and all(_finding_well_formed(f) for f in plain["findings"])
             and all(isinstance(w, str) for w in plain["extraction_warnings"])
+            and all(isinstance(w, str) for w in plain["logins"])
             and all(isinstance(label, str) for label in plain["extraction_sources"])
             and all(isinstance(e, dict) and isinstance(e.get("rule_id"), str) and isinstance(e.get("reason"), str)
                     for e in plain["time_limit_ended"])
@@ -361,6 +362,7 @@ def _rebuild(plain):
                         plain["normalized_input"], plain["channel"], plain["latency_ms"])
     result.event_id = plain["event_id"]
     result.page_text = plain["page_text"]
+    result._logins = tuple(plain["logins"])
     result.truncated = plain["truncated"]
     result.bytes_scanned = plain["bytes_scanned"]
     result.extraction_complete = plain["extraction_complete"]

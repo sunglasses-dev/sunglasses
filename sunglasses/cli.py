@@ -36,7 +36,7 @@ from .extractors.dispatch import COMPILED_SUFFIXES, UnreadableFile, next_step
 from .extractors.member import Member
 from .reporter import ProtectedEngine, generate_report
 from .result import verdict_word
-from .door_mask import is_secret_finding, mask_document, secret_strings, shown_match
+from .door_mask import is_secret_finding, mask_document, secret_strings, shown_match, without_logins
 from .sarif import to_sarif
 from .taxonomy import for_category
 from .receipts._shown import printable as _shown_message
@@ -134,7 +134,7 @@ def print_result(result, verbose=False, show_secrets=False):
                 print(f"     {DIM}Found in: {_printable_match(f['location'])}{RESET}")
             # A secret shows its marker here; any other finding shows the words of the page, and the words of a
             # neighbouring finding lose any piece of a secret.
-            print(f"     {DIM}Matched: \"{_printable_match(_door_words(result, f, show_secrets, secret_strings(result.findings)))}\"{RESET}")
+            print(f"     {DIM}Matched: \"{_printable_match(_door_words(result, f, show_secrets, secret_strings(result.findings, result.logins)))}\"{RESET}")
             if f.get("also_matched"):
                 # Named, not hidden: the reader can still see everything that
                 # fired on this span.
@@ -146,7 +146,7 @@ def print_result(result, verbose=False, show_secrets=False):
 
     if verbose:
         print(f"  {DIM}--- Raw JSON ---{RESET}")
-        print(f"  {json.dumps(mask_document(result.to_dict(), show_secrets), indent=2)}")
+        print(f"  {json.dumps(mask_document(result.to_dict(), show_secrets, result.logins), indent=2)}")
         print()
 
 
@@ -1260,19 +1260,20 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                         "category": finding.get("category", "unknown"),
                         "matched_text": shown_match(finding, finding.get("matched_text", ""),
                                                     getattr(args, "show_secrets", False),
-                                                    secret_strings(scan_result.findings)),
+                                                    secret_strings(scan_result.findings, scan_result.logins)),
                         "shown_text": _door_words(scan_result, finding, getattr(args, "show_secrets", False),
-                                                  secret_strings(scan_result.findings)),
+                                                  secret_strings(scan_result.findings, scan_result.logins)),
                         "taxonomy": for_category(finding.get("category", "unknown")),
                     },
                 })
 
+            logins = () if getattr(args, "show_secrets", False) else scan_result.logins
             file_results.append({
                 "file": rel_path,
                 "decision": scan_result.decision,
                 "threats": len(scan_result.findings),
                 "findings": [
-                    {
+                    without_logins({
                         "id": f["id"],
                         "name": f["name"],
                         "severity": f["severity"],
@@ -1282,7 +1283,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                         "matched_text": f.get("matched_text", ""),
                         "shown_text": scan_result.shown_text_of(f),
                         "taxonomy": for_category(f.get("category", "unknown")),
-                    }
+                    }, logins)
                     for f in scan_result.findings
                 ],
             })
@@ -2054,6 +2055,8 @@ def _emit_scan_result(args, result, source):
     """
     if getattr(args, "report_to", None):
         held = result.to_dict()
+        logins = () if getattr(args, "show_secrets", False) else result.logins
+        held["findings"] = [without_logins(f, logins) for f in held["findings"]]
         held["decision"] = verdict_word(result.decision, result.threat_found, result.inspection_complete)
         held["source"] = source
         _annotate_single_policy(args, held)
@@ -2072,7 +2075,7 @@ def _emit_scan_result(args, result, source):
         output["decision"] = verdict_word(result.decision, result.threat_found, result.inspection_complete)
         output["source"] = source
         _annotate_single_policy(args, output)
-        print(json.dumps(mask_document(output, getattr(args, "show_secrets", False))))
+        print(json.dumps(mask_document(output, getattr(args, "show_secrets", False), result.logins)))
         _print_extraction_warnings(result, stream=sys.stderr)
         sys.exit(_single_exit_code(args, result))
 
@@ -2351,7 +2354,7 @@ def _run_scan(args):
                     output["decision"] = verdict_word(
                         result.decision, result.threat_found, result.inspection_complete)
                     output["source"] = filepath
-                    print(json.dumps(mask_document(output, getattr(args, "show_secrets", False))))
+                    print(json.dumps(mask_document(output, getattr(args, "show_secrets", False), result.logins)))
                     _print_extraction_warnings(result, stream=sys.stderr)
                     sys.exit(_scan_exit_code(result))
 
