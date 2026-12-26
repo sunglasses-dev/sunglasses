@@ -1425,7 +1425,7 @@ WAITED = "what it leads to by way of command lines past the listed ones was not 
 WAITED_CHECK = "reached by way of command lines past the listed ones and not checked in time"
 
 
-_A_CLOCK_ROW = re.compile("%s|%s|%s" % (re.escape(WAITED), re.escape(WAITED_CHECK), r"[1-9][0-9]* command lines? not read in time"))
+_A_CLOCK_ROW = re.compile("%s|%s|%s" % (re.escape(WAITED), re.escape(WAITED_CHECK), r"[1-9][0-9]{0,17} command lines? not read in time"))
 
 
 def rows_not_read_in_time(doc):

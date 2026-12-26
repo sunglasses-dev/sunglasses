@@ -99,7 +99,7 @@ def _without_printed(code, lang):
         alone = not before.rstrip().endswith(("$(", "`", "|", "\\", "="))
         here = _CAT_HEREDOC.fullmatch(line)
         if here and alone:
-            end = re.compile(r"\t*%s[ \t]*\r?" % re.escape(here.group(3)))
+            end = re.compile(r"(?<!\t)\t*%s[ \t]*\r?" % re.escape(here.group(3)))
             j = next((k for k in range(i + 1, len(lines)) if end.fullmatch(lines[k])), None)
             if j is not None:
                 written = here.group(2)

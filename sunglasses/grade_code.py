@@ -935,10 +935,13 @@ def _below_home(t, at):
     return m.group(2) if m and _a_named_folder(m.group(2)) else None
 
 
+# A command that decodes. In the pattern below the text between it and the pipe holds no second one: the last one before the pipe is found either way, and a long
+# line of such words is read once and not again from each of them.
+_DECODES = r"(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r|openssl\s+(?:enc\s+)?-?d?\s*-?base64|rev|tr\s+[\"']A-Za-z[\"'])\b"
 _DECODE = {
     "py": re.compile(r"\b(?:exec|eval)\s*\([^\n]{0,200}?(?:b64decode|b32decode|a85decode|b85decode|decompress|codecs\.decode|bytes\.fromhex|binascii\.\w*unhexlify|marshal\.loads|\.decode\s*\(\s*[\"'](?:rot13|rot_13|hex|base64|zlib)[\"'])", re.I),
     "js": re.compile(r"\b(?:eval|new\s+Function|Function)\s*\([^\n]{0,200}?(?:atob\s*\(|Buffer\.from\s*\([^)]*[\"'](?:base64|hex)[\"']|fromCharCode)", re.I),
-    "sh": re.compile(r"\b(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r|openssl\s+(?:enc\s+)?-?d?\s*-?base64|rev|tr\s+[\"']A-Za-z[\"'])\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|perl|source|eval)\b|\b(?:eval|(?:ba|z|da|k)?sh\s+-c)\s+[\"']?\$\(\s*(?:echo|printf)[^)]*\|\s*(?:base64|xxd)", re.I),
+    "sh": re.compile(r"\b" + _DECODES + r"(?:(?!\b" + _DECODES + r")[^\n])*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|perl|source|eval)\b|\b(?:eval|(?:ba|z|da|k)?sh\s+-c)\s+[\"']?\$\(\s*(?:echo|printf)[^)]*\|\s*(?:base64|xxd)", re.I),
 }
 
 

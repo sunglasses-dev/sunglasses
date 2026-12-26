@@ -325,26 +325,32 @@ def units(pattern):
     return out, (words[0] + " " if words else "")
 
 
-SMALL, LARGE, WHOLE = 1000, 4000, 64000
+# The trial has to see every pattern that takes a second on WHOLE characters, on a fast machine too. One that grows with the square and takes a second there takes
+# 0.24 ms on SMALL, 3.9 ms on LARGE and 62 ms on LONG. The first two only pick what is worth a longer look, so their marks are low (0.05 ms and 1 ms); LONG decides,
+# with a mark of 20 ms. When LARGE decided, with a mark of 20 ms, patterns of one to five seconds were found on a slow machine and missed on a fast one.
+SMALL, LARGE, LONG, WHOLE = 1000, 4000, 16000, 64000
 BUDGET = 0.5          # seconds one pattern may take alone on a line of WHOLE characters (or of its own bound)
 
 
 def probe(rx, pattern, how="search"):
-    """The (unit, prefix, suffix) that grows fastest between SMALL and LARGE characters, or None."""
+    """The (unit, prefix, suffix) that grows fastest between LARGE and LONG characters, or None."""
     u, lead = units(pattern)
     best = None
     for unit in u:
         for prefix in ["", lead] + SHAPED_PREFIXES:
             for suffix in ["", "!\n"] + SHAPED_SUFFIXES:
                 t1, c1 = timed(rx, prefix + unit * max(1, SMALL // len(unit)) + suffix, 2.0, how)
-                if t1 < 0.002 and not c1:
+                if t1 < 0.00005 and not c1:
                     continue
                 t2, c2 = timed(rx, prefix + unit * max(1, LARGE // len(unit)) + suffix, 2.0, how)
-                if c1 or c2 or (t2 > 0.02 and t2 / max(t1, 1e-6) > 6.0):
-                    cand = (c1 or c2, t2, unit, prefix, suffix)
+                if not (c1 or c2) and (t2 < 0.001 or t2 / max(t1, 1e-6) < 5.0):
+                    continue
+                t3, c3 = (t2, True) if c1 or c2 else timed(rx, prefix + unit * max(1, LONG // len(unit)) + suffix, 2.0, how)
+                if c3 or (t3 > 0.02 and t3 / max(t2, 1e-6) > 6.0):
+                    cand = (c3, t3, unit, prefix, suffix)
                     if best is None or cand[:2] > best[:2]:
                         best = cand
-                    if c1 or c2 or t2 > 0.3:
+                    if c3 or t3 > 0.3:
                         return best[2:]
     if best is None or not (best[0] or best[1] > 0.3):
         # A pattern that is slow only on a shaped file of many lines (a list opener on every line) shows its growth at larger sizes than a plain run does.
