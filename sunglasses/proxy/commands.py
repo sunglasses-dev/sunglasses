@@ -204,9 +204,11 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
     record, unusable = store._record_or_reason()
     earlier = None if unusable or record is None else record
     since = ""                               # what changed since the yes, when this is not the first one
+    new_tools = set()                        # the tools the last yes did not cover
     if earlier is not None and earlier.get("snapshot_sha256") != snapshot:
         new, changed, gone = approvals.differences(earlier["tools"], tools)
         since = f"{len(changed)} tool(s) changed, {len(new)} new, {len(gone)} gone"
+        new_tools = set(new)
         stdout.write(f"YOU APPROVED THIS SERVER BEFORE, and it changed since: {since}\n")
         for label, names in (("changed", changed), ("new", new), ("gone", gone)):
             if names:
@@ -235,6 +237,8 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
         digest = (tools[tool_name] or {}).get("descriptor_sha256") or "?"
         row = by_name.get(tool_name)
         lead = f"{approve_view.MARK}  " if person and row is not None and row.why else ""
+        if tool_name in new_tools:
+            lead = "NEW  " + lead
         stdout.write(f"  {lead}{_shown_text(tool_name)}  {_shown_text(str(digest)[:16])}\n")
         if not person or row is None or not stored.get("pages"):
             continue

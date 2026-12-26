@@ -96,9 +96,16 @@ def test_the_second_screen_says_first_what_changed_with_old_and_new_words(change
     assert "now:    List the titles, newest first." in head
 
 
+def test_a_new_tool_carries_new_in_the_list_and_no_other_does(changed):
+    root, _first, later = changed
+    out = _approve(root, later)[1]
+    listing = out[out.index("3 tool(s) in this capture"):].splitlines()
+    assert [ln.split()[1] for ln in listing if ln.startswith("  NEW  ")] == ["share_note"]
+
+
 def test_a_first_screen_says_nothing_about_an_earlier_yes(tmp_path):
     out = _approve(tmp_path, _capture(tmp_path, FIRST))[1]
-    assert "BEFORE" not in out and "since your last yes" not in out
+    assert "BEFORE" not in out and "since your last yes" not in out and "  NEW  " not in out
 
 
 def test_without_the_old_capture_the_screen_says_so(changed):
