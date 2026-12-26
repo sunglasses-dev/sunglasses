@@ -3,7 +3,7 @@
 A pattern that reads a long line again from every start in it, or splits a run of one kind of character in many ways, takes time that grows with the
 square or the cube of the line. A hand-written list of such patterns left three of them out, and a grade of a folder with one long line could hang.
 So this test does not take a list: it walks EVERY compiled pattern of sunglasses/grade*.py (found while the modules are imported and one small
-grade runs, so a pattern written tomorrow is walked tomorrow) and times each one alone on lines of 1,000 and 4,000 characters built from a repeated piece
+grade runs, so a pattern written tomorrow is walked tomorrow) and times each one alone on lines of 1,000, 4,000 and 16,000 characters built from a repeated piece
 (the same pieces for every pattern, and the pattern's own words). A pattern whose time grows faster than the line, and that takes more than a second on a
 line of 64,000 characters, fails here unless it is listed in ALLOWED.
 
@@ -235,6 +235,14 @@ def test_a_planted_slow_pattern_is_found_slow_by_the_probe(found):
     rows = _run("probe", {"skip": skip, "plant": [r"\s*\s*\s*x"]})
     planted = [r for r in rows if r["id"] == "planted0"]
     assert planted and planted[0]["grows"] and planted[0]["seconds"] > UNLISTED_SECONDS, planted
+
+
+def test_a_pattern_of_a_few_seconds_is_found_slow_and_its_bounded_form_is_not(found):
+    """A run of digits with no bound is read again from every digit: three to five seconds on 64,000 of them. A shorter trial found it only on a slow machine."""
+    rows = _run("probe", {"skip": sorted(found), "plant": [r"[1-9][0-9]* command lines? not read in time", r"[1-9][0-9]{0,17} command lines? not read in time"]})
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["planted0"]["grows"] and by_id["planted0"]["seconds"] > UNLISTED_SECONDS, by_id
+    assert not (by_id["planted1"]["grows"] and by_id["planted1"]["seconds"] > UNLISTED_SECONDS), by_id
 
 
 def test_every_allowed_entry_names_a_pattern_that_is_found(found):

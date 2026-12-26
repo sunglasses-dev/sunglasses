@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import unicodedata
 
@@ -363,17 +364,42 @@ def _row(status, name, text, details=()):
     return status, [f"{head}{name}: {text}", *details]
 
 
-def compare_lists(lists, entries, pairs):
-    """Rows for files, new files, the digest over all of them and the not-graded list. Pure."""
+def _bytes_now(root, name, section):
+    """The digests a file of the folder would be recorded with if it were read now, by the two sizes the grade reads to; none when there is no
+    plain file of that name inside the folder."""
+    try:
+        state, real, mode = _inputs._resolve_inside(os.path.realpath(root), name)
+        if state != "ok" or not stat.S_ISREG(mode):
+            return set()
+        limits = (_inputs.MAX_FILE_BYTES,) if section == "instructions_skills" else (_inputs.SCAN_FILE_BYTES, _inputs.MAX_FILE_BYTES)
+        got = [_inputs._read_bounded(real, limit, partial=True) for limit in limits]
+    except (OSError, ValueError):
+        return set()
+    return {hashlib.sha256(g[0]).hexdigest() for g in got if g is not None}
+
+
+def compare_lists(lists, entries, pairs, new_late=frozenset(), unreached=None, short=False):
+    """Rows for files, new files, the digest over all of them and the not-graded list. Pure.
+
+    A clock can leave one side without the files that only later command lines lead to. `new_late` are those files of this run when the report
+    says its own run was out of time. `short` is True when this run was out of time; `unreached` then gives, for a name the report has and this
+    run did not reach, the digests the file in the folder would be recorded with. What is excused this way is a limit, never a match of that
+    file, and a changed content is a difference as always."""
     rows = []
+    whole = lists.unshown == 0
+    unreached = unreached or {}
+    named = set(lists.ng)
+    pairs = [p for p in pairs if p[0] not in new_late or p in named]
+    far = [p for p in named - set(pairs) if p[0] in unreached]          # left out with a reason by a run that reached it
+    if far:
+        pairs = sorted(pairs + far, key=_order_key)
     listed = {e["file"]: (e["section"], e["sha256"]) for e in lists.files}
     here = {e["file"]: (e["section"], e["sha256"]) for e in entries}
     here_ng = {}
     for name, reason in pairs:
         here_ng.setdefault(name, []).append(reason)
-    whole = lists.unshown == 0
 
-    differs, missing, not_read, other_section, notes = [], [], [], [], {}
+    differs, missing, not_read, other_section, notes, waiting = [], [], [], [], {}, []
     here_folded = _fold_map(here)
     for name in sorted(listed):
         if name in here:
@@ -384,6 +410,8 @@ def compare_lists(lists, entries, pairs):
         elif name in here_ng:
             not_read.append(name)
             notes[name] = _grade.NOT_GRADED_REASONS[here_ng[name][0]][1]
+        elif name in unreached:
+            (waiting if listed[name][1] in unreached[name] else differs).append(name)
         else:
             missing.append(name)
             if len(missing) <= MAX_NAMES_SHOWN:
@@ -396,10 +424,17 @@ def compare_lists(lists, entries, pairs):
                    + _name_lines("cannot be read here", not_read, notes) + _name_lines("under another section", other_section))
         rows.append(_row("fail", "files", f"{bad} of {len(listed)} listed file(s) differ, are gone, or cannot be read here", details))
     else:
-        rows.append(_row("ok", "files", f"all {len(listed)} listed file(s) are here with the same content"))
+        rows.append(_row("ok", "files", f"all {len(listed) - len(waiting)} listed file(s){' that were reached' if waiting else ''} are here with the same content"))
 
-    extra = [name for name in sorted(here) if name not in listed]
+    late_new = [name for name in sorted(here) if name not in listed and name in new_late]
+    extra = [name for name in sorted(here) if name not in listed and name not in new_late]
+    held = set(waiting)
+    entries = sorted([e for e in entries if e["file"] not in late_new] + [e for e in lists.files if e["file"] in held],
+                     key=lambda e: (e["file"], e["sha256"], e["section"]))
     digest_same = files_digest(entries) == lists.digest
+    if late_new or waiting or far:
+        rows.append(_row("limit", "time", "the time for command lines past the listed ones ran out in one of the two readings: these files were reached in the other one only",
+                         _name_lines("reached in one only", sorted(set(waiting + late_new + [name for name, _r in far])))))
     if whole:
         if extra:
             listed_folded = _fold_map(listed)
@@ -408,11 +443,14 @@ def compare_lists(lists, entries, pairs):
         else:
             rows.append(_row("ok", "new", "no agent file here is missing from the report"))
         rows.append(_row("ok", "all files", "the digest over every file read here is the report's") if digest_same
+                    else _row("limit", "all files", "the digest over all files could not be compared: this run did not reach every one") if short and not differs
                     else _row("fail", "all files", "the digest over every file read here is not the report's"))
     else:
         head = f"the report names {len(listed)} of its {lists.count} files"
         if digest_same and len(entries) == lists.count:
             rows.append(_row("ok", "all files", "the digest over all of them is the same here, so the unnamed ones are the same too", (f"  {head}",)))
+        elif short and not differs:
+            rows.append(_row("limit", "all files", "the digest over all files could not be compared: this run did not reach every one", (f"  {head}",)))
         else:
             rows.append(_row("fail", "all files", "the digest over all of them differs here; a file the report does not name is new, gone or changed",
                              (f"  {head}", f"  {len(entries)} file(s) read here")))
@@ -758,7 +796,7 @@ def _formula_holds(doc):
             return False                  # a check outside the table that lowers a letter is not a report the grade writes
         failed = any(r["moves_letter"] for r in bad) or ordered and _grade.LETTER_CAUSES[("order to drop earlier instructions", "anywhere")] == "D"
         downloads, to_read = _grade.b_causes(checks)
-        unproven = ordered or to_read or any(not r["moves_letter"] for r in bad)
+        unproven = ordered or to_read or any(not r["moves_letter"] for r in bad) or bool(_grade.rows_not_read_in_time(doc))
         check_open = any(r.get("state") == "not_finished" for r in checks)
         counted = sum(scanned[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered"))
         # A section held for a line to read took no points for it: its score is full, or one failed check that does lower the letter less.
@@ -817,6 +855,9 @@ def regrade(doc, root, patterns, grader=_grade_here):
     if not unknown and not [k for k in mine if k not in doc or not _same_json(doc[k], mine[k])]:
         return _row("ok", "re-grade", "this tool's own grade of this folder gives the same letter, score and every member the free grade writes; "
                     "the paid lists were not compared", (f"  {said}",))
+    if _grade.rows_not_read_in_time(mine):                 # the clock here, the one excuse as for a file stopped for time: nothing is confirmed
+        return _row("limit", "re-grade", "cannot repeat exactly: the time for command lines past the listed ones ran out in this run, so the two grades need not "
+                    "read the same lines; nothing was confirmed", (f"  {said}",))
     # What this tool's own scan left unfinished for time alone is a fact about this run. The grade with those files taken as finished is the
     # one the report is compared with. The only excuse there is: a file stopped for time HERE that the report says it finished. A file both
     # sides list as unfinished, or one the scan declines on every machine, excuses nothing.
@@ -881,7 +922,19 @@ def compare(doc, root, walker=walk, do_regrade=False, grader=_grade_here):
         return _cannot("the folder could not be read the way the grade reads it")
     if staged.unreadable or any(r == "folder_unreadable" for _n, r in pairs):
         return _cannot("a folder inside could not be listed, so the folders cannot be compared completely")
-    rows = compare_lists(lists, entries, pairs)
+    later = set()
+    if _grade.rows_not_read_in_time(doc):         # the report's own run was out of time: what only later command lines lead to may be more here
+        later = {e["file"] for e in _grade._clean_files_read([row for row in staged.read_files if row[0] in staged.later])}
+    unreached = {}
+    if staged.waited:                             # this run was out of time: what it did not reach is looked at in the folder, file by file
+        read = {e["file"] for e in entries}
+        sections = {e["file"]: e["section"] for e in lists.files}
+        for name in sorted(set(sections) | {name for name, _r in lists.ng}):
+            if name not in read:
+                found = _bytes_now(root, name, sections.get(name))
+                if found:
+                    unreached[name] = found
+    rows = compare_lists(lists, entries, pairs, later, unreached, bool(staged.waited))
     lines = []
     for _status, row_lines in rows:
         lines.extend(row_lines)

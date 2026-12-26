@@ -51,6 +51,9 @@ def _expected():
         "Rows of not followed, followed and unopened held in `--json`": ("%d each" % grade.MAX_NOT_FOLLOWED_SHOWN,),
         "Command lines read from the prose of every rule and instruction file together": (_n(grade_starters.MAX_CANDIDATES_TOTAL),),
         "Command lines of one file that run a script, looked up": (str(grade_follow.MAX_ORDERED_RUNS),),
+        "Command lines of one file that are followed, listed or not": (_n(grade_starters.MAX_SECOND_LOOK),),
+    "Files that only command lines past the listed ones lead to": (_n(grade_follow.MAX_FOLLOWED_CUT),),
+    "Time of the following step after which no more of those lines are followed": (_n(int(grade_follow.FOLLOW_SOFT_SECONDS)) + " seconds",),
         "The pattern scan: one file by the clock, one rule in CPU time, the whole scan in CPU time": (
             "%g seconds, %g seconds, %g seconds" % (scan_worker.DEFAULT_FILE_DEADLINE_S, _time_limit.DEFAULT_RULE_S, _time_limit.DEFAULT_SCAN_S),),
         "Agent files named as not graded": (str(grade.MAX_NOT_GRADED_SHOWN),),

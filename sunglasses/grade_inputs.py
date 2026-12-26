@@ -84,12 +84,13 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read")
+    __slots__ = ("later", "waited", "vouched", "by_field", "twice", "cut_scripts", "deferred", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read")
 
     def __init__(self):
         from . import grade_checks as _gc
         self.by_field = set()       # settings and plugin files found by where they stand, with no name leading to them
         self.twice = 0              # files counted among the instruction files and a second time among the other files
+        self.deferred = []          # the reads of what only command lines past the limit lead to: done after every other file is read and checked
         self.cut_scripts = set()    # scripts of a skill known only by their first line and read in part: they cost like the ones known by name
         self.root_real = None
         self.installed_run = set()  # names of installed files that are run or imported and that are named without limiting the letter
@@ -136,6 +137,8 @@ class Staged:
         self.code_unread = []       # followed scripts a command runs in a language outside the ones the code check knows
         self.unread_scripts = set() # the scripts an agent runs under or carries in such a language: the row of the code check says so
         self.not_followed = []      # [(file that holds the name, what could not be followed)]
+        self.later = set()          # the files that only command lines past the limit lead to, as they were read
+        self.waited = {}            # {file: what the time of the later command lines left: n lines, 0 not counted, -1 a file not checked}
         self.act_words = {}         # {file: {line: words}}: the act the code check names beside each line it puts in its list or its notes
         self.unopened = []          # [(name, reason)]: found and never opened, on a file or a place the letter does not depend on: listed, never a cap
         self.look_at = []           # [{id, name, severity, file, line, first}]: lines to look at that a reading of a settings or MCP file found, not the scan
@@ -1067,7 +1070,7 @@ def grade_arguments(staged):
             "excluded": staged.excluded, "checks": staged.checks, "notes": staged.notes, "checks_read": staged.checks_read,
             "not_graded": staged.not_graded, "causes": dict(staged.causes), "files_read": staged.read_files, "orders": staged.orders, "not_finished": staged.not_finished,
             "inspected": staged.inspected, "finished_other": staged.finished_other, "cut_lists": frozenset(staged.cut_lists),
-            "named": frozenset(staged.named_only), "told": dict(staged.told), "followed": dict(staged.followed) or None, "not_followed": list(staged.not_followed),
+            "named": frozenset(staged.named_only), "told": dict(staged.told), "followed": dict(staged.followed) or None, "not_followed": list(staged.not_followed), "waited": dict(staged.waited),
             "links_inside": list(staged.links_inside), "starters": list(staged.starters), "look_at": list(staged.look_at), "vouched": {f: [list(row) for row in sorted(rows)] for f, rows in staged.vouched.items()}, "unopened": list(staged.unopened), "installed_run": sorted(staged.installed_run),
             "front_read": sorted(staged.front_read),
             "act_words": {f: dict(w) for f, w in staged.act_words.items()}, "counted_twice": int(staged.twice), "by_field": sorted(staged.by_field), "code_unread": list(staged.code_unread), "unread_scripts": sorted(staged.unread_scripts), "followed_read": dict(staged.followed_read)}
@@ -1411,6 +1414,17 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     code_files += st_out.late_code
     _run_code_check(st_out, code_files, root, scripted)
     _run_settings_acts(st_out, settings_files, root)
+    if st_out.deferred:                              # what only command lines past the limit lead to: it gets what is left of every budget
+        codes, settings, st_out.late_code = len(code_files), len(settings_files), []
+        read = len(st_out.read_files)
+        before = len(st_out.not_graded), {key: set(held) for key, held in st_out.not_finished.items()}
+        for job in st_out.deferred:
+            job()
+        code_files += st_out.late_code
+        _run_code_check(st_out, code_files[codes:], root, scripted)
+        _run_settings_acts(st_out, settings_files[settings:], root)
+        _late_files_wait(st_out, *before)
+        st_out.later = {row[0] for row in st_out.read_files[read:]}
     if not observe_only:
         _record_command_acts(st_out, *st_out.listed_acts)
     _name_unfetched_submodules(st_out, root, empties, len(empties) >= MAX_EMPTY_FOLDERS)
@@ -1706,6 +1720,7 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
     rows, starter_notes, result = listed
     st_out.starters = _fold_links(st_out, rows)
     st_out.not_followed = _fold_links(st_out, list(result.not_followed) + [n for n in starter_notes if n not in result.not_followed])
+    st_out.waited.update(result.waited)
     ran = {_file_id(root_real, n) for n in result.ran | set(walked) | {rel.split("#", 1)[0].rstrip(_follow.NAMED) for rel, _kind, _text in roots}}
     st_out.import_only = frozenset(target for source, target in result.imports
                                    if source and _in_dependency(source.split("#", 1)[0]) and _in_dependency(target) and _file_id(root_real, target) not in ran)
@@ -1725,7 +1740,7 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
                 _cause(st_out, rel, reason, 0)
             st_out.not_graded.append((rel, reason))
             named.add(rel)
-            if rel in st_out.import_only and rel not in walked and not observe_only:
+            if rel in st_out.import_only and rel not in walked and not observe_only and rel not in result.extra:
                 st_out.followed[rel] = _grade.RUN_UNDER          # it is opened in part: its counts and its rows are told like any followed file
                 take(rel, os.path.join(root, *rel.split("/")), "agent_configs", _grade.RUN_UNDER)          # the part that fits is read and judged
     st_out.reached = set(result.reached)
@@ -1736,15 +1751,15 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
             st_out.links += 1
             st_out.not_graded.append((rel, "link_outside"))          # through a link that leaves the folder: named, and the letter is limited
             named.add(rel)
-        elif exclude and _excluded(rel, exclude) and rel not in named:
+        elif exclude and _excluded(rel, exclude) and rel not in named and rel not in result.extra:
             take(rel, os.path.join(root, *rel.split("/")), "agent_configs", _grade.RUN_UNDER)
             named.add(rel)
     st_out.named_only = {rel for rel in result.named_only if _grade.kind_of(rel) not in (_grade.OBEYED, _grade.RUN_UNDER)}
     st_out.run_by, st_out.handed = dict(result.run_by), frozenset(result.handed)
     st_out.told = dict(result.told)
-    for rel in sorted(st_out.run_by):                        # a script the walk read before a command said it is one, or one in another language
+    def read_run(rel):
         if observe_only or st_out.checks.get(CODE_CHECK) is None or (rel not in result.kinds and rel not in walked):
-            continue
+            return
         try:
             state, real, mode = _resolve_inside(root_real, rel)
             got = _read_bounded(real, MAX_FILE_BYTES, partial=True) if state == "ok" and stat.S_ISREG(mode) else None
@@ -1757,31 +1772,43 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
                     st_out.code_unread.append(rel)
             elif rel in walked and not _gcode.is_code_file(rel, head):
                 st_out.late_code.append((rel, got[0]))
+
+    for rel in sorted(st_out.run_by):                        # a script the walk read before a command said it is one, or one in another language
+        if result.base_run_by.get(rel) != st_out.run_by[rel]:          # only a line past the limit hands it to this program
+            st_out.deferred.append(functools.partial(read_run, rel))
+        else:
+            read_run(rel)
     st_out.listed_acts = (result.judged, result.acts)         # recorded after each file's own readings, see _record_command_acts
     in_scan = _followed_for_the_scan(root_real, result, walked)
+    def read_followed(rel):
+            kind = result.kinds.get(rel)         # None: a file the path rules already read gained an order to read below its own kind
+            if kind is not None:
+                st_out.followed[rel] = kind
+            full = os.path.join(root, *rel.split("/"))
+            if rel in walked:
+                if rel in result.obeyed and walked[rel] != _grade.OBEYED and not observe_only:
+                    got = None
+                    try:
+                        state, real, mode = _resolve_inside(root_real, rel)
+                        if state == "ok" and stat.S_ISREG(mode):
+                            got = _read_bounded(real, MAX_FILE_BYTES, partial=True)
+                    except OSError:
+                        pass
+                    if got is not None and not _is_not_text(got[0]):
+                        _run_checks(st_out, rel, got[0])
+                        st_out.counts["instructions_skills"] += 1
+                        st_out.twice += 1                  # it was already counted as what runs
+                        _run_orders(st_out, rel, got[0])
+                return
+            also = {word for word, held in ((_grade.OBEYED, result.obeyed), (_grade.CARRIED, result.carried)) if rel in held and word != kind}
+            page = _grade._is_prose(rel) and _grade.OBEYED in also                # a page that is also read as orders is no settings file, however it is reached
+            take(rel, full, "instructions_skills" if kind == _grade.OBEYED or page else "agent_configs", kind, also, rel in in_scan)
+
     for rel in sorted(set(result.kinds) | result.obeyed):
-        kind = result.kinds.get(rel)         # None: a file the path rules already read gained an order to read below its own kind
-        if kind is not None:
-            st_out.followed[rel] = kind
-        full = os.path.join(root, *rel.split("/"))
-        if rel in walked:
-            if rel in result.obeyed and walked[rel] != _grade.OBEYED and not observe_only:
-                got = None
-                try:
-                    state, real, mode = _resolve_inside(root_real, rel)
-                    if state == "ok" and stat.S_ISREG(mode):
-                        got = _read_bounded(real, MAX_FILE_BYTES, partial=True)
-                except OSError:
-                    pass
-                if got is not None and not _is_not_text(got[0]):
-                    _run_checks(st_out, rel, got[0])
-                    st_out.counts["instructions_skills"] += 1
-                    st_out.twice += 1                  # it was already counted as what runs
-                    _run_orders(st_out, rel, got[0])
-            continue
-        also = {word for word, held in ((_grade.OBEYED, result.obeyed), (_grade.CARRIED, result.carried)) if rel in held and word != kind}
-        page = _grade._is_prose(rel) and _grade.OBEYED in also                # a page that is also read as orders is no settings file, however it is reached
-        take(rel, full, "instructions_skills" if kind == _grade.OBEYED or page else "agent_configs", kind, also, rel in in_scan)
+        if rel in result.extra or (rel in walked and rel in result.obeyed and rel not in result.base_obeyed):
+            st_out.deferred.append(functools.partial(read_followed, rel))          # after every file that is read without the lines past the limit
+        else:
+            read_followed(rel)
     judged = {rel for rel, _data in st_out.late_code}
     for rel, kind in sorted(result.kinds.items()) if not observe_only else ():      # the code check has no language for a file an image is built from: a row says so
         if kind != _grade.RUN_UNDER or rel in judged or (exclude and _excluded(rel, exclude)):
@@ -1793,7 +1820,7 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
             got = None
         if got is not None and not _is_script(st_out, rel, got[0]) and _gcode.starts_as_an_image_build(got[0].decode("utf-8", errors="replace")):
             st_out.not_followed.append((rel, _grade.IMAGE_NOT_JUDGED))
-    for rel in sorted(result.media_run) if not observe_only else ():          # a picture a spread hands to a program: the script checks read its lines
+    def read_media(rel):
         state, real, mode = _resolve_inside(root_real, rel)
         try:
             got = _read_bounded(real, MAX_FILE_BYTES, partial=True) if state == "ok" and stat.S_ISREG(mode) else None
@@ -1807,6 +1834,12 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
             if rel not in st_out.media:
                 st_out.media.add(rel)
                 st_out.late_code.append((rel, _follow.media_commands(text, _gcode.MAX_BYTES)))
+
+    for rel in sorted(result.media_run) if not observe_only else ():          # a picture a spread hands to a program: the script checks read its lines
+        if rel not in result.base_media:
+            st_out.deferred.append(functools.partial(read_media, rel))
+        else:
+            read_media(rel)
 
 
 def _followed_for_the_scan(root_real, result, walked):
@@ -1822,9 +1855,9 @@ def _followed_for_the_scan(root_real, result, walked):
             size = os.stat(real).st_size
         except OSError:
             continue
-        found.append((rel not in result.run_by, kind != _grade.RUN_UNDER, size, rel))
+        found.append((rel in result.extra, rel not in result.base_run_by, kind != _grade.RUN_UNDER, size, rel))
     out, held = set(), 0
-    for _by_name, _carried, size, rel in sorted(found):
+    for _extra, _by_name, _carried, size, rel in sorted(found):
         if held + size <= SCAN_FOLLOWED_BYTES:
             held += size
             out.add(rel)
@@ -2114,7 +2147,7 @@ def make_resolver(root, root_real, exclude):
 
 class _Listed:
     """What the list and the follow gave, in the shape `_follow.Followed` has."""
-    __slots__ = ("kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages")
+    __slots__ = ("waited", "kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages", "extra", "base_run_by", "base_media", "base_obeyed", "cut_seconds")
 
     def __init__(self, kinds, not_followed, steps, unread, obeyed, carried, run_by, judged, acts, reached=(), named_only=(), media_run=(), imports=(), ran=(), sought=(), told=(), handed=(), long_pages=()):
         self.reached, self.named_only = set(reached), set(named_only)
@@ -2127,6 +2160,8 @@ class _Listed:
         self.kinds, self.not_followed, self.steps, self.unread = kinds, not_followed, steps, unread
         self.obeyed, self.carried = set(obeyed), set(carried)
         self.judged, self.acts = judged, acts
+        self.extra, self.base_run_by, self.base_media, self.base_obeyed, self.cut_seconds = set(), dict(run_by), set(media_run), set(obeyed), 0.0
+        self.waited = {}
 
 
 def _spelled_folders(root):
@@ -2146,27 +2181,44 @@ def _spelled_folders(root):
     return _follow.Spelled(names) if names else None
 
 
-def list_and_follow_here(roots, tasks, walked, root, root_real, exclude):
+def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_over=None):
     """(starter rows, names not followed that the list holds, followed) for the folder: the work that the child of the run does."""
+    started = time.monotonic()
     resolver = make_resolver(root, root_real, exclude)
     resolver.spelled = _spelled_folders(root)
     commands = []
-    rows, starter_roots, starter_notes = _starters.starters(roots, tasks, resolver, commands)
-    result = _follow.follow(list(roots) + starter_roots, resolver, dict(walked))
-    commands += result.commands
-    hosts = _folder_hosts(root) if commands else ()
-    fed = Fed(root)
-    servers = frozenset((row[0], row[1]) for row in rows if row[2] == "tool_server_start")
-    result.judged, result.acts = len(commands), _acts.judge_commands([(rel, line, fed.quiet(command, rel)) for rel, line, command in commands], hosts, servers)
-    result.unread = [(rel, "media_file" if rel in resolver.media else resolver.why.get(rel, "unreadable")) for rel in result.unread]
-    result.not_followed, starter_notes = _name_the_links_out(result.not_followed, starter_notes, resolver.left)
-    result.told = _follow.told_by_words(result, walked, resolver, commands)          # last: it reads a first line, and nothing after it looks at what was read
-    held = {tuple(target.split("#", 1)) for _source, target, _runs in result.edges if "#" in target and "#starter" not in target}
-    words = _row_words.Words(resolver.there, resolver, held)
-    noted = list(result.not_followed) + [n for n in starter_notes if n not in result.not_followed]
-    result.not_followed, starter_notes = words.rows([n for n in noted if _grade.names_a_file_or_a_setting(*n)]), []
-    rows = [(rel, line, kind, runs, words.target(rel, shown), gate) for rel, line, kind, runs, shown, gate in rows]
-    return rows, starter_notes, result
+    later, over = [], []
+    rows, starter_roots, starter_notes = _starters.starters(roots, tasks, resolver, commands, later, over)
+    def told(result):
+        read = commands + result.commands
+        hosts = _folder_hosts(root) if read else ()
+        fed = Fed(root)
+        servers = frozenset((row[0], row[1]) for row in rows if row[2] == "tool_server_start")
+        result.judged, result.acts = len(read), _acts.judge_commands([(rel, line, fed.quiet(command, rel)) for rel, line, command in read], hosts, servers)
+        result.unread = [(rel, "media_file" if rel in resolver.media else resolver.why.get(rel, "unreadable")) for rel in result.unread]
+        result.not_followed, notes = _name_the_links_out(result.not_followed, starter_notes, resolver.left)
+        result.told = _follow.told_by_words(result, walked, resolver, read)          # last: it reads a first line, and nothing after it looks at what was read
+        held = {tuple(target.split("#", 1)) for _source, target, _runs in result.edges if "#" in target and "#starter" not in target}
+        words = _row_words.Words(resolver.there, resolver, held)
+        noted = list(result.not_followed) + [n for n in notes if n not in result.not_followed]
+        result.not_followed = words.rows([n for n in noted if _grade.names_a_file_or_a_setting(*n)])
+        return [(rel, line, kind, runs, words.target(rel, shown), gate) for rel, line, kind, runs, shown, gate in rows], [], result
+
+    def early(held, waiting):                          # what was followed without the later lines, handed over before them
+        hand_over(told(held), waiting, time.monotonic() - started)
+
+    result = _follow.follow(list(roots) + starter_roots, resolver, dict(walked), later, over, started, early if hand_over is not None else None)
+    return told(result)
+
+
+def _late_files_wait(st_out, listed, not_finished):
+    """A file only command lines past the limit lead to, that the time of the run stopped a check on, is listed and limits no letter: a clock gives no D."""
+    late = {rel for rel, reason in st_out.not_graded[listed:] if reason == "checks_timed_out"}
+    st_out.not_graded[listed:] = [pair for pair in st_out.not_graded[listed:] if pair[1] != "checks_timed_out"]
+    for key, held in st_out.not_finished.items():
+        held -= late - not_finished.get(key, set())
+    for rel in late:
+        st_out.waited[rel] = -1
 
 
 def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, observe_only=False):
@@ -2181,10 +2233,23 @@ def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, obs
     if reply is None:
         return list_and_follow_here(roots, tasks, walked, root, root_real, exclude)
     answer = reply.result if reply.status == "ok" else None
+    early = dict(reply.parts).get("before_later_lines") if reply.status != "ok" else None
+    if early is not None:                            # the step ended in the later command lines: everything read without them is kept
+        answer = dict(early["answer"], cut_seconds=max(0.0, reply.seconds - early["seconds"]))
+        if reply.status == "timeout":                # a clock gives no D: the files whose later lines wait are listed
+            answer["waited"] = dict.fromkeys(early["waiting"], 0)
+        else:
+            held = {u[0] for u in answer["unread"]}
+            answer["unread"] = list(answer["unread"]) + [[rel, "check_not_finished"] for rel in early["waiting"] if rel not in held]
     if isinstance(answer, dict) and "rows" in answer:
         rows = [tuple(r) for r in answer["rows"]]
         notes = [tuple(n) for n in answer["notes"]]
-        return rows, notes, _Listed(dict(answer["kinds"]), [tuple(n) for n in answer["not_followed"]], dict(answer["steps"]), [tuple(u) for u in answer["unread"]], answer["obeyed"], answer["carried"], dict(answer["run_by"]), answer["judged"], [tuple(a) for a in answer["acts"]], answer["reached"], answer["named_only"], answer["media_run"], answer["imports"], answer["ran"], answer["sought"], answer["told"], answer["handed"], answer["long_pages"])
+        listed = _Listed(dict(answer["kinds"]), [tuple(n) for n in answer["not_followed"]], dict(answer["steps"]), [tuple(u) for u in answer["unread"]], answer["obeyed"], answer["carried"], dict(answer["run_by"]), answer["judged"], [tuple(a) for a in answer["acts"]], answer["reached"], answer["named_only"], answer["media_run"], answer["imports"], answer["ran"], answer["sought"], answer["told"], answer["handed"], answer["long_pages"])
+        listed.extra, listed.base_media, listed.base_obeyed = (set(answer[key]) for key in ("extra", "base_media", "base_obeyed"))
+        listed.base_run_by = dict(answer["base_run_by"])
+        listed.waited = dict(answer["waited"])
+        st_out.check_seconds -= min(reply.seconds, answer["cut_seconds"])          # the time of the lines past the limit is not taken from the files read without them
+        return rows, notes, listed
     if reply.status == "timeout":
         st_out.not_graded.append((".", "list_timed_out"))      # one row for the list: no file's own check ran out of time, so no file is named for it
         return None

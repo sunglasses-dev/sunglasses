@@ -147,6 +147,9 @@ LETTER_CAUSES = {
 CHECKS_THAT_LOWER = frozenset(key for (key, _half), what in LETTER_CAUSES.items() if what == "D" and " " not in key)      # the check keys have no space
 LOOK_FIRST_SAID = "No letter, and not a pass. A line here may tell your agent to do something you did not ask for. Read it before you use this folder."
 # the measured number: one place, said the same by the report, the printed limits, the guide and the README
+LATE_HEAD = "not all read in time"
+LATE_SAID = ("No letter, and not a pass. The grade ran out of the time it has for command lines past the listed ones, so what some of them lead to was not read: "
+             "the list below names the files. Read those lines, or run the grade again on a quieter machine.")
 LOOK_FIRST_NUMBER = ("On 100 public projects we had not used while building it, checks like these failed 24 times, and by our own reading 7 to 9 of those were a real problem. "
                      "That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.")
 SETTINGS_CHECK_SAID = ("It is the one check that lowers a letter: on 300 public projects where we read every failed check, it failed 7 times; we judged 6 right and 1 unclear. "
@@ -332,7 +335,7 @@ LIMIT_FETCHED_TEXT = ("A command in a hook is read for a download that is run an
                       "to the agent says; the scan may still note the fetch itself. A download handed to a script of the folder costs nothing when that "
                       "script was read and only reads its input. Three forms can read A though the script runs what it gets: a hook that feeds "
                       "a script of the folder by an input redirect, a download piped into a script called by its path with no shell before it, "
-                      "and a page that pipes a download into a python or node script. A script fed to a shell, Python or Node is followed from an ordinary folder. From a left-out one (node_modules, vendor, build and the rest) it is followed when it is named as an argument, sourced or put on the input with `<`; when another program reads it out for the shell it can read A, as can some calls there wrapped in another command or shell form.")
+                      "and a page that pipes a download into a python or node script. A script fed to a shell, Python or Node is followed from an ordinary folder. From a left-out one (node_modules, vendor, build and the rest) it is followed when passed as an argument, sourced, put on the input with `<` or read out by a program such as cat or sed (`cat x | bash`, `bash <(cat x)`). Run in some other way from there, it can read A.")
 LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json) and plugin.json, are not looked at unless a path rule "
                       "names them; the same hook written in the settings file is read.")
 LIMIT_TRAFFIC_ELSEWHERE = ("A settings file that switches the certificate check off is not judged. A model address that is a variable is listed under Pattern matches "
@@ -1112,9 +1115,10 @@ def _unread_cause(doc):
 
 
 # The words of a note that says a limit of following names cut something.
-_A_LIMIT_OF_FOLLOWING = re.compile(r"\(more than \d+ steps from an agent file\)|\(past the limit of \d+ followed files\)|command lines in this file; the ones past that"
-                                   r"|command lines in rule and instruction files than the grade reads|command lines that run a script; the ones past that"
+_A_LIMIT_OF_FOLLOWING = re.compile(r"\(more than \d+ steps from an agent file\)|\(past the limit of \d+ followed files\)|command lines in this file; the ones past that are not read"
+                                   r"|command lines that run a script; the ones past that"
                                    r"|\(the (?:words|pieces|prerequisites) past the \d+|commands of scripts and targets; the rest are not judged|\(a pattern that matches more files than are looked at\)"
+                                   r"|command lines? not read in time|listed ones was not read in time|and not checked in time"
                                    r"|a command line longer than \d+ characters is not read")
 
 
@@ -1416,6 +1420,33 @@ def names_a_file_or_a_setting(file, what):
     return not _names_no_file(what) or _a_settings_pattern(file, what)
 
 
+WAITED_COUNT = "%d command line%s not read in time"
+WAITED = "what it leads to by way of command lines past the listed ones was not read in time"
+WAITED_CHECK = "reached by way of command lines past the listed ones and not checked in time"
+
+
+_A_CLOCK_ROW = re.compile("%s|%s|%s" % (re.escape(WAITED), re.escape(WAITED_CHECK), r"[1-9][0-9]{0,17} command lines? not read in time"))
+
+
+def rows_not_read_in_time(doc):
+    """The rows of a report's `not_followed` that say the clock left something unread: one of the three sentences, whole. The rows stand first
+    in the list, so the printed part of a long list holds some whenever there are any."""
+    listed = doc.get("not_followed") if isinstance(doc, dict) else None
+    items = listed.get("items") if isinstance(listed, dict) else None
+    return [row for row in items if isinstance(row, dict) and isinstance(row.get("what"), str) and _A_CLOCK_ROW.fullmatch(row["what"])] \
+        if isinstance(items, list) else []
+
+
+def _waited_rows(waited):
+    """[(file, what)] for what the time of the later command lines left. A clock gives no D and no A: these rows stand first in the list."""
+    out = []
+    for name, number in (waited or {}).items():
+        if not _bad_path(name):
+            what = WAITED_CHECK if number < 0 else WAITED if not number else WAITED_COUNT % (number, "" if number == 1 else "s")
+            out.append((display_name(name), what))
+    return sorted(out)
+
+
 def _clean_not_followed(rows):
     """[(file, what)] -> a sorted list of display-safe pairs. A name that could not be followed by name; it never moves the letter."""
     if not rows:
@@ -1428,6 +1459,8 @@ def _clean_not_followed(rows):
         if not names_a_file_or_a_setting(*row):
             continue
         pair = (display_name(row[0]), scan_text(_say.without_values(row[1])))
+        if _A_CLOCK_ROW.fullmatch(pair[1]):
+            pair = (pair[0], '"%s"' % pair[1])              # a name that reads like a sentence of the clock is a name, and is shown as one
         if pair in out and _row_words.hides_a_name(row[1]):
             alike.append(pair)                              # two names that are not shown read alike, and are two
         out.add(pair)
@@ -1714,7 +1747,7 @@ def _run_of(paths, code_unread, followed, named, starters):
 
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
           files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None,
-          not_finished=None, inspected=None, finished_other=0, cut_lists=frozenset(), followed=None, not_followed=None, links_inside=None, look_at=None, unopened=None, vouched=None, act_words=None, starters=None, code_unread=None, unread_scripts=None, counted_twice=0, by_field=None, followed_read=None, named=frozenset(), told=None, causes=None, installed_run=None, front_read=None):
+          not_finished=None, inspected=None, finished_other=0, cut_lists=frozenset(), followed=None, not_followed=None, links_inside=None, look_at=None, unopened=None, vouched=None, act_words=None, starters=None, code_unread=None, unread_scripts=None, counted_twice=0, by_field=None, followed_read=None, named=frozenset(), told=None, causes=None, installed_run=None, front_read=None, waited=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -1744,7 +1777,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         if not _is_int(value) or value < 0:
             raise GradeInputError("the collector counts must be counts")
     findings, unfinished, scan_skipped, folders_not_entered_n, files_scanned, ignored, to_look_at = _clean_scan(scan, followed)
-    names_not_followed = _clean_not_followed(not_followed)
+    waited_rows = _waited_rows(waited)
+    names_not_followed = waited_rows + _clean_not_followed(not_followed)
     starter_rows, starters_not_shown = _clean_starters(starters)
     unopened_rows = _clean_unopened(unopened)
     run_names = frozenset(installed_run or ())
@@ -1873,7 +1907,7 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         unproven_lines.update((name, n) for name, found in ((notes or {}).get("fetch_and_run") or {}).items() for n in found)
         unproven_lines.update((name, entry[0]) for name, entries in (vouched or {}).items() for entry in entries)
     total, banded, letter, capped_by = letter_and_cap(scored, False, bool(lowering) or orders_priced, bool(not_graded_files or not_graded_left), flagged,
-                                                       bool(unfinished_checks), score_stops, unproven or to_read)
+                                                       bool(unfinished_checks), score_stops, unproven or to_read or bool(waited_rows))
     only = {(display_name(name), line) for name, line in unproven_lines}
     for row in check_rows:              # line by line: a row that moves the letter may hold lines that do not
         if row["state"] == "fail":
@@ -2324,6 +2358,7 @@ def render_text(doc):
     unread = unread_alone(doc)
     cut = bool(getattr(doc, "follow_cut", False)) or any(_A_LIMIT_OF_FOLLOWING.search(item["what"]) for item in doc.get("not_followed", {}).get("items", ()))
     look = doc["letter"] is None
+    late = look and not doc.get("lines_to_read") and bool(rows_not_read_in_time(doc))
     to_read = f"{doc.get('lines_to_read', 0)} line{'' if doc.get('lines_to_read') == 1 else 's'} to read"
     failed = any(r["state"] == "fail" for r in doc["checks"]) or bool(doc.get("lines_to_read"))
     if unread:
@@ -2332,13 +2367,15 @@ def render_text(doc):
                f"{doc['date']} UTC   sunglasses {doc['tool_version']}"
     else:
         follow = f", and {to_read}" if doc.get("lines_to_read") else ""
-        graded = f"Look first: {to_read}" if look else f"{doc['letter']}  ({doc['score']} of 100){follow}"
+        graded = f"Look first: {LATE_HEAD if late else to_read}" if look else f"{doc['letter']}  ({doc['score']} of 100){follow}"
         head = (f"Sunglasses grade  {graded}   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
                 (f"   {'at least ' if doc['not_graded'].get('count_at_least') else ''}{ng - doc['not_graded']['folders']} file(s) not graded" if ng - doc["not_graded"]["folders"] else "") +
                 (f"   {doc['not_graded']['folders']} folder(s) left out" if doc["not_graded"]["folders"] else ""))
     lines = [head + (_exit_words(doc["exit"], doc["unopened"].get("installed_run", 0), cut, doc["letter"], doc.get("lines_to_read", 0))
                      if doc.get("exit") else "")]
-    if look:
+    if late:
+        lines.append("  " + LATE_SAID)
+    elif look:
         lines.append("  " + LOOK_FIRST_SAID)
         first = _first_to_read(doc)
         if first:

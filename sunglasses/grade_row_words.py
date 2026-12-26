@@ -40,7 +40,7 @@ _FOR_A_PROGRAM = ("(no command)", "(first target)", "(on install)")
 
 # whole rows that name nothing of a command
 _SENTENCES = re.compile(r"(?:more than \d+ (?:command lines|commands of scripts and targets|things that start a run|files that could not be opened)[^\"'$`]{0,120}"
-                        r"|more command lines in rule and instruction files than the grade reads \(\d+\); the rest are not read"
+                        r"|more command lines in rule and instruction files than the grade lists \(\d+\); the rest are not listed"
                         r"|a command line longer than \d+ characters is not read \(line \d+(?: and \d+ more)?\)"
                         r"|find leaves out something this reader cannot name: only its top folder is read"
                         r"|builds an image: what its steps do inside the image is not judged"
@@ -49,7 +49,7 @@ _SENTENCES = re.compile(r"(?:more than \d+ (?:command lines|commands of scripts 
                         r"(?:a justfile|a Taskfile|a \.pre-commit-config\.yaml|a mise\.toml|an \.envrc|a compose file); they are not followed from this command\))\Z")
 
 _PACKAGE_REASONS = (r"an installed tool, not followed|fetched at start: a package, not a file of the folder", r"no script of this name in package\.json: a command of [a-z]{2,5} itself or an installed tool")
-_REASONS = (r"no such file in the folder(?: it changes into)?", r"more than \d+ steps from an agent file", r"past the limit of \d+ followed files", r"after a folder change the grade cannot place",
+_REASONS = (r"no such file in the folder(?: it changes into)?", r"more than \d+ steps from an agent file", r"past the limit of \d+ followed files", r"run by a command line past the limit of command lines", r"after a folder change the grade cannot place",
             r"in a folder the grade cannot place", r"in a package chosen by workspace name, not followed", r"a package\.json of another folder has a script of this name; not followed there",
             r"no file given", r"outside the folder", r"target not read in the Makefile", r"not read in the file named with -f",
             r"what -f reads is given to it when the command runs, and is not read", r"the folder it changes into is not here", r"no such script in package\.json",
