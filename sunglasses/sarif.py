@@ -313,7 +313,7 @@ def to_sarif(
     # Build results array.
     sarif_results = []
     for r in results:
-        secrets = secret_strings(r.findings)
+        secrets = secret_strings(r.findings, getattr(r, "logins", ()))
         for f in r.findings:
             res = _build_result(f, artifact_uri=artifact_uri, artifact_index=0, secrets=secrets)
             # Read through getattr with defaults, not bare attribute access.
