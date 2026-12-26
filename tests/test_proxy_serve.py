@@ -132,6 +132,19 @@ def _call(text, request_id=1):
                                    "arguments": {"text": text}}}) + "\n").encode()
 
 
+def test_the_capture_holds_the_name_and_version_the_client_was_given(tmp_path):
+    """`proxy approve` prints them from the capture."""
+    frames = [(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"}}}) + "\n").encode(),
+        (json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + "\n").encode()]
+    _done, replies, _arrived = _run(frames, tmp_path)
+    given = next(r for r in replies if r.get("id") == 1)["result"]["serverInfo"]
+    captures = sorted((tmp_path / "state" / "captures").glob("*.json"))
+    assert captures, "the proxy captured nothing to approve"
+    assert given["name"] and json.loads(captures[-1].read_text())["server_info"] == given
+
+
 # ── the ordinary path has to work, or none of the rest is a proxy ────────
 
 def test_a_call_is_refused_until_a_human_has_approved_the_server(tmp_path):

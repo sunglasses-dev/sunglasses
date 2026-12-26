@@ -163,6 +163,13 @@ refused. The client receives a typed JSON RPC error like this one.
 needs, and the refusal is where you get them.** You do not have to look inside
 the state directory to find out what to approve.
 
+At your terminal the approve command shows the name and version the server gives
+itself, each tool's description, and each parameter's, before it asks. A tool whose text orders something (another call, a file of secrets,
+keeping something from you) is listed first and marked `read this`. The mark is
+a place to look: a tool without it has not been judged. Descriptions are shown
+whole. When one server's are too long for that, long ones show their start and
+end, a bare `y` no longer approves, and `--full` shows all of it.
+
 `status: not_run` and `inspected_utf8_bytes: 0` describe your client's
 request. It is not forwarded to the server and its arguments are not scanned.
 The proxy does read the server's own tool list first. It fetches every
@@ -179,9 +186,9 @@ approving records that a human viewed this capture, and this is not an
 interactive terminal, so nobody did          # exits 1, nothing is recorded
 ```
 
-It prints the tool names and the first 16 characters of each descriptor
-digest, then asks. It records that someone at an interactive terminal answered
-yes to that list. From a pipe it refuses. Run it at a real terminal and answer
+It prints each tool's name, digest, descriptions and parameter names, then
+asks. It records that someone at an interactive terminal answered yes to what it
+printed. From a pipe it refuses. Run it at a real terminal and answer
 the prompt.
 
 **An approval belongs to one server, not to a tool list.** The snapshot hash

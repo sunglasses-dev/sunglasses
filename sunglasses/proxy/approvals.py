@@ -201,6 +201,7 @@ class Store:
         # The folder the proxy was started from, read once: it is the folder the identity was
         # made from, and it is still the right answer when that folder is deleted later.
         self.folder = current_folder()
+        self.server_info = None          # a callable: the name and version the client was given
         self.pending_snapshot = None
         self.approvals = self.root / "approvals"
         self.captures = self.root / "captures"
@@ -231,6 +232,9 @@ class Store:
             payload = {**payload, "folder": self.folder}
         if self.command_stem:
             payload["command_stem"] = self.command_stem
+        info = self.server_info() if self.server_info is not None else None
+        if info:
+            payload = {**payload, "server_info": info}
         (self.captures / f"{self.server_id}.{snapshot_sha256}.json").write_text(
             json.dumps(payload, sort_keys=True))
         # REMEMBERED so a refusal can name it. `proxy approve` needs this sha,
@@ -241,8 +245,9 @@ class Store:
         self.pending_snapshot = snapshot_sha256
         return snapshot_sha256
 
-    def approve(self, *, snapshot_sha256, viewed):
-        """After the human viewed EXACTLY that stored capture.
+    def approve(self, *, snapshot_sha256, viewed, shown=None):
+        """After the human viewed EXACTLY that stored capture. `shown` is the capture as it was
+        read for the screen; a file that has changed since is not approved.
 
         `viewed` is a parameter rather than an inference because the thing being
         recorded is that a person looked. A store that decided for itself
@@ -262,6 +267,10 @@ class Store:
         # name a file after a sha whose contents it chose, and the approval
         # would record a human having viewed something they never saw.
         stored = json.loads(capture.read_text())
+        if shown is not None and stored != shown:
+            raise NotApprovable(
+                "the stored capture changed after it was shown, so what a human viewed is not what "
+                "would be bound")
         # T504. A capture that CLAIMS tools must also carry the sha it was
         # taken under, and that sha must be the one being approved. The
         # filename is a claim rather than evidence: anything able to write into
