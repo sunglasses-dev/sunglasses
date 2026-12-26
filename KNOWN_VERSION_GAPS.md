@@ -562,10 +562,6 @@ On a long page of commands, a late line can start a script the grade had already
 
 The report names them under Not followed, and it can still read A: read a Not followed row as code nobody opened.
 
-**Until the next release**
-
-These three were found when 0.6.38 was already in its last checks. The list of limits in the report and in the guide does not carry them yet, so they stand here until a release does.
-
 **Written**
 
 Written Dec 26 2026 for 0.6.38.
