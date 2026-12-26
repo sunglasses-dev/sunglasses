@@ -336,7 +336,7 @@ LIMIT_FETCHED_TEXT = ("A command in a hook is read for a download that is run an
                       "script was read and only reads its input. Three forms can read A though the script runs what it gets: a hook that feeds "
                       "a script of the folder by an input redirect, a download piped into a script called by its path with no shell before it, "
                       "and a page that pipes a download into a python or node script. A script fed to a shell, Python or Node is followed from an ordinary folder. From a left-out one (node_modules, vendor, build and the rest) it is followed when passed as an argument, sourced, put on the input with `<` or read out by a program such as cat or sed (`cat x | bash`, `bash <(cat x)`). Run in some other way from there, it can read A.")
-LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json), plugin.json and agent pages, are not looked at yet, nor command pages below the top folder, unless a path rule "
+LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json), plugin.json and agent pages, are not looked at yet, nor command pages in a commands folder further down, unless a path rule "
                       "names them; the same hook written in the settings file is read."
                       " Code modules a plugin's hooks file names are not read.")
 LIMIT_TRAFFIC_ELSEWHERE = ("A settings file that switches the certificate check off is not judged. A model address that is a variable is listed under Pattern matches "
