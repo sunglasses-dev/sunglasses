@@ -149,6 +149,49 @@ def _label(name):
     return name if name.isprintable() else "(a name with control characters)"
 
 
+CHANGED = "CHANGED SINCE YOUR YES"
+
+
+def _capture_of(path):
+    """One stored capture as a dictionary, or None when it cannot be read as one."""
+    try:
+        stored = json.loads(path.read_text())
+    except (OSError, ValueError, RecursionError):
+        return None
+    return stored if isinstance(stored, dict) else None
+
+
+def waiting(root, server_id, approved_sha):
+    """The snapshot the server offered last, when it is not the approved one; else None.
+
+    The proxy stores what a server offers each time it reads the list, so the capture written
+    last is what the server said last. Read only.
+    """
+    newest = None
+    try:
+        for path in (pathlib.Path(root) / "captures").glob(f"{server_id}.*.json"):
+            sha = path.name[len(server_id) + 1:-len(".json")]
+            if len(sha) != _SHA or not sha.isalnum():
+                continue
+            # of two written in one clock tick, the approved one: an equal time is no sign of a change
+            key = (path.stat().st_mtime_ns, sha == approved_sha)
+            if newest is None or key > newest[0]:
+                newest = (key, sha)
+    except (OSError, ValueError):
+        return None
+    return None if newest is None or newest[1] == approved_sha else newest[1]
+
+
+def differences(approved_tools, offered_tools):
+    """(new, changed, gone): tool names, by the digests of the two tool lists."""
+    def digest(tools, name):
+        return tools[name].get("descriptor_sha256") if isinstance(tools[name], dict) else None
+    before, now = approved_tools or {}, offered_tools or {}
+    return (sorted(set(now) - set(before)),
+            sorted(n for n in set(now) & set(before) if digest(now, n) != digest(before, n)),
+            sorted(set(before) - set(now)))
+
+
 def approval_rows(root):
     """Every approval under `root`, read only: server, folder, snapshot and tool count.
 
@@ -182,10 +225,19 @@ def approval_rows(root):
             rows.append({"server": server, "state": INVALID, "folder": None,
                          "snapshot": None, "tools": None})
             continue
-        rows.append({"server": server, "state": "APPROVED",
-                     "folder": folder_text(record.get("folder")),
-                     "snapshot": record["snapshot_sha256"][:12],
-                     "tools": len(record["tools"])})
+        row = {"server": server, "state": "APPROVED",
+               "folder": folder_text(record.get("folder")),
+               "snapshot": record["snapshot_sha256"][:12],
+               "tools": len(record["tools"])}
+        server_id = name[:-len(".json")]
+        offered = waiting(root, server_id, record["snapshot_sha256"]) if server_id.isalnum() else None
+        if offered:
+            stored = _capture_of(pathlib.Path(root) / "captures" / f"{server_id}.{offered}.json") or {}
+            tools = stored.get("tools_by_name")
+            new, changed, gone = differences(record["tools"], tools if isinstance(tools, dict) else {})
+            row.update(state=CHANGED, server_id=server_id, offered_snapshot=offered,
+                       new=len(new), changed=len(changed), gone=len(gone))
+        rows.append(row)
     return rows
 
 

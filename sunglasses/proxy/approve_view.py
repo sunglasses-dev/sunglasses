@@ -457,6 +457,57 @@ def gather(pages, approved_names, full=False):
     return sorted(rows.values(), key=lambda t: (not t.why, t.name))
 
 
+def _texts(pages, name):
+    """{where it stands: the text} for every text of one tool that the screen prints."""
+    tool = _Tool(name)
+    for page in pages or []:
+        for descriptor in (page or {}).get("tools") or [] if isinstance(page, dict) else []:
+            if isinstance(descriptor, dict) and descriptor.get("name") == name:
+                _read(tool, descriptor, None, False)
+    found = {}
+    for where, text in [(where or "description", text) for where, text in tool.blocks] + tool.params:
+        found.setdefault(where, []).append(text)
+    return {where: " / ".join(texts) for where, texts in found.items()}
+
+
+def _near_the_change(old, new):
+    """The two texts, or of long ones the part where they differ with SIDE characters to each side."""
+    if len(old) <= CAP and len(new) <= CAP:
+        return old, new
+    head = 0
+    while head < min(len(old), len(new)) and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < min(len(old), len(new)) - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    start = max(0, head - SIDE)
+
+    def part(text):
+        end = min(len(text), len(text) - tail + SIDE)
+        cut = text[start:end]
+        if len(cut) > CAP:
+            cut = cut[:HEAD] + f" ... ({len(cut) - HEAD - TAIL} characters) ... " + cut[-TAIL:]
+        return ("... " if start else "") + cut + (" ..." if end < len(text) else "")
+
+    return part(old), part(new)
+
+
+def since_lines(old_pages, new_pages, name):
+    """The old and the new words of one tool whose descriptor changed."""
+    before, now = _texts(old_pages, name), _texts(new_pages, name)
+    out = []
+    for where in list(now) + [w for w in before if w not in now]:
+        old, new = before.get(where, ""), now.get(where, "")
+        if old == new:
+            continue
+        out.append(f"    {printable(where)[:80]}:")
+        old, new = _near_the_change(old, new)
+        for lead, text in (("before: ", old), ("now:    ", new)):
+            out.extend(_rows(_visible(text)[0] if text else "(nothing)", "      " + lead, "      " + LEAD))
+        out.extend(_invisible_line(now.get(where, "")))
+    return out or ["    the words are the same; another part of it changed (--full shows the whole)"]
+
+
 def _invisible_line(text):
     """The plain words under a text that holds characters nobody can see, counted over the whole of it."""
     _, unseen, spelled = _visible(text)

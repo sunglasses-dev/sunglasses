@@ -201,6 +201,28 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
     if person:
         for line in approve_view.server_lines(stored.get("server_info")):
             stdout.write(line + "\n")
+    record, unusable = store._record_or_reason()
+    earlier = None if unusable or record is None else record
+    since = ""                               # what changed since the yes, when this is not the first one
+    if earlier is not None and earlier.get("snapshot_sha256") != snapshot:
+        new, changed, gone = approvals.differences(earlier["tools"], tools)
+        since = f"{len(changed)} tool(s) changed, {len(new)} new, {len(gone)} gone"
+        stdout.write(f"YOU APPROVED THIS SERVER BEFORE, and it changed since: {since}\n")
+        for label, names in (("changed", changed), ("new", new), ("gone", gone)):
+            if names:
+                stdout.write(f"  {label}: " + ", ".join(_shown_text(n) for n in names) + "\n")
+        if not (new or changed or gone):
+            stdout.write("  the tools are the same; the list they came in differs\n")
+        if person and changed:
+            sha = earlier["snapshot_sha256"]
+            old = approvals._capture_of(store.captures / f"{server_id}.{sha}.json")
+            if old and old.get("pages") and approve_view.bound_is_shown(old, sha):
+                for tool_name in changed:
+                    stdout.write(f"  {_shown_text(tool_name)}\n")
+                    stdout.write("".join(line + "\n" for line in
+                                         approve_view.since_lines(old["pages"], stored.get("pages"), tool_name)))
+            else:
+                stdout.write("  the old words are not kept, so only which tools changed is shown\n")
     rows = approve_view.gather(stored.get("pages"), tools, full)
     marked = sum(1 for row in rows if row.why) if person else 0
     stdout.write(f"{len(tools)} tool(s) in this capture"
@@ -232,7 +254,7 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
 
     # A bare 'y' says 'I looked'. Where a part of the text was not on the screen, that would be untrue.
     withheld = not person and any(row.blocks or row.params for row in rows)
-    answered = confirm() if confirm is not None else _ask(stdout, unseen=bool(hidden_chars) or withheld)
+    answered = confirm() if confirm is not None else _ask(stdout, unseen=bool(hidden_chars) or withheld, since=since)
     if answered is None:
         stderr.write(
             "approving records that a human viewed this capture, and this is "
@@ -240,6 +262,14 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
         return EXIT_FAULT
     if not answered:
         stderr.write("not approved\n")
+        if earlier is None:
+            blocked = "nothing from this server is forwarded"
+        elif since:
+            blocked = "calls to this server stay refused while it offers these words; your earlier yes is for the old ones"
+        else:
+            blocked = "your earlier yes for these words still stands"
+        stderr.write(f"{blocked}. To take the server out: sunglasses uninstall <its name> (sunglasses doctor "
+                     f"lists the names), or remove it from your app's config\n")
         return EXIT_FAULT
 
     try:
@@ -297,10 +327,18 @@ def _state_fault(stderr, failure, root):
 UNREAD = "yes, unread"
 
 
-def _ask(stdout, unseen=False):
+YES_MEANS = ("yes gives your AI these words and lets its calls to this server through; each call and reply "
+             "is still checked, and new words stop them again")
+
+
+def _ask(stdout, unseen=False, since=""):
     """None when there is no person to ask, which is not the same as no."""
     if not sys.stdin or not sys.stdin.isatty():
         return None
+    # straight over the question: what changed since the last yes, and what this yes means
+    if since:
+        stdout.write(f"since your last yes (above): {since}\n")
+    stdout.write(YES_MEANS + "\n")
     if unseen:
         stdout.write(f"you have not seen all of this. Run again with --full, or type '{UNREAD}' to approve: ")
     else:

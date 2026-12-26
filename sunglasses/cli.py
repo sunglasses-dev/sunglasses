@@ -6280,6 +6280,13 @@ def cmd_doctor(args, _run=None):
         print(f"  {BOLD}Approvals{RESET}  {DIM}(each is bound to the folder the server was "
               f"started from){RESET}")
         for row in rendered["approvals"]:
+            if row["state"] == "CHANGED SINCE YOUR YES":
+                print(f"    {YELLOW}{row['state']}{RESET} {_printable(row['server'])}  "
+                      f"{row['changed']} tool(s) changed, {row['new']} new, {row['gone']} gone: "
+                      f"its calls are refused  {DIM}folder {_printable(row['folder'])}{RESET}")
+                print(f"      to see what changed and answer, at a terminal run: sunglasses proxy approve "
+                      f"{row['server_id']} --snapshot {row['offered_snapshot']}")
+                continue
             if row["state"] != "APPROVED":
                 print(f"    {YELLOW}{row['state']}{RESET} {_printable(row['server'])}")
                 continue
