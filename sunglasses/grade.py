@@ -326,6 +326,13 @@ LIMIT_CONFIG_SAME_CHECK = ("Approvals switched off in a settings file takes 20 p
                            "section the script is counted in shows no score; for a hook script that is Agent configs. A line of a script that both Fetch and run and the check for "
                            "a script that takes secrets fail is listed under both and counts once among the lines to read. "
                            "The score is a mean over the sections the folder has, so it can rise when a section is added, even one that fails a check; it is not a verdict, so set a gate by the letter.")
+# Four acts found on public reports of real attacks and not read yet, one sentence each, by class.
+LIMITS_NOT_READ_ACTS = (
+    "A skill can carry a program and start it through a helper of its own: the report card does not read that act, and such a skill can read A, so look at every file a skill carries before you install it and leave the skill out when you cannot read one.",
+    "Code that fetches more code and runs it when it is loaded can read A, also when it is the very script a hook or a tool server starts, so open that script, and what it loads, before you let it start.",
+    "A script that gathers the settings of AI tools and sends them out can read A, also when a hook or a tool server starts it, so keep keys out of those settings files and check where a script sends what it reads.",
+    "Orders written inside a model's own files are not read by the report card at all, so read a model's text files yourself before an agent works with them.",
+)
 # Set-ups the grade does not look at yet, one sentence for each; a row in tests/test_grade_limits_name_what_is_not_looked_at.py grades each of them A,
 # so the sentence goes the day the grade starts to judge the set-up.
 LIMIT_SELF_APPROVED = "A list of tools that a skill or command file approves for itself in its own front matter is not looked at."
@@ -436,6 +443,7 @@ KNOWN_LIMITS = (
     LIMIT_OTHER_TOOLS_SWITCH,
     LIMIT_OTHER_TOOLS_LISTED,
     LIMIT_SUBMODULES,
+    *LIMITS_NOT_READ_ACTS,
     "In a file that holds a form feed or a Unicode line separator, a printed line number may count it as a line end or may not, by the part of the grade that printed it, so the number can differ from the one an editor shows.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe. A run that reaches a time limit names what it did not reach, and that list can differ from one run to the next and from one machine to another; such a run reads D, or stops with exit 2 and no report, so a folder near a limit can read A on a fast machine and D on a slow one.",
 )
@@ -495,6 +503,7 @@ SHORT_LIMITS = (
     "An agent file that is found and not read can limit the letter to D; such files are listed under Not graded.",
     "A send in JavaScript or TypeScript whose options object stands over several lines is not read by the secrets check.",
     "A script that reads a data file and runs the text in it is read; the text in the data file is not, and the folder can read A.",
+    "Not read, so a folder can read A: a program a skill starts through its own helper, code fetched and run as a script loads, a script that sends out AI tool settings, and orders inside a model's own files.",
 )
 FULL_LIST_LINE = "The full list of limits is in docs/report-card.md in the Sunglasses repository; the JSON report (--json) carries this run's in known_limits."
 LIMIT_NO_PER_FILE = "The scan document does not list files without findings, so sections with no finding are not scored."

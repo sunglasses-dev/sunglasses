@@ -40,6 +40,7 @@ What this report does not cover
   - An agent file that is found and not read can limit the letter to D; such files are listed under Not graded.
   - A send in JavaScript or TypeScript whose options object stands over several lines is not read by the secrets check.
   - A script that reads a data file and runs the text in it is read; the text in the data file is not, and the folder can read A.
+  - Not read, so a folder can read A: a program a skill starts through its own helper, code fetched and run as a script loads, a script that sends out AI tool settings, and orders inside a model's own files.
   - This machine's guard and signed log were not checked on this run; they never change the letter.
   - The full list of limits is in docs/report-card.md in the Sunglasses repository; the JSON report (--json) carries this run's in known_limits.
 
