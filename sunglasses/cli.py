@@ -934,6 +934,33 @@ def _printable_match(text):
         for ch in text.replace("\\", "\\\\"))
 
 
+def _plain_name(name):
+    """Nothing in it that a terminal would act on or that would not be seen."""
+    return name.isprintable() and not _shown_path_pair(name)[1]
+
+
+def _named(name):
+    """A name that may have come from somebody else's folder, as a message shows it: as it is, or with the escapes of the grade's rows."""
+    if _plain_name(name):
+        return name
+    from .grade import display_name
+    return display_name(name)
+
+
+def _to_type(flag, name):
+    """`flag` and `name` as a person may paste them into a shell, the name read back as one word; None when no command can be offered."""
+    if not _plain_name(name):
+        return None
+    if os.name == "nt":
+        # cmd and PowerShell quote differently and both act inside quotes: offer only a name that needs no quoting at all.
+        if not all(ch.isalnum() or ch in "_.-/\\:" for ch in name):
+            return None
+        word = name
+    else:
+        word = shlex.quote(name)
+    return f"{flag}{'=' if name.startswith('-') else ' '}{word}"
+
+
 def _where(path):
     """A path in a line a person reads: shell-quoted, or between $'...' when it hides a character."""
     return _shown_path_pair(path)[0]
@@ -984,7 +1011,8 @@ def _scan_dir(args, engine):
     # instead of quietly scanning whatever the link points at today.
     if os.path.islink(path):
         _usage_error(args, f"{shown} is a symbolic link, and a link is not followed.",
-                     f"Nothing was scanned. Name the directory itself: --dir {_printable(os.path.realpath(path))}")
+                     f"Nothing was scanned. Name the directory itself: "
+                                f"{_to_type('--dir', os.path.realpath(path)) or '--dir <name>'}")
     def announce():
         print(f"\n  {BOLD}SUNGLASSES v{__version__}{RESET} — directory scan")
         print(f"  {DIM}{'─' * 50}{RESET}")
@@ -2079,7 +2107,7 @@ def _emit_scan_result(args, result, source):
     # The channel the scan actually used, not the flag default: scan_file() forces
     # channel="file", so printing args.channel here contradicted the JSON output of
     # the same scan.
-    print(f"\n  {BOLD}SUNGLASSES v{__version__}{RESET} — scanning {source} ({result.channel} channel)")
+    print(f"\n  {BOLD}SUNGLASSES v{__version__}{RESET} — scanning {_named(source)} ({result.channel} channel)")
     print(f"  {DIM}{'─' * 50}{RESET}")
     mode_line = getattr(getattr(args, "_engine_holder", None), "mode_line", "")
     if mode_line:
@@ -2270,6 +2298,15 @@ def _run_scan(args):
         _scan_dir(args, engine)
         return
 
+    # One input per run here too. The first of these to be looked at was read and the rest were dropped without a word, so a
+    # verdict could stand for a file nobody opened.
+    inputs = [flag for flag, given in (
+        ("--file", args.file is not None), ("--text", getattr(args, "explicit_text", None) is not None),
+        ("--stdin", args.stdin), ("--repo", args.repo is not None), ("text to scan", bool(args.text))) if given]
+    if len(inputs) > 1:
+        _usage_error(args, f"More than one input: {', '.join(inputs)}. Only one of them would be read.",
+                     "Nothing was scanned. One input per run: a file, a folder, a repository, stdin, or text.")
+
     if args.repo:
         _scan_repo(args, engine)
         return
@@ -2295,14 +2332,14 @@ def _run_scan(args):
         # have blocked forever on read. Nothing was inspected in any of these
         # cases, so none of them may return a scan-shaped answer.
         if not os.path.exists(filepath):
-            _usage_error(args, f"File not found: {filepath}",
+            _usage_error(args, f"File not found: {_named(filepath)}",
                          "Nothing was scanned. Check the path.")
         if os.path.isdir(filepath):
-            _usage_error(args, f"Not a file: {filepath} is a directory.",
+            _usage_error(args, f"Not a file: {_named(filepath)} is a directory.",
                          "Nothing was scanned. To scan a tree, scan the files in it "
                          "(a directory scan is not the same claim as a file scan).")
         if not os.path.isfile(filepath):
-            _usage_error(args, f"Not a regular file: {filepath}",
+            _usage_error(args, f"Not a regular file: {_named(filepath)}",
                          "Nothing was scanned. Sockets, FIFOs and device files are "
                          "refused — reading one can block forever.")
         # Readability belongs with the other pre-scan checks, not inside the
@@ -2315,7 +2352,7 @@ def _run_scan(args):
                 _probe.read(1)
         except OSError as exc:
             _usage_error(args,
-                         f"could not read {filepath}: {exc.strerror or exc} — NOT inspected",
+                         f"could not read {_named(filepath)}: {exc.strerror or exc} — NOT inspected",
                          "Nothing was scanned. Check the file's permissions.")
 
         # The deadline is checked before the file is routed anywhere, so a bad value is
@@ -2336,7 +2373,7 @@ def _run_scan(args):
                 # the purest form of the bug: a CI job scanning a media file got the
                 # same signal as a file we read end to end and cleared.
                 warning = (f"Audio/video content not transcribed — deep scan not requested. "
-                           f"Nothing in {os.path.basename(filepath)} was inspected. Re-run with --deep.")
+                           f"Nothing in {_named(os.path.basename(filepath))} was inspected. Re-run with --deep.")
                 result = engine.scan("", channel="file")
                 result.extraction_complete = False
                 result.extraction_warnings = [warning]
@@ -2357,10 +2394,10 @@ def _run_scan(args):
 
                 print(f"\n  {YELLOW}{BOLD}DEEP SCAN NEEDED{RESET}")
                 print(f"  {DIM}{'─' * 50}{RESET}")
-                print(f"  {filepath} is an audio/video file ({ext}).")
+                print(f"  {_named(filepath)} is an audio/video file ({_named(ext)}).")
                 print(f"  Deep scan transcribes audio to text, then scans for attacks.")
                 print(f"\n  To scan this file, add --deep:")
-                print(f"  {CYAN}sunglasses scan --file {filepath} --deep{RESET}")
+                print(f"  {CYAN}sunglasses scan {_to_type('--file', filepath) or '--file <name>'} --deep{RESET}")
                 print(f"\n  {DIM}Deep scan requires Whisper + FFmpeg.")
                 print(f"  Run 'sunglasses check' to see what's installed.{RESET}\n")
                 _print_extraction_warnings(result)
@@ -2379,7 +2416,7 @@ def _run_scan(args):
                         # engine that cannot be built, whatever it raises: before anything
                         # is announced. Only the import above is a missing dependency.
                         raise _could_not_start(exc) from None
-                    print(f"\n  {BOLD}SUNGLASSES v{__version__}{RESET} — deep scanning {filepath}", file=chatter)
+                    print(f"\n  {BOLD}SUNGLASSES v{__version__}{RESET} — deep scanning {_named(filepath)}", file=chatter)
                     print(f"  {DIM}{'─' * 50}{RESET}", file=chatter)
                     print(f"  {DIM}Transcribing audio with Whisper... (this may take a while){RESET}", file=chatter)
                     start = time.time()
@@ -2500,6 +2537,19 @@ def _run_scan(args):
         source = "stdin"
     elif args.text:
         text = ' '.join(args.text)
+
+        def is_a_name(word):
+            return os.path.lexists(word) or _looks_like_path(word)
+
+        def refuse_names(first, what):
+            typed = _to_type("--dir" if os.path.isdir(first) else "--file", first)
+            how = (f"sunglasses scan {typed} (once for each name; --file for a file, --dir for a folder)" if typed
+                   else "--file <name> for a file or --dir <name> for a folder, once for each name")
+            _usage_error(args, what,
+                         f"Nothing was scanned. One input per run: {how}, or --text \"your words\" to scan these words as text.")
+
+        if args.text == ["-"]:                             # elsewhere "-" means the pipe; here it was scanned as the one-character text
+            _usage_error(args, "'-' is not an input here.", "Nothing was scanned. To scan what is piped in, use --stdin.")
         # Auto-detect: single argument that looks like an existing file path.
         # Without this guard, `sunglasses scan ./malicious.txt` silently scans the
         # path string itself (not the file contents) and returns PASS — the worst
@@ -2511,24 +2561,36 @@ def _run_scan(args):
             # document — so `scan file.txt --json | jq` died on a CI runner
             # while the same command without the auto-promotion worked fine.
             # The human still sees it; a pipe no longer eats it.
-            print(f"\n  {YELLOW}Note:{RESET} interpreting '{text}' as a file path. "
+            print(f"\n  {YELLOW}Note:{RESET} interpreting '{_named(text)}' as a file path. "
                   f"Use {CYAN}--file{RESET} to be explicit.", file=sys.stderr)
-            args.file = text
+            args.file, args.text = text, []                  # the name is now the file input, and the only one
             return cmd_scan(args)
         if len(args.text) == 1 and (_looks_like_path(text) or os.path.isdir(text)):
             # It is shaped like a path, or it names a folder that exists, and it is
             # not a readable file. Scanning the string would answer a question nobody
             # asked, in a format that looks exactly like the answer they wanted.
             if os.path.isdir(text):
-                _usage_error(args, f"Not a file: {text} is a directory.",
-                             f"Nothing was scanned. To scan the folder, use --dir {text}. "
+                typed = _to_type("--dir", text) or "--dir <name>"
+                _usage_error(args, f"Not a file: {_named(text)} is a directory.",
+                             f"Nothing was scanned. To scan the folder, use {typed}. "
                              "To scan this as a string, use --text.")
             if os.path.exists(text):
-                _usage_error(args, f"Not a regular file: {text}",
+                _usage_error(args, f"Not a regular file: {_named(text)}",
                              "Nothing was scanned. Use --text to scan this as a string.")
-            _usage_error(args, f"File not found: {text}",
+            _usage_error(args, f"File not found: {_named(text)}",
                          "Nothing was scanned. This argument looks like a path; if you "
                          "meant to scan it as literal text, use --text; to scan a file, use --file.")
+        # Several words are one text. Several NAMES are not: joined, not one of them is opened and the answer is a clean PASS about
+        # a sentence made of their names. A shell star, a hook or a build step that passes file names does exactly this. A list file
+        # with Windows line ends leaves a carriage return on each name, and a quoted variable can hold the whole list in one word.
+        if len(args.text) > 1:
+            named = [word for word in (w.rstrip("\r") for w in args.text) if is_a_name(word)]
+            if named:
+                refuse_names(named[0], f"{len(args.text)} arguments were given and {_named(named[0])} is the name of a file or folder.")
+        elif "\n" in text or "\r" in text:
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            if lines and all(is_a_name(line) for line in lines):     # every line: a pasted message that mentions a file is text
+                refuse_names(lines[0], f"The argument holds names of files or folders with line ends; the first is {_named(lines[0])}.")
         result = engine.scan(text, channel=args.channel)
         source = "text"
     else:
@@ -4251,6 +4313,19 @@ def cmd_demo(args):
     print(f"  {DIM}That's {total_ms/1000:.4f} seconds for {len(demos)} scans.{RESET}\n")
 
 
+class _Once(argparse._StoreAction):
+    """An option that names what to scan, taken once. argparse keeps the last of two and says nothing, so the first was left unopened."""
+
+    _taken_in = None                  # the namespace this option has already written to
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if self._taken_in is namespace:
+            parser.error(f"{option_string} was given twice and only one of the two would be read. Nothing was scanned. "
+                         "Run the scan once for each.")
+        self._taken_in = namespace
+        super().__call__(parser, namespace, values, option_string)
+
+
 class _MachineAwareParser(argparse.ArgumentParser):
     """An argparse parser that respects the caller's requested output format.
 
@@ -4304,6 +4379,7 @@ class _MachineAwareParser(argparse.ArgumentParser):
         return False
 
     def error(self, message):
+        message = _named(message)                       # argparse quotes the arguments back, and a file's name is one of them
         if self._argv_wants_machine_output(sys.argv[1:]):
             print(json.dumps({
                 "error": f"Invalid arguments: {message}",
@@ -4349,16 +4425,16 @@ def main():
     scan_parser = subparsers.add_parser("scan", help="Scan text or file")
     scan_parser.add_argument("text", nargs="*", help="Text to scan")
     scan_parser.add_argument(
-        "--text", "-t", dest="explicit_text", metavar="STRING",
+        "--text", "-t", dest="explicit_text", metavar="STRING", action=_Once,
         help="Scan this string as literal text, never as a path. Use it when the "
              "string looks like a filename (v0.5.6: a path-shaped positional "
              "argument that does not exist is now a usage error, not a scan)",
     )
     # `--f` has always been the unique abbreviation of --file; --fail-on made it ambiguous,
     # so it is spelled out.
-    scan_parser.add_argument("--file", "-f", "--f", help="File to scan")
-    scan_parser.add_argument("--repo", help="GitHub repo URL to clone and scan")
-    scan_parser.add_argument("--dir", dest="directory", metavar="PATH",
+    scan_parser.add_argument("--file", "-f", "--f", help="File to scan", action=_Once)
+    scan_parser.add_argument("--repo", help="GitHub repo URL to clone and scan", action=_Once)
+    scan_parser.add_argument("--dir", dest="directory", metavar="PATH", action=_Once,
                              help="Local directory to scan (same files, skips and exit codes as --repo, "
                                   "no clone)")
     scan_parser.add_argument("--max-files", dest="max_files", type=int, metavar="N",
