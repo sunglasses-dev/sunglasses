@@ -11,7 +11,7 @@ The grade says what the scan found in the files it read; it is not a statement t
 
 ## What you get
 
-| | Free | Paid (licence) |
+| | Free | Paid (licence; not on sale yet) |
 |---|---|---|
 | The letter, its reasons, and the failed checks with their file and line numbers (the first five of a check's files and the first ten line numbers of each, then a count) | yes | yes |
 | The pattern matches and notes: every finding of the scan's rules in the files it runs over (instruction files and skills are read by the checks instead), each with its file and line, the ones the scan ranks highest first (up to 2,000, then a count); the printed report names a row of the scan's rules `pattern match:` and prints no severity word for it, and they never move the letter. On the printed page a match on a line that is already a line to read is left out of that list and counted in the first lines; `--json` carries it. | yes | yes |
@@ -114,7 +114,9 @@ Unless you pass `--no-machine`, the grade also asks this machine whether your MC
 
 ## The first paid run
 
-Type these in order, in the folder you want graded. The licence and the pack are the two files that came with your purchase. Each command below was run on a clean Python 3.12 with a test licence and pack (the pip line used the wheel file of this release in place of the package index, and LICENCE_FILE and PACK_FILE stood for the paths of the two files in that run), and the lines beside it are what it printed in that run, shortened where it says so. The version, the date and the fingerprint are that run's: the fingerprint you pass to `verify` is the one your own `receipts init` printed, written `<YOUR-PIN>` below.
+**The paid report is not on sale, and this release cannot write one.** It holds no key that accepts a licence, so `sunglasses licence install` refuses every licence, and `sunglasses grade --report FILE` prints the free grade and one line saying why, writes no report and, when a grade was made, ends 4. The commands below show the run as it will be, not one you can make today. The free grade needs none of this, and `sunglasses verify` works on a signed report without a licence.
+
+How this sample was made: a wheel built for version 0.6.38 was installed on a clean Python 3.12, and a small test script started its commands with a throwaway test key set as trusted. That key is not in the released package. The licence and the pack were made for the test. The pip line used the wheel file in place of the package index, and LICENCE_FILE and PACK_FILE stood for the paths of the two files. The lines beside each command are what it printed in that run, shortened where it says so. The version, the date and the fingerprint are that run's: the fingerprint you pass to `verify` is the one your own `receipts init` printed, written `<YOUR-PIN>` below.
 
 ```
 $ pip install "sunglasses[receipts]"
@@ -445,4 +447,4 @@ These are printed only on a run they are true of:
 
 ## Refunds
 
-Refund within 30 days of purchase. Write to contact@sunglasses.dev with your order number.
+The paid report is not on sale yet. Once it is: a refund within 30 days of purchase; write to contact@sunglasses.dev with your order number.
