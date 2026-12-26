@@ -154,6 +154,7 @@ ALLOWED = [
     ('anchor', 'd9c0ce5914', 'match', '_FIRST_WORD', '\t', '', '!\n'),   # grade_shown.py
     ('anchor', '4f031b6f71', 'match', '_JS_MAYBE_A_PATTERN', ' ', '', 'x' * 320),   # grade_shown.py
     ('anchor', '8b2a831c99', 'match', '_FROM_OUTSIDE', '\xa0', '', 'x' * 320),   # grade_follow.py
+    ('anchor', '4380e3ec35', 'match', '_IS_SAID_OF', ' ', '', ''),   # grade_follow.py
     ('anchor', '90da3feb6f', 'match', '_DONE_CELL', ' ', '', ''),   # grade_checks_exec.py
     ('anchor', 'f92ad96e27', 'match', '_ONLY_NAMES_IT', ' ', '', ''),   # grade_checks_exec.py
     ('anchor', '7e705f70d3', 'match', '_UNSAFE_VARIABLES', 'DYLD_', 'a = [', '!\n'),   # grade_fed.py
