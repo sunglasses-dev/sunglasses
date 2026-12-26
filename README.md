@@ -16,7 +16,7 @@
 pip install sunglasses
 ```
 
-You see `Successfully installed` with `sunglasses` and its version number. If your system refuses, use `pipx install sunglasses`.
+You see `Successfully installed` with `sunglasses` and its version number. If your system has no `pip` or refuses it, use `pipx install sunglasses`, run `pipx ensurepath` and open a new terminal. If you have no `pipx` either, use the first two lines under [Sixty seconds](#sixty-seconds).
 
 **2. Scan your own folder.** Run it inside a project.
 
@@ -267,6 +267,8 @@ You do not need an MCP client for this. The package ships a tiny server,
 `sunglasses/proxy/echo_server.py`, bundled for the proxy self test; it works as a sample server, it is not a supported surface.
 It has one tool, `echo`. Run all
 of it from one empty folder, with the `python3` that has SUNGLASSES installed.
+A `pipx` install puts no such `python3` on your PATH: make a virtual environment
+first, with the first two lines under [Sixty seconds](#sixty-seconds).
 Nothing outside that folder and `~/.sunglasses/` is touched.
 
 **1. Wrap it.** `install` needs an existing `.mcp.json` to edit, so write one first.
@@ -1014,7 +1016,8 @@ is true instead.
 # Edits ./.mcp.json by default, never a file in your home directory.
 sunglasses install github
 
-# A different config file, explicitly.
+# Or a different config file, explicitly. One wrap per server name on a machine:
+# uninstall a name before you wrap it in another file.
 sunglasses install github --config ~/some/other.json
 
 # Put it back. Byte-for-byte when the file has not changed since.
