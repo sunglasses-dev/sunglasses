@@ -22,9 +22,12 @@ import time
 
 import pytest
 
-from sunglasses import validators as validators_module
-from sunglasses.engine import SunglassesEngine
-from sunglasses.validators import EnvironmentDumpedByPython, VALIDATORS
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _host_factor import read_in_pairs  # noqa: E402
+from sunglasses import validators as validators_module  # noqa: E402
+from sunglasses.engine import SunglassesEngine  # noqa: E402
+from sunglasses.validators import EnvironmentDumpedByPython, VALIDATORS  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULE = "GLS-STRUCT-005"
@@ -955,9 +958,9 @@ def best_of(call, runs=3):
 def test_the_layer_costs_a_bounded_multiple_of_the_scan_without_it(family):
     text = families(1 << 20)[family]
     on, off = SunglassesEngine(), SunglassesEngine(validators=False)
-    with_layer = best_of(lambda: on.scan(text, channel="file"))
-    without = best_of(lambda: off.scan(text, channel="file"))
-    assert with_layer <= 3.0 * without + 3.0, (family, with_layer, without)
+    passed, pairs = read_in_pairs(lambda: on.scan(text, channel="file"), lambda: off.scan(text, channel="file"),
+                                  lambda with_layer, without: with_layer <= 3.0 * without + 3.0)
+    assert passed, (family, pairs)
 
 
 @pytest.mark.parametrize("family", sorted(families(1000)))

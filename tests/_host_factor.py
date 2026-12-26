@@ -141,6 +141,27 @@ def assert_grows_no_faster(make, start, old_limit, ratio=3.0, floor=0.02, min_se
     return size, min(pair[0] for pair in pairs), min(pair[1] for pair in pairs)
 
 
+def read_in_pairs(run, base, holds, tries=RUNS):
+    """A cost row that holds one piece of work against another: the two are read in turn, `base` then `run`, and the reading stops when most of
+    `tries` pairs agree, so two pairs that agree end it. holds(run_seconds, base_seconds) is the row's own bound.
+
+    A pair is read back to back, so a host that changes its speed during the row spoils only the pair the change falls in, and the readings are
+    CPU seconds of this process, so the work has to be done in this process. Returns (passed, pairs), each pair as (run seconds, base seconds),
+    and the row asserts on `passed` itself.
+    """
+    most = tries // 2 + 1
+    pairs = []
+    passed = failed = 0
+    while passed < most and failed < most:
+        without = _shot(base)[1]
+        pairs.append((_shot(run)[1], without))
+        if holds(*pairs[-1]):
+            passed += 1
+        else:
+            failed += 1
+    return passed >= most, pairs
+
+
 def first_over_lines():
     """One line per first shot that was over its limit: the row, the reading and the limit. Empty when no first shot was over."""
     return ["cost rows: first shot over its limit: %s read %.3f s against %.3f s" % row for row in _first_over]

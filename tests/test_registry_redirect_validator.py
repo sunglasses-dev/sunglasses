@@ -26,7 +26,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import _host_factor  # noqa: E402
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import read_in_pairs, seconds_limit  # noqa: E402
 from sunglasses import validators as validators_module  # noqa: E402
 from sunglasses.engine import SunglassesEngine  # noqa: E402
 from sunglasses.validators import RegistryRedirectInShell, VALIDATORS  # noqa: E402
@@ -1039,9 +1039,8 @@ def growth_seconds(run, family):
 def test_the_layer_costs_a_bounded_multiple_of_the_scan_without_it(family):
     text = families(1 << 20)[family]
     on, off = SunglassesEngine(), SunglassesEngine(validators=False)
-    with_layer = best_of(lambda: on.scan(text, channel="file"), 2)
-    without = best_of(lambda: off.scan(text, channel="file"), 2)
-    assert costs_a_bounded_multiple(with_layer, without), (family, with_layer, without)
+    passed, pairs = read_in_pairs(lambda: on.scan(text, channel="file"), lambda: off.scan(text, channel="file"), costs_a_bounded_multiple)
+    assert passed, (family, pairs)
 
 
 def growth_readings(run, family):
