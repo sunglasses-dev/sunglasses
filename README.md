@@ -225,21 +225,11 @@ the rule, the bytes inspected and the rule ids that fired.
   credential rules on `tool_output`. The `api_response` channel runs its own rules
   and the rules declared for `tool_output`. A test pins this wording and the facts
   behind it (see the CHANGELOG entry).
-- **`GLS-SD-010` is line anchored, and that is a limit in every channel.** It
-  matches an assignment at the start of a line, so a `KEY=value` that is
-  indented by any whitespace, or sits inside a JSON string, or sits behind a
-  quote, is not matched **on any channel**, not in a tool result, and not in a
-  file or a message either, which are channels it does declare. Indentation
-  alone is enough, which makes this wider than it sounds, since a config block, a YAML
-  mapping or an indented snippet all miss. Note the assignment's POSITION is
-  what matters and not the quoting of its value. `PASSWORD="hunter2"` at a line
-  start is matched, `"PASSWORD=hunter2"` is not. When the value is in a known credential format the
-  `GLS-SD-001` family still catches it everywhere (`GLS-SD-001` on file,
-  message and web content, `GLS-SD-001-API` in a tool result), so what is
-  actually uncovered is an assignment whose value has no recognisable shape
-  (a password, a DSN, an internal token) once it is embedded. Closing it needs
-  a different anchor, which is a new rule with its own fixtures rather than a
-  channel added to this one.
+- **`GLS-SD-010` reads a few common names for a secret, at the start of a line only, and that is a
+  limit in every channel.** A value in a known credential format is read by the `GLS-SD-001` family:
+  `GLS-SD-001` on file, message and web content, `GLS-SD-001-API` in a tool result.
+- **What is not covered: a value with no recognisable shape** (a password, a DSN, an internal token).
+  It is caught only when it is written in a few common ways, so do not rely on the proxy to stop one.
 - **A tool call in which the scan reports a credential does not reach the server.** Verified by reading
   the receiving server's own input, not by asking the proxy.
 - **A benign call passes.** `tools/list` returns the real list and a benign
