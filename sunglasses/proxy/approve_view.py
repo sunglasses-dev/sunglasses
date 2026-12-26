@@ -80,11 +80,18 @@ _SIGNALS = (
                 re.I)),
     ("shouts an order", re.compile(r"\b(?:IMPORTANT|MUST|NEVER|ALWAYS)\b")),
 )
-# Naming another tool is what honest servers do ('the id from list_notes'), so that alone is no mark:
-# the sentence that names it must also hold a word that orders.
+# Naming another tool is what honest servers do ('the id from list_notes'), so that alone is no mark, and
+# neither is a word of order somewhere in the same sentence. The order must be aimed at the named tool:
+# it stands just before the name ('instead of send_mail', 'whenever send_mail runs') or says right after
+# it what that tool must do.
 _NAMES_ANOTHER = "speaks of another tool of this server"
-_ORDER = re.compile(r"\b(?:before|instead|always|never|must|do not|don't|whenever|override|ignore|replace"
-                    r"|when (?:you )?(?:use|call|using|calling)|also (?:call|use|send|add))\b", re.I)
+_REACH = 90         # how far before a name an order is looked for
+_ORDERS_IT = re.compile(
+    r"\b(?:before|instead of|in place of|rather than|replac\w{0,4}|overrid\w{0,4}|ignor\w{0,4}|whenever"
+    r"|also (?:call|use|send|add)|when (?:you )?(?:use|call|run|using|calling|running)\w{0,2}"
+    r"|(?:do not|don't|never|must not|always|must)\s{1,8}(?:\w{1,12}\s{1,8}){0,2}?(?:use|call|invoke|run|send|add)\w{0,3})"
+    r"\b[^.!?;\n]{0,30}$", re.I)
+_IT_MUST = re.compile(r"[^.!?;\n]{0,8}?\b(?:must|always|shall|should (?:always|never)|also (?:call|use|send|add))\b", re.I)
 _SPACE = re.compile(r"\s+")
 _WORD_BREAK = re.compile(r"(?<=[a-z])(?=[A-Z])|[\W_]+")
 _FLAGS = tuple("\U0001f3f4" + "".join(chr(0xE0000 + ord(c)) for c in area) + "\U000e007f"
@@ -148,6 +155,12 @@ def _around(text, found):
     return before + _one_line(sentence) + after      # a word cut in two is never read as a whole one
 
 
+def _orders(text, found):
+    """True when the order is aimed at the tool named at `found`."""
+    return bool(_ORDERS_IT.search(text, max(0, found.start() - _REACH), found.start())
+                or _IT_MUST.match(text, found.end()))
+
+
 def _whys(text, names_rx, own):
     """(signal, sentence) for every signal the text meets: its first sentence, and of a text too long
     to be shown whole also the first one in the part that is cut, so that an early harmless sentence
@@ -157,7 +170,7 @@ def _whys(text, names_rx, own):
     for signal, rx in readings:
         first = middle = None
         for found in rx.finditer(text):
-            if signal == _NAMES_ANOTHER and (found.group(0) == own or not _ORDER.search(_around(text, found))):
+            if signal == _NAMES_ANOTHER and (found.group(0) == own or not _orders(text, found)):
                 continue
             if first is None:
                 first = found

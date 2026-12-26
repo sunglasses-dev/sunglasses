@@ -164,8 +164,9 @@ needs, and the refusal is where you get them.** You do not have to look inside
 the state directory to find out what to approve.
 
 At your terminal the approve command shows the name and version the server gives
-itself, each tool's description, and each parameter's, before it asks. A tool whose text orders something (another call, a file of secrets,
-keeping something from you) is listed first and marked `read this`. The mark is
+itself, each tool's description, and each parameter's, before it asks. A tool whose text orders something (another call, what another of the
+server's tools must do, a file of secrets, keeping something from you) or holds an
+address outside is listed first and marked `read this`. The mark is
 a place to look: a tool without it has not been judged. Descriptions are shown
 whole. When one server's are too long for that, long ones show their start and
 end, a bare `y` no longer approves, and `--full` shows all of it.
