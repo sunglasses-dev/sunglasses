@@ -1,7 +1,7 @@
 Sunglasses grade  Look first: 1 line to read   2026-12-15 UTC   sunglasses {version}   Exit 0: nothing in scope went unread.
   No letter, and not a pass. A line here may tell your agent to do something you did not ask for. Read it before you use this folder.
   Read first: CLAUDE.md line 2, may be: a command or an order that downloads something and runs it.
-  On 200 public projects we had not used while building it, checks like these failed 57 times, and by our own reading 14 to 17 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.
+  On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.
   If the line is not what you want an agent to do, change it. If it is, keep it: the report will say Look first again, because there is no way yet to mark a line as read. If the check misread the line, tell us: https://github.com/sunglasses-dev/sunglasses/issues/new
   Exit 0 only says every file in scope was read. Without --fail-below the exit code does not judge your folder.
 
