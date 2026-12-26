@@ -5,7 +5,7 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
-## [0.6.38] — 2026-12-25
+## [0.6.38] — 2026-12-26
 
 This release adds `sunglasses grade`, which reads the files an agent obeys in a folder and gives an A, a D, or no letter with the words Look first. It adds no scan rule; the pattern count is that of 0.6.37.
 
