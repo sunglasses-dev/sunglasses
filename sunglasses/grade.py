@@ -405,6 +405,7 @@ KNOWN_LIMITS = (
     LIMIT_KEY_HOSTS,
     LIMIT_KEY_NAMES,
     "A name in a file the agent obeys or runs under is followed to the file it names, up to three steps (through the scripts of a package.json and the targets of a Makefile), except some calls inside a script file; a name that does not stand in the text of the command (it comes from a variable set elsewhere, the output of a command, arithmetic, or pieces joined or encoded), a script that a settings or hook command, a package.json script or a Makefile runs and that is not in the folder, when the command names it by a path (with a folder or ./ in it) or hands a name with a script's ending to a program that runs scripts (such as bash, python3 or node), a make target or a package.json script that a command asks for and that does not exist, and a path that steps to a parent folder, in a hook or settings command or in an order to read, are listed as not followed.",
+    "On a long page of commands, a late line can start a script the grade had already reached at the end of how far it follows. The scripts that one starts are then not opened. The report names them under Not followed, and it can still read A: read a Not followed row as code nobody opened.",
     "In the words of an instruction file, a name with no ending and no folder, such as HOWTO, is not followed and not listed. A script or a page named in plain words, with no code marks, no link and no word to run or read it, is not followed and not listed either.",
     LIMIT_MAKEFILE_FORMS,
     LIMIT_RUN_ORDERS,

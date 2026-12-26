@@ -543,3 +543,29 @@ an id that was already answered. Bounding them would trade that guard for a smal
 left unbounded for now. The tombstones kept for cancelled ids are the one table with a hard cap (`TOMBSTONE_LIMIT`, in
 `sunglasses/proxy/pump.py`: past the limit the session closes); the others grow with the number of distinct
 ids the peers send. This entry is revisited if a real session reports memory growth.
+
+## Open limits as of v0.6.38: three things the report card does not read or judge
+
+**Plugin code modules**
+
+Code modules a plugin's hooks file names are not read.
+
+**Settings written by a script**
+
+What a script writes into an agent's settings or a tool server list is not judged.
+
+**A long page of commands**
+
+On a long page of commands, a late line can start a script the grade had already reached at the end of how far it follows. The scripts that one starts are then not opened.
+
+**What the report shows**
+
+The report names them under Not followed, and it can still read A: read a Not followed row as code nobody opened.
+
+**Until the next release**
+
+These three were found when 0.6.38 was already in its last checks. The list of limits in the report and in the guide does not carry them yet, so they stand here until a release does.
+
+**Written**
+
+Written Dec 26 2026 for 0.6.38.
