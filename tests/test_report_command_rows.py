@@ -175,8 +175,8 @@ def test_on_a_live_folder_exactly_one_child_starts_the_scan_of_the_staged_copy_a
     assert len(started) == 1, started                                          # one child starts the scan, not "some children of a known kind"
     assert len(clock) <= 1 and all(a[1:4] == ["-I", "-S", "-B"] for a in clock), clock
     argv = started[0]
-    assert argv[:len(prefix)] == prefix and argv[len(prefix):len(prefix) + 2] == ["scan", "--dir"] and argv[-1] == "--json"
-    assert len(argv) == len(prefix) + 4 and argv[0] == sys.executable
+    assert argv[:len(prefix)] == prefix and argv[len(prefix):len(prefix) + 2] == ["scan", "--dir"] and argv[len(prefix) + 3:] == ["--json", "--whole-windows"]
+    assert len(argv) == len(prefix) + 5 and argv[0] == sys.executable
     assert os.path.realpath(argv[len(prefix) + 2]) != os.path.realpath(str(project))        # the staged copy, never the graded folder itself
 
 
