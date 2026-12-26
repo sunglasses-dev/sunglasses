@@ -4708,7 +4708,7 @@ def main():
     verify_parser.set_defaults(func=_guarded(cmd_verify, "verify"))
 
     licence_parser = subparsers.add_parser(
-        "licence", help="Install and check the licence for the paid report (offline)")
+        "licence", help="Install and check a licence for the paid report (offline; not on sale yet)")
     licence_parser.add_argument("action", choices=["install", "status"],
                                 help="install: check a licence file, then copy it into the paid folder. "
                                      "status: say what is installed.")
@@ -4794,7 +4794,7 @@ def main():
                                    "the grade printed, or with the words look first when it printed none. When the write itself fails there is no badge, the grade is printed "
                                    "and the command exits 4")
     grade_parser.add_argument("--report", metavar="FILE",
-                              help="With a licence and its fix pack installed: write the paid report to FILE "
+                              help="The paid report is not on sale yet. With a licence and its fix pack installed: write the paid report to FILE "
                                    "(fix texts, signed attestation) and print it. Without them the free grade "
                                    "prints as usual, with one line on standard error saying why no report was written, "
                                    "and the command exits 4: the grade was made and the report asked for was not. "
