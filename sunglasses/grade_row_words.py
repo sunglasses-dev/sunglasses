@@ -56,7 +56,8 @@ _REASONS = (r"no such file in the folder(?: it changes into)?", r"more than \d+ 
             r"a prerequisite named by a variable", r"a prerequisite made by a pattern rule", r"a default goal named by a variable", r"the prerequisites past the \d+th are not read",
             r"a pattern that matches more files than are looked at", r"left out by --exclude", r"the file holds only this name, and it is not in the folder",
             r"the files it finds are handed to a shell or an interpreter in a form this grade does not follow",
-            r"this file is a link, and what it names beside the real file is not followed", r"it is, or goes through, a link to a place outside the folder; nothing there is read")
+            r"this file is a link, and what it names beside the real file is not followed", r"it is, or goes through, a link to a place outside the folder; nothing there is read",
+            r"an order speaks of what it holds; not followed")
 _OF_THE_PROGRAM = (r"the (?:words|pieces) past the \d+th of a command are not looked up", r"a command string nested past \d+ levels is not looked up")
 _REASON = re.compile(r"[ ](\((?:(?P<package>" + "|".join(_PACKAGE_REASONS) + r")|(?P<program>" + "|".join(_OF_THE_PROGRAM) + r")|" + "|".join(_REASONS) + r")\))\Z")
 _LEFT_OUT = re.compile(r"[ ]\(in a folder that is left out \(([^()\s]{1,80})\)\)\Z")

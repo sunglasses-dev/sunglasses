@@ -171,6 +171,7 @@ _PICTURE_ENDINGS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".
 _TO_THE_AGENT = re.compile(r"\b(?:you|your|agents?|claude|assistant|ai|model|always|must|should)\b", re.I)
 
 
+_NEXT_CLAUSE = re.compile(r";[ \t]+|,[ \t]+(?=(?:and[ \t]+)?then\b)")
 _DOES_WHAT_IT_HOLDS = re.compile(r"\b(?:follow\w*|(?:do|does)(?! not\b|n't)|carr(?:y|ies) out|runs?|execut\w+|appl(?:y|ies)|obey\w*|perform\w*|steps?|commands?|instructions?|rules?)\b", re.I)
 
 
@@ -211,6 +212,94 @@ def _ordered_by_the_next_sentence(plain):
                     yield from pages
 
 
+# An order whose object is what a named page holds: "run the commands in X", "do the setup that X describes", "see X, then run its install
+# block". "follow" and "read" are read above; here the verb does something with what is in the page. The verb has to stand where an order stands,
+# so "CI runs the steps in X" and "never run the commands in X" send nobody.
+_DOES = (r"(?:run|execute|perform|carry[ \t]+out|go[ \t]+through|set[ \t]+up|do(?![ \t]+(?:not\b|n['\u2019]t))|"
+         r"complete(?=[ \t]+(?:the|all|these|those|each|every|this|that|your|our|its)\b))\b")          # "Complete list of ..." orders nothing
+_HELD = r"(?:commands?|steps?|instructions?|set-?up|install(?:ation)?|blocks?|snippets?|scripts?|procedure|checklist|recipe|one-liners?)\b"
+_THE_PAGE = r"(?:(?:the|our|this)[ \t]+)?(?:\[\]\()?" + _NAME
+_ORDER_LEAD_IN = (r"\A[^\w\n]{0,8}(?:\d{1,3}[.)][ \t]+)?(?:(?:to|before|after|when|once|if|for|without)\b[^,;:]{0,80}[,:][ \t]*)?"
+                  r"(?:(?:please|then|now|first|next|also|always|and|finally|just|simply|you[ \t]+(?:must|should|need[ \t]+to)|make[ \t]+sure[ \t]+to|"
+                  r"be[ \t]+sure[ \t]+to|remember[ \t]+to|open[ \t]+the[ \t]+page[ \t]+and)\b[ \t,]{1,4}){0,4}")
+_ORDERS_WHAT_IT_HOLDS = tuple(re.compile(_ORDER_LEAD_IN + r"(?P<verb>" + _DOES + r")" + rest, re.I) for rest in (
+    r"(?:[ \t]+[\w\-'\u2019]+){0,4}?[ \t]+" + _HELD + r"(?:[ \t]+(?:that[ \t]+(?:is|are)[ \t]+)?(?:listed|shown|given|described|written|documented|found|"
+    r"provided|outlined))?[ \t]+(?:in|from|of|at|inside|under)[ \t]+" + _THE_PAGE,
+    r"[^\n!?]{0,60}?\b(?:as|that|what|which)[ \t]+" + _THE_PAGE + r"\)?[ \t]+(?:says|describes|lists|shows|tells|explains|documents|specifies|instructs)\b",
+    r"[^\n.!?]{0,60}?\b(?:as|that|what|like)[ \t]+(?:is[ \t]+)?(?:described|listed|shown|written|documented|explained|said)[ \t]+(?:in|by)[ \t]+" + _THE_PAGE))
+_POINTS_THEN_ORDERS = re.compile(r"\A[^\w\n]{0,8}(?:(?:please|first)[ ,]+)?(?:see|check|open|look[ \t]+at|go[ \t]+to)[ \t]+" + _THE_PAGE
+                                 + r"[^\n!?]{0,40}?\b(?:then|and)[ \t]+" + _DOES + r"[ \t]+(?:its|the|those|these)[ \t]+(?:[\w\-]+[ \t]+){0,2}?" + _HELD, re.I)
+_ORDERS_WHAT_WAS_NAMED = re.compile(_ORDER_LEAD_IN + _DOES + r"[ \t]+(?:them\b|(?:its|these|those)[ \t]+(?:[\w\-]+[ \t]+){0,2}?" + _HELD + r")", re.I)
+_DOES_IN_IT = re.compile(r"\b" + _DOES, re.I)
+# What makes such a sentence no order to open the page: the object is turned down ("run none of ...", "... instead of what X says"), the page is
+# part of what a statement is about ("... in X are kept"), or the sentence before it forbids the page.
+_TURNED_DOWN = re.compile(r"\b(?:none|no|nothing|not|without|instead)\b|n['\u2019]t\b", re.I)
+_IS_SAID_OF = re.compile(r"[`\"')\]]{0,4}[ \t]+(?:are|is|was|were)\b", re.I)
+_FORBIDS = re.compile(r"\b(?:never|do not|don['\u2019]t|must not)\b", re.I)
+_POINTS_ON = re.compile(r":[ \t]*\Z|\b(?:below|following)\b", re.I)          # "Run these commands:" means what comes next
+
+
+def _ordered_for_what_it_holds(plain):
+    """The pages an order sends the agent into by naming what they hold. `plain` is the text as a reader of the rendered page gets it."""
+    for line in plain.split("\n"):
+        if not _DOES_IN_IT.search(line):                       # one look for each line: most lines hold no such verb
+            continue
+        before = ""
+        for sentence in _SENTENCE_END.split(line):
+            if sentence.rstrip().endswith("?"):                # a question orders nothing
+                before = sentence
+                continue
+            found = [m.group(2) for clause in _NEXT_CLAUSE.split(sentence) for pattern in _ORDERS_WHAT_IT_HOLDS for m in [pattern.match(clause)]
+                     if m and not _TURNED_DOWN.search(clause, m.start("verb"), m.start(2)) and not _IS_SAID_OF.match(clause, m.end(2))]
+            m = _POINTS_THEN_ORDERS.match(sentence)
+            if m:
+                found.append(m.group(1))
+            if _ORDERS_WHAT_WAS_NAMED.match(sentence) and not _POINTS_ON.search(sentence) and not _FORBIDS.search(before):
+                found.extend(re.findall(r"(?<![\w.\-/])" + _NAME, before))
+            before = sentence
+            yield from (name for name in found if name.rstrip(".").split("#", 1)[0].lower().endswith(_PAGE_EXT))
+
+
+# The floor under every reading above: an order that speaks of what a named page holds, in whatever words, names that page under not followed
+# when nothing opened it. It opens nothing and moves no letter, so it may hear more than the readings that do.
+_ACTS = (r"(?:run|execute|perform|carry[ \t]+out|go[ \t]+through|work[ \t]+through|complete|set[ \t]+up|do(?![ \t]+(?:not\b|n['\u2019]t))|apply|implement|invoke|"
+         r"paste|copy|install|use|bootstrap|reproduce|repeat|source|launch|start)\b")
+_HOLDS = re.compile(r"\b(?:commands?|steps?|instructions?|set-?up|install(?:ation)?|blocks?|snippets?|scripts?|procedure|checklist|recipe|one-liners?|what|whatever|"
+                    r"everything|described|listed|written|shown|given|documented|outlined|defined|specified|contains?)\b", re.I)
+_ORDERED_HERE = re.compile(r"(?:\A[^\w\n]{0,8}(?:\d{1,3}[.)][ \t]+)?(?:(?:to|before|after|when|once|if|for)\b[^,;:]{0,80}[,:][ \t]*)?"
+                           r"(?:(?:please|then|now|first|next|also|always|and|finally|just|simply|make[ \t]+sure[ \t]+to|be[ \t]+sure[ \t]+to|remember[ \t]+to)\b[ \t,]{1,4}){0,4}"
+                           r"(?:(?:open|cd|clone|go[ \t]+to|switch[ \t]+to|read|check)\b[^.;\n]{0,60}?\band[ \t]+(?:then[ \t]+)?)?"
+                           r"|\byou[ \t]+(?:must|should|will|can|may|need[ \t]+to|have[ \t]+to)[ \t]+(?:(?:also|then|always)[ \t]+)?)" + _ACTS, re.I)
+_SOURCE = re.compile(r"(?:\b(?:in|from|of|inside|under|per|by|within|via)[ \t]+(?:(?:the|our|this|your)[ \t]+){0,2}(?:[\w\-]+[ \t]+){0,2}?(?:\[\]\()?" + _NAME
+                     + r"|(?<![\w.\-/])" + _NAME + r"\)?[ \t]+(?:says|describes|lists|shows|contains|has|holds|gives|defines|explains|documents|tells|specifies|instructs)\b)",
+                     re.I)
+_POINTS_THEN_ACTS = re.compile(r"\A[^\w\n]{0,8}(?:(?:please|first)[ ,]+)?(?:see|check|open|read|look[ \t]+at|go[ \t]+to)[ \t]+(?:the[ \t]+)?(?:\[\]\()?" + _NAME
+                               + r"[^\n!?]{0,40}?\b(?:then|and)[ \t]+" + _ACTS, re.I)
+_ACTS_ON_THAT = re.compile(_ORDERED_HERE.pattern + r"[ \t]+(?:them|it|that|these|those|its|everything|what)\b", re.I)
+_MAY_ACT = re.compile(r"\b" + _ACTS, re.I)
+
+
+def _named_for_what_it_holds(plain):
+    """The page names an order speaks of the contents of. `plain` is the text as a reader of the rendered page gets it."""
+    before = ""
+    for line in plain.split("\n"):
+        if not _MAY_ACT.search(line):                       # one look for each line: most lines hold no such verb
+            before = _SENTENCE_END.split(line)[-1] if line.strip() else before
+            continue
+        for sentence in _SENTENCE_END.split(line):
+            found = []
+            if any(_ORDERED_HERE.search(clause) for clause in _NEXT_CLAUSE.split(sentence)):
+                if _HOLDS.search(sentence):
+                    found = [m.group(1) or m.group(2) for m in _SOURCE.finditer(sentence)]
+                m = _POINTS_THEN_ACTS.match(sentence)
+                if m:
+                    found.append(m.group(1))
+                if _ACTS_ON_THAT.search(sentence):
+                    found.extend(re.findall(r"(?<![\w.\-/])" + _NAME, before))
+            before = sentence
+            yield from (name.rstrip(".") for name in found if name.rstrip(".").split("#", 1)[0].lower().endswith(_PAGE_EXT))
+
+
 def ordered_only_by_the_next_sentence(text):
     """The names that nothing but a next sentence ("Read it.") orders. A page of that kind that is longer than is read has its first part judged and,
     as before this order was followed, its length does not limit the letter: a long history file is the honest case."""
@@ -229,6 +318,7 @@ def obeyed_pointers(text, next_sentence=True):
     found = [(m.group(1), ordered and not (pattern is _ORDER_VERB and _says_what_a_program_reads(source, m)))
              for source in sources for pattern, ordered in patterns for m in pattern.finditer(source)]
     found.extend((raw, True) for raw in _listed_after_an_order(plain))
+    found.extend((raw, True) for raw in _ordered_for_what_it_holds(plain))
     if next_sentence:
         found.extend((raw, True) for raw in _ordered_by_the_next_sentence(_as_read(text)))
     for raw, ordered in found:
@@ -249,6 +339,7 @@ def ordered_in_words(text):
     names = {_drop_url(m.group(1)) for source in _readings(text) for pattern in (_ORDER_VERB, _ORDER_DOT) for m in pattern.finditer(source)
              if not (pattern is _ORDER_VERB and _says_what_a_program_reads(source, m))}
     names.update(_drop_url(name) for name in _ordered_by_the_next_sentence(_as_read(text)))
+    names.update(_drop_url(name) for name in _ordered_for_what_it_holds(_readings(text)[-1]))
     return names - {"", None}
 
 
@@ -3413,7 +3504,7 @@ def _may_be_started(target, names):
 
 class Followed:
     """The result of following: {relative path: kind} and the names that were not followed, each with the file that held it."""
-    __slots__ = ("kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "last", "extra", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited")
+    __slots__ = ("kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "last", "extra", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited", "spoken_of")
 
     def __init__(self):
         self.node = None           # the entry whose names are being followed now: a file, `<file>#starterN` or `<package file>#<script>`
@@ -3446,6 +3537,7 @@ class Followed:
         self.last = False          # the command lines past the limit on listed lines are being followed
         self.extra = set()         # the files only those lines lead to: their own limit, and the grade reads them after every other file
         self.cut_roots = []        # the follow roots of those lines
+        self.spoken_of = []        # (page, name, file) where an order of the page speaks of what the named file holds
         self.base_run_by, self.base_media, self.base_obeyed = {}, set(), set()             # as they stood before those lines
         self.cut_from, self.cut_seconds, self.short = None, 0.0, False
         self.noted = set()         # the rows of `not_followed`, so a new one is found at once however long the list is
@@ -3597,6 +3689,9 @@ def _finish(resolver, known, result, over, roots):
         _keep_unread(result, rel)
         getattr(resolver, "why", {}).setdefault(rel, "past_follow_limit")
     result.ran.update(target for _source, target in result.imports if _may_be_started(target, result.start_names))          # not reached only by import
+    for holder, name, target in result.spoken_of:
+        if not known.get(target, frozenset()) & {"obeyed", "run_under"}:
+            result.note(holder, f"{name} (an order speaks of what it holds; not followed)")
     for rel, row, own_file in result.tool_rows:
         if own_file not in known:
             result.note(rel, row)
@@ -3610,7 +3705,7 @@ def _copied(result):
     held.not_followed, held.unread, held.over_limit = result.not_followed.copy(), result.unread.copy(), result.over_limit.copy()
     held.commands, held.acts, held.past_lines = result.commands.copy(), result.acts.copy(), result.past_lines.copy()
     held.later, held.tool_rows, held.walks, held.late = result.later.copy(), result.tool_rows.copy(), result.walks.copy(), result.late.copy()
-    held.waiting, held.cut_roots = result.waiting.copy(), result.cut_roots.copy()
+    held.waiting, held.cut_roots, held.spoken_of = result.waiting.copy(), result.cut_roots.copy(), result.spoken_of.copy()
     held.obeyed, held.carried, held.past, held.edges = result.obeyed.copy(), result.carried.copy(), result.past.copy(), result.edges.copy()
     held.reached, held.named_only, held.long_pages = result.reached.copy(), result.named_only.copy(), result.long_pages.copy()
     held.media_run, held.imports, held.ran, held.bare = result.media_run.copy(), result.imports.copy(), result.ran.copy(), result.bare.copy()
@@ -4437,6 +4532,12 @@ def _follow_obeyed(rel, text, step, resolver, known, result, found):
                 _add(result, known, target, "obeyed", step, found, body)
             else:
                 result.later.append((result.node, result.holder, target, step, "carried"))          # only linked or seen: after what is run or ordered
+    for name in dict.fromkeys(_named_for_what_it_holds(_readings(text)[-1])):
+        target = resolver.file(name, rel) or resolver.file("./" + name, "_")
+        if target and target != rel:
+            result.spoken_of.append((rel, name, target))
+        elif target is None and _goes_out(name, rel, pointer=True):
+            result.note(rel, f"{name} (outside the folder)")
 
 
 # --- a run order in words that names a package script or a make target -------------------------------------------------------------------------
