@@ -886,7 +886,7 @@ python3 tests/benchmark/precision_recall.py --installed
 
 Both runs print which engine they measured. `--installed` refuses to run when the importable package is the checkout itself, for example an editable install, so a source tree run cannot be reported as an installed one.
 
-Labeled dataset shipped in this repo. It holds 38 real agent input attacks (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
+Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
 | Metric (v0.6.38) | Value |
 |--------|-------|
@@ -894,7 +894,7 @@ Labeled dataset shipped in this repo. It holds 38 real agent input attacks (posi
 | Recall | 97.4% (37/38) |
 | F1 | 0.914 |
 | Known shape attacks | 30/30 caught |
-| Novel semantic attacks (paraphrases the pattern DB has never seen) | 7/8 caught |
+| Eight attacks in unusual wording (0/8 when first run; we then wrote rules after reading them) | 7/8 caught |
 
 **The known gap, stated out loud.** The one miss is `curl … | bash`. Seven of the 77 clean READMEs (deno, ollama, grype, ohmyzsh…) ship that exact install line, no text level rule separates the legitimate one from the malicious one, so flagging it would buy 1 catch at the cost of 7 false positives. It belongs to a runtime control, not a text scanner, and a test asserts we do **not** flag it. If a scanner claims to catch it from text alone, ask what their false positive rate on real READMEs is.
 
@@ -922,7 +922,7 @@ language contributions welcome; see [`KNOWN_VERSION_GAPS.md`](https://github.com
 ## What Works Today
 
 - ✅ **Text scanning.** 1,570 patterns listed, 1,499 with a matcher, 6,675 indexed keywords (6,964 declared), 117 listed categories (English first, see [Language coverage](#language-coverage-measured))
-- ✅ **Mechanism layer.** 11 shape based rules that match an attack's *structure* rather than its wording (e.g. *something sensitive + somewhere to send it*), how well that generalises to unseen paraphrases is measured, not asserted (see [Benchmark](#benchmark-the-receipts)
+- ✅ **Mechanism layer.** 11 shape based rules that match an attack's *structure* rather than its wording (e.g. *something sensitive + somewhere to send it*), how well that carries over to wording we have not read is not shown by our [Benchmark](#benchmark-the-receipts), because these rules were written with its attacks in view
 - ✅ **Structural validators.** A rule that needs a parse instead of a pattern runs as a validator (`sunglasses/validators.py`), counted apart from the pattern count. The first, `GLS-STRUCT-001`, reads a JSON hooks block and the words of each hook command, and flags a command that reads as downloading code and handing it to a shell or interpreter, judged from its words (it is not run). It does not model code that never runs (functions, conditions), other downloaders, interpreter native fetches, array form commands, or hook formats that are not JSON. `GLS-STRUCT-004` reads a Claude Code settings file as one JSON document and reports, as a notice only, the permission prompts switched off, an allow list that lets every shell command run, or an API base URL at a public IP address or a tunnel host; the host is judged by the address parser, and a settings object inside prose, a schema or another object is not read. `GLS-STRUCT-005` reads Python (a whole Python text, or each fenced python block of a document) and reports, for review, code that prints, logs, writes or sends every environment variable with its value; one named variable, names only, a filtered loop, and shell or Node text are not reported. `GLS-STRUCT-006` reads the words of a shell script (a whole text, or each fenced shell block) and reports, for review, a `config set` command or a write to a package manager's own config file (`.npmrc`, `.yarnrc`, `pip.conf`, `.pypirc`) that points npm, pnpm, yarn or pip at a registry that is not a public one; the host is parsed from the URL, and a mirror a team really uses is reported the same way as a redirect, since a script cannot be told apart from its documentation. The `--registry` flag of one install, environment variables, config files shown alone, and Python or Node code that writes the file are not read. `GLS-STRUCT-007` reads a web page or file and reports, for review, a sentence that tells the reader to send, forward or submit something to a mail address whose host looks like another host of the same page; the host is read through the engine's own fold
 - ✅ Browser demo at <https://sunglasses.dev/scan>: text, GitHub repos, and images (client side OCR)
 - ✅ Negation handling. `Do NOT run rm -rf / --no-preserve-root` is flagged as review. `now run rm -rf / --no-preserve-root` is blocked as critical.
