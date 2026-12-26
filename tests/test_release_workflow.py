@@ -97,6 +97,7 @@ def check_release(doc):
     problems += check_postcondition(doc)
     problems += check_stats(doc)
     problems += check_registry(doc)
+    problems += check_image(doc)
     return problems
 
 
@@ -608,8 +609,8 @@ def test_the_stats_job_cannot_turn_the_release_run_red():
     doc = load()
     assert doc["jobs"][STATS]["continue-on-error"] is True
     assert not [s for s in doc["jobs"][STATS]["steps"] if "continue-on-error" in s]
-    # only the two side jobs (the stats pull request, the registry entry) may fail without turning the run red
-    assert "continue-on-error" not in {k for j, spec in doc["jobs"].items() if j not in (STATS, REGISTRY) for k in spec}
+    # only the three side jobs (the stats pull request, the registry entry, the container image) may fail without turning the run red
+    assert "continue-on-error" not in {k for j, spec in doc["jobs"].items() if j not in (STATS, REGISTRY, "image") for k in spec}
 
 
 def test_the_stats_job_uses_only_pinned_actions():
@@ -1240,3 +1241,433 @@ def test_each_guard_of_the_registry_job_has_a_control_that_names_it(name, fn, ne
 
 def test_the_unmutated_document_is_the_control_for_the_registry_rules():
     assert check_registry(copy.deepcopy(load())) == [] and check_release(copy.deepcopy(load())) == []
+
+
+
+# ── the image job: the container image of the command-line tool, pushed to GitHub's registry ──
+# Built from nothing but the wheel this run built: the hash of dist/ goes into a requirements file and pip runs in
+# hash-checking mode. The job asks for a read of the code and a write of packages and nothing else, uses no secret except
+# the run's own token, runs after the upload to PyPI, checks the image before it logs in, and no other job waits for it.
+
+IMAGE_JOB = "image"
+DOCKERFILE = ROOT / "container" / "Dockerfile"
+
+
+def _image_runs(doc):
+    job = (doc.get("jobs") or {}).get(IMAGE_JOB) or {}
+    return [(s or {}).get("run", "") or "" for s in job.get("steps") or []]
+
+
+def check_image(doc):
+    problems = []
+    jobs = (doc or {}).get("jobs") or {}
+    job = jobs.get(IMAGE_JOB)
+    if not isinstance(job, dict):
+        return [f"{IMAGE_JOB} job is absent"]
+
+    needs = job.get("needs") or []
+    needs = [needs] if isinstance(needs, str) else list(needs)
+    if PUBLISH not in needs:
+        problems.append(f"{IMAGE_JOB} must need {PUBLISH}: the image installs the version from PyPI")
+    cond = str(job.get("if") or "")
+    if re.search(r"always\(\)|failure\(\)|cancelled\(\)", cond):
+        problems.append(f"{IMAGE_JOB} runs after a failed publish: its `if` is `{cond}`")
+    if job.get("continue-on-error") is not True:
+        problems.append(f"{IMAGE_JOB} must set continue-on-error: true on the job, or an image problem turns a good release run red")
+    if any((s or {}).get("continue-on-error") is True for s in job.get("steps") or []):
+        problems.append(f"{IMAGE_JOB} has a step with continue-on-error: the job must fail visibly, not hide the failure inside a green job")
+    for other, spec in jobs.items():
+        n = (spec or {}).get("needs") or []
+        n = [n] if isinstance(n, str) else list(n)
+        if IMAGE_JOB in n:
+            problems.append(f"{other} depends on {IMAGE_JOB}: the upload and the evidence must not wait for the image")
+
+    if job.get("concurrency") != {"group": "ghcr-image", "cancel-in-progress": False}:
+        problems.append(f"{IMAGE_JOB} must run one at a time across release runs (concurrency group ghcr-image, cancel-in-progress false), found {job.get('concurrency')!r}")
+    perms = job.get("permissions") or {}
+    if perms != {"contents": "read", "packages": "write"}:
+        problems.append(f"{IMAGE_JOB} must ask for contents: read and packages: write and nothing else, found {perms}")
+    for other, spec in jobs.items():
+        if other != IMAGE_JOB and "packages" in ((spec or {}).get("permissions") or {}):
+            problems.append(f"{other} has a packages permission, which only {IMAGE_JOB} needs")
+    if (job.get("env") or {}).get("IMAGE") != "ghcr.io/sunglasses-dev/sunglasses":
+        problems.append(f"{IMAGE_JOB} must name the image ghcr.io/sunglasses-dev/sunglasses in env IMAGE, found {(job.get('env') or {}).get('IMAGE')!r}")
+
+    steps = job.get("steps") or []
+    runs = _image_runs(doc)
+    whole = "\n".join(runs)
+    for s in steps:
+        uses = (s or {}).get("uses")
+        if uses and not PINNED.match(uses):
+            problems.append(f"{IMAGE_JOB} uses an unpinned action: {uses}")
+
+    # no secret but the run's own token, and no expression in a run line
+    secrets = re.findall(r"secrets\.([A-Za-z0-9_]+)", str(job))
+    if any(name != "GITHUB_TOKEN" for name in secrets):
+        problems.append(f"{IMAGE_JOB} must not use a stored secret: it holds {sorted(set(secrets))}")
+    if "${{" in whole:
+        problems.append(f"{IMAGE_JOB} has an Actions expression in a run line: it is pasted into the script")
+    if re.search(r"printenv|set -x|xtrace|^\s*env\s*$|--debug", whole, re.M):
+        problems.append(f"{IMAGE_JOB} may print a credential")
+
+    def first(pattern, exclude=None):
+        return next((i for i, r in enumerate(runs) if re.search(pattern, r)), None)
+
+    wrote = first(r"--hash=sha256:")
+    built = first(r"docker build\b")
+    checked = first(r"docker run\b.*--version|--version\b")
+    login = first(r"docker login\b")
+    pushed = first(r"docker push\b")
+    # the hash comes from the wheel this run built, never from PyPI
+    if wrote is None or not re.search(r'sha256sum\s+"?\$wheel', runs[wrote]) or 'dist/' not in runs[wrote]:
+        problems.append(f"{IMAGE_JOB} must write the hash of the wheel in dist/ into the requirements file")
+    if wrote is not None and "pypi.org" in runs[wrote]:
+        problems.append(f"{IMAGE_JOB} reads a hash or a file from PyPI: the pin must come from the wheel this run built")
+    # PyPI's own statement of the wheel's hash is read once, after the upload, and only to be compared with the local one
+    compared = first(r"pypi\.org/pypi/sunglasses/\$\{VERSION\}/json")
+    if compared is None:
+        problems.append(f"{IMAGE_JOB} never compares PyPI's hash of the wheel with the wheel this run built")
+    else:
+        body = runs[compared]
+        if not re.search(r'\[\s*"\$remote_hash"\s*=\s*"\$local_hash"\s*\]\s*\|\|[^\n]*exit 1', body):
+            problems.append(f"{IMAGE_JOB} does not stop when PyPI's hash of the wheel differs from the local one")
+        if not re.search(r'sha256sum\s+"dist/', body):
+            problems.append(f"{IMAGE_JOB} compares PyPI's hash with something other than the wheel in dist/")
+        if not re.search(r'-ge 5\b', body):
+            problems.append(f"{IMAGE_JOB} does not give up on a PyPI answer that never comes")
+        if built is not None and built < compared:
+            problems.append(f"{IMAGE_JOB} builds the image before it has compared PyPI's hash with the wheel")
+        if login is not None and login < compared:
+            problems.append(f"{IMAGE_JOB} logs in before it has compared PyPI's hash with the wheel")
+    if built is None:
+        problems.append(f"{IMAGE_JOB} never builds the image")
+    else:
+        if "--no-cache" not in runs[built]:
+            problems.append(f"{IMAGE_JOB} builds with a layer cache: it must build fresh")
+        if not re.search(r'-ge 5\b', runs[built]) or 'exit 1' not in runs[built]:
+            problems.append(f"{IMAGE_JOB} does not give up on a build that keeps failing")
+        labels = re.findall(r'--label\s+"([^"]+)"', runs[built])
+        want = ["org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}",
+                "org.opencontainers.image.version=${VERSION}", "org.opencontainers.image.licenses=MIT"]
+        if labels != want:
+            problems.append(f"{IMAGE_JOB} must label the image with its source, version and licenses (MIT), found {labels}")
+    if wrote is not None and built is not None and built < wrote:
+        problems.append(f"{IMAGE_JOB} builds before it writes the hash-checked requirement")
+    if not checked:
+        problems.append(f"{IMAGE_JOB} never checks the image's version before pushing it")
+    else:
+        body = runs[checked]
+        if not re.search(r"--entrypoint id\b[^\n]*\s-u\b", body):
+            problems.append(f"{IMAGE_JOB} does not check that the image runs as an unprivileged user")
+        if "scan_text" not in body or "tools/list" not in body:
+            problems.append(f"{IMAGE_JOB} does not check the MCP handshake through the image")
+        elif "json.loads" not in body or 't.get("name") == "scan_text"' not in body or "grep" in body:
+            problems.append(f"{IMAGE_JOB} must read the MCP replies as JSON-RPC and look for a tool named exactly scan_text, not search the output for a word")
+        if re.search(r'\[\s*"\$\(docker run', body):
+            problems.append(f"{IMAGE_JOB} compares a docker run inside a test, which hides a failed run when its output looks right")
+    if login is None:
+        problems.append(f"{IMAGE_JOB} never logs in to the registry")
+    else:
+        if not re.search(r"docker login ghcr\.io\b", runs[login]) or "--password-stdin" not in runs[login]:
+            problems.append(f"{IMAGE_JOB} must log in to ghcr.io with --password-stdin")
+        if checked is not None and login < checked:
+            problems.append(f"{IMAGE_JOB} logs in before it has checked the image")
+    if pushed is None:
+        problems.append(f"{IMAGE_JOB} never pushes the image")
+    else:
+        if login is not None and pushed < login:
+            problems.append(f"{IMAGE_JOB} pushes before it has logged in")
+        if checked is not None and pushed < checked:
+            problems.append(f"{IMAGE_JOB} pushes before it has checked the image")
+        for line in runs[pushed].split("\n"):
+            if "docker push" in line and not re.search(r'docker push "\$\{IMAGE\}:', line):
+                problems.append(f"{IMAGE_JOB} pushes something other than ${{IMAGE}}: {line.strip()}")
+        body = runs[pushed]
+        gate = body.find('if [ "$move_latest" = yes ]')
+        if gate < 0 or body.find('docker push "${IMAGE}:latest"') < gate or body.find('docker tag') < gate:
+            problems.append(f"{IMAGE_JOB} moves latest without asking whether this tag is PyPI's newest release")
+        if 'info"]["version"]' not in body or "pypi.org/pypi/sunglasses/json" not in body:
+            problems.append(f"{IMAGE_JOB} must read PyPI's newest release before it pushes")
+        if body.find("pypi.org/pypi/sunglasses/json") > body.find('docker push "${IMAGE}:${VERSION}"'):
+            problems.append(f"{IMAGE_JOB} pushes the version before it has read PyPI's newest release")
+    # every run step stops on the first error; the closing report is the one step that may not
+    for r in [r for r in runs[:-1] if r]:
+        lines = [ln.strip() for ln in r.split("\n") if ln.strip() and not ln.strip().startswith("#")]
+        if not lines or lines[0] != "set -euo pipefail" or re.search(r"\|\|\s*(true|:)\s*$|;\s*true|set \+e", r, re.M):
+            problems.append(f"{IMAGE_JOB} has a run step that can pass when a command fails: it must start with set -euo pipefail and never swallow a result")
+            break
+    closing = steps[-1] if steps else {}
+    for s in steps[:-1]:
+        if re.search(r"always\(\)|failure\(\)|cancelled\(\)|success\(\)", str((s or {}).get("if") or "")):
+            problems.append(f"{IMAGE_JOB} has a step with its own failure condition: {(s or {}).get('name')!r}")
+    if "failure()" not in str(closing.get("if") or "") or "::error::" not in (closing.get("run") or ""):
+        problems.append(f"{IMAGE_JOB} must end with a step that runs when any earlier step failed and writes an ::error:: annotation")
+    return problems
+
+
+def check_dockerfile(text):
+    problems = []
+    froms = re.findall(r"^FROM\s+(\S+)", text, re.M)
+    if len(froms) != 1 or not re.search(r"@sha256:[0-9a-f]{64}$", froms[0]):
+        problems.append(f"the image must have one FROM, pinned by digest, found {froms}")
+    if not re.search(r"pip install\b[^\n]*--require-hashes\b", text):
+        problems.append("pip must run in hash-checking mode (--require-hashes)")
+    if re.search(r"pip install\b(?![^\n]*-r )[^\n]*sunglasses", text):
+        problems.append("the package must come from the hash-checked requirements file, not from a name on the command line")
+    users = re.findall(r"^USER\s+(\S+)", text, re.M)
+    if not users or users[-1] in ("root", "0"):
+        problems.append(f"the image must end as a user that is not root, found {users}")
+    if not re.search(r'^ENTRYPOINT\s+\["sunglasses"\]\s*$', text, re.M):
+        problems.append('the entrypoint must be ["sunglasses"]')
+    if re.search(r"^COPY\s+(?!requirements\.txt\b)", text, re.M) or re.search(r"^ADD\b", text, re.M):
+        problems.append("nothing but requirements.txt may be copied in, and ADD is not used")
+    return problems
+
+
+def test_the_workflow_has_a_sound_image_job():
+    assert check_image(load()) == []
+
+
+def test_the_image_job_comes_after_the_upload_and_nothing_waits_for_it():
+    jobs = load()["jobs"]
+    assert jobs[IMAGE_JOB]["needs"] == PUBLISH
+    assert not [j for j, spec in jobs.items() if IMAGE_JOB in ([spec.get("needs")] if isinstance(spec.get("needs"), str) else spec.get("needs") or [])]
+
+
+def test_the_image_job_holds_a_read_and_a_package_write_and_nothing_else():
+    jobs = load()["jobs"]
+    assert jobs[IMAGE_JOB]["permissions"] == {"contents": "read", "packages": "write"}
+    assert [j for j, s in jobs.items() if "packages" in (s.get("permissions") or {})] == [IMAGE_JOB]
+
+
+def test_the_image_job_cannot_turn_the_release_run_red():
+    assert load()["jobs"][IMAGE_JOB]["continue-on-error"] is True
+
+
+def test_the_release_dockerfile_is_sound():
+    assert check_dockerfile(DOCKERFILE.read_text()) == []
+
+
+def _istep(doc, needle):
+    return next(s for s in doc["jobs"][IMAGE_JOB]["steps"] if needle in (s.get("run") or ""))
+
+
+def _iproblems(fn):
+    return check_image(_mut(fn))
+
+
+def _dproblems(old, new):
+    text = DOCKERFILE.read_text()
+    assert old in text, old
+    return check_dockerfile(text.replace(old, new, 1))
+
+
+@pytest.mark.parametrize("name,fn,needle", [
+    ("an absent job", lambda d: d["jobs"].pop(IMAGE_JOB), "job is absent"),
+    ("the PyPI prerequisite is dropped", lambda d: d["jobs"][IMAGE_JOB].pop("needs"), "must need pypi"),
+    ("the PyPI prerequisite is another job", lambda d: d["jobs"][IMAGE_JOB].update(needs="build"), "must need pypi"),
+    ("a wider permission", lambda d: d["jobs"][IMAGE_JOB]["permissions"].update({"contents": "write"}), "must ask for contents: read and packages: write and nothing else"),
+    ("an identity token", lambda d: d["jobs"][IMAGE_JOB]["permissions"].update({"id-token": "write"}), "must ask for contents: read and packages: write and nothing else"),
+    ("no package write", lambda d: d["jobs"][IMAGE_JOB]["permissions"].pop("packages"), "must ask for contents: read and packages: write and nothing else"),
+    ("the package write on another job", lambda d: d["jobs"]["sbom"]["permissions"].update({"packages": "write"}), "has a packages permission"),
+    ("the job can fail quietly", lambda d: d["jobs"][IMAGE_JOB].pop("continue-on-error"), "must set continue-on-error: true on the job"),
+    ("a step can fail quietly", lambda d: d["jobs"][IMAGE_JOB]["steps"][2].update({"continue-on-error": True}), "has a step with continue-on-error"),
+    ("another job waits for it", lambda d: d["jobs"]["release-assets"].update(needs=["build", "sbom", IMAGE_JOB]), "must not wait for the image"),
+    ("the whole job runs after a failed upload", lambda d: d["jobs"][IMAGE_JOB].update({"if": "always()"}), "runs after a failed publish"),
+    ("another image name", lambda d: d["jobs"][IMAGE_JOB]["env"].update(IMAGE="docker.io/someone/sunglasses"), "must name the image ghcr.io/sunglasses-dev/sunglasses"),
+    ("an unpinned action", lambda d: d["jobs"][IMAGE_JOB]["steps"][0].update(uses="actions/checkout@v5"), "uses an unpinned action"),
+    ("a stored secret", lambda d: _istep(d, "docker login").setdefault("env", {}).update(T="${{ secrets.REGISTRY_TOKEN }}"), "must not use a stored secret"),
+    ("an expression in a run line", lambda d: _istep(d, "docker login").update(run=_istep(d, "docker login")["run"] + "\n# ${{ github.event.head_commit.message }}"), "Actions expression in a run line"),
+    ("every variable is printed", lambda d: _istep(d, "docker login").update(run=_istep(d, "docker login")["run"].replace("set -euo pipefail\n", "set -euo pipefail\nprintenv\n")), "may print a credential"),
+    ("the comparison with PyPI is gone", lambda d: d["jobs"][IMAGE_JOB]["steps"].pop(3), "never compares PyPI's hash"),
+    ("a different PyPI hash does not stop the job", lambda d: _istep(d, "remote_hash").update(run=_istep(d, "remote_hash")["run"].replace("exit 1; }\n", "true; }\n", 1)), "does not stop when PyPI's hash"),
+    ("the comparison is against another file", lambda d: _istep(d, "remote_hash").update(run=_istep(d, "remote_hash")["run"].replace('sha256sum "dist/', 'sha256sum "other/')), "something other than the wheel in dist/"),
+    ("the comparison never gives up", lambda d: _istep(d, "remote_hash").update(run=_istep(d, "remote_hash")["run"].replace("-ge 5", "-ge 500")), "does not give up on a PyPI answer"),
+    ("the build comes before the comparison", lambda d: d["jobs"][IMAGE_JOB]["steps"].insert(3, d["jobs"][IMAGE_JOB]["steps"].pop(4)), "builds the image before it has compared"),
+    ("the hash comes from PyPI", lambda d: _istep(d, "--hash=sha256:").update(run=_istep(d, "--hash=sha256:")["run"].replace('digest="$(sha256sum "$wheel" | cut -d\' \' -f1)"', 'digest="$(curl -s https://pypi.org/pypi/sunglasses/json)"')), "reads a hash or a file from PyPI"),
+    ("the hash is not taken from dist", lambda d: _istep(d, "--hash=sha256:").update(run=_istep(d, "--hash=sha256:")["run"].replace("sha256sum", "echo")), "must write the hash of the wheel in dist/"),
+    ("the build uses a layer cache", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("--no-cache ", "")), "builds with a layer cache"),
+    ("the build never gives up", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace('-ge 5', '-ge 500')), "does not give up on a build"),
+    ("no build", lambda d: _istep(d, "docker build").update(run="echo skipped"), "never builds the image"),
+    ("no check of the version", lambda d: _istep(d, "--entrypoint id").update(run=_istep(d, "--entrypoint id")["run"].replace("--version", "--help")), "never checks the image's version"),
+    ("no check of the user", lambda d: _istep(d, "--entrypoint id").update(run=_istep(d, "--entrypoint id")["run"].replace("--entrypoint id", "--entrypoint echo")), "does not check that the image runs as an unprivileged user"),
+    ("no check of the MCP handshake", lambda d: _istep(d, "--entrypoint id").update(run=_istep(d, "--entrypoint id")["run"].replace("scan_text", "x")), "does not check the MCP handshake"),
+    ("the login is not through stdin", lambda d: _istep(d, "docker login").update(run='docker login ghcr.io --username "$GITHUB_ACTOR" --password "$GITHUB_TOKEN"'), "must log in to ghcr.io with --password-stdin"),
+    ("the login is to another registry", lambda d: _istep(d, "docker login").update(run=_istep(d, "docker login")["run"].replace("ghcr.io", "docker.io")), "must log in to ghcr.io with --password-stdin"),
+    ("no login", lambda d: _istep(d, "docker login").update(run="echo skipped"), "never logs in to the registry"),
+    ("the push comes before the check", lambda d: d["jobs"][IMAGE_JOB]["steps"].insert(3, d["jobs"][IMAGE_JOB]["steps"].pop(-2)), "pushes before it has"),
+    ("the login comes before the check", lambda d: d["jobs"][IMAGE_JOB]["steps"].insert(5, d["jobs"][IMAGE_JOB]["steps"].pop(6)), "logs in before it has checked the image"),
+    ("no push", lambda d: _istep(d, "docker push").update(run="echo skipped"), "never pushes the image"),
+    ("no concurrency group", lambda d: d["jobs"][IMAGE_JOB].pop("concurrency"), "must run one at a time across release runs"),
+    ("the group cancels a running image job", lambda d: d["jobs"][IMAGE_JOB]["concurrency"].update({"cancel-in-progress": True}), "must run one at a time across release runs"),
+    ("another group name", lambda d: d["jobs"][IMAGE_JOB]["concurrency"].update({"group": "x"}), "must run one at a time across release runs"),
+    ("one label is gone", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace('--label "org.opencontainers.image.licenses=MIT" \\\n', "")), "must label the image"),
+    ("the license label says another license", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("licenses=MIT", "licenses=GPL")), "must label the image"),
+    ("the version label is the tag", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("image.version=${VERSION}", "image.version=latest")), "must label the image"),
+    ("the MCP check searches for a word", lambda d: _istep(d, "--entrypoint id").update(run=_istep(d, "--entrypoint id")["run"].replace("python3 -", "grep -q scan_text; python3 -")), "not search the output for a word"),
+    ("a docker run is compared inside a test", lambda d: _istep(d, "--entrypoint id").update(run=_istep(d, "--entrypoint id")["run"].replace('reported="$(docker run --rm "${IMAGE}:${VERSION}" --version)" || { echo "::error::the image did not run its version command"; exit 1; }\n[ "$reported"', '[ "$(docker run --rm "${IMAGE}:${VERSION}" --version)"')), "hides a failed run"),
+    ("latest moves for every tag", lambda d: _istep(d, "docker push").update(run=_istep(d, "docker push")["run"].replace('if [ "$move_latest" = yes ]', 'if true')), "moves latest without asking"),
+    ("latest is pushed before the question", lambda d: _istep(d, "docker push").update(run='docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"\ndocker push "${IMAGE}:latest"\n' + _istep(d, "docker push")["run"]), "moves latest without asking"),
+    ("a push of another name", lambda d: _istep(d, "docker push").update(run=_istep(d, "docker push")["run"] + '\ndocker push docker.io/x/y:1'), "pushes something other than"),
+    ("a step does not stop on an error", lambda d: _istep(d, "docker build").update(run=_istep(d, "docker build")["run"].replace("set -euo pipefail\n", "")), "can pass when a command fails"),
+    ("a result is swallowed", lambda d: _istep(d, "docker push").update(run=_istep(d, "docker push")["run"] + "\ndocker push x || true"), "can pass when a command fails"),
+    ("the annotation step is removed", lambda d: d["jobs"][IMAGE_JOB]["steps"].pop(), "must end with a step"),
+    ("the annotation step runs on success only", lambda d: d["jobs"][IMAGE_JOB]["steps"][-1].update({"if": "success()"}), "must end with a step"),
+    ("a step runs after a failure", lambda d: _istep(d, "docker push").update({"if": "always()"}), "own failure condition"),
+])
+def test_each_guard_of_the_image_job_has_a_control_that_names_it(name, fn, needle):
+    problems = _iproblems(fn)
+    assert any(needle in p for p in problems), (name, problems)
+
+
+@pytest.mark.parametrize("name,old,new,needle", [
+    ("the base is pinned by a tag only", "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016", "python:3.12-slim", "pinned by digest"),
+    ("the base digest is short", "@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016", "@sha256:5b5fe805", "pinned by digest"),
+    ("pip does not check hashes", "--require-hashes ", "", "hash-checking mode"),
+    ("the package is named on the command line", "pip install --require-hashes -r /tmp/requirements.txt", "pip install --require-hashes sunglasses", "hash-checked requirements file"),
+    ("the user is root", "USER sunglasses", "USER root", "not root"),
+    ("the entrypoint is another command", 'ENTRYPOINT ["sunglasses"]', 'ENTRYPOINT ["python"]', 'must be ["sunglasses"]'),
+    ("a source tree is copied in", "COPY requirements.txt /tmp/requirements.txt", "COPY . /src\nCOPY requirements.txt /tmp/requirements.txt", "nothing but requirements.txt"),
+])
+def test_each_guard_of_the_release_dockerfile_has_a_control_that_names_it(name, old, new, needle):
+    assert any(needle in p for p in _dproblems(old, new)), (name, _dproblems(old, new))
+
+
+def test_the_unmutated_document_is_the_control_for_the_image_rules():
+    assert check_image(copy.deepcopy(load())) == [] and check_dockerfile(DOCKERFILE.read_text()) == []
+
+
+# ── the check and the push of the image job, run for real with a stand-in for docker, curl and sleep ──
+import json
+import os
+import stat
+import subprocess
+
+_DOCKER_STUB = """#!/bin/bash
+echo "$*" >> "$STUB_LOG"
+case "$*" in
+  *"--entrypoint id"*) printf '%s\\n' "$STUB_UID_OUT"; exit "${STUB_UID_RC:-0}";;
+  *"-i --rm"*) cat > /dev/null; [ -n "${STUB_MCP_FILE:-}" ] && cat "$STUB_MCP_FILE"; exit "${STUB_MCP_RC:-0}";;
+  *"--version"*) printf '%s\\n' "$STUB_VERSION_OUT"; exit "${STUB_VERSION_RC:-0}";;
+  inspect*) echo "ghcr.io/sunglasses-dev/sunglasses@sha256:abc";;
+  *) exit "${STUB_PUSH_RC:-0}";;
+esac
+"""
+_CURL_STUB = """#!/bin/bash
+echo "curl $*" >> "$STUB_LOG"
+[ "${STUB_CURL_RC:-0}" = 0 ] || exit "$STUB_CURL_RC"
+if [ -n "${STUB_PYPI_SEQ:-}" ] && [ -s "$STUB_PYPI_SEQ" ]; then
+  v="$(head -1 "$STUB_PYPI_SEQ")"; tail -n +2 "$STUB_PYPI_SEQ" > "$STUB_PYPI_SEQ.tmp"; mv "$STUB_PYPI_SEQ.tmp" "$STUB_PYPI_SEQ"
+  printf '{"info": {"version": "%s"}}' "$v"
+else
+  cat "$STUB_PYPI_FILE"
+fi
+"""
+_SLEEP_STUB = "#!/bin/bash\nexit 0\n"
+
+GOOD_REPLIES = (json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05"}}) + "\n"
+                + json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text"}, {"name": "scan_file"}]}}) + "\n")
+
+
+def _run_image_step(tmp_path, needle, **env):
+    script = _istep(load(), needle)["run"]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name, body in (("docker", _DOCKER_STUB), ("curl", _CURL_STUB), ("sleep", _SLEEP_STUB)):
+        f = bin_dir / name
+        f.write_text(body)
+        f.chmod(f.stat().st_mode | stat.S_IEXEC)
+    (tmp_path / "step.sh").write_text(script)
+    log = tmp_path / "calls.log"
+    log.write_text("")
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    mcp = tmp_path / "mcp.out"
+    mcp.write_text(env.pop("mcp", GOOD_REPLIES))
+    pypi = tmp_path / "pypi.json"
+    pypi.write_text(json.dumps({"info": {"version": env.pop("newest", "0.6.37")}}))
+    sequence = env.pop("sequence", None)
+    seq = tmp_path / "pypi.seq"
+    if sequence:
+        seq.write_text("".join(v + "\n" for v in sequence))
+        env["STUB_PYPI_SEQ"] = str(seq)
+    full = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_REF_NAME": "v0.6.37", "IMAGE": "ghcr.io/sunglasses-dev/sunglasses",
+            "GITHUB_STEP_SUMMARY": str(summary), "STUB_LOG": str(log), "STUB_MCP_FILE": str(mcp), "STUB_PYPI_FILE": str(pypi),
+            "STUB_VERSION_OUT": "sunglasses 0.6.37", "STUB_UID_OUT": "10001"}
+    full.update({k: str(v) for k, v in env.items()})
+    done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(tmp_path / "step.sh")], env=full, capture_output=True, text=True, timeout=60)
+    return done, log.read_text(), summary.read_text()
+
+
+def _replies(*messages):
+    return "".join(json.dumps(m) + "\n" for m in messages)
+
+
+_R1 = {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05"}}
+_R2 = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text"}]}}
+
+
+@pytest.mark.parametrize("name,env,passes", [
+    ("everything is right", {}, True),
+    ("the version command fails but prints the right version", {"STUB_VERSION_RC": 1}, False),
+    ("the version is another one", {"STUB_VERSION_OUT": "sunglasses 0.6.36"}, False),
+    ("the user command fails but prints the right id", {"STUB_UID_RC": 1}, False),
+    ("the image runs as root", {"STUB_UID_OUT": "0"}, False),
+    ("the MCP command fails but printed good replies", {"STUB_MCP_RC": 1}, False),
+    ("the tool list holds the word in an error reply", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "scan_text unavailable"}})}, False),
+    ("the tool list is empty", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": []}})}, False),
+    ("only the tool list answers", {"mcp": _replies(_R2)}, False),
+    ("the handshake answers with an error", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": "no"}}, _R2)}, False),
+    ("the tool is named something longer", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "scan_text_extra"}]}})}, False),
+    ("the replies are not JSON", {"mcp": "scan_text\n"}, False),
+    ("an error reply comes first and a good one after it, for the same id", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "scan_text unavailable"}}, _R2)}, False),
+    ("the same id is answered twice with good replies", {"mcp": _replies(_R1, _R2, _R2)}, False),
+    ("the replies come in the other order", {"mcp": _replies(_R2, _R1)}, True),
+    ("neither reply carries the JSON-RPC version", {"mcp": _replies({"id": 1, "result": {}}, {"id": 2, "result": {"tools": [{"name": "scan_text"}]}})}, False),
+    ("the second reply has no JSON-RPC version", {"mcp": _replies(_R1, {"id": 2, "result": {"tools": [{"name": "scan_text"}]}})}, False),
+    ("the first reply holds an empty result", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "result": {}}, _R2)}, False),
+    ("the protocol version is empty", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": ""}}, _R2)}, False),
+    ("the protocol version is a number", {"mcp": _replies({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 20241105}}, _R2)}, False),
+    ("a notification between the replies", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "method": "notifications/message", "params": {}}, _R2)}, True),
+    ("the tool name is in a description only", {"mcp": _replies(_R1, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "other", "description": "scan_text"}]}})}, False),
+])
+def test_the_check_before_the_push_passes_only_on_a_clean_image(tmp_path, name, env, passes):
+    done, calls, _ = _run_image_step(tmp_path, "--entrypoint id", **env)
+    assert (done.returncode == 0) is passes, (name, done.returncode, done.stdout, done.stderr)
+    if not passes:
+        assert "::error::" in done.stdout, (name, done.stdout)
+
+
+def expected_reads(env, newest):
+    """How many times the step asks PyPI: once when the first answer decides, up to five while PyPI still names an older release."""
+    if env.get("STUB_CURL_RC"):
+        return 1
+    answers = env.get("sequence") or [newest] * 5
+    for n, version in enumerate(answers[:5], start=1):
+        if tuple(map(int, version.split("."))) >= (0, 6, 37):
+            return n
+    return 5
+
+
+@pytest.mark.parametrize("name,newest,env,pushes,moves_latest,passes", [
+    ("this tag is the newest release", "0.6.37", {}, ["0.6.37"], True, True),
+    ("a newer release exists, an old tag is run again", "0.6.38", {}, ["0.6.37"], False, True),
+    ("PyPI cannot be read", "0.6.37", {"STUB_CURL_RC": 22}, [], False, False),
+    ("PyPI keeps naming an older release", "0.6.36", {}, [], False, False),
+    ("the first push fails", "0.6.37", {"STUB_PUSH_RC": 1}, ["0.6.37"], False, False),
+    ("one stale answer, then this release", "0.6.37", {"sequence": ["0.6.36", "0.6.37"]}, ["0.6.37"], True, True),
+    ("four stale answers, then this release", "0.6.37", {"sequence": ["0.6.36"] * 4 + ["0.6.37"]}, ["0.6.37"], True, True),
+    ("one stale answer, then a newer release", "0.6.37", {"sequence": ["0.6.36", "0.6.38"]}, ["0.6.37"], False, True),
+])
+def test_latest_moves_only_when_the_tag_is_pypis_newest_release(tmp_path, name, newest, env, pushes, moves_latest, passes):
+    done, calls, summary = _run_image_step(tmp_path, "docker push", newest=newest, **env)
+    assert (done.returncode == 0) is passes, (name, done.returncode, done.stdout, done.stderr)
+    reads = sum(1 for l in calls.splitlines() if l.startswith("curl "))
+    assert reads == expected_reads(env, newest), (name, reads, calls)
+    pushed = [l.split(":")[-1] for l in calls.splitlines() if l.startswith("push ")]
+    assert pushed == pushes + (["latest"] if moves_latest else []), (name, calls)
+    assert ("tag " in calls) is moves_latest, (name, calls)
+    if passes and not moves_latest:
+        assert "latest was not moved" in summary, summary
+    if passes and moves_latest:
+        assert "as 0.6.37 and latest" in summary, summary
