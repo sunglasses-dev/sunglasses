@@ -24,7 +24,7 @@ if _pkg_dir not in sys.path:
     sys.path.append(_pkg_dir)   # at the END: the package is already imported, and this must never go ahead of the standard library
 
 from sunglasses import __version__
-from sunglasses.door_mask import mask_document, secret_strings, shown_match
+from sunglasses.door_mask import mask_document, matched_only, secret_strings, shown_match
 from sunglasses import _time_limit
 from sunglasses.engine import SunglassesEngine
 from sunglasses.scanner import SunglassesScanner
@@ -381,7 +381,7 @@ def _tool_scan_text(arguments):
     # The JSON this door hands a model is the same result with a marker in place of a found secret: the server
     # has no option to print the full match, because nothing at the other end of this door is a person reading
     # their own terminal (see door_mask).
-    result_dict = mask_document(result.to_dict(), False, result.logins)
+    result_dict = mask_document(result.to_dict(matched_only=True), False, result.logins)
 
     # Build a human-readable summary + JSON
     # threat_found, not is_clean: a truncated-but-findingless scan must not render
@@ -410,7 +410,7 @@ def _tool_scan_text(arguments):
             summary += f"\n  {i}. [{f['severity'].upper()}] {f['name']}"
             if f.get("matched_text"):
                 # This result is read by a model and written to its logs: a secret leaves as its marker only.
-                shown = shown_match(f, f["matched_text"], False, secrets)
+                shown = shown_match(f, matched_only(f)["matched_text"], False, secrets)
                 summary += f' — matched: "{shown[:MAX_SHOWN_CHARS]}"'
         if len(result.findings) > MAX_FINDINGS:
             summary += f"\n  … {len(result.findings) - MAX_FINDINGS} more findings, counted by category below"

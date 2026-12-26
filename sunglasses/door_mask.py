@@ -120,6 +120,31 @@ def shown_match(finding: Any, matched: Any = None, show_secrets: bool = False, s
     return clean_window(matched, secrets)
 
 
+def matched_only(finding: Any) -> Any:
+    """The finding as a door quotes it. A rule with no regex is found by a keyword, and its matched_text is a
+    window: some characters before the keyword and after it, which no rule matched and which can be anything,
+    a password included. The engine keeps the keyword's own words beside the window (matched_words); a door
+    prints those. A secret finding is shown as its marker, made from the full match."""
+    if not isinstance(finding, dict) or "matched_words" not in finding:
+        return finding
+    out = {key: value for key, value in finding.items() if key != "matched_words"}
+    words = finding["matched_words"]
+    if isinstance(words, str) and words and not is_secret_finding(finding):
+        out["matched_text"] = words
+    return out
+
+
+def _whole_windows(doc: Any) -> Any:
+    """The document as it is, without the engine's own matched_words: the same object where it holds none."""
+    if isinstance(doc, dict):
+        out = {key: _whole_windows(value) for key, value in doc.items() if key != "matched_words"}
+        return doc if len(out) == len(doc) and all(out[key] is doc[key] for key in out) else out
+    if isinstance(doc, list):
+        items = [_whole_windows(item) for item in doc]
+        return doc if all(new is old for new, old in zip(items, doc)) else items
+    return doc
+
+
 def _cut_finding(masked: Any, original: Any, secrets: tuple) -> Any:
     """A finding of a document that is not a secret, with its windows cut."""
     if not isinstance(masked, dict) or is_secret_finding(original):
@@ -132,10 +157,12 @@ def _cut_finding(masked: Any, original: Any, secrets: tuple) -> Any:
 
 def mask_document(doc: Any, show_secrets: bool = False, hide: tuple = ()) -> Any:
     """A copy of a JSON document (a scan result, a list of results, a directory report) in which every finding
-    of a secret class shows a mask in matched_text. Everything else is the same object, byte for byte."""
+    of a secret class shows a mask in matched_text, and a keyword finding shows its matched words in place of
+    the window around them. Everything else is the same object, byte for byte."""
     if show_secrets:
-        return doc
+        return _whole_windows(doc)
     if isinstance(doc, dict):
+        doc = matched_only(doc)
         out = {}
         # The findings listed side by side in one document are one scan: a secret among them cuts the windows of
         # the others (a window of a neighbouring finding can hold the start or the end of the key).

@@ -55,7 +55,7 @@ import urllib.parse
 import urllib.request
 
 from . import __version__
-from .door_mask import secret_strings, shown_match
+from .door_mask import matched_only, secret_strings, shown_match
 
 ENVELOPE_SCHEMA = "sg-report/1"
 TOKEN_ENV = "SUNGLASSES_REPORT_TOKEN"
@@ -111,7 +111,7 @@ def _plain_value(value):
 def _project_finding(finding, include_text, secrets=()):
     out = {key: finding[key] for key in _FINDING_FIELDS
            if key in finding and _plain_value(finding[key])}
-    text = finding.get("matched_text")
+    text = matched_only(finding).get("matched_text")
     if isinstance(text, str):
         # A report file leaves the machine: the words go in only when asked for, and a secret goes in as the mask.
         out["matched_text"] = shown_match(finding, text, False, secrets) if include_text else _digest(text)

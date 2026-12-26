@@ -92,7 +92,7 @@ def _build_tool_class():
         def _run(self, text: str, channel: str = "message", **kwargs) -> str:
             """Scan text and return JSON results."""
             result = self._scanner.scan_text(text, channel=channel)
-            output = result.to_dict()
+            output = result.to_dict(matched_only=True)
             output["is_clean"] = result.is_clean
             output["summary"] = result.summary()
             # The result is read by a model: a secret shows as a mask (see door_mask).
