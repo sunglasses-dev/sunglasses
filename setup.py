@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="sunglasses",
-    version="0.6.37",
+    version="0.6.38",
     description="The input firewall for AI agents. The scanner runs on your machine. MIT.",
     long_description=open("README.md").read(),
     long_description_content_type="text/markdown",

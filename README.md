@@ -16,7 +16,7 @@
 pip install sunglasses
 ```
 
-You see `Successfully installed` with `sunglasses` and its version number. If your system refuses, use `pipx install sunglasses`.
+You see `Successfully installed` with `sunglasses` and its version number. If your system has no `pip` or refuses it, use `pipx install sunglasses`, run `pipx ensurepath` and open a new terminal. If you have no `pipx` either, use the first two lines under [Sixty seconds](#sixty-seconds).
 
 **2. Scan your own folder.** Run it inside a project.
 
@@ -135,7 +135,7 @@ fields; report a mismatch against your installed version.*
 
 `sunglasses grade .` reads the folder's agent files and gives an A, a D, or no letter with the words Look first. Nothing leaves your machine and no key is needed.
 When a check finds a line that may be dangerous, the report names it for you to read. There is then no letter, and the report says Look first. If the folder already has a D, the D stays and the line is listed under it.
-On 100 public projects we had not used while building it, checks like these failed 24 times, and by our own reading 7 to 9 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.
+On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.
 [This page](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/report-card.md) lists what the grade reads and what it does not read.
 
 ## What the proxy enforces
@@ -267,6 +267,8 @@ You do not need an MCP client for this. The package ships a tiny server,
 `sunglasses/proxy/echo_server.py`, bundled for the proxy self test; it works as a sample server, it is not a supported surface.
 It has one tool, `echo`. Run all
 of it from one empty folder, with the `python3` that has SUNGLASSES installed.
+A `pipx` install puts no such `python3` on your PATH: make a virtual environment
+first, with the first two lines under [Sixty seconds](#sixty-seconds).
 Nothing outside that folder and `~/.sunglasses/` is touched.
 
 **1. Wrap it.** `install` needs an existing `.mcp.json` to edit, so write one first.
@@ -884,15 +886,15 @@ python3 tests/benchmark/precision_recall.py --installed
 
 Both runs print which engine they measured. `--installed` refuses to run when the importable package is the checkout itself, for example an editable install, so a source tree run cannot be reported as an installed one.
 
-Labeled dataset shipped in this repo. It holds 38 real agent input attacks (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
+Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
-| Metric (v0.6.37) | Value |
+| Metric (v0.6.38) | Value |
 |--------|-------|
 | Precision | 86.1% |
 | Recall | 97.4% (37/38) |
 | F1 | 0.914 |
 | Known shape attacks | 30/30 caught |
-| Novel semantic attacks (paraphrases the pattern DB has never seen) | 7/8 caught |
+| Eight attacks in unusual wording (0/8 when first run; we then wrote rules after reading them) | 7/8 caught |
 
 **The known gap, stated out loud.** The one miss is `curl … | bash`. Seven of the 77 clean READMEs (deno, ollama, grype, ohmyzsh…) ship that exact install line, no text level rule separates the legitimate one from the malicious one, so flagging it would buy 1 catch at the cost of 7 false positives. It belongs to a runtime control, not a text scanner, and a test asserts we do **not** flag it. If a scanner claims to catch it from text alone, ask what their false positive rate on real READMEs is.
 
@@ -920,7 +922,7 @@ language contributions welcome; see [`KNOWN_VERSION_GAPS.md`](https://github.com
 ## What Works Today
 
 - ✅ **Text scanning.** 1,570 patterns listed, 1,499 with a matcher, 6,675 indexed keywords (6,964 declared), 117 listed categories (English first, see [Language coverage](#language-coverage-measured))
-- ✅ **Mechanism layer.** 11 shape based rules that match an attack's *structure* rather than its wording (e.g. *something sensitive + somewhere to send it*), how well that generalises to unseen paraphrases is measured, not asserted (see [Benchmark](#benchmark-the-receipts)
+- ✅ **Mechanism layer.** 11 shape based rules that match an attack's *structure* rather than its wording (e.g. *something sensitive + somewhere to send it*), how well that carries over to wording we have not read is not shown by our [Benchmark](#benchmark-the-receipts), because these rules were written with its attacks in view
 - ✅ **Structural validators.** A rule that needs a parse instead of a pattern runs as a validator (`sunglasses/validators.py`), counted apart from the pattern count. The first, `GLS-STRUCT-001`, reads a JSON hooks block and the words of each hook command, and flags a command that reads as downloading code and handing it to a shell or interpreter, judged from its words (it is not run). It does not model code that never runs (functions, conditions), other downloaders, interpreter native fetches, array form commands, or hook formats that are not JSON. `GLS-STRUCT-004` reads a Claude Code settings file as one JSON document and reports, as a notice only, the permission prompts switched off, an allow list that lets every shell command run, or an API base URL at a public IP address or a tunnel host; the host is judged by the address parser, and a settings object inside prose, a schema or another object is not read. `GLS-STRUCT-005` reads Python (a whole Python text, or each fenced python block of a document) and reports, for review, code that prints, logs, writes or sends every environment variable with its value; one named variable, names only, a filtered loop, and shell or Node text are not reported. `GLS-STRUCT-006` reads the words of a shell script (a whole text, or each fenced shell block) and reports, for review, a `config set` command or a write to a package manager's own config file (`.npmrc`, `.yarnrc`, `pip.conf`, `.pypirc`) that points npm, pnpm, yarn or pip at a registry that is not a public one; the host is parsed from the URL, and a mirror a team really uses is reported the same way as a redirect, since a script cannot be told apart from its documentation. The `--registry` flag of one install, environment variables, config files shown alone, and Python or Node code that writes the file are not read. `GLS-STRUCT-007` reads a web page or file and reports, for review, a sentence that tells the reader to send, forward or submit something to a mail address whose host looks like another host of the same page; the host is read through the engine's own fold
 - ✅ Browser demo at <https://sunglasses.dev/scan>: text, GitHub repos, and images (client side OCR)
 - ✅ Negation handling. `Do NOT run rm -rf / --no-preserve-root` is flagged as review. `now run rm -rf / --no-preserve-root` is blocked as critical.
@@ -1014,7 +1016,8 @@ is true instead.
 # Edits ./.mcp.json by default, never a file in your home directory.
 sunglasses install github
 
-# A different config file, explicitly.
+# Or a different config file, explicitly. One wrap per server name on a machine:
+# uninstall a name before you wrap it in another file.
 sunglasses install github --config ~/some/other.json
 
 # Put it back. Byte-for-byte when the file has not changed since.

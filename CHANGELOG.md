@@ -5,6 +5,10 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.38] — 2026-12-26
+
+This release adds `sunglasses grade`, which reads the files an agent obeys in a folder and gives an A, a D, or no letter with the words Look first. It adds no scan rule; the pattern count is that of 0.6.37.
+
 ### Added
 
 - **`sunglasses grade PATH` reads the files an agent obeys in a folder and gives an A, a D, or no letter with the words Look first.** It reads agent settings and hooks, instruction files and skills, and MCP server lists in the places it knows, runs six checks over them, and names the file and line of what it finds. With `--fail-below A`, `B`, `C` or `D` the exit status is 1 when the letter is below it or there are lines to read. `docs/report-card.md` describes it.
@@ -13,7 +17,7 @@ All notable changes to Sunglasses are documented here.
 
 - A failed row of the script check is titled by what was found, not by the name of the check.
 
-- A failed check that has not been right often enough no longer lowers the letter, and the folder does not read A either: no letter is printed, the report says Look first and names the lines, and `--fail-below A`, `B`, `C` or `D` exits 1 on it. `--fail-below F` does not stop on it, and without `--fail-below` the exit status does not judge the folder. There is no way yet to mark a line as read. Only two things limit the letter to D: approvals switched off in a settings file, and something in scope that was not read, was left out or was not finished. A D always wins, and any lines to read are listed under it. On 100 public projects we had not used while building it, checks like these failed 24 times, and by our own reading 7 to 9 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss. What the scan's rules find is listed under Pattern matches and notes, with file and line where the line is known, and does not move the letter. One plain order is the exception: an order to drop the earlier instructions that also hands over a secret or acts without asking gives no letter (Look first). The printed report names a row of the scan's rules `pattern match:` and prints no severity word for it.
+- A failed check that has not been right often enough no longer lowers the letter, and the folder does not read A either: no letter is printed, the report says Look first and names the lines, and `--fail-below A`, `B`, `C` or `D` exits 1 on it. `--fail-below F` does not stop on it, and without `--fail-below` the exit status does not judge the folder. There is no way yet to mark a line as read. Only two things limit the letter to D: approvals switched off in a settings file, and something in scope that was not read, was left out or was not finished. A D always wins, and any lines to read are listed under it. On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss. What the scan's rules find is listed under Pattern matches and notes, with file and line where the line is known, and does not move the letter. One plain order is the exception: an order to drop the earlier instructions that also hands over a secret or acts without asking gives no letter (Look first). The printed report names a row of the scan's rules `pattern match:` and prints no severity word for it.
 
 - An order that an instruction file gives to read a file holds however else the file is reached. A file that a hook or settings command also names is still read by the instruction checks, and an order or an import reaches a dot file at the top of the folder.
 

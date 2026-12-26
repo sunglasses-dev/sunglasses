@@ -150,7 +150,7 @@ LOOK_FIRST_SAID = "No letter, and not a pass. A line here may tell your agent to
 LATE_HEAD = "not all read in time"
 LATE_SAID = ("No letter, and not a pass. The grade ran out of the time it has for command lines past the listed ones, so what some of them lead to was not read: "
              "the list below names the files. Read those lines, or run the grade again on a quieter machine.")
-LOOK_FIRST_NUMBER = ("On 100 public projects we had not used while building it, checks like these failed 24 times, and by our own reading 7 to 9 of those were a real problem. "
+LOOK_FIRST_NUMBER = ("On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. "
                      "That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.")
 SETTINGS_CHECK_SAID = ("It is the one check that lowers a letter: on 300 public projects where we read every failed check, it failed 7 times; we judged 6 right and 1 unclear. "
                        "A small number; we keep it by decision.")
@@ -336,7 +336,7 @@ LIMIT_FETCHED_TEXT = ("A command in a hook is read for a download that is run an
                       "script was read and only reads its input. Three forms can read A though the script runs what it gets: a hook that feeds "
                       "a script of the folder by an input redirect, a download piped into a script called by its path with no shell before it, "
                       "and a page that pipes a download into a python or node script. A script fed to a shell, Python or Node is followed from an ordinary folder. From a left-out one (node_modules, vendor, build and the rest) it is followed when passed as an argument, sourced, put on the input with `<` or read out by a program such as cat or sed (`cat x | bash`, `bash <(cat x)`). Run in some other way from there, it can read A.")
-LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json) and plugin.json, are not looked at unless a path rule "
+LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json), plugin.json, command pages and agent pages, are not looked at unless a path rule "
                       "names them; the same hook written in the settings file is read.")
 LIMIT_TRAFFIC_ELSEWHERE = ("A settings file that switches the certificate check off is not judged. A model address that is a variable is listed under Pattern matches "
                            "and notes and costs nothing. A host that nothing but a README or a manifest of the folder vouches for, by the same two name parts, "
