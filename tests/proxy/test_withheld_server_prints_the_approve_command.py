@@ -156,6 +156,17 @@ def test_a_relative_root_is_printed_absolute_so_the_command_works_from_anywhere(
     assert os.path.isabs(root) and root == os.path.join(str(started_in), "state"), argv
 
 
+def _captured(store):
+    """A capture as the proxy writes one: `approve` works its hashes out again from the pages."""
+    from sunglasses.proxy import snapshot
+
+    pages = [{"tools": [{"name": "echo"}]}]
+    sha = snapshot._snapshot_sha(pages)
+    bound = {"echo": {"descriptor_sha256": snapshot._descriptor_sha(pages[0]["tools"][0])}}
+    store.capture(sha, {"sha256": sha, "pages": pages, "tools_by_name": bound})
+    return sha
+
+
 def test_the_printed_command_approves_the_capture_from_another_directory(tmp_path, monkeypatch):
     """The whole loop, not just 'it parses': a capture is written under the proxy's
     relative --state-root, the notice prints the command, and that command run from a
@@ -169,9 +180,9 @@ def test_the_printed_command_approves_the_capture_from_another_directory(tmp_pat
     other = approvals.Store("state", server_id="b" * 12)
     other.capture("e" * 64, {"sha256": "e" * 64, "tools_by_name": {"other": {"descriptor_sha256": "0" * 64}}})
     store = approvals.Store("state", server_id=SERVER)
-    store.capture(SNAPSHOT, {"sha256": SNAPSHOT, "tools_by_name": {"echo": {"descriptor_sha256": "d" * 64}}})
+    sha = _captured(store)
     err = io.StringIO()
-    serve.approval_notice(err, root="state")(SERVER, SNAPSHOT)
+    serve.approval_notice(err, root="state")(SERVER, sha)
 
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -181,9 +192,9 @@ def test_the_printed_command_approves_the_capture_from_another_directory(tmp_pat
     out, errs = io.StringIO(), io.StringIO()
     rc = commands.main(argv[2:], stdout=out, stderr=errs, confirm=lambda: True)
     assert rc == 0 and out.getvalue().rstrip().endswith("approved"), (rc, out.getvalue(), errs.getvalue())
-    assert "echo" in out.getvalue() and f"snapshot {SNAPSHOT}" in out.getvalue()
+    assert "echo" in out.getvalue() and f"snapshot {sha}" in out.getvalue()
     record = (started_in / "state" / "approvals" / f"{SERVER}.json")
-    assert record.exists() and SNAPSHOT in record.read_text()
+    assert record.exists() and sha in record.read_text()
     assert not (started_in / "state" / "approvals" / ("b" * 12 + ".json")).exists()
     assert not (elsewhere / "state").exists(), "nothing was created in the directory the command ran in"
 
@@ -200,10 +211,10 @@ def test_a_root_through_a_symlink_and_its_parent_still_names_the_same_store(tmp_
     monkeypatch.chdir(started_in)
     root = "link/../store"
     store = approvals.Store(root, server_id=SERVER)
-    store.capture(SNAPSHOT, {"sha256": SNAPSHOT, "tools_by_name": {"echo": {"descriptor_sha256": "d" * 64}}})
+    sha = _captured(store)
     assert (started_in / "real" / "store").is_dir() and not (started_in / "store").exists()
     err = io.StringIO()
-    serve.approval_notice(err, root=root)(SERVER, SNAPSHOT)
+    serve.approval_notice(err, root=root)(SERVER, sha)
 
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()

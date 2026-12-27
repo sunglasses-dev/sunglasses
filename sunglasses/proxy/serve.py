@@ -185,6 +185,26 @@ def approval_notice(stderr, root=None, command_stem=None):
                 + ", ".join(elsewhere)
                 + "; start it from there, or approve this run's capture with the command above\n")
         stderr.flush()
+
+    def changed(server_id, snapshot_sha256):
+        refused = "sunglasses proxy: this server changed what it offers since your yes, and its calls are refused. "
+        if snapshot_sha256 is None:
+            # It may only have said so: no other words are stored yet.
+            stderr.write("sunglasses proxy: this server says its tools changed, and its calls are refused until it "
+                         "is restarted. Restart it from your app: if what it offers did change, it then prints the "
+                         "command that shows what changed\n")
+        else:
+            if unsafe:
+                where = " (add the --state-root this proxy was started with: its name is not printed)"
+            elif unresolved:
+                where = " (add the --state-root this proxy was started with: its folder can no longer be read)"
+            else:
+                where = f" --state-root {shlex.quote(shown)}" if shown else ""
+            stderr.write(refused + "To see what changed and answer, at a terminal run: sunglasses proxy approve "
+                         f"{server_id} --snapshot {snapshot_sha256}{where}\n")
+        stderr.flush()
+
+    notice.changed = changed
     return notice
 
 
@@ -204,6 +224,7 @@ def build_route(*, session, log, upstream_argv, upstream_write, client_write,
     stem = _command_stem(upstream_argv)
     if store is None:
         store = approvals.Store(state_root(root), server_id=identity, command_stem=stem)
+    store.server_info = lambda: getattr(session, "server_info", None)
     # contract row 2.6's channel. Without it the route refuses a tools/list rather than
     # forwarding it, which is correct but useless: this is what lets the proxy
     # run its own list and therefore what lets a human ever approve a server.

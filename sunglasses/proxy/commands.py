@@ -25,7 +25,8 @@ import sys
 
 USAGE = """usage:
   sunglasses proxy -- <server command> [args...]   run the mediator
-  sunglasses proxy approve <server-id> --snapshot SHA [--state-root PATH]
+  sunglasses proxy approve <server-id> --snapshot SHA [--state-root PATH] [--full]
+      shows each tool's description at a terminal; --full shows every one of them whole
 (`python -m sunglasses.proxy` takes the same arguments and is the same program.)
 """
 
@@ -109,6 +110,10 @@ def _options(argv):
             options[token[2:]] = argv[index + 1]
             index += 2
             continue
+        if token == "--full":
+            options["full"] = True
+            index += 1
+            continue
         positional.append(token)
         index += 1
     options["wrapped"] = wrapped
@@ -140,7 +145,7 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
     import json
     import pathlib
 
-    from . import approvals
+    from . import approvals, approve_view
     from .serve import state_root
 
     snapshot = options.get("snapshot")
@@ -175,16 +180,85 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
 
     stored = json.loads(capture.read_text())
     tools = stored.get("tools_by_name") or {}
+    # Nothing is approved that cannot be shown. An approval that already stands is not touched.
+    if tools and not stored.get("pages"):
+        stderr.write("not approved: this capture holds no text; start the server through the proxy once "
+                     "more and approve the capture that run prints\n")
+        return EXIT_FAULT
+    if "pages" in stored and not approve_view.bound_is_shown(stored, snapshot):
+        stderr.write("not approved: the descriptions in this capture are not the ones the approval would "
+                     "bind, so the stored file is not the one the proxy wrote. Start the server through the "
+                     "proxy again and approve the capture that run prints\n")
+        return EXIT_FAULT
     stdout.write(f"server {server_id}\nsnapshot {snapshot}\n")
     folder = approvals.folder_text(stored.get("folder"))
     stdout.write(f"approval bound to folder {folder}; to use another folder, start the proxy "
                  f"from it and approve the capture that run prints\n")
-    stdout.write(f"{len(tools)} tool(s) in this capture\n")
-    for tool_name in sorted(tools):
+    # The descriptions are text a server chose. They are printed only where a person is asked: an
+    # agent that runs this command in a pipe gets names and digests, as before, and a refusal.
+    person = confirm is not None or _at_a_terminal(stdout)
+    full = bool(options.get("full"))
+    if person:
+        for line in approve_view.server_lines(stored.get("server_info")):
+            stdout.write(line + "\n")
+    record, unusable = store._record_or_reason()
+    earlier = None if unusable or record is None else record
+    since = ""                               # what changed since the yes, when this is not the first one
+    new_tools = set()                        # the tools the last yes did not cover
+    if earlier is not None and earlier.get("snapshot_sha256") != snapshot:
+        new, changed, gone = approvals.differences(earlier["tools"], tools)
+        since = f"{len(changed)} tool(s) changed, {len(new)} new, {len(gone)} gone"
+        new_tools = set(new)
+        stdout.write(f"YOU APPROVED THIS SERVER BEFORE, and it changed since: {since}\n")
+        for label, names in (("changed", changed), ("new", new), ("gone", gone)):
+            if names:
+                stdout.write(f"  {label}: " + ", ".join(_shown_text(n) for n in names) + "\n")
+        if not (new or changed or gone):
+            stdout.write("  the tools are the same; the list they came in differs\n")
+        if person and changed:
+            sha = earlier["snapshot_sha256"]
+            old = approvals._capture_of(store.captures / f"{server_id}.{sha}.json")
+            if old and old.get("pages") and approve_view.bound_is_shown(old, sha):
+                for tool_name in changed:
+                    stdout.write(f"  {_shown_text(tool_name)}\n")
+                    stdout.write("".join(line + "\n" for line in
+                                         approve_view.since_lines(old["pages"], stored.get("pages"), tool_name)))
+            else:
+                stdout.write("  the old words are not kept, so only which tools changed is shown\n")
+    rows = approve_view.gather(stored.get("pages"), tools, full)
+    marked = sum(1 for row in rows if row.why) if person else 0
+    stdout.write(f"{len(tools)} tool(s) in this capture"
+                 + (f", {marked} marked '{approve_view.MARK}'" if marked else "") + "\n")
+    hidden_chars = hidden_tools = 0
+    cut = approve_view.too_long(rows)
+    order = [row.name for row in rows] if person else sorted(tools)
+    by_name = {row.name: row for row in rows}
+    for tool_name in order:
         digest = (tools[tool_name] or {}).get("descriptor_sha256") or "?"
-        stdout.write(f"  {_shown_text(tool_name)}  {_shown_text(str(digest)[:16])}\n")
+        row = by_name.get(tool_name)
+        lead = f"{approve_view.MARK}  " if person and row is not None and row.why else ""
+        if tool_name in new_tools:
+            lead = "NEW  " + lead
+        stdout.write(f"  {lead}{_shown_text(tool_name)}  {_shown_text(str(digest)[:16])}\n")
+        if not person or row is None or not stored.get("pages"):
+            continue
+        said, hidden = approve_view.lines(row, full, cut)
+        stdout.write("".join(line + "\n" for line in said))
+        if hidden:
+            hidden_chars, hidden_tools = hidden_chars + hidden, hidden_tools + 1
+    if not person:
+        stdout.write("descriptions are shown only at an interactive terminal\n")
+    else:
+        for line in approve_view.marked_again(rows, len(tools)):
+            # A pair is a tool's name, written the one way this screen writes names.
+            stdout.write((f"  {_shown_text(line[0])}{line[1]}" if isinstance(line, tuple) else line) + "\n")
+    if hidden_chars:
+        stdout.write(f"NOT SHOWN: {hidden_chars} characters in {hidden_tools} tool(s). "
+                     f"Run the same command with --full to read them.\n")
 
-    answered = confirm() if confirm is not None else _ask(stdout)
+    # A bare 'y' says 'I looked'. Where a part of the text was not on the screen, that would be untrue.
+    withheld = not person and any(row.blocks or row.params for row in rows)
+    answered = confirm() if confirm is not None else _ask(stdout, unseen=bool(hidden_chars) or withheld, since=since)
     if answered is None:
         stderr.write(
             "approving records that a human viewed this capture, and this is "
@@ -192,16 +266,35 @@ def _approve(server_id, options, stdout, stderr, *, confirm=None):
         return EXIT_FAULT
     if not answered:
         stderr.write("not approved\n")
+        if earlier is None:
+            blocked = "nothing from this server is forwarded"
+        elif since:
+            blocked = "calls to this server stay refused while it offers these words; your earlier yes is for the old ones"
+        else:
+            blocked = "your earlier yes for these words still stands"
+        stderr.write(f"{blocked}. To take the server out: sunglasses uninstall <its name> (sunglasses doctor "
+                     f"lists the names), or remove it from your app's config\n")
         return EXIT_FAULT
 
     try:
-        store.approve(snapshot_sha256=snapshot, viewed=True)
+        store.approve(snapshot_sha256=snapshot, viewed=True, shown=stored)
+    except approvals.NotApprovable as refusal:
+        stderr.write(f"not approved: {refusal}\n")
+        return EXIT_FAULT
     except OSError as failure:
         # A record that could not be written is a refusal that
         # says where, never a traceback, and never "approved".
         return _state_fault(stderr, failure, root)
     stdout.write("approved\n")
     return EXIT_OK
+
+
+def _at_a_terminal(stdout):
+    """True when the person who is asked is also the one who reads: both ends are a terminal."""
+    try:
+        return bool(sys.stdin and sys.stdin.isatty() and stdout.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 def _shown_text(value):
@@ -235,13 +328,28 @@ def _state_fault(stderr, failure, root):
     return EXIT_FAULT
 
 
-def _ask(stdout):
+UNREAD = "yes, unread"
+
+
+YES_MEANS = ("yes gives your AI these words and lets its calls to this server through; each call and reply "
+             "is still checked, and new words stop them again")
+
+
+def _ask(stdout, unseen=False, since=""):
     """None when there is no person to ask, which is not the same as no."""
     if not sys.stdin or not sys.stdin.isatty():
         return None
-    stdout.write("approve these descriptors? [y/N] ")
+    # straight over the question: what changed since the last yes, and what this yes means
+    if since:
+        stdout.write(f"since your last yes (above): {since}\n")
+    stdout.write(YES_MEANS + "\n")
+    if unseen:
+        stdout.write(f"you have not seen all of this. Run again with --full, or type '{UNREAD}' to approve: ")
+    else:
+        stdout.write("approve these descriptors? [y/N] ")
     stdout.flush()
-    return sys.stdin.readline().strip().lower() in ("y", "yes")
+    answer = " ".join(sys.stdin.readline().split()).lower()
+    return answer == UNREAD if unseen else answer in ("y", "yes")
 
 
 

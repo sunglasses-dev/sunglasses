@@ -720,6 +720,8 @@ class Route:
         no use for, and empty when a value is missing rather than inventing one:
         a hint naming the wrong snapshot is worse than no hint.
         """
+        if reason == REASON_DESCRIPTOR_CHANGED:
+            self._announce_change()          # our error stream only: the reply is as it was
         if reason != REASON_APPROVAL_REQUIRED:
             return {}
         hint = {}
@@ -756,6 +758,34 @@ class Route:
             del self._noticed[next(iter(self._noticed))]
         try:
             notice(*key)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _announce_change(self):
+        """Tell the operator that the server changed after their yes, once per change.
+
+        With the snapshot the new words are stored under, or with None while they are not
+        stored yet (a change in the middle of a session is stored at the next start).
+        """
+        notice = getattr(self.approval_notice, "changed", None)
+        server_id = getattr(self.approvals, "server_id", None)
+        if notice is None or not isinstance(server_id, str) or not server_id.isalnum():
+            return
+        pending = getattr(self.approvals, "pending_snapshot", None)
+        try:
+            approved = self.approvals.read().get("snapshot_sha256")
+        except Exception:  # noqa: BLE001
+            approved = None
+        if not isinstance(pending, str) or not pending.isalnum() or pending == approved:
+            pending = None
+        key = (server_id, pending, "changed")
+        if key in self._noticed:
+            return
+        self._noticed[key] = None
+        while len(self._noticed) > self.NOTICE_HISTORY:
+            del self._noticed[next(iter(self._noticed))]
+        try:
+            notice(server_id, pending)
         except Exception:  # noqa: BLE001
             pass
 

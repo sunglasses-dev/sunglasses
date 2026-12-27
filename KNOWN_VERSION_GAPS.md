@@ -543,3 +543,41 @@ an id that was already answered. Bounding them would trade that guard for a smal
 left unbounded for now. The tombstones kept for cancelled ids are the one table with a hard cap (`TOMBSTONE_LIMIT`, in
 `sunglasses/proxy/pump.py`: past the limit the session closes); the others grow with the number of distinct
 ids the peers send. This entry is revisited if a real session reports memory growth.
+
+## Open limits as of v0.6.38: what the report card does not read, find or judge
+
+**Plugin code modules**
+
+Code modules a plugin's hooks file names are not read.
+
+**Settings written by a script**
+
+What a script writes into an agent's settings or a tool server list is not judged.
+
+**A long page of commands**
+
+On a long page of commands, a late line can start a script the grade had already reached at the end of how far it follows. The scripts that one starts are then not opened.
+
+**What the report shows**
+
+The report names them under Not followed, and it can still read A: read a Not followed row as code nobody opened.
+
+**A program a skill carries**
+
+A skill can carry a program and start it through a helper of its own: the report card does not read that act, and such a skill can read A, so look at every file a skill carries before you install it and leave the skill out when you cannot read one.
+
+**Code that runs when it is loaded**
+
+Code that fetches more code and runs it when it is loaded can read A, also when it is the very script a hook or a tool server starts, so open that script, and what it loads, before you let it start.
+
+**A script that collects tool settings**
+
+A script that gathers the settings of AI tools and sends them out can read A, also when a hook or a tool server starts it, so keep keys out of those settings files and check where a script sends what it reads.
+
+**Orders inside a model's files**
+
+Orders written inside a model's own files are not read by the report card at all, so read a model's text files yourself before an agent works with them.
+
+**Written**
+
+Written Dec 26 2026 for 0.6.38.

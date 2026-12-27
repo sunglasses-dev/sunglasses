@@ -163,6 +163,14 @@ refused. The client receives a typed JSON RPC error like this one.
 needs, and the refusal is where you get them.** You do not have to look inside
 the state directory to find out what to approve.
 
+At your terminal the approve command shows the name and version the server gives
+itself, each tool's description, and each parameter's, before it asks. A tool whose text orders something (another call, what another of the
+server's tools must do, a file of secrets, keeping something from you) or holds an
+address outside is listed first and marked `read this`. The mark is
+a place to look: a tool without it has not been judged. Descriptions are shown
+whole. When one server's are too long for that, long ones show their start and
+end, a bare `y` no longer approves, and `--full` shows all of it.
+
 `status: not_run` and `inspected_utf8_bytes: 0` describe your client's
 request. It is not forwarded to the server and its arguments are not scanned.
 The proxy does read the server's own tool list first. It fetches every
@@ -179,9 +187,9 @@ approving records that a human viewed this capture, and this is not an
 interactive terminal, so nobody did          # exits 1, nothing is recorded
 ```
 
-It prints the tool names and the first 16 characters of each descriptor
-digest, then asks. It records that someone at an interactive terminal answered
-yes to that list. From a pipe it refuses. Run it at a real terminal and answer
+It prints each tool's name, digest, descriptions and parameter names, then
+asks. It records that someone at an interactive terminal answered yes to what it
+printed. From a pipe it refuses. Run it at a real terminal and answer
 the prompt.
 
 **An approval belongs to one server, not to a tool list.** The snapshot hash
@@ -217,21 +225,11 @@ the rule, the bytes inspected and the rule ids that fired.
   credential rules on `tool_output`. The `api_response` channel runs its own rules
   and the rules declared for `tool_output`. A test pins this wording and the facts
   behind it (see the CHANGELOG entry).
-- **`GLS-SD-010` is line anchored, and that is a limit in every channel.** It
-  matches an assignment at the start of a line, so a `KEY=value` that is
-  indented by any whitespace, or sits inside a JSON string, or sits behind a
-  quote, is not matched **on any channel**, not in a tool result, and not in a
-  file or a message either, which are channels it does declare. Indentation
-  alone is enough, which makes this wider than it sounds, since a config block, a YAML
-  mapping or an indented snippet all miss. Note the assignment's POSITION is
-  what matters and not the quoting of its value. `PASSWORD="hunter2"` at a line
-  start is matched, `"PASSWORD=hunter2"` is not. When the value is in a known credential format the
-  `GLS-SD-001` family still catches it everywhere (`GLS-SD-001` on file,
-  message and web content, `GLS-SD-001-API` in a tool result), so what is
-  actually uncovered is an assignment whose value has no recognisable shape
-  (a password, a DSN, an internal token) once it is embedded. Closing it needs
-  a different anchor, which is a new rule with its own fixtures rather than a
-  channel added to this one.
+- **`GLS-SD-010` reads a few common names for a secret, at the start of a line only, and that is a
+  limit in every channel.** A value in a known credential format is read by the `GLS-SD-001` family:
+  `GLS-SD-001` on file, message and web content, `GLS-SD-001-API` in a tool result.
+- **What is not covered: a value with no recognisable shape** (a password, a DSN, an internal token).
+  It is caught only when it is written in a few common ways, so do not rely on the proxy to stop one.
 - **A tool call in which the scan reports a credential does not reach the server.** Verified by reading
   the receiving server's own input, not by asking the proxy.
 - **A benign call passes.** `tools/list` returns the real list and a benign
@@ -888,7 +886,7 @@ Both runs print which engine they measured. `--installed` refuses to run when th
 
 Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
-| Metric (v0.6.38) | Value |
+| Metric (v0.6.39) | Value |
 |--------|-------|
 | Precision | 86.1% |
 | Recall | 97.4% (37/38) |

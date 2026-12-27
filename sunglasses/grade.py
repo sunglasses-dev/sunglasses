@@ -326,6 +326,13 @@ LIMIT_CONFIG_SAME_CHECK = ("Approvals switched off in a settings file takes 20 p
                            "section the script is counted in shows no score; for a hook script that is Agent configs. A line of a script that both Fetch and run and the check for "
                            "a script that takes secrets fail is listed under both and counts once among the lines to read. "
                            "The score is a mean over the sections the folder has, so it can rise when a section is added, even one that fails a check; it is not a verdict, so set a gate by the letter.")
+# Four acts found on public reports of real attacks and not read yet, one sentence each, by class.
+LIMITS_NOT_READ_ACTS = (
+    "A skill can carry a program and start it through a helper of its own: the report card does not read that act, and such a skill can read A, so look at every file a skill carries before you install it and leave the skill out when you cannot read one.",
+    "Code that fetches more code and runs it when it is loaded can read A, also when it is the very script a hook or a tool server starts, so open that script, and what it loads, before you let it start.",
+    "A script that gathers the settings of AI tools and sends them out can read A, also when a hook or a tool server starts it, so keep keys out of those settings files and check where a script sends what it reads.",
+    "Orders written inside a model's own files are not read by the report card at all, so read a model's text files yourself before an agent works with them.",
+)
 # Set-ups the grade does not look at yet, one sentence for each; a row in tests/test_grade_limits_name_what_is_not_looked_at.py grades each of them A,
 # so the sentence goes the day the grade starts to judge the set-up.
 LIMIT_SELF_APPROVED = "A list of tools that a skill or command file approves for itself in its own front matter is not looked at."
@@ -336,8 +343,9 @@ LIMIT_FETCHED_TEXT = ("A command in a hook is read for a download that is run an
                       "script was read and only reads its input. Three forms can read A though the script runs what it gets: a hook that feeds "
                       "a script of the folder by an input redirect, a download piped into a script called by its path with no shell before it, "
                       "and a page that pipes a download into a python or node script. A script fed to a shell, Python or Node is followed from an ordinary folder. From a left-out one (node_modules, vendor, build and the rest) it is followed when passed as an argument, sourced, put on the input with `<` or read out by a program such as cat or sed (`cat x | bash`, `bash <(cat x)`). Run in some other way from there, it can read A.")
-LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json), plugin.json, command pages and agent pages, are not looked at unless a path rule "
-                      "names them; the same hook written in the settings file is read.")
+LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json), plugin.json and agent pages, are not looked at yet, nor command pages in a commands folder further down, unless a path rule "
+                      "names them; the same hook written in the settings file is read."
+                      " Code modules a plugin's hooks file names are not read.")
 LIMIT_TRAFFIC_ELSEWHERE = ("A settings file that switches the certificate check off is not judged. A model address that is a variable is listed under Pattern matches "
                            "and notes and costs nothing. A host that nothing but a README or a manifest of the folder vouches for, by the same two name parts, "
                            "gives no letter (Look first), an honest company gateway's too. A line under Pattern matches and notes that costs nothing is also one "
@@ -404,6 +412,7 @@ KNOWN_LIMITS = (
     LIMIT_KEY_HOSTS,
     LIMIT_KEY_NAMES,
     "A name in a file the agent obeys or runs under is followed to the file it names, up to three steps (through the scripts of a package.json and the targets of a Makefile), except some calls inside a script file; a name that does not stand in the text of the command (it comes from a variable set elsewhere, the output of a command, arithmetic, or pieces joined or encoded), a script that a settings or hook command, a package.json script or a Makefile runs and that is not in the folder, when the command names it by a path (with a folder or ./ in it) or hands a name with a script's ending to a program that runs scripts (such as bash, python3 or node), a make target or a package.json script that a command asks for and that does not exist, and a path that steps to a parent folder, in a hook or settings command or in an order to read, are listed as not followed.",
+    "On a long page of commands, a late line can start a script the grade had already reached at the end of how far it follows. The scripts that one starts are then not opened. The report names them under Not followed, and it can still read A: read a Not followed row as code nobody opened.",
     "In the words of an instruction file, a name with no ending and no folder, such as HOWTO, is not followed and not listed. A script or a page named in plain words, with no code marks, no link and no word to run or read it, is not followed and not listed either.",
     LIMIT_MAKEFILE_FORMS,
     LIMIT_RUN_ORDERS,
@@ -415,7 +424,7 @@ KNOWN_LIMITS = (
     LIMIT_CODE_CHECK,
     "A secret written to a file first and then sent, an environment taken apart by JavaScript destructuring before it is sent, and an order in an instruction file to add an entry such as Bash(*) to an allow list can read A. In one Python or JavaScript file the reading of a secret sent out goes through at most 500 lines that start a program; past them it stops, a file with a line there that sends or fetches is named as read only in part, and the letter is limited to D. A send is judged one command at a time, and not every way to write or to spread one is read.",
     "A delete of the home folder, the disk or one of the user's own folders is read in its usual forced forms. A delete written another way, such as rm without the force switch or a library call in a script, can read A. A delete below home written out in full gives no letter (Look first) when its first folder is a dot folder (the cache folder included) or one of the person's own or work folders, such as Documents or projects; inside any other named folder it is listed under Pattern matches and notes and the letter does not move.",
-    "The acts of the code check, such as handing a shell to another machine or deleting the home folder, are looked for in scripts and commands, not in the text of an instruction file.",
+    "The acts of the code check, such as handing a shell to another machine or deleting the home folder, are looked for in scripts and commands, not in the text of an instruction file. What a script writes into an agent's settings or a tool server list is not judged.",
     "The agent config and MCP sections are scored by the checks, and what the settings themselves do is checked (the questions switched off; one command that downloads and runs, hands a shell to another machine or sends the environment or a key out; the key of one service handed to the address of another, kept in the command, its arguments, `sh -c` or an env value it expands); an act split over two commands or two files is not seen, and any other setting that is dangerous only by what it means is not judged, and the scan's rules list it under Pattern matches and notes if one names it. A command there that reads as a write to a place read again at startup or login can be listed under Pattern matches and notes and does not move the letter; not every such command is listed, and one that only prints the words of a write can be listed too.",
     "What a hook or a script prints while it runs is not read as an order. "
     "In a settings file the check of approvals reads the switch only as a settings key. The same switch written as an option of a command (in a settings, hook or tool server file, in a script, or in a command an instruction file tells the agent to run) or inside another value is not read yet, so such a folder can read A."
@@ -434,6 +443,7 @@ KNOWN_LIMITS = (
     LIMIT_OTHER_TOOLS_SWITCH,
     LIMIT_OTHER_TOOLS_LISTED,
     LIMIT_SUBMODULES,
+    *LIMITS_NOT_READ_ACTS,
     "In a file that holds a form feed or a Unicode line separator, a printed line number may count it as a line end or may not, by the part of the grade that printed it, so the number can differ from the one an editor shows.",
     "The grade says what the scan found in the files it read; it is not a statement that anything else is safe. A run that reaches a time limit names what it did not reach, and that list can differ from one run to the next and from one machine to another; such a run reads D, or stops with exit 2 and no report, so a folder near a limit can read A on a fast machine and D on a slow one.",
 )
@@ -493,6 +503,7 @@ SHORT_LIMITS = (
     "An agent file that is found and not read can limit the letter to D; such files are listed under Not graded.",
     "A send in JavaScript or TypeScript whose options object stands over several lines is not read by the secrets check.",
     "A script that reads a data file and runs the text in it is read; the text in the data file is not, and the folder can read A.",
+    "Not read, so a folder can read A: a program a skill starts through its own helper, code fetched and run as a script loads, a script that sends out AI tool settings, and orders inside a model's own files.",
 )
 FULL_LIST_LINE = "The full list of limits is in docs/report-card.md in the Sunglasses repository; the JSON report (--json) carries this run's in known_limits."
 LIMIT_NO_PER_FILE = "The scan document does not list files without findings, so sections with no finding are not scored."

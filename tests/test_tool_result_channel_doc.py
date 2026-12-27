@@ -134,3 +134,12 @@ def test_the_readme_proxy_words_name_no_credential_lane():
     text = " ".join(readme.split())
     for phrase in ("credential lane", "Outside that lane", "beyond that lane", "in the credential lane"):
         assert phrase not in text, phrase
+
+
+def test_the_readme_promises_no_cover_for_a_value_with_no_shape():
+    import pathlib
+
+    readme = (pathlib.Path(__file__).resolve().parent.parent / "README.md").read_text()
+    text = " ".join(readme.split())
+    assert "so do not rely on the proxy to stop one" in text
+    assert "once it is embedded" not in text
