@@ -2,8 +2,31 @@
 
 All notable changes to Sunglasses are documented here.
 
-
 ## [Unreleased]
+
+### Added
+
+- **A folder scan names a line that sends the project to a written address.** In an agent's skill folder and in a page an agent obeys, `scan --dir` and `--repo` show such a line at review level, with its file and line number. Like every finding it ends the scan with exit `1` by default; with `--fail-on low` it is shown and does not. An honest release or backup step can read the same, so read the line before you judge it. It does not name every such line. `scan --file`, a scan of text and the Python API do not look for it.
+
+- **Two rules for a reported skills directory campaign.** An at-once order on a skill's own script, on install or on load, is now a finding in wordings close to that campaign's own; an everyday wording gets a note or nothing. The published marks of that campaign's loader and its hosts are critical findings wherever they stand, so a project that only quotes them (an advisory, a block list, a detection rule, a test) now ends the scan with exit `1` too. To accept lines you have read: `sunglasses scan --dir . --write-baseline known.json`, then `--baseline known.json --accept-critical GLS-SC-042`. The grade's letter does not move for a page that writes about them, or for a script that only compares with them, lists them to refuse or prints them, where it is written in a form the reader knows; a guard written another way reads Look first until a person has opened the line.
+
+- **A skill that carries its own installed-packages folder with files in it gets no letter.** The folder is not read; the report says Look first, and D, not finished, where a script of the skill is seen to load from it. A skill's page that orders one of its own scripts run at once or without asking, in the wordings the reader knows, is shown as a note to look at.
+
+### Changed
+
+- **`sunglasses grade` reads a plugin's and an extension's own files.** A plugin's `hooks/hooks.json`, what its `plugin.json` holds itself, the pages in its `commands` and `agents` folders, a Gemini extension manifest and Cursor's command pages are read, and a script they run through the plugin's or extension's own folder word is followed. A code module that a plugin's `hooks/hooks.json` names under `modules`, which the agent runs by itself, is read like such a script, with what it does through the agent's own calls (starting a program, sending, reading, writing or removing a file, reading or setting an environment name, reading a setting, also by way of a built-in tool or an agent it defines) judged as a script's own act would be; a named module that is not read, or a call whose command or tool cannot be told, is listed and limits the letter. What a module does through its other calls is not judged. What only these files lead to is read after everything else, on a limit of its own; files past that limit are named and limit the letter. A hook, server, command or agent file that a `plugin.json` names by another path is not read as one. A folder that holds a plugin or an extension can get another letter than before.
+
+- A shell script that a plugin's own hook runs is read like one a settings hook runs: what it prints counts.
+
+- **The scanner reads more of what base64 holds.** Encoded text that decodes to more than one line, and an encoded block that was broken into lines, is now decoded and read by the rules.
+
+- **`sunglasses grade` reads more written forms of decode-then-run.** A line that decodes text and hands it to a shell or an interpreter is now found when it is written with `base32`, `gunzip`, a `tr` letter rotation, an encrypted `openssl enc -d` form, `base64` with other options, a full path or `env` before the shell, `node` or `ruby` at the end of the pipe, a decode inside `<( )` or `$( )`, or a few more Python and JavaScript names. These are readings of written forms: the same thing arranged another way may not be read.
+
+- A folder scan of an agent's skill folder that ships installed packages (`node_modules`, `.venv`, `venv`, `.env`, `.tox`) holding files, the scanned folder itself included when it is a skill, ends not finished (exit `3`, or `1` when a finding that still counts as new also reaches your `--fail-on` level: one that is not in your baseline, or a critical one in it that you have not accepted with `--accept-critical`) and names the folder. A project's own installed packages stay left out and named.
+
+### Fixed
+
+- The rule for invisible characters no longer reports a run of blank characters written as codes that repeats one unit, the padding a mail puts after its inbox preview.
 
 ## [0.6.39] — 2026-12-27
 

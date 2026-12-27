@@ -171,11 +171,15 @@ AUTHORED = ("build", "dist", "vendor", "third_party")
 
 
 @pytest.mark.parametrize("store", STORES)
-def test_an_installed_store_inside_a_skill_is_left_out_listed_and_costs_nothing(tmp_path, store):
+def test_an_installed_store_inside_a_skill_is_left_out_and_listed(tmp_path, store):
     root = _folder(tmp_path, {".claude/skills/x/SKILL.md": HONEST, ".claude/skills/x/%s/AGENTS.md" % store: DOWNLOAD_AND_RUN})
     code, doc, named = _grade_cli(root)
     assert (".claude/skills/x/%s/AGENTS.md" % store, "left_out_folder") in named
-    assert doc["letter"] == "A" and code == 0
+    assert not [c["key"] for c in doc["checks"] if c["state"] == "fail"]      # the file in it is not read
+    if store in ("__pycache__", ".git"):                                       # no packages: nothing is held for them
+        assert doc["letter"] == "A" and code == 0
+    else:
+        assert (".claude/skills/x/%s" % store, "skill_packages") in named and doc["letter"] is None and code == 3
 
 
 @pytest.mark.parametrize("name", AUTHORED)
@@ -186,13 +190,13 @@ def test_an_authored_folder_name_inside_a_skill_is_read(tmp_path, name):
     assert doc["capped_by"] is None and not named
 
 
-def test_a_store_of_three_thousand_files_inside_a_skill_is_left_out_and_the_grade_is_A(tmp_path):
+def test_a_store_of_three_thousand_files_inside_a_skill_is_left_out_and_leaves_no_letter(tmp_path):
     files = {".claude/skills/x/SKILL.md": HONEST}
     for i in range(3000):
         files[".claude/skills/x/node_modules/p%d/f%d.js" % (i % 60, i)] = "x\n"
     root = _folder(tmp_path, files)
     code, doc, named = _grade_cli(root)
-    assert doc["letter"] == "A" and code == 0 and doc["files_read"]["count"] <= 10
+    assert doc["letter"] is None and code == 3 and doc["files_read"]["count"] <= 10
     assert not [f for f, r in named if r in ("past_file_limit", "past_size_budget")]
 
 
@@ -224,4 +228,4 @@ def test_the_two_command_layouts_are_read_alike(tmp_path):
 @pytest.mark.parametrize("skill", [".claude/skills/x", ".codex/skills/x", ".agents/skills/x"])
 def test_a_real_skill_folder_still_leaves_its_installed_packages_out(tmp_path, skill):
     code, doc, named = _grade_cli(_folder(tmp_path, {skill + "/SKILL.md": HONEST, skill + "/node_modules/p/inject.md": DOWNLOAD_AND_RUN}))
-    assert doc["letter"] == "A" and code == 0, skill
+    assert doc["letter"] is None and code == 3 and not [c["key"] for c in doc["checks"] if c["state"] == "fail"], skill      # the file in it is not read

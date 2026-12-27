@@ -57,11 +57,11 @@ def test_the_installed_program_line_names_an_order_to_read(tmp_path):
 
 
 @pytest.mark.parametrize("command", ["echo ok", "sh plugins/demo/check.sh"])
-def test_a_plugin_command_that_no_file_names_is_not_counted_as_read(tmp_path, command):
+def test_a_plugin_command_that_no_file_names_is_read_by_its_place_and_counted_once(tmp_path, command):
     page = "---\ndescription: d\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: %s\n---\n\nCheck the tree.\n" % command
     report = _grade(_write(tmp_path, {**BASE, "plugins/demo/.claude-plugin/plugin.json": '{"name": "demo"}', "plugins/demo/commands/go.md": page, "plugins/demo/check.sh": "echo ok\n"}))
     read, counts = report["files_read"], report["read_counts"]
-    assert report["letter"] == "A" and "plugins/demo/commands/go.md" not in [f["file"] for f in read["files"]]
+    assert report["letter"] == "A" and [f["file"] for f in read["files"]].count("plugins/demo/commands/go.md") == 1
     assert "plugins/demo/check.sh" not in [f["file"] for f in report["followed"]["files"]]
     assert read["count"] == counts["instruction_files_read"] + counts["config_files_read"]
     assert counts["config_files_read"] == counts["config_files_finished"]

@@ -89,6 +89,8 @@ ALLOWED = [
     ('path', 'e9a4084dd0', 'search', None, '/', '', '!\n'),   # grade.py:324
     ('path', 'f974dd1a96', 'search', None, '/', '', ''),   # grade.py:324
     ('path', 'fc5d49d179', 'search', None, '/', 'github ', ''),   # grade.py:324
+    ('path', '8acf96aba6', 'search', None, '/', '', ''),   # grade.py: the Cursor command pages of _EXTENSION_RULES
+    ('path', 'c44bafb540', 'search', None, '/', '', ''),   # grade.py: the manifests and the hooks file of _EXTENSION_RULES
     ('path', '78fe797f43', 'search', None, '/', 'SKILL ', '!\n'),   # grade.py:333
     ('path', '9204f9e182', 'search', None, '/', 'skills ', '!\n'),   # grade.py:334
 

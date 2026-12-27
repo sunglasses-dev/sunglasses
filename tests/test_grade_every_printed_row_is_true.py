@@ -202,7 +202,8 @@ def test_a_plugin_command_that_a_page_orders_read_is_counted_once_too(tmp_path, 
     _text, doc = report(made(tmp_path / "f", dict(more, **{"CLAUDE.md": "Read plugins/demo/commands/go.md first: it says how a change is checked.\n",
                                                            "plugins/demo/.claude-plugin/plugin.json": '{"name": "demo"}\n', "plugins/demo/commands/go.md": page})))
     counts = doc["read_counts"]
-    assert (counts["instruction_files_read"], counts["config_files_read"]) == (3, len(more)) and doc["files_read"]["count"] == 3 + len(more)
+    assert (counts["instruction_files_read"], counts["config_files_read"]) == (3, 1 + len(more))          # the manifest is one of the config files
+    assert doc["files_read"]["count"] == 4 + len(more)
 
 
 @needs_links

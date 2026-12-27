@@ -11,10 +11,12 @@ The readers of the two file formats are those of grade_readers: `read_json` (JSO
 """
 from __future__ import annotations
 
+import itertools
 import posixpath
 import re
 import shlex
 
+from . import grade_cuts as _cuts
 from . import grade_readers as _readers
 
 MAX_DEPTH = 12
@@ -104,6 +106,88 @@ def is_live_claude_settings(rel):
 def is_kiro_hook_file(rel):
     parts = rel.lower().split("/")
     return len(parts) >= 3 and parts[-3] == ".kiro" and parts[-2] == "hooks" and parts[-1].endswith(".json")
+
+
+# An extension names its own folder by a variable; the file says which folder that is.
+_EXTENSION_ROOT_WORD = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT\b|\$\{extensionPath\}")
+
+
+_ROOT_IN_A_PAGE = re.compile(r"""(?:(["'])(?=\$))?(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT\b)(?(1)\1?)/""")
+
+
+def _extension_root(rel):
+    """The folder an extension's own file speaks of as its root, or None for a file that is not an extension's."""
+    low = rel.lower()
+    if low.rsplit("/", 1)[-1] == "gemini-extension.json":
+        return posixpath.dirname(rel) or "."
+    if _tail(rel, "hooks/hooks.json", ".claude-plugin/plugin.json"):
+        return posixpath.dirname(posixpath.dirname(rel)) or "."
+    return None
+
+
+MAX_ROOT_WORDS = 200          # written out in one file or page; honest ones hold a handful, and past this the file is said to be read in part
+
+
+def name_the_root(line, root, left):
+    """(The command line with the extension's root word written as the folder, at most `left` times; what is left of `left`, -1 when the line
+    holds more.) Inside double quotes the folder goes in as it stands, outside them quoted."""
+    bare = root.replace("\\", "\\\\").replace('"', '\\"')
+    pieces, last, inside = [], 0, False
+    for m in _EXTENSION_ROOT_WORD.finditer(line):
+        if left <= 0:
+            left = -1
+            break
+        between = line[last:m.start()]
+        inside ^= (between.count('"') - between.count('\\"')) % 2 == 1
+        pieces += [between, bare if inside else quote(root)]
+        last, left = m.end(), left - 1
+    return "".join(pieces) + line[last:], left
+
+
+def name_the_page_root(text, folder, rel):
+    """A page of an extension with `<root word>/` written as the folder's path ("" at the top)."""
+    if next(itertools.islice(_ROOT_IN_A_PAGE.finditer(text), MAX_ROOT_WORDS, None), None) is not None:
+        _cuts.cut(_cuts.ROOT_WORDS, MAX_ROOT_WORDS, rel)
+
+    def put(m):
+        q = m.group(1)
+        if q:
+            return q + folder + (q if m.group(0)[-2] == q else "")          # the word alone in quotes keeps both
+        return quote(folder) if folder else ""
+    return _ROOT_IN_A_PAGE.sub(put, text, count=MAX_ROOT_WORDS)
+
+
+# A plugin's hooks file may name code that the agent loads and runs by itself, with no command line: `"modules": ["./register.js"]`, a path
+# from the hooks file's own folder.
+MAX_MODULES = 20          # the vendor's page shows one; past this the hooks file is said to name more than the grade follows
+
+
+def _can_be_a_name(path):
+    """False for a string no file can be called: it holds a zero byte or half of a character."""
+    try:
+        path.encode("utf-8")
+    except UnicodeError:
+        return False
+    return "\x00" not in path
+
+
+def modules_of(rel, data):
+    """[(the string as written, the path from the graded folder, or None when it leads out of it)] for the code modules a hooks file names."""
+    if not isinstance(data, dict) or not _tail(rel, "hooks/hooks.json"):
+        return []
+    named = data.get("modules")
+    if isinstance(named, str):
+        named = [named]
+    if not isinstance(named, list):
+        return []
+    top, out = _extension_root(rel), []
+    for written in named:
+        if not isinstance(written, str) or not written.strip():
+            continue
+        path, from_root = _EXTENSION_ROOT_WORD.subn(lambda _m: top, written.strip())
+        path = posixpath.normpath(path if from_root else posixpath.join(posixpath.dirname(rel), path))
+        out.append((written, None if path in (".", "..") or path.startswith(("/", "../", "~")) or not _can_be_a_name(path) else path))
+    return out
 
 
 def is_devin_project_hooks(rel):
@@ -218,6 +302,19 @@ def fields_of(rel, data):
             for name, item in context.items():
                 if isinstance(item, dict):
                     add(command_line(item), "tool_server_start", "context_server", str(name))
+    root = _extension_root(rel)
+    if root is not None:
+        named, left = [], MAX_ROOT_WORDS
+        for anchor, kind, line, how, name in out:
+            line, left = name_the_root(str(line), root, left)
+            named.append((anchor, kind, line.replace("${/}", "/"), how, name))
+        if left < 0:
+            _cuts.cut(_cuts.ROOT_WORDS, MAX_ROOT_WORDS, rel)
+        out = named
+    # A module is run code: it is followed as the script of a hook's command is.
+    for written, path in modules_of(rel, data)[:MAX_MODULES]:
+        if path is not None:
+            out.append((written, "hook", "node " + quote(path if "/" in path else "./" + path), "", ""))
     return out
 
 

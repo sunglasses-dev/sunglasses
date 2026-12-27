@@ -18,6 +18,7 @@ WRAPPED_COMMAND = 21
 RUN_LINES = 22
 MAKE_GOALS = 23
 COMMANDS = 24
+ROOT_WORDS = 25
 
 _HELD = set()             # (file or "", form, number)
 _READING = [""]

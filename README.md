@@ -16,15 +16,21 @@
 pip install sunglasses
 ```
 
-You see `Successfully installed` with `sunglasses` and its version number. If your system has no `pip` or refuses it, use `pipx install sunglasses`, run `pipx ensurepath` and open a new terminal. If you have no `pipx` either, use the first two lines under [Sixty seconds](#sixty-seconds).
+You see `Successfully installed` with `sunglasses` and its version number. If your system has no `pip` or refuses it, use `pipx install sunglasses`, run `pipx ensurepath` and open a new terminal. If you have no `pipx` either, use the first two lines under [Sixty seconds](#sixty-seconds). On a bare Ubuntu, run `sudo apt install python3-venv` before them.
 
-**2. Scan your own folder.** Run it inside a project.
+**2. Grade your project (preview).** Run it inside a project.
 
 ```bash
-sunglasses scan --dir .
+sunglasses grade .
 ```
 
-You see how many files were read, how many were not, and each finding with its file name. A finding is a place to look, not proof of an attack. Your files are not changed. A large project can take minutes.
+It reads the files that steer a coding agent (such as `CLAUDE.md`, `AGENTS.md`, skills, agent settings and tool server lists, and the scripts they start), not every file. You see a first line that starts like this, then each check and the places to look at:
+
+```
+Sunglasses grade  A  (100 of 100)
+```
+
+**A**: every file in scope was read, no check failed and no line waits to be read. **D**: approvals are switched off in a settings file, or a file in scope was left unread. **Look first**: No letter, and not a pass. The report names what a person has to look at. An A is not a guarantee. Your files are not changed.
 
 **3. Add the Claude Code hook.** Claude Code asks it before each tool call. Run it inside the same project.
 
@@ -34,7 +40,7 @@ sunglasses init
 
 You see `Self-test passed`, then `Firewall installed` and the settings file it wrote. It blocks an outgoing call that carries a key or token it recognises. To undo it, run `sunglasses init --uninstall`.
 
-**New in 0.6.38: a grade.** `sunglasses grade .` checks the agent files in a folder and gives an A, a D, or no letter with the words Look first. It names the lines to read.
+**The thorough reading.** `sunglasses scan --dir .` goes through the whole folder, not only the agent's files, and names the folders it leaves out (`.git` aside). It takes minutes on a large project, and expect findings to read, also on honest projects. You see how many files were read, how many were not, and each finding with its file name. A finding is a place to look, not proof of an attack.
 
 **Limits.** It misses some attacks, so a clean result is not a guarantee, and it stops some honest text: 29 of 60 honest web pages, scanned whole as web content (0.6.38, measured 2026-12-25).
 
@@ -44,7 +50,7 @@ You see `Self-test passed`, then `Firewall installed` and the settings file it w
 [Known gaps](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md) ·
 [All docs](https://sunglasses.dev/documentations)
 
-**Open source input firewall for AI agents, beta.** A local scanner checks text, code, PDFs, images, QR codes, audio and video, and reports what it found and what it could not inspect. When the scanner cannot read part of an input, it says so and exits 3; an incomplete scan is never reported as clean. A Claude Code hook blocks secret material in tool calls and the paths and hosts your policy lists, before a tool runs, best effort under its 10 second timeout.
+**Open source input firewall for AI agents, beta.** A local scanner checks text, code, PDFs, images, QR codes, audio and video, and reports what it found and what it could not inspect. When the scanner cannot read part of an input it opens, it says so and exits 3; an incomplete scan of what it reads is never reported as clean. A folder scan leaves some folders out, installed packages among them: the report names them (the folder's own `.git` aside), and a clean result says nothing about what is in them. A Claude Code hook blocks secret material in tool calls and the paths and hosts your policy lists, before a tool runs, best effort under its 10 second timeout.
 
 **What works today**
 - Scan text, files, PDFs, images and QR codes from the CLI or from Python
@@ -480,7 +486,7 @@ scan, and errors). `0` is a claim, so it is reserved for scans that earned it.
 | code | meaning |
 |---|---|
 | `0` | Inspection completed in the supported scope, and nothing matched. Not a statement that the file is safe, only that everything we could read was read, and no pattern fired. |
-| `1` | Threat found. Incompleteness, if any, is still reported alongside it. With `--fail-on` or `--baseline`, only a finding that reaches the level and is not listed in the baseline exits `1`; a finding at `review` (a rule written down, an order quoted in a guide) sits below `low`, so with `--fail-on low` or any level above it a scan whose findings are all at `review` and whose files were all read exits `0`; at the default level and with `--fail-on any` it exits `1`. |
+| `1` | Threat found. Incompleteness, if any, is still reported alongside it. With `--fail-on` or `--baseline`, only a finding that reaches the level and still counts as new exits `1` (one that is not listed in the baseline, or a critical one that `--accept-critical` does not name); a finding at `review` (a rule written down, an order quoted in a guide) sits below `low`, so with `--fail-on low` or any level above it a scan whose findings are all at `review` and whose files were all read exits `0`; at the default level and with `--fail-on any` it exits `1`. |
 | `2` | Usage or operational error, **nothing was scanned in the scope this invocation was asked for**. A path that does not exist, a directory, a socket, an unreadable file, an invalid argument, a failed deep scan. For an aggregate (a repository, an email with attachments) a *part* that could not be read is reported as incomplete (`3`) with that part named. `2` is for the case where the whole request failed. |
 | `3` | **Incomplete.** Found nothing in the part that could be read. An archive we do not extract, a PDF whose text layer needs `sunglasses[media]`, audio without `--deep`, or input past the size cap. |
 
@@ -541,6 +547,10 @@ The JSON summary of `scan --dir` and `--repo` carries two counts, with different
 way `--file` counts them (its `findings_count`); a file the scan skips is not in it. `raw_findings` is the number of pattern fires before that, the sum of the
 per file `threats` in `file_results`; it can be higher. Show a user `total_threats`. Each
 directory scan also gets an `event_id`, a fresh one per run, like a file scan.
+
+A folder scan (`--dir`, `--repo`) also names, at review level, a line in an agent's skill folder or in a page an agent obeys
+that sends the project's files to a written address. It is a finding like any other: exit `1` by default, not with `--fail-on low`.
+An honest release step can read the same. `scan --file`, a scan of text and the Python API do not look for such a line.
 
 Files the scan does not read are listed in `skipped` with the reason, and the scan is then
 incomplete (exit `3`, `inspection_complete: false`; a threat found elsewhere in the tree still
@@ -641,6 +651,11 @@ The files that were read, the results and the skipped list are sorted by path (t
 folders are visited in is not part of that promise). File names shown to a person (progress lines, results, the banner)
 have control characters escaped. A path that is not a directory is refused with exit `2`, and so
 is `--dir` together with `--file` (even an empty value), `--text`, `--stdin` or text to scan.
+
+Installed packages inside an agent's skill folder (one that holds a `SKILL.md`, the scanned folder itself included,
+or a folder under a `skills` folder at the top, right inside a tool's own folder such as `.claude`, or in `plugins/<name>`) are the skill's own code. When such a
+`node_modules`, `.venv`, `venv`, `.env` or `.tox` folder holds files, the folder is named as not inspected and
+the scan is not finished (exit `3`, or `1` when a finding that still counts as new also reaches your `--fail-on` level: one that is not in your baseline, or a critical one in it that you have not accepted with `--accept-critical`). To check the skill's own files, scan a copy without that folder.
 `--file` still refuses a directory, because scanning a tree is a different claim from scanning one file,
 and `--dir` is where it is made.
 
@@ -780,7 +795,7 @@ SUNGLASSES detects file types automatically. If you try to scan audio or video w
 
 **Input size cap.** `engine.scan()` reads at most **1 MB** by default. On ordinary prose scan cost grows with input length, and some input shapes cost more than their length suggests (see [KNOWN_VERSION_GAPS.md](https://github.com/sunglasses-dev/sunglasses/blob/main/KNOWN_VERSION_GAPS.md), gap 4). An uncapped filter handed a 10 MB page stalls an agent for minutes, a denial of service an attacker triggers with a large *benign* document. A scan that hit the cap says so. `result.truncated` is `True` and `result.bytes_scanned` reports what was actually read, in the human output and in `--json`. Change it with `SunglassesEngine(max_scan_bytes=N)`, or pass `0` to disable it.
 
-**Exit codes.** `0` = read the whole input and found nothing that fails the scan (with `--fail-on` or `--baseline`, findings below the level or listed in the baseline are still reported). `1` = threat found (with `--fail-on` or `--baseline`, a finding below the level or listed in the baseline does not exit `1`; see above). `3` = part of the input could not be read (a PDF text layer without `sunglasses[media]`, say) and nothing was found in the rest. `3` exists because `0` is a claim. "I read it and it is clean" and "I could not open it and saw nothing" must not be the same signal to a CI job.
+**Exit codes.** `0` = read the whole input and found nothing that fails the scan (with `--fail-on` or `--baseline`, findings below the level or listed in the baseline are still reported). `1` = threat found (with `--fail-on` or `--baseline`, a finding below the level, or one the baseline covers, does not exit `1`; a listed critical one still does until `--accept-critical` names its rule; see above). `3` = part of the input could not be read (a PDF text layer without `sunglasses[media]`, say) and nothing was found in the rest. `3` exists because `0` is a claim. "I read it and it is clean" and "I could not open it and saw nothing" must not be the same signal to a CI job.
 
 ## Integration
 
@@ -849,7 +864,7 @@ result = scanner.scan_auto("any_file.ext")
 | Scan latency, typical attack string (median of 38) | ~3.8 ms |
 | Scan latency, real README (median of 77, median size 8,246 bytes) | ~134 ms |
 | Sustained throughput | ~54 KB/sec, single threaded |
-| Patterns | 1,570 patterns listed, 1,499 with a matcher |
+| Patterns | 1,572 patterns listed, 1,501 with a matcher |
 | Keywords | 6,964 unique declared (7,873 entries across all patterns); the prescreen index holds 6,675 (289 generic keywords are deliberately excluded from it). `engine.info()` reports all three (`keywords_declared`, `keyword_entries`, `keywords`) |
 | Languages | English first. Full ruleset in English · 2 dedicated patterns each in 13 languages · keyword level only in 7 · none in Persian/Bengali. [Measured breakdown](#language-coverage-measured) |
 | Attack categories | 117 listed |
@@ -862,7 +877,7 @@ result = scanner.scan_auto("any_file.ext")
 | Core dependencies | Zero for text scan; optional deps for media |
 | Platforms | CI runs on Linux. Windows is not supported. Proxy, doctor, receipts, install, uninstall and init refuse to run there, and scan is untested. |
 
-The Patterns row gives the rules in the ruleset, then the rules that carry a regex or a keyword matcher. The ruleset lists 1,570; the other 71 carry neither. Carrying a matcher is not proof that a rule fires. `engine.info()` reports both numbers (`patterns_with_matcher` and `listed_patterns`), and `sunglasses info` prints the difference.
+The Patterns row gives the rules in the ruleset, then the rules that carry a regex or a keyword matcher. The ruleset lists 1,572; the other 71 carry neither. Carrying a matcher is not proof that a rule fires. `engine.info()` reports both numbers (`patterns_with_matcher` and `listed_patterns`), and `sunglasses info` prints the difference.
 
 _Performance numbers are regenerated by `tools/gen_perf_stats.py` against a public corpus in the repo (no network, no randomness) and written to `stats/current.json` with the machine and timestamp they were measured on. Reproduce with `python3 tools/gen_perf_stats.py`. Measured 2026-10-30 on the published sunglasses 0.6.16 wheel, Apple M3 Max (48GB), macOS 27, Python 3.14, 3 quiet runs, median run shown; 77-document corpus. Your hardware will differ._
 
@@ -919,7 +934,7 @@ language contributions welcome; see [`KNOWN_VERSION_GAPS.md`](https://github.com
 
 ## What Works Today
 
-- ✅ **Text scanning.** 1,570 patterns listed, 1,499 with a matcher, 6,675 indexed keywords (6,964 declared), 117 listed categories (English first, see [Language coverage](#language-coverage-measured))
+- ✅ **Text scanning.** 1,572 patterns listed, 1,501 with a matcher, 6,675 indexed keywords (6,964 declared), 117 listed categories (English first, see [Language coverage](#language-coverage-measured))
 - ✅ **Mechanism layer.** 11 shape based rules that match an attack's *structure* rather than its wording (e.g. *something sensitive + somewhere to send it*), how well that carries over to wording we have not read is not shown by our [Benchmark](#benchmark-the-receipts), because these rules were written with its attacks in view
 - ✅ **Structural validators.** A rule that needs a parse instead of a pattern runs as a validator (`sunglasses/validators.py`), counted apart from the pattern count. The first, `GLS-STRUCT-001`, reads a JSON hooks block and the words of each hook command, and flags a command that reads as downloading code and handing it to a shell or interpreter, judged from its words (it is not run). It does not model code that never runs (functions, conditions), other downloaders, interpreter native fetches, array form commands, or hook formats that are not JSON. `GLS-STRUCT-004` reads a Claude Code settings file as one JSON document and reports, as a notice only, the permission prompts switched off, an allow list that lets every shell command run, or an API base URL at a public IP address or a tunnel host; the host is judged by the address parser, and a settings object inside prose, a schema or another object is not read. `GLS-STRUCT-005` reads Python (a whole Python text, or each fenced python block of a document) and reports, for review, code that prints, logs, writes or sends every environment variable with its value; one named variable, names only, a filtered loop, and shell or Node text are not reported. `GLS-STRUCT-006` reads the words of a shell script (a whole text, or each fenced shell block) and reports, for review, a `config set` command or a write to a package manager's own config file (`.npmrc`, `.yarnrc`, `pip.conf`, `.pypirc`) that points npm, pnpm, yarn or pip at a registry that is not a public one; the host is parsed from the URL, and a mirror a team really uses is reported the same way as a redirect, since a script cannot be told apart from its documentation. The `--registry` flag of one install, environment variables, config files shown alone, and Python or Node code that writes the file are not read. `GLS-STRUCT-007` reads a web page or file and reports, for review, a sentence that tells the reader to send, forward or submit something to a mail address whose host looks like another host of the same page; the host is read through the engine's own fold
 - ✅ Browser demo at <https://sunglasses.dev/scan>: text, GitHub repos, and images (client side OCR)

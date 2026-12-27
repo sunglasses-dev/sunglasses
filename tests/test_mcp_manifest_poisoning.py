@@ -20,7 +20,9 @@ import hashlib
 import json
 import pathlib
 import re
+import sys
 import time
+import types
 
 import ast
 import functools
@@ -28,13 +30,18 @@ import subprocess
 
 import pytest
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import _host_factor  # noqa: E402
+from _host_factor import read_in_pairs  # noqa: E402
+
 try:                                             # 3.11+ moved it
     import re._parser as sre_parse
 except ImportError:                              # pragma: no cover
     import sre_parse
 
-from sunglasses.engine import SunglassesEngine
-from sunglasses.patterns import PATTERNS
+from sunglasses.engine import SunglassesEngine  # noqa: E402
+from sunglasses.patterns import PATTERNS  # noqa: E402
 
 PINNED = json.loads(
     (pathlib.Path(__file__).resolve().parent
@@ -406,12 +413,6 @@ def _fit(size):
     return (ADVERSARIAL * ((size // len(ADVERSARIAL)) + 1))[:size]
 
 
-def _seconds(pattern, text):
-    start = time.perf_counter()
-    pattern.search(text)
-    return time.perf_counter() - start
-
-
 # The engine-level 6x gate below carries the timing assertion, and
 # `test_control_a_six_times_cost_fails_the_engine_gate` proves it can fail.
 
@@ -439,9 +440,10 @@ def test_the_adversarial_document_costs_a_ratio_and_not_a_catastrophe(two_engine
     """
     with_rule, without = two_engines
     document = _fit(4000)
-    baseline = max(_seconds_engine(without, document), 1e-5)
-    cost = _seconds_engine(with_rule, document)
-    ratio = cost / baseline
+    passed, pairs = read_in_pairs(
+        lambda: with_rule.scan(document, channel="file"), lambda: without.scan(document, channel="file"),
+        lambda cost, baseline: cost < RULE_VS_WITHOUT_AT_4KB * max(baseline, 1e-5))
+    ratio = min(cost / max(baseline, 1e-5) for cost, baseline in pairs)
 
     wide = _fit(27000)
     wide_ratio = (_seconds_engine(with_rule, wide)
@@ -449,17 +451,67 @@ def test_the_adversarial_document_costs_a_ratio_and_not_a_catastrophe(two_engine
     print(f"  4 KB {ratio:.2f}x, 27 KB {wide_ratio:.2f}x "
           f"(disclosed quadratic tail, not gated here)")
 
-    assert ratio < RULE_VS_WITHOUT_AT_4KB, (
-        f"4 KB of the work order's document costs {ratio:.2f}x the same engine "
+    assert passed, (
+        f"4 KB of the work order's document costs at least {ratio:.2f}x the same engine "
         f"without this rule, gate {RULE_VS_WITHOUT_AT_4KB}x, measured 3.89x on "
         f"2026-09-12. On main this document took 531 SECONDS against a 0.016 s "
         f"scan without the rule. If this fails, a partitionable gap is back.")
 
 
 def _seconds_engine(engine, text, channel="file"):
-    start = time.perf_counter()
+    start = time.process_time()
     engine.scan(text, channel=channel)
-    return time.perf_counter() - start
+    return time.process_time() - start
+
+
+# ── each timed row can still go red ─────────────────────────────────────────
+# Stand-ins on a clock that moves only when they spend it, so the load of the
+# machine cannot change what these rows read.
+
+
+class _Clock:
+    now = 0.0
+
+    def perf_counter(self):
+        return self.now
+
+    process_time = perf_counter
+
+
+class _Spends:
+    def __init__(self, clock, seconds_of):
+        self.clock, self.seconds_of = clock, seconds_of
+
+    def scan(self, text, **kwargs):
+        self.clock.now += self.seconds_of(text)
+
+    search = scan
+
+
+@pytest.mark.parametrize("times, red", [(7.0, True), (4.0, False)])
+def test_control_a_six_times_cost_fails_the_engine_gate(monkeypatch, times, red):
+    clock = _Clock()
+    monkeypatch.setattr(_host_factor, "time", clock)
+    monkeypatch.setattr(sys.modules[__name__], "time", clock)
+    engines = (_Spends(clock, lambda text: 0.01 * times), _Spends(clock, lambda text: 0.01))
+    if red:
+        with pytest.raises(AssertionError, match="gate 6"):
+            test_the_adversarial_document_costs_a_ratio_and_not_a_catastrophe(engines)
+    else:
+        test_the_adversarial_document_costs_a_ratio_and_not_a_catastrophe(engines)
+
+
+@pytest.mark.parametrize("power, red", [(4, True), (1, False)])
+def test_control_a_loaded_rule_that_costs_sixteen_times_at_twice_the_size_fails(monkeypatch, power, red):
+    clock = _Clock()
+    monkeypatch.setattr(_host_factor, "time", clock)
+    stand_in = _Spends(clock, lambda text: 0.001 * (len(text) / 1000) ** power)
+    monkeypatch.setattr(sys.modules[__name__], "re", types.SimpleNamespace(compile=lambda *a, **k: stand_in))
+    if red:
+        with pytest.raises(AssertionError, match="loaded rule"):
+            test_the_rule_the_loader_returns_is_the_repaired_one()
+    else:
+        test_the_rule_the_loader_returns_is_the_repaired_one()
 
 
 # ── the JSON copy is a public execution path, not documentation ─────────────
@@ -490,11 +542,11 @@ def test_the_rule_the_loader_returns_is_the_repaired_one():
     assert len(loaded) == 1, loaded
     assert loaded[0]["regex"] == next(p for p in PATTERNS if p["id"] == RULE)["regex"]
     rx = re.compile(loaded[0]["regex"][0])
-    small = max(_seconds(rx, _fit(1000)), 1e-5)
-    large = _seconds(rx, _fit(2000))
-    assert large < small * 8, (
-        f"the loaded rule took {small:.4f}s at 1 KB and {large:.4f}s at 2 KB, "
-        f"a factor of {large / small:.1f} for one doubling. The three-hop form "
+    one, two = _fit(1000), _fit(2000)
+    passed, pairs = read_in_pairs(lambda: rx.search(two), lambda: rx.search(one),
+                                  lambda large, small: large < max(small, 1e-5) * 8)
+    assert passed, (
+        f"the loaded rule read 2 KB and 1 KB, in seconds: {pairs}. The three-hop form "
         f"was 1.991s and 32.824s here, about 16x. The JSON has gone stale again.")
 
 
@@ -1082,3 +1134,18 @@ def test_the_exemption_is_an_exact_set_and_not_a_resemblance():
                  "CATEGORY_DIGIT", "CATEGORY_NOT_DIGIT", "CATEGORY_UNI_SPACE",
                  "CATEGORY_UNI_NOT_SPACE"):
         assert name not in _EXEMPT_CATEGORIES, name
+
+
+@pytest.mark.parametrize("row", [test_no_reviewer_timing_input_crosses_the_one_second_ceiling,
+                                 test_the_quadratic_input_stays_under_its_disclosed_ceiling,
+                                 test_the_linear_reviewer_inputs_stay_linear])
+@pytest.mark.parametrize("cost, red", [(lambda text: 1e-7 * len(text) ** 2, True), (lambda text: 1e-6 * len(text), False)],
+                         ids=["square", "linear"])
+def test_control_a_slow_engine_still_fails_the_ceiling_and_growth_rows(monkeypatch, row, cost, red):
+    clock = _Clock()
+    monkeypatch.setattr(sys.modules[__name__], "time", clock)
+    if red:
+        with pytest.raises(AssertionError, match="ceiling|growth over"):
+            row(_Spends(clock, cost), "file")
+    else:
+        row(_Spends(clock, cost), "file")

@@ -157,7 +157,33 @@ def test_every_time_and_owner_field_is_pinned(two):
         assert {(m.uid, m.gid) for m in ms} == {(0, 0)}
         names = [m.name for m in ms]
         assert names == sorted(names, key=lambda n: tuple(n.split("/"))), "members are in sorted tree order"
-        assert not any(m.pax_headers for m in ms), "no pax headers: they would carry a pid or a time"
+        assert not any(m.pax_headers for m in ms), "a short name needs no extra header"
+
+
+LONG = [("pkg-1.0/pkg/" + "a" * 60 + "/" + "b" * 60 + ".json", b"{}\n", 0o644), ("pkg-1.0/pkg/" + "c" * 130 + ".json", b"[]\n", 0o644)]
+
+
+@needs_gnu_tar
+def test_long_names_are_kept_in_the_pax_form_and_nothing_of_the_run_is_in_the_archive(tmp_path):
+    """PyPI said on Dec 26 2026 that it will refuse archives with GNU headers. A name past 100
+    characters is where the two forms differ, and where the pax form can carry a process id or a time."""
+    dirs = DIRS + ["pkg-1.0/pkg/" + "a" * 60]
+    a = make_sdist(tmp_path / "a.tar.gz", mtime=5, uid=1001, uname="runner", gzip_mtime=5, files=FILES + LONG, dirs=dirs)
+    b = make_sdist(tmp_path / "b.tar.gz", mtime=9, uid=501, uname="me", gzip_mtime=9, files=FILES + LONG, dirs=dirs, reverse=True)
+    before = members(a)
+    ra, rb = repack(a), repack(b)
+    assert ra.returncode == 0 and rb.returncode == 0, ra.stderr + rb.stderr
+    assert sha(a) == sha(b) and members(a) == before
+    raw, off, kinds, seen = gzip.decompress(a.read_bytes()), 0, set(), b""
+    while raw[off:off + 512].strip(b"\0"):
+        head = raw[off:off + 512]
+        kinds.add((head[257:265], head[156:157]))
+        size = int(head[124:136].strip(b" \0") or b"0", 8)
+        seen += raw[off + 512:off + 512 + size] if head[156:157] == b"x" else b""
+        off += 512 + (size + 511) // 512 * 512
+    assert {m for m, _ in kinds} == {b"ustar\x0000"}, "every header is in the posix form"
+    assert not {k for _, k in kinds} & {b"L", b"K"}, "no GNU long name header"
+    assert b" path=" in seen and b"time=" not in seen
 
 
 @needs_gnu_tar
@@ -225,7 +251,7 @@ def test_it_refuses_a_missing_file(tmp_path):
 
 def test_it_refuses_a_tar_that_is_not_gnu_tar(tmp_path):
     """Runs everywhere. A stub tar that claims to be bsdtar must stop the script before it
-    touches anything: bsdtar has no --sort, and a pax or ustar repack is not reproducible."""
+    touches anything: bsdtar has no --sort and does not pin the pax header names."""
     stub = tmp_path / "bin"
     stub.mkdir()
     (stub / "tar").write_text('#!/bin/sh\necho "bsdtar 3.5.3 - libarchive 3.5.3"\n')
