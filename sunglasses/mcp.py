@@ -24,7 +24,7 @@ if _pkg_dir not in sys.path:
     sys.path.append(_pkg_dir)   # at the END: the package is already imported, and this must never go ahead of the standard library
 
 from sunglasses import __version__
-from sunglasses.door_mask import mask_document, secret_strings, shown_match
+from sunglasses.door_mask import mask_document, matched_only, secret_strings, shown_match
 from sunglasses import _time_limit
 from sunglasses.engine import SunglassesEngine
 from sunglasses.scanner import SunglassesScanner
@@ -381,7 +381,7 @@ def _tool_scan_text(arguments):
     # The JSON this door hands a model is the same result with a marker in place of a found secret: the server
     # has no option to print the full match, because nothing at the other end of this door is a person reading
     # their own terminal (see door_mask).
-    result_dict = mask_document(result.to_dict())
+    result_dict = mask_document(result.to_dict(matched_only=True), False, result.logins)
 
     # Build a human-readable summary + JSON
     # threat_found, not is_clean: a truncated-but-findingless scan must not render
@@ -405,12 +405,12 @@ def _tool_scan_text(arguments):
             + (f", {_unfinished}" if _unfinished else "")
             + f", severity: {result.severity} ({result.latency_ms}ms)"
         )
-        secrets = secret_strings(result.findings)
+        secrets = secret_strings(result.findings, result.logins)
         for i, f in enumerate(result.findings[:MAX_FINDINGS], 1):
             summary += f"\n  {i}. [{f['severity'].upper()}] {f['name']}"
             if f.get("matched_text"):
                 # This result is read by a model and written to its logs: a secret leaves as its marker only.
-                shown = shown_match(f, f["matched_text"], False, secrets)
+                shown = shown_match(f, matched_only(f)["matched_text"], False, secrets)
                 summary += f' — matched: "{shown[:MAX_SHOWN_CHARS]}"'
         if len(result.findings) > MAX_FINDINGS:
             summary += f"\n  … {len(result.findings) - MAX_FINDINGS} more findings, counted by category below"
@@ -533,7 +533,7 @@ def _tool_scan_file(arguments):
         notice = ""
 
     # The same door rule as scan_text: a found secret leaves this server as its marker, never as the key.
-    door = mask_document(result)
+    door = mask_document(result, False, getattr(scanner, "logins", ()))   # of the text the scan read (see door_mask)
     output = _fit(_door_document(door), header=_off_note(why) + notice) if isinstance(door, dict) \
         else _off_note(why) + notice + json.dumps(door, indent=2, default=str)
     return {

@@ -71,6 +71,7 @@ class SunglassesScanner:
     def __init__(self, whisper_model: str = "base"):
         self.engine = SunglassesEngine()
         self._whisper_model = whisper_model
+        self.logins = ()          # of the text the last fast file scan read (see door_mask)
 
     # =========================================================================
     # FAST MODE — always on. Scan cost grows with input length; measured figures live in
@@ -190,6 +191,7 @@ class SunglassesScanner:
 
         extraction = extract_file_sources(file_path)
         result = self.engine.scan(extraction.text, channel="file")
+        self.logins = result.logins
         # A scan that could not finish reading what it was given says so on the result, next to
         # what the extractor reported. Both count: the file was read only if each side says so.
         complete = bool(extraction.complete) and bool(getattr(result, "extraction_complete", True))
