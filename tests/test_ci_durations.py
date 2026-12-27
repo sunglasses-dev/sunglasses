@@ -1,4 +1,4 @@
-"""tools/ci_durations.py turns pytest's `--durations` lines into the COST table of tests/ci_shard.py."""
+"""tools/ci_durations.py turns pytest's `--durations` lines into the table tests/ci_shard.py splits by."""
 import importlib.util
 import pathlib
 
@@ -44,3 +44,17 @@ def test_the_cost_block_lists_files_at_the_threshold_and_means_the_rest():
 
 def test_a_log_without_durations_reads_as_empty():
     assert not ci.parse_durations("collected 3 items\n3 passed in 1.00s\n")
+
+
+def test_the_table_takes_the_middle_value_over_the_interpreters():
+    by = {"3.9": {"tests/test_a.py::t": 20.0, "tests/test_b.py::t": 2.0},
+          "3.12": {"tests/test_a.py::t": 30.0, "tests/test_b.py::t": 4.0},
+          "3.13": {"tests/test_a.py::t": 900.0, "tests/test_b.py::t": 3.0, "tests/test_c.py::t": 1.0}}
+    made = ci.table(by, run=7)
+    assert made["run"] == 7
+    assert made["seconds"] == {"tests/test_a.py": 30.0}     # one slow runner does not set the number
+    assert made["middle"] == 3.0                            # the middle file of all three, listed or not
+
+
+def test_the_parts_of_one_interpreter_are_one_group():
+    assert ci.interpreter_of("integrity (3.12, 1)") == ci.interpreter_of("integrity (3.12, 4)") == "3.12"

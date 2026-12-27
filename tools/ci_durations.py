@@ -1,29 +1,30 @@
-"""Read one finished CI run and print what tests/ci_shard.py needs to be re-measured.
+"""Read one finished CI run and write the table tests/ci_shard.py splits the suite by.
 
+    python3 tools/ci_durations.py <run-id> --write tests/ci_shard_seconds.json
     python3 tools/ci_durations.py <run-id> [--python 3.12] [--job-filter integrity] [--repo OWNER/NAME]
     python3 tools/ci_durations.py --logs part1.log part2.log      # logs already on disk
 
-It prints three things:
-
-  1. the wall clock of every matching job (completedAt - startedAt),
-  2. the 20 slowest single tests, and
-  3. a COST block for tests/ci_shard.py: seconds per test FILE (setup + call +
-     teardown, summed over every log given, so both shards of one interpreter),
-     every file at 60 s or more, and DEFAULT_COST as the mean of the rest.
+It prints the wall clock of every matching job (completedAt - startedAt), the 20
+slowest single tests and the files at 60 s or more. With --write it also writes
+the table: for each file, its seconds (setup + call + teardown, summed over the
+parts of one interpreter), then the middle value over the interpreters, so one
+slow runner does not set a number. Files at 10 s or more are listed; "middle" is
+the middle file of the whole run and stands for every file without a number.
 
 The numbers come from pytest's own `--durations=0` section in each job log, so the
-run must have been made with it (the integrity jobs are). Nothing is written; paste
-the COST block by hand after reading the wall clocks.
+run must have been made with it (the integrity jobs are).
 """
 import argparse
 import collections
 import datetime
 import json
 import re
+import statistics
 import subprocess
 import sys
 
 THRESHOLD = 60
+TABLE_FROM = 10
 TOP_TESTS = 20
 _DURATION = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)s (call|setup|teardown)\s+(\S+::.*?)\s*$")
 
@@ -57,6 +58,21 @@ def cost_block(files, threshold=THRESHOLD):
     return "\n".join(lines)
 
 
+def interpreter_of(job_name):
+    """"integrity (3.12, 4)" -> "3.12". A name without one is its own group."""
+    m = re.search(r"\((\d+\.\d+),", job_name)
+    return m.group(1) if m else job_name
+
+
+def table(by_interpreter, run=None, threshold=TABLE_FROM):
+    """The split's table from {interpreter: {test id: seconds}}."""
+    files = [per_file(tests) for tests in by_interpreter.values()]
+    seconds = {f: statistics.median([x[f] for x in files if f in x]) for f in set().union(*files)}
+    return {"run": run,
+            "middle": round(statistics.median(seconds.values()), 1),
+            "seconds": {f: round(s, 1) for f, s in sorted(seconds.items()) if s >= threshold}}
+
+
 def _gh(args):
     done = subprocess.run(["gh", *args], capture_output=True, text=True)
     if done.returncode:
@@ -88,9 +104,13 @@ def main(argv=None):
     ap.add_argument("--python", help="only jobs of this interpreter, e.g. 3.12 (the slowest in the matrix)")
     ap.add_argument("--job-filter", default="integrity")
     ap.add_argument("--logs", nargs="+", help="read these log files instead of fetching a run")
+    ap.add_argument("--write", metavar="PATH", help="write the table tests/ci_shard.py reads")
     args = ap.parse_args(argv)
+    if args.write and (args.logs or args.python):
+        ap.error("--write needs a run id and every interpreter of it")
 
     texts = []
+    groups = collections.defaultdict(collections.Counter)
     if args.logs:
         for p in args.logs:
             with open(p, errors="replace") as fh:
@@ -106,6 +126,10 @@ def main(argv=None):
                   f"  {j.get('conclusion') or j.get('status')}")
         for j in jobs:
             texts.append(_gh(["api", f"repos/{args.repo}/actions/jobs/{j['databaseId']}/logs"]))
+            parsed = parse_durations(texts[-1])
+            if args.write and not parsed:
+                sys.exit(f"{j['name']}: no `--durations` lines, so the table would be made from part of the run")
+            groups[interpreter_of(j["name"])].update(parsed)
 
     per_test = collections.Counter()
     for t in texts:
@@ -117,8 +141,14 @@ def main(argv=None):
     print(f"\nTOP {TOP_TESTS} TESTS")
     for test_id, s in per_test.most_common(TOP_TESTS):
         print(f"  {s:8.1f}s  {test_id[:120]}")
-    print("\nCOST BLOCK for tests/ci_shard.py\n")
+    print(f"\nFILES AT {THRESHOLD} s OR MORE (summed over the logs read)\n")
     print(cost_block(files))
+    if args.write:
+        made = table(groups, run=int(args.run_id))
+        with open(args.write, "w", encoding="utf-8") as fh:
+            json.dump(made, fh, indent=1)
+            fh.write("\n")
+        print(f"\nwrote {args.write}: {len(made['seconds'])} files, middle {made['middle']} s, {len(groups)} interpreter(s)")
 
 
 if __name__ == "__main__":

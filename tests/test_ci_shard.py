@@ -103,6 +103,14 @@ def test_every_costed_file_exists():
     assert missing == []
 
 
+def test_a_file_with_no_number_counts_as_the_middle_file():
+    unknown = "tests/test_not_measured_yet.py"
+    assert unknown not in ci_shard.COST
+    assert ci_shard.DEFAULT_COST == ci_shard.TABLE["middle"] > 0
+    assert all(seconds >= ci_shard.DEFAULT_COST for seconds in ci_shard.COST.values())
+    assert ci_shard.assign([unknown], 4) == {unknown: 1}
+
+
 def test_the_two_parts_are_within_ten_percent_by_cost():
     parts = ci_shard.assign(_real_paths(), 2)
     # a dealt file adds the same share to every part, so it is left out of the sum
