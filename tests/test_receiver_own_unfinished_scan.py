@@ -390,8 +390,8 @@ def test_a_report_that_names_no_version_this_tool_reads_is_said_to_name_none(mon
     for value in (None, 7, "", "0.6.38\nfree text", __import__("sunglasses").__version__ + "\n", "any text the signer likes", "0.6." + "9" * 60, "1." * 40 + "1"):
         text = "\n".join(_compare(dict(doc, tool_version=value), root).lines)
         assert "names no version" in text and "another version" not in text and "free text" not in text and "99999999" not in text, (value, text)
-    text = "\n".join(_compare(dict(doc, tool_version="0.6.39"), root).lines)
-    assert "another version" in text and "report: 0.6.39" in text, text
+    text = "\n".join(_compare(dict(doc, tool_version="0.5.1"), root).lines)
+    assert "another version" in text and "report: 0.5.1" in text, text
     for value in ("0.6.38rc1", "0.6.38a2", "0.6.38b10", "0.6.38.post3", "0.6.38.dev4", "0.6.38rc1.post2.dev3", "1.2.3.4"):
         text = "\n".join(_compare(dict(doc, tool_version=value), root).lines)
         assert f"report: {value};" in text and "names no version" not in text, (value, text)
