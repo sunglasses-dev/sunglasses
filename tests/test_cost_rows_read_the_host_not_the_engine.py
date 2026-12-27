@@ -87,6 +87,9 @@ class ShotClock:
     def perf_counter(self):
         return self.now
 
+    def process_time(self):
+        return self.now
+
     def run(self):
         self.now += self.shots[self.taken]
         self.taken += 1

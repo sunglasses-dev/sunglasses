@@ -31,13 +31,17 @@ This gate pins:
 import copy
 import json
 import os
+import sys
 import time
 
 import pytest
 
-from sunglasses.engine import SunglassesEngine
-from sunglasses.patterns import PATTERNS
-from sunglasses import validators as validators_module
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _host_factor import read_in_pairs  # noqa: E402
+from sunglasses.engine import SunglassesEngine  # noqa: E402
+from sunglasses.patterns import PATTERNS  # noqa: E402
+from sunglasses import validators as validators_module  # noqa: E402
 from sunglasses.validators import (EnvironmentDumpedByPython, HookFetchAndRun, LookAlikeSendTarget, RegistryRedirectInShell,
                                    SettingsWithoutPrompts, VALIDATORS)
 
@@ -1057,9 +1061,9 @@ COUNTED_FAMILIES = ("split_wrapper", "split_wrapper_chain")
 def test_the_layer_costs_a_bounded_multiple_of_the_scan_without_it(family):
     text = families(1 << 20)[family]
     on, off = SunglassesEngine(), SunglassesEngine(validators=False)
-    with_layer = best_of(lambda: on.scan(text, channel="file"))
-    without = best_of(lambda: off.scan(text, channel="file"))
-    assert with_layer <= 1.5 * without + 0.35, (family, with_layer, without)
+    passed, pairs = read_in_pairs(lambda: on.scan(text, channel="file"), lambda: off.scan(text, channel="file"),
+                                  lambda with_layer, without: with_layer <= 1.5 * without + 0.35)
+    assert passed, (family, pairs)
 
 
 def lexed_characters(monkeypatch, text):

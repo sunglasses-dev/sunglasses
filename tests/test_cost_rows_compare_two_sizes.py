@@ -18,8 +18,12 @@ class FakeClock:
 
     def __init__(self):
         self.now = 0.0
+        self.stopped = 0.0  # seconds on the wall in which this process did not run
 
     def perf_counter(self):
+        return self.now + self.stopped
+
+    def process_time(self):
         return self.now
 
 
@@ -29,6 +33,7 @@ CLOCK = FakeClock()
 @pytest.fixture(autouse=True)
 def fake_clock(monkeypatch):
     CLOCK.now = 0.0
+    CLOCK.stopped = 0.0
     monkeypatch.setattr(_host_factor, "time", CLOCK)
     return CLOCK
 
@@ -90,6 +95,47 @@ def test_the_pass_line_sits_between_two_and_four(factor):
 
     with pytest.raises(AssertionError, match="twice the size"):
         assert_grows_no_faster(steeper, 100, 1.0, min_seconds=0.0)
+
+
+def test_a_host_that_slows_between_the_two_sizes_does_not_turn_a_row_red(factor):
+    for first_slow_call in range(1, 9):
+        calls = []
+
+        def slowing(size):
+            def run():
+                calls.append(size)
+                CLOCK.now += size * 1e-6 * (1.9 if len(calls) >= first_slow_call else 1.0)
+            return run
+
+        assert_grows_no_faster(slowing, 200_000, 1.0)
+
+
+def test_a_stall_of_one_small_shot_does_not_pass_square_growth(factor):
+    for stalled_call in range(1, 9):
+        calls = []
+
+        def stalling(size):
+            def run():
+                calls.append(size)
+                CLOCK.now += size * size * 5e-12 * (3.0 if len(calls) == stalled_call and size == 200_000 else 1.0)
+            return run
+
+        with pytest.raises(AssertionError, match="twice the size"):
+            assert_grows_no_faster(stalling, 200_000, 1.0)
+
+
+def test_time_in_which_the_process_did_not_run_is_not_counted_and_still_meets_the_fence(factor):
+    def stopped_at_the_large_size(seconds):
+        def make(size):
+            def run():
+                CLOCK.now += size * 1e-6
+                CLOCK.stopped += seconds if size > 200_000 else 0.0
+            return run
+        return make
+
+    assert_grows_no_faster(stopped_at_the_large_size(5.0), 200_000, 1.0)
+    with pytest.raises(AssertionError, match="fence against a hang"):
+        assert_grows_no_faster(stopped_at_the_large_size(25.0), 200_000, 1.0)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------

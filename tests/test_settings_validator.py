@@ -36,9 +36,12 @@ import time
 
 import pytest
 
-from sunglasses.engine import SunglassesEngine
-from sunglasses import validators as validators_module
-from sunglasses.validators import SettingsWithoutPrompts, VALIDATORS
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _host_factor import read_in_pairs  # noqa: E402
+from sunglasses.engine import SunglassesEngine  # noqa: E402
+from sunglasses import validators as validators_module  # noqa: E402
+from sunglasses.validators import SettingsWithoutPrompts, VALIDATORS  # noqa: E402
 
 RULE = "GLS-STRUCT-004"
 CHANNELS = ["message", "file", "api_response", "web_content", "log_memory", "tool_output", "agent_input",
@@ -680,9 +683,9 @@ def families(size):
 def test_the_layer_costs_a_bounded_multiple_of_the_scan_without_it(family):
     text = families(1 << 20)[family]
     on, off = SunglassesEngine(), SunglassesEngine(validators=False)
-    with_layer = best_of(lambda: on.scan(text, channel="file"))
-    without = best_of(lambda: off.scan(text, channel="file"))
-    assert with_layer <= 1.3 * without + 0.35, (family, with_layer, without)
+    passed, pairs = read_in_pairs(lambda: on.scan(text, channel="file"), lambda: off.scan(text, channel="file"),
+                                  lambda with_layer, without: with_layer <= 1.3 * without + 0.35)
+    assert passed, (family, pairs)
 
 
 @pytest.mark.parametrize("family", sorted(families(1000)))
@@ -713,7 +716,7 @@ def test_the_module_lists_exactly_the_validators_the_engine_runs():
 PROBE = """
 import json, sys
 sys.path.insert(0, {root!r})
-from sunglasses.validators import SettingsWithoutPrompts
+from sunglasses.validators import SettingsWithoutPrompts  # noqa: E402
 v = SettingsWithoutPrompts()
 out = []
 for text in json.load(sys.stdin):
