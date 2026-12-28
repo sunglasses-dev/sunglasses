@@ -1985,3 +1985,27 @@ def test_the_fixtures_fail_a_test_that_measures_on_the_real_clock_below_the_prod
     # the next test is watched again after one that lost it: it is reported for what it measured, not only for the lost watch
     after_loss = pytest_run("test_loses_the_watch", "test_real_clock")
     assert "ERROR test_planted.py::test_real_clock" in after_loss.stdout and "below the production floors" in after_loss.stdout
+
+
+# ---------------------------------------------------------------- the probe behind a true field
+
+# After a key, its value and a newline, a repeat of two quoted forms that both take a number: 2 to the power of the count
+# of strings before the end fails to fit. No unit repeated from the start of a text gets there.
+TWO_WAYS = r'(?<=key=)[0-9a-f]{8}\n(?:(?:"[0-9]{1,9}"|"[^" \n]{1,9}")[ ]?)+\n'
+ONE_WAY = r'(?<=key=)[0-9a-f]{8}\n(?:"[^" \n]{1,9}"[ ]?)+\n'
+
+
+def test_a_repeat_behind_a_field_that_reads_a_string_two_ways_is_found():
+    found = g.behind_field(re.compile(TWO_WAYS, re.IGNORECASE), TWO_WAYS)
+    assert found is not None
+    assert found[1].startswith("key=")
+
+
+def test_the_same_line_form_with_one_reading_is_clean():
+    assert g.behind_field(re.compile(ONE_WAY, re.IGNORECASE), ONE_WAY) is None
+
+
+def test_the_gate_fails_an_added_rule_that_is_slow_only_behind_its_field():
+    _, failures, _ = run({}, {"X-1": (TWO_WAYS,)}, sizes=(1000, 2000), growth_floor=g.GROWTH_FLOOR_S,
+                         ratio_floor=g.RATIO_FLOOR_S)
+    assert [f for f in failures if f.startswith("X-1 r0/field")], failures
