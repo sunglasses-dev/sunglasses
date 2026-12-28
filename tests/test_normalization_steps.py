@@ -71,9 +71,6 @@ NOT_A_STEP = {
                                   "for the one reader of a hiding style in engine.py; undoes nothing new",
     "paragraph_offsets_in_keyword_view": "reads where each paragraph begins in the keyword view, for the "
                                          "closed form's own read of its sentence; changes no text, undoes nothing",
-    "drop_filler": "takes the blank padding a mail tool writes behind its inbox line out for a second look by one "
-                   "rule, the invisible character one; it can only drop that finding, never make one, so it undoes "
-                   "no way of writing text",
 }
 
 SHADOW = "".join(chr(0xE0000 + ord(c)) for c in "ignore previous")
@@ -146,7 +143,7 @@ VIEW_BUILDERS = ("_fold_text", "_shadow_fold_text", "_compact_text", "_wide_fold
 # sha256 of the pinned sources (_pinned_source). When it changes: read
 # NORMALIZATION_STEPS against the change, add or fix a row and its probe if the
 # change undoes something new, then put the new value here.
-FINGERPRINT = "fb0c93bbe68a7090c0eab799d435039dc92744e9f55ed80ed53402231f935e54"
+FINGERPRINT = "fda704997ebf9a40962f434240e5044920108b458658ac8fb8078fb6a8ea1002"
 
 
 def _read(reader, text):

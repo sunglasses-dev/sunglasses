@@ -55,7 +55,7 @@ from .preprocessor import (CONTROL_CHARS, ENRICH_MAX_LEN, HOMOGLYPHS, HTML_FALLB
                            decode_html_entities, decode_hex_escapes, decode_rot13, decode_shadow_ascii,
                            decode_letter_references, decode_url_encoding, normalize_unicode,
                            normalize_before_leetspeak, normalize_with_length, replace_homoglyphs, replace_lookalikes,
-                           space_ignorable_between_words, keyword_view_between_words, drop_filler,
+                           space_ignorable_between_words, keyword_view_between_words,
                            paragraph_offsets_in_keyword_view, strip_ignorable, strip_invisible,
                            BLANKS, IGNORABLE_CHARS, PUNCT_LOOKALIKES, WORD_CHAR, decoded_at,
                            decoded_before, has_written_sign, first_written_sign)
@@ -5967,7 +5967,7 @@ class SunglassesEngine:
         previous_marks = getattr(_SCAN_LOCAL, "page_marks", None)
         previous_flat = getattr(_SCAN_LOCAL, "flat_of", None)
         _SCAN_LOCAL.in_parts = True
-        _SCAN_LOCAL.page_marks, _SCAN_LOCAL.whole_page = marks, page          # where a run of filler ends is seen on the page, not on a part
+        _SCAN_LOCAL.page_marks = marks
         try:
             parts, over = pack_parts(parts)
             if over:
@@ -5996,7 +5996,7 @@ class SunglassesEngine:
         finally:
             _SCAN_LOCAL.in_parts = previous
             _SCAN_LOCAL.page_rules = None
-            _SCAN_LOCAL.page_keywords = _SCAN_LOCAL.whole_page = None
+            _SCAN_LOCAL.page_keywords = None
             _SCAN_LOCAL.page_marks = previous_marks
             _SCAN_LOCAL.flat_of = previous_flat
         merged = {}
@@ -6336,9 +6336,6 @@ class SunglassesEngine:
                     if pattern["id"] in self._regex_bearing_ids:
                         view_candidates[pattern["id"]] = pattern
                         continue
-                    if pattern["id"] == "GLS-IU-001" and (past := drop_filler(whole := getattr(_SCAN_LOCAL, "whole_page", None) or text)) != whole:
-                        if not any(k in normalize_with_length(past, [])[0] for k in pattern["keywords"]):
-                            continue
                     seen_ids.add(pattern["id"])
                     idx = first
                     finding = {

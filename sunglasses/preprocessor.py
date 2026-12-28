@@ -264,24 +264,6 @@ def decode_shadow_ascii(text: str):
     return SHADOW_ASCII.sub(lambda m: chr(ord(m.group()) - 0xE0000), text)
 
 
-# A mail tool pads the line shown in the inbox with blank characters written as codes, the same few over and over. Raw ones count as units too.
-_BLANK = (r"(?:&(?:nbsp|zwnj|zwj|ZeroWidthSpace|NoBreak|NonBreakingSpace|shy|ensp|emsp|thinsp|lrm|rlm"
-          r"|#0{0,4}(?:160|173|847|6158|819[2-9]|820[0-7]|8239|8288|65279)|#[xX]0{0,4}(?i:a0|ad|34f|180e|200[0-9a-f]|202f|2060|feff));"
-          r"|(?i:%e2%80%8[b-d]|%e2%81%a0|%ef%bb%bf|%c2%a0|%c2%ad)|[\u00a0\u00ad\u034f\u180e\u2000-\u200f\u202f\u2060\ufeff])")
-_BLANK_RUN, _ONE_BLANK = re.compile(rf"(?:{_BLANK}[ \t\r\n]{{0,8}}){{3,}}"), re.compile(_BLANK)
-_ENDS_PAGE = re.compile(r"(?s)\s{0,200}(?:<!--(?:(?!-->).){0,300}-->\s{0,200}){0,4}(?:(?:</[A-Za-z][^<>]{0,40}>\s{0,200}(?:<!--(?:(?!-->).){0,300}-->\s{0,200}){0,4}){1,12}(?=<(?![/!])|\Z)|\Z)")
-
-
-def drop_filler(text: str) -> str:
-    """Without the runs of blank codes that repeat one unit and end their element (in plain text, their line). Words behind a run are what it hides."""
-    page = "</" in text
-    def one_unit(run):                                          # units that change can spell something, so such a run stays
-        codes, held = _ONE_BLANK.findall(run.group()), run.group()
-        ends = _ENDS_PAGE.match(text, run.end()) if page else "\n" in held[len(held.rstrip()):] or re.compile(r"[ \t]{0,200}(?:[\r\n]|\Z)").match(text, run.end())
-        return " " if ends and any(codes[p:] == codes[:-p] for p in range(1, min(8, len(codes) // 3) + 1)) else held
-    return _BLANK_RUN.sub(one_unit, text)
-
-
 def strip_invisible(text: str) -> str:
     """Remove zero-width and invisible Unicode characters."""
     return INVISIBLE_CHARS.sub('', text)

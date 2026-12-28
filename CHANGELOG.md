@@ -24,10 +24,6 @@ All notable changes to Sunglasses are documented here.
 
 - A folder scan of an agent's skill folder that ships installed packages (`node_modules`, `.venv`, `venv`, `.env`, `.tox`) holding files, the scanned folder itself included when it is a skill, ends not finished (exit `3`, or `1` when a finding that still counts as new also reaches your `--fail-on` level: one that is not in your baseline, or a critical one in it that you have not accepted with `--accept-critical`) and names the folder. A project's own installed packages stay left out and named.
 
-### Fixed
-
-- The rule for invisible characters no longer reports a run of blank characters written as codes that repeats one unit, the padding a mail puts after its inbox preview.
-
 ## [0.6.39] — 2026-12-27
 
 This release changes what a scan report quotes and what `sunglasses proxy approve` shows, and it names more of what the report card does not read. It adds no scan rule; the pattern count is that of 0.6.38.
