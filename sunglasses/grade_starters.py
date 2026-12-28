@@ -358,13 +358,23 @@ def _named_in_a_long_prose_line(line, lead, limit):
 _LONG_SPAN = re.compile(r"(?<!`)`([^`\n]{301,})`(?!`)")
 
 
+def _without_a_page_link(link):
+    target = link.group(1).split("#", 1)[0].lower()
+    return " " if target.endswith(_follow._PAGE_ENDINGS + (".txt",)) else link.group(0)
+
+
 def _long_spans(line, limit):
     """[(start, end, command)] for the code spans of a line that are longer than a span is read: each command the shell's separators end; of one that is
     still too long for a command, its program with each file name it holds, as the same command written short would be read."""
     out = []
+    short = [sp.span() for sp in _SPAN.finditer(line)]
+    opens, closes = {start for start, _end in short}, {end - 1 for _start, end in short}
     for sp in _LONG_SPAN.finditer(line):
+        held = sp.group(1)
+        if sp.start() in closes and sp.end() - 1 in opens:          # a closing mark, words, an opening mark: still followed, but a link there
+            held = _RUN_LINK.sub(_without_a_page_link, held)        # to a page is a link: its round bracket does not run the page
         commands = {}
-        for piece in _PIECE.split(sp.group(1)):
+        for piece in _PIECE.split(held):
             if len(commands) >= limit - len(out):
                 break
             s = _PROMPT.sub("", piece.strip())

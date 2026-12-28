@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import itertools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -801,10 +802,12 @@ def _formula_holds(doc):
         counted = sum(scanned[k] for k in ("files_incomplete", "files_skipped", "links_left_out", "files_unreadable", "folders_not_entered"))
         # A section held for a line to read took no points for it: its score is full, or one failed check that does lower the letter less.
         could = (100, 100 - _grade.CHECK_PENALTY) if failed else (100,)
-        for hidden, fill in ((h, f) for h in (_hidden_sets() if cut else [()]) for f in itertools.product(could, repeat=held)):
+        packages = any(r == _grade.SKILL_PACKAGES for _n, r in shown)
+        for hidden, fill, extra in ((h, f, x) for h in (_hidden_sets() if cut else [()]) for f in itertools.product(could, repeat=held)
+                                    for x in ((False, True) if cut else (False,))):        # a cut list can hide the one row of a package folder
             rows = shown + [(f"\0hidden{n}", kind) for n, kind in enumerate(hidden)]
             files, left = _grade.not_graded_by_kind(rows)
-            want_total, banded, letter, capped_by = _grade.letter_and_cap(scored + list(fill), False, failed, bool(files or left), counted + len(left), check_open, downloads, unproven)
+            want_total, banded, letter, capped_by = _grade.letter_and_cap(scored + list(fill), False, failed, bool(files or left), counted + len(left), check_open, downloads, unproven or packages or extra)
             if doc["score"] != want_total or (doc["banded_letter"], doc["letter"], doc["capped_by"], doc["cap_sentence"]) != (
                     banded, letter, capped_by, _grade.CAP_SENTENCES.get(capped_by)):
                 continue

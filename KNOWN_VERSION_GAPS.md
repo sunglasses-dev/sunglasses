@@ -581,3 +581,7 @@ Orders written inside a model's own files are not read by the report card at all
 **Written**
 
 Written Dec 26 2026 for 0.6.38.
+
+## Open limit as of 2026-12-26 — a line that sends the project out is looked for in some places only
+
+A folder scan (`scan --dir`, `--repo`) names, for review, a line that sends the project's files to a written address. It looks in an agent's skill folder and in the pages an agent obeys by name, and it does not name every such line there. The same line in any other page or script of the project is not looked for, and neither is it by `scan --file`, a scan of text or the Python API, so a clean result from those says nothing about it. An honest release or backup step can be named too: read the line. Before you let an agent use a skill you did not write, read where its commands send your files.

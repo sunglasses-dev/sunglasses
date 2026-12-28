@@ -1,7 +1,7 @@
 """
 An incomplete scan is not reported as clean, and it exits 3.
 
-The README lead says: "When the scanner cannot read part of an input, it says so and
+The README lead says: "When the scanner cannot read part of an input it opens, it says so and
 exits 3." This file pins every way the code can set ``inspection_complete`` to false
 on the ``scan --file`` path, so those words stay true. Each case drives the real
 command and asserts three things at once:

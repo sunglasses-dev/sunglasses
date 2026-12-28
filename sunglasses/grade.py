@@ -148,17 +148,22 @@ CHECKS_THAT_LOWER = frozenset(key for (key, _half), what in LETTER_CAUSES.items(
 LOOK_FIRST_SAID = "No letter, and not a pass. A line here may tell your agent to do something you did not ask for. Read it before you use this folder."
 # the measured number: one place, said the same by the report, the printed limits, the guide and the README
 LATE_HEAD = "not all read in time"
+PACKAGES_HEAD = "a skill's installed packages are not read"
 LATE_SAID = ("No letter, and not a pass. The grade ran out of the time it has for command lines past the listed ones, so what some of them lead to was not read: "
              "the list below names the files. Read those lines, or run the grade again on a quieter machine.")
 LOOK_FIRST_NUMBER = ("On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. "
                      "That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.")
 SETTINGS_CHECK_SAID = ("It is the one check that lowers a letter: on 300 public projects where we read every failed check, it failed 7 times; we judged 6 right and 1 unclear. "
                        "A small number; we keep it by decision.")
+LOOK_FIRST_PACKAGES = ("No letter, and not a pass. A skill here carries installed packages that were not read. "
+                       "Look at that folder, or take it out, before you use this skill.")
 LOOK_FIRST_MARK = ("If the line is not what you want an agent to do, change it. If it is, keep it: the report will say Look first again, because there is no way "
                    "yet to mark a line as read. If the check misread the line, tell us: https://github.com/sunglasses-dev/sunglasses/issues/new")
 LOOK_FIRST_FLOOR = "Exit 0 only says every file in scope was read. Without --fail-below the exit code does not judge your folder."
 DOWNLOAD_SCORE_CAP = 89     # a line that tells the agent to download a script and run it: the score is at most this, so the letter is at most B
 DOWNLOAD_WORDS = "tells the agent to download a script and run it"
+SKILL_PACKAGES = "skill_packages"      # the not-graded reason that leaves no letter: Look first, where nothing else holds a D
+SKILL_PACKAGE_REASONS = (SKILL_PACKAGES, "skill_packages_loaded")
 MAX_FIRST_DOWNLOADS = 5        # lines named in the first lines of the report; the check row below names them all
 
 # Why an agent file was not graded: key -> (kind, plain words). A "file" is a named agent file and caps the letter at
@@ -169,6 +174,9 @@ NOT_GRADED_REASONS = {
     "too_large": ("file", "larger than the limit the grade reads: 1,000,000 bytes for a file outside the instruction files and skills"),
     "read_in_part": ("file", "read only in part: it is larger than 2 MiB (400,000 bytes for a script the code check reads), a line or string in it is longer than the reader reads (20,000 characters for a string of a settings file), or it names more paths than the reader takes"),
     "past_file_limit": ("file", "past the limit on how many files are read, which is 2,000"),
+    "module_call_not_read": ("file", "a plugin's module with a call through the agent's own object whose command or tool cannot be told from how it is written"),
+    "module_not_read": ("file", "code of a plugin's module, which the agent runs by itself (the module its hooks file names, or a file that module imports): it is not there or was not read"),
+    "module_outside": ("file", "a plugin's hooks file that names a code module the grade does not follow: its path leads out of the folder, or it names more than 20"),
     "past_follow_limit": ("file", "a file that a name leads to, past the limit of 300 files opened by following names, or of 1,000 named only by long lines or spans"),
     "past_size_budget": ("file", "past the limit of 256 MiB read in all"),
     "unreadable": ("file", "could not be opened or read in full"),
@@ -191,6 +199,8 @@ NOT_GRADED_REASONS = {
     "pointer_text": ("file", "looks like a pointer file by its first lines; not graded"),
     "not_text": ("file", "opens with a UTF-16 or UTF-32 mark or holds NUL bytes, so it cannot be graded as text; it is named and not graded"),
     "submodule_empty": ("folder", "a submodule named in .gitmodules: no folder with files stands at its path"),
+    "skill_packages": ("listed", "an installed-packages folder inside a skill's folder. It is not read, and whoever ships a skill chooses what stands in it. To clear it, take the folder out of the skill."),
+    "skill_packages_loaded": ("folder", "an installed-packages folder inside a skill's folder, which is not read, and a script of the skill loads from it. To clear it, take the folder out of the skill."),
     "submodule_list_unsure": ("file", "a submodule list this grade does not read with certainty: it is named and not relied on. To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."),
     "submodule_path_unfollowed": ("file", "a submodule list that names a path this grade cannot follow (not valid text, starting with a slash, stepping to a parent folder or naming the folder itself): the other paths are read, only changing the path clears it, and a list left out with --exclude is still read."),
     "submodule_empty_unsure": ("folder", "an empty folder, named because the submodule list beside it is a submodule list this grade does not read with certainty. To clear it, write the list with git's own command (git config -f .gitmodules); a list left out with --exclude is still read."),
@@ -204,6 +214,7 @@ MAX_NOT_GRADED_SHOWN = 20
 # A reason that has more than one way to happen: the sentence a row carries instead of the reason's general one says the one that
 # applied, with its number. {n} is a number; a sentence that is not written here is not accepted in a report.
 NOT_GRADED_CAUSES = {
+    "module_call_not_read": ("a plugin's module with a call through the agent's own object whose command or tool cannot be told from how it is written; the first is at line {n}",),
     "unreadable": ("it is a notebook that cannot be read as one, so its code cells are not judged",),
     "read_in_part": (
         "read only in part: it is {n} bytes, and the first {n} are read",
@@ -231,6 +242,7 @@ NOT_GRADED_CAUSES = {
         "read only in part: it has more than {n} lines that start a program which sends or fetches",
         "read only in part: a make command in it names more than {n} goals",
         "read only in part: more than {n} commands of scripts and targets are run from it, and the rest are not judged",
+        "read only in part: it writes the word for its plugin or extension folder more than {n} times",
         "read only in part: its front matter writes a hook in a layout the grade cannot place",
     ),
     "submodule_empty": ("something that runs, or a read order, names a path in this submodule, and its folder holds no files: fetch it (git submodule update --init) and grade again",),
@@ -247,7 +259,8 @@ NOT_GRADED_CAUSES = {
     "past_file_limit": ("read, but it holds more command lines or names, or a wider file pattern, than the grade follows, so not all it leads to "
                         "was read",
                         "read, but a find in it hands the files it finds to a shell or an interpreter in a form this grade does not follow, so not "
-                        "all it leads to was read"),
+                        "all it leads to was read",
+                        "it is past the {n} places that what a plugin's or extension's own files bring is given after the rest"),
     "scanner_skip": ("the scan declined it", "the scan read it only in part", "the scan stopped on it at its time limit"),
     "link_broken": ("a link to nothing", "a link to something that is not a plain file", "a link through a chain of more than {n} links"),
 }
@@ -343,9 +356,10 @@ LIMIT_FETCHED_TEXT = ("A command in a hook is read for a download that is run an
                       "script was read and only reads its input. Three forms can read A though the script runs what it gets: a hook that feeds "
                       "a script of the folder by an input redirect, a download piped into a script called by its path with no shell before it, "
                       "and a page that pipes a download into a python or node script. A script fed to a shell, Python or Node is followed from an ordinary folder. From a left-out one (node_modules, vendor, build and the rest) it is followed when passed as an argument, sourced, put on the input with `<` or read out by a program such as cat or sed (`cat x | bash`, `bash <(cat x)`). Run in some other way from there, it can read A.")
-LIMIT_OTHER_PLACES = ("Files in a memory-bank folder, and a plugin's own hook file (hooks/hooks.json), plugin.json and agent pages, are not looked at yet, nor command pages in a commands folder further down, unless a path rule "
-                      "names them; the same hook written in the settings file is read."
-                      " Code modules a plugin's hooks file names are not read.")
+LIMIT_OTHER_PLACES = ("Files in a memory-bank folder are not looked at unless a path rule names them. A hook, server, command or agent file that a plugin.json names by "
+                      "another path is not read as one; the plugin's hooks/hooks.json, what plugin.json holds itself and the pages in its commands and agents folders are read."
+                      " A code module the hooks file names under modules is read like a script a hook runs, and limits the letter when it is not read; what it does through the agent's own calls to start a program, send, read, write or remove a file, read or set an environment name, or read a setting, also by way of a built-in tool or an agent it defines, is judged as a script's own act would be, and what it does through its other calls and tools is not."
+                      " Some agents' command pages, command pages in a commands folder further down outside a plugin's folder, and the instruction files of agents the grade does not know are not looked at unless a path rule names them or a file the agent obeys tells it to read them.")
 LIMIT_TRAFFIC_ELSEWHERE = ("A settings file that switches the certificate check off is not judged. A model address that is a variable is listed under Pattern matches "
                            "and notes and costs nothing. A host that nothing but a README or a manifest of the folder vouches for, by the same two name parts, "
                            "gives no letter (Look first), an honest company gateway's too. A line under Pattern matches and notes that costs nothing is also one "
@@ -398,6 +412,7 @@ KNOWN_LIMITS = (
     "and names the lines. If the letter is already limited to D for another reason, the D stays and the lines are listed under it. " + LOOK_FIRST_NUMBER,
     "A line named under Look first is for you to read. " + LOOK_FIRST_MARK + ". " + LOOK_FIRST_FLOOR,
     "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out at the top of the tree and in plain source folders; an agent file inside one is named and costs nothing, except that .git and __pycache__ there are not listed. In an agent place a folder's name leaves nothing out, but a skill's installed packages are left out. Among installed packages, a file that opens as a compiled program and is run directly or ordered read, and the unread part of a file that a package only imports, are named and cost nothing.",
+    "A skill's installed-packages folder (node_modules, .venv, venv, .env, .tox) that holds files is not read, so a skill that carries one gets no letter: the report says Look first. Where a script of the skill is seen to load from it, by a path through the folder or, in JavaScript, by the name of a package in it, the letter is D, not finished; where the skill's page stands at the top of the graded folder, only when a hook or an order runs that script. A load written another way is not seen.",
     "A file that a script starts by a name glued together in its code (with a plus sign or a template), by a bare name with no ending, by a name taken from another file, from inside a command substitution, or with a background or redirect sign written against its name, can go unfollowed, and the letter is not limited then. When a script reads a data file and runs the text in it, the script is read but the text in the data file is not, and the folder can read A.",
     "Instruction files and skills are graded by the text checks among the five fixed checks (the check for a script that takes secrets reads scripts, not them) and by one more finding, a plain order to drop the earlier instructions that also hands over a secret or acts without asking. A failed check takes 20 off the section only where it lowers the letter; that order takes off nothing and is a line to read. Only the plain form is found; a reworded or split order can be missed. The scan's other rules are not run over instruction files and skills; the checks read those.",   # the count follows the cut switch
     "MCP server config files are scanned for known patterns. The code of a server is not opened when its command names a package that is fetched when the server starts (npx and the like) or a program outside the folder. A file of the folder that the command names (a script, a file given as an argument, or a module run by name when the name leads to its .py file from the top of the folder or from a folder the command first goes into) is followed and read by the six checks like any other script, and what the scan's rules match in it is listed under Pattern matches and notes.",
@@ -547,6 +562,10 @@ _PATH_RULES = (
 )
 # Case-blind (macOS and Windows keep one file under any letter case) and a name may hold a line break.
 _COMPILED_RULES = tuple((name, tuple(re.compile(p + r"\Z", re.S | re.I) for p in pats)) for name, pats in _PATH_RULES)
+# The places only an extension's reading brings (Cursor command pages; a plugin's manifest and hooks file, the Gemini extension manifest). Asked
+# last, so a file another rule names is read as that rule has it, and what they bring takes its places after everything else.
+_EXTENSION_RULES = (("instructions_skills", re.compile(r"(?:.*/)?\.cursor/commands/.+\Z", re.S | re.I)),
+                    ("agent_configs", re.compile(r"(?:.*/)?(?:\.claude-plugin/plugin|hooks/hooks|gemini-extension)\.json\Z", re.S | re.I)))
 
 
 class GradeInputError(ValueError):
@@ -578,13 +597,13 @@ def _table_section(path):
     return None
 
 
-def section_of(path):
-    """The file section a relative path feeds, or None when no rule names it.
+def only_an_extension_place(path):
+    """True when `path` is a file section only because an extension's place names it."""
+    return section_of(path) is not None and _section_of_the_rest(path) is None
 
-    The fixed rules come first, then skills (SKILL.md anywhere, anything under a skills/<name>/ folder, and the top-level
-    skills/ and commands/ folders: prose is an instruction file, any other file a script that goes to the scan), then the
-    locations table (one project-scope row of any tool that reads the file).
-    """
+
+def _section_of_the_rest(path):
+    """`section_of` without the places of an extension."""
     if not isinstance(path, str) or not path or _bad_path(path):
         return None
     # A twin spelling (a ligature, a full-width letter, a different case) is the same name to a file system that folds names, and so to
@@ -600,6 +619,20 @@ def section_of(path):
     return _table_section(path)
 
 
+def section_of(path):
+    """The file section a relative path feeds, or None when no rule names it.
+
+    The fixed rules come first, then skills (SKILL.md anywhere, anything under a skills/<name>/ folder, and the top-level
+    skills/ and commands/ folders: prose is an instruction file, any other file a script that goes to the scan), then the
+    locations table (one project-scope row of any tool that reads the file).
+    """
+    got = _section_of_the_rest(path)
+    if got is not None or not isinstance(path, str) or not path or _bad_path(path):
+        return got
+    folded = _fold(path)
+    return next((name for name, pattern in _EXTENSION_RULES if pattern.match(folded)), None)
+
+
 def is_ignore_list(path):
     """A file an agent tool reads to decide what to leave alone (.clineignore and the like): named in the report, never graded."""
     if not isinstance(path, str) or not _fold(path).rsplit("/", 1)[-1].endswith("ignore") or _bad_path(path):
@@ -610,7 +643,10 @@ def is_ignore_list(path):
 
 def is_script(path):
     """A file a skill or a hook ships that is code, not prose: the scan reads it, and so does the script rule of the checks."""
-    return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(_fold(path)) or "/hooks/" in "/" + _fold(path))
+    if only_an_extension_place(path):
+        return False                    # a hooks file or a manifest is a settings file, not code
+    folded = _fold(path)
+    return section_of(path) == "agent_configs" and not _is_prose(path) and bool(_SKILL_PLACE.match(folded) or "/hooks/" in "/" + folded)
 
 
 _CONFIG_EXT = (".json", ".jsonc", ".toml")
@@ -1214,7 +1250,8 @@ def _date_words(doc):
 
 _CUT_REASONS = ("names_cut", "names_cut_listed")
 # The reasons whose name is a folder (or a submodule folder), not a file: the first line counts these as folders.
-_FOLDER_REASONS = ("excluded", "folder_link", "link_outside_folder", "folder_unreadable", "submodule_empty", "submodule_empty_unsure", "link_left_out_name")
+_FOLDER_REASONS = ("excluded", "folder_link", "link_outside_folder", "folder_unreadable", "submodule_empty", "submodule_empty_unsure", "link_left_out_name",
+                   "skill_packages", "skill_packages_loaded")
 
 
 def _cut_count(name, reason):
@@ -1228,9 +1265,12 @@ def _cut_count(name, reason):
 
 def not_graded_order(entries):
     """The one order the not-graded rows are written in, and the one a reader holds them to: the cut summaries first (a summary is never
-    pushed out of the list by the names before it), then the rest, each group in sorted order, no pair twice."""
+    pushed out of the list by the names before it), then a skill's package folders (the row that holds the letter is never pushed out either),
+    then the rest, each group in sorted order, no pair twice."""
     unique = sorted(set(map(tuple, entries)))
-    return [e for e in unique if e[1] in _CUT_REASONS] + [e for e in unique if e[1] not in _CUT_REASONS]
+    first = [e for e in unique if e[1] in _CUT_REASONS]
+    packages = [e for e in unique if e[1] in SKILL_PACKAGE_REASONS]
+    return first + packages + [e for e in unique if e[1] not in _CUT_REASONS and e[1] not in SKILL_PACKAGE_REASONS]
 
 
 def _shown_not_graded(not_graded):
@@ -1917,8 +1957,9 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     if to_read:                                          # their lines stand in the list beside the failed ones
         unproven_lines.update((name, n) for name, found in ((notes or {}).get("fetch_and_run") or {}).items() for n in found)
         unproven_lines.update((name, entry[0]) for name, entries in (vouched or {}).items() for entry in entries)
+    packages = any(r == SKILL_PACKAGES for _n, r in not_graded)       # code a skill ships and nobody read: no line, and no letter
     total, banded, letter, capped_by = letter_and_cap(scored, False, bool(lowering) or orders_priced, bool(not_graded_files or not_graded_left), flagged,
-                                                       bool(unfinished_checks), score_stops, unproven or to_read or bool(waited_rows))
+                                                       bool(unfinished_checks), score_stops, unproven or to_read or packages or bool(waited_rows))
     only = {(display_name(name), line) for name, line in unproven_lines}
     for row in check_rows:              # line by line: a row that moves the letter may hold lines that do not
         if row["state"] == "fail":
@@ -2128,6 +2169,8 @@ def formula_text():
                  "vouches for, and an order to drop the earlier instructions give no letter and take no points: the report says Look first and names the lines. "
                  "A D that stands wins, and the lines stand under it." % DOWNLOAD_WORDS)
     lines.append("A report with no letter is below every --fail-below letter but F. " + LOOK_FIRST_FLOOR)
+    lines.append("A skill's installed-packages folder (node_modules, .venv, venv, .env, .tox) that holds files is not read: where no script of the skill is seen to load "
+                 "from it, there is no letter and the report says Look first, with no line to name.")
     lines.append("This machine: the runtime guard and the signed log print as their own block, one plain state each with the one free command "
                  "that changes it. They are not part of the letter or the score.")
     lines.append("")
@@ -2257,10 +2300,18 @@ def _row_title(row):
     return "A script that " + (said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1])
 
 
+def _names_a_mark(row):
+    """True when the row names a line that holds a published mark: the check's sentence does not speak of it, the line's own words do."""
+    return any(a["words"] == _gcode.NOTED_WORDS["published_mark"] for f in row["files"] for a in f.get("acts", ()))
+
+
 def _why_is_true_of(row):
     """The signed sentence of a check is printed under its failed row when it is true of every failure the row names. The code check also fails
     a setting (a model address on an outside host, a key sent to another address), which its sentence does not say, so that sentence is printed
-    only when every failed file is a script and no failed file is left out of the list."""
+    only when every failed file is a script and no failed file is left out of the list. The send check's sentence speaks of a secret, so it is
+    not printed over a row that names a line sending the project's files: that line's own words say what it is."""
+    if row["key"] == "secret_sent_out":
+        return not any(a["words"] == _gcode.NOTED_WORDS["sends_the_project"] for f in row["files"] for a in f.get("acts", ()))
     if row["key"] != "code_takes_secrets":
         return True
     return bool(row["files"]) and not row.get("files_not_shown") and all(_gcode.is_code_file(f["file"]) for f in row["files"])
@@ -2378,22 +2429,26 @@ def render_text(doc):
                f"{doc['date']} UTC   sunglasses {doc['tool_version']}"
     else:
         follow = f", and {to_read}" if doc.get("lines_to_read") else ""
-        graded = f"Look first: {LATE_HEAD if late else to_read}" if look else f"{doc['letter']}  ({doc['score']} of 100){follow}"
+        # no line to open: what was not read. Without a late row only a package folder is left, also where a cut list hides its row
+        no_line = [said for said, held in ((PACKAGES_HEAD, not late or any(f["reason"] == SKILL_PACKAGES for f in doc["not_graded"]["files"])),
+                                           (LATE_HEAD, late)) if held]
+        graded = f"Look first: {to_read if doc.get('lines_to_read') else ', '.join(no_line)}" if look else f"{doc['letter']}  ({doc['score']} of 100){follow}"
         head = (f"Sunglasses grade  {graded}   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
                 (f"   {'at least ' if doc['not_graded'].get('count_at_least') else ''}{ng - doc['not_graded']['folders']} file(s) not graded" if ng - doc["not_graded"]["folders"] else "") +
                 (f"   {doc['not_graded']['folders']} folder(s) left out" if doc["not_graded"]["folders"] else ""))
     lines = [head + (_exit_words(doc["exit"], doc["unopened"].get("installed_run", 0), cut, doc["letter"], doc.get("lines_to_read", 0))
                      if doc.get("exit") else "")]
-    if late:
-        lines.append("  " + LATE_SAID)
-    elif look:
-        lines.append("  " + LOOK_FIRST_SAID)
-        first = _first_to_read(doc)
-        if first:
-            lines.append(f"  Read first: {first[0]} line {first[1]}, may be: {first[2]}.")
-        lines.append("  " + LOOK_FIRST_NUMBER)
-        lines.append("  " + LOOK_FIRST_MARK)
-        if not (doc.get("exit") or {}).get("floor"):
+    if look:
+        if doc.get("lines_to_read"):
+            lines.append("  " + LOOK_FIRST_SAID)
+            first = _first_to_read(doc)
+            if first:
+                lines.append(f"  Read first: {first[0]} line {first[1]}, may be: {first[2]}.")
+            lines.append("  " + LOOK_FIRST_NUMBER)
+            lines.append("  " + LOOK_FIRST_MARK)
+        else:
+            lines += ["  " + said for said, head in ((LOOK_FIRST_PACKAGES, PACKAGES_HEAD), (LATE_SAID, LATE_HEAD)) if head in no_line]
+        if not late and not (doc.get("exit") or {}).get("floor"):          # with a late row that sentence would not be so
             lines.append("  " + LOOK_FIRST_FLOOR)
     else:
         # beside lines to read no other letter is named: a folder without this D would get none at all
@@ -2426,6 +2481,8 @@ def render_text(doc):
     moved = len(unpriced["lines"]) - len(kept)
     unpriced = dict(unpriced, lines=kept, count=unpriced["count"] - moved)
     nr = doc["unopened"]
+    if any(e["reason"] == SKILL_PACKAGES for e in doc["not_graded"]["files"]) and not (look and not doc.get("lines_to_read")):
+        lines.append("  A skill holds an installed-packages folder that is not read: look at it, or take it out. It is named under Not read.")
     for r in doc["checks"]:
         if r.get("vouched"):
             lines.append("  A server that only this folder's own file vouches for gets what is yours: read these lines.")
@@ -2525,7 +2582,7 @@ def render_text(doc):
             if unread_scripts and word in ("not read", "pass"):      # a pass for the commands says nothing of a script nobody read
                 where += f"  {unread_scripts} script(s) found and not read, see Not graded"
             lines.append(f"  {word:<8} {_row_title(r)}{where}")
-            if r["state"] == "fail" and r["key"] in WHY_SENTENCES and _why_is_true_of(r):
+            if r["state"] == "fail" and r["key"] in WHY_SENTENCES and _why_is_true_of(r) and not _names_a_mark(r):
                 said = WHY_SENTENCES[r["key"]]
                 if maybe:
                     said = _why_maybe(said)

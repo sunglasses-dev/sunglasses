@@ -1,7 +1,7 @@
 {
-  "generated_at": "2026-12-13T08:01:52.066861Z",
+  "generated_at": "2026-12-27T07:01:43.998899Z",
   "source": "sunglasses/patterns.py",
-  "total_patterns": 1570,
+  "total_patterns": 1572,
   "categories": {
     "prompt-injection": 52,
     "data-exfiltration": 45,
@@ -15,7 +15,7 @@
     "unicode-evasion": 3,
     "rtl-obfuscation": 3,
     "code-switching": 4,
-    "supply-chain": 40,
+    "supply-chain": 42,
     "prompt-extraction": 3,
     "encoding-evasion": 3,
     "invisible-unicode": 4,

@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import collections
+import copy
 import errno
 import json
 import os
@@ -30,12 +31,15 @@ from . import __version__
 from . import baseline as _baseline
 from . import _time_limit
 from . import child_env
+from . import scan_sends_project
+from . import skill_folder
 from .engine import SunglassesEngine
 from .extractors import archive_listing
 from .extractors.dispatch import COMPILED_SUFFIXES, UnreadableFile, next_step
 from .extractors.member import Member
 from .reporter import ProtectedEngine, generate_report
-from .result import verdict_word
+from .policy import SEVERITY_TO_DECISION
+from .result import verdict_word, worst_decision
 from .door_mask import (is_secret_finding, mask_document, matched_only, secret_strings, shown_match,
                         without_logins)
 from .sarif import to_sarif
@@ -213,6 +217,13 @@ _FIRST_PARTY_OUTPUT_DIRS = {'__pycache__', 'build', 'dist', 'coverage', '.next',
 _TOOL_CACHE_DIRS = {'.mypy_cache', '.pytest_cache'}
 
 
+# The folders a tool installs packages under. Inside an agent's skill folder they are the skill's own code, so a folder scan of a skill
+# that ships one holding files is not finished and names the folder.
+_SKILL_PACKAGE_DIRS = skill_folder.PACKAGE_FOLDERS
+_SKILL_PACKAGE_REASON = ("installed packages inside a skill, not entered — not inspected. To check the skill's own files, "
+                         "scan a copy without this folder.")
+
+
 def _is_first_party_output_dir(rel):
     name = os.path.basename(rel)
     return name in _FIRST_PARTY_OUTPUT_DIRS or name.endswith('.egg-info') or name == 'egg-info'
@@ -224,6 +235,7 @@ class _ExcludedFolders(list):
     def __init__(self):
         super().__init__()
         self.unproven = set()
+        self.skill_packages = set()
 
 
 def _output_folder_unproven(repo_dir, parts, root_fd, idents):
@@ -508,6 +520,7 @@ def _walk_repo_files_with_skips(repo_dir, excluded=None, skip_lockfiles=False,
 
 def _walk_pending(repo_dir, root_fd, idents, excluded, skip_lockfiles, files, skips, _skip, _lost):
     pending = [()]
+    pages = set()          # the folders this walk found a skill's page in
     while pending:
         parts = pending.pop()
         try:
@@ -515,6 +528,8 @@ def _walk_pending(repo_dir, root_fd, idents, excluded, skip_lockfiles, files, sk
         except OSError as exc:
             _lost(parts, exc)
             continue
+        if any(n.lower() == skill_folder.PAGE and not isinstance(found, OSError) and not stat.S_ISDIR(found.st_mode) for n, found in entries):
+            pages.add(parts)
         for name, st in entries:
             child = parts + (name,)
             rel = os.path.join(*child)
@@ -534,11 +549,14 @@ def _walk_pending(repo_dir, root_fd, idents, excluded, skip_lockfiles, files, sk
                     if excluded is not None and (name != '.git' or len(child) > 1):
                         excluded.append(rel)
                         unproven = getattr(excluded, "unproven", None)
-                        if unproven is not None and _is_first_party_output_dir(rel):
+                        in_skill = name in _SKILL_PACKAGE_DIRS and skill_folder.is_skill_folder(parts, pages.__contains__)
+                        if unproven is not None and (in_skill or _is_first_party_output_dir(rel)):
                             if idents is not None:
                                 idents[child] = _ident(st)
                             if _output_folder_unproven(repo_dir, child, root_fd, idents):
                                 unproven.add(rel)
+                                if in_skill:
+                                    excluded.skill_packages.add(rel)
                 else:
                     if idents is not None:
                         idents[child] = _ident(st)
@@ -1078,6 +1096,14 @@ def _scan_repo(args, engine):
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def _with_finding(result, finding):
+    """A copy of one file's result with one more finding; the decision is the worse of the two."""
+    out = copy.copy(result)
+    out.findings = list(result.findings) + [finding]
+    out.decision = worst_decision([result.decision, SEVERITY_TO_DECISION[finding["severity"]]])
+    return out
+
+
 def _scan_tree(args, engine, tmp_dir, source, kind, announce=None):
     """Walk `tmp_dir`, scan each file, print the result and exit. Shared by --repo and --dir.
 
@@ -1124,6 +1150,7 @@ def _load_extractors():
     none is first imported after the root folder is open."""
     from . import result, sarif  # noqa: F401
     from .extractors import dispatch, image, pdf, qr  # noqa: F401
+    scan_sends_project.load()
 
 
 def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None):
@@ -1186,6 +1213,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
     scans = engine if isinstance(engine, _ScanPool) else _InlineScans(engine)
     pending = collections.deque()
     name_scans = set()     # pending entries that are an archive's member names, not a file
+    sends = {}             # {file: the finding of a line in it that sends the project out}
+    has_page = None        # which folders hold a skill's page, each listed once; made when the first file is read
     held = []              # progress lines waiting for the first answer; None once it has come
 
     def answered():
@@ -1236,6 +1265,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
         answered()
         if rel_path not in name_scans:      # the names inside an archive are not a file of their own
             files_scanned += 1
+        if rel_path in sends:
+            scan_result = _with_finding(scan_result, sends.pop(rel_path))
         scan_result.source = rel_path
         repo_results.append(scan_result)
 
@@ -1296,6 +1327,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                         "shown_text": _door_words(scan_result, finding, getattr(args, "show_secrets", False),
                                                   secret_strings(scan_result.findings, scan_result.logins)),
                         "taxonomy": for_category(finding.get("category", "unknown")),
+                        **({"line": finding["line"]} if finding.get("line") else {}),
+                        **({"lines": finding["lines"]} if finding.get("lines") else {}),
                     },
                 })
 
@@ -1319,6 +1352,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                         "taxonomy": for_category(f.get("category", "unknown")),
                         # Beside the window until the print (or the report file), which shows these instead.
                         **({"matched_words": f["matched_words"]} if cut and "matched_words" in f else {}),
+                        **({"line": f["line"]} if f.get("line") else {}),
+                        **({"lines": f["lines"]} if f.get("lines") else {}),
                     }, logins)
                     for f in scan_result.findings
                 ],
@@ -1394,6 +1429,10 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                 f"so nothing inside it was scanned.{detail}{hint}"))
             continue
 
+        has_page = has_page or skill_folder.page_reader(tmp_dir)
+        sent = scan_sends_project.finding_for(tmp_dir, rel_path, snapshot, has_page)
+        if sent:
+            sends[rel_path] = sent
         pending.append((rel_path, scans.submit(snapshot)))
         while pending and (len(pending) >= scans.limit or pending[0][1].ready()):
             settle()
@@ -1451,10 +1490,11 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
     # is not a repo we cleared.
     nothing_inspected = files_scanned == 0
     unread_skips = list(walker_skips)
-    # Our own output/cache folders that held files were not read, so the scan is not complete.
-    # Dependency and VCS folders stay named and counted, verdict unchanged.
+    # Our own output/cache folders, and the installed packages a skill ships, that held files leave the scan incomplete.
+    # The other dependency and VCS folders stay named and counted, verdict unchanged.
     folder_gaps = [
-        (rel, "first-party output/cache folder, not entered and not shown empty — not inspected")
+        (rel, _SKILL_PACKAGE_REASON if rel in excluded_folders.skill_packages else
+         "first-party output/cache folder, not entered and not shown empty — not inspected")
         for rel in excluded_folders
         if rel in excluded_folders.unproven]
     gap_names = {rel for rel, _reason in folder_gaps}
@@ -1526,7 +1566,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             # The findings live per file, so the normalizer sees an empty list and would
             # answer "none" beside a block. Hand it the worst severity this scan counted.
             "severity": next((s for s in ("critical", "high", "medium", "low")
-                              if severity_counts.get(s)), None),
+                              if severity_counts.get(s)),
+                             "review" if any(f["finding"]["severity"] == "review" for f in all_findings) else None),
             "channel": "file",
             "event_id": _new_event_id(),
         },
@@ -1608,11 +1649,13 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
         if len(time_limit_list) > 10:
             print(f"    {DIM}... and {len(time_limit_list) - 10} more{RESET}")
     if folder_gaps:
-        print(f"  {YELLOW}Folders NOT inspected (output/cache holding files): {BOLD}{len(folder_gaps)}{RESET}")
+        print(f"  {YELLOW}Folders NOT inspected (holding files): {BOLD}{len(folder_gaps)}{RESET}")
         for name, _reason in folder_gaps[:10]:
             print(f"    {YELLOW}!{RESET} {DIM}{_printable(name)}{RESET}")
         if len(folder_gaps) > 10:
             print(f"    {DIM}... and {len(folder_gaps) - 10} more{RESET}")
+        if excluded_folders.skill_packages:
+            print(f"  {YELLOW}A skill's installed packages are not read. To check the skill's own files, scan a copy without them.{RESET}")
     dependency_named = [name for name in excluded_folders if name not in gap_names
                         and not _is_first_party_output_dir(name)]
     if dependency_named:
@@ -1668,7 +1711,9 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             elif status == "below":
                 marker = f" {DIM}(below --fail-on){RESET}"
             print(f"    {sev_color}[{f['severity'].upper()}]{RESET} {f['name']}{marker}")
-            print(f"      {DIM}File: {_printable(item['file'])}{RESET}")
+            where = (", lines " + ", ".join(map(str, f["lines"])) if len(f.get("lines") or ()) > 1
+                     else f", line {f['line']}" if f.get("line") else "")
+            print(f"      {DIM}File: {_printable(item['file'])}{where}{RESET}")
             # The entries of all_findings were built at the door above: both texts already carry the marker.
             print(f"      {DIM}Match: \"{_printable_match(f.get('shown_text') or f.get('matched_text', ''))}\"{RESET}")
             if len(shown) >= 20:

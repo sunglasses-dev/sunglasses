@@ -40,6 +40,7 @@ from . import grade_say as _say
 MAX_STEPS = 3
 MAX_FOLLOWED = 300                # files added by following, over the whole folder; past this the rest are printed as not followed
 MAX_FOLLOWED_CUT = 300            # files that only command lines past the limit on listed lines lead to, counted on their own, after everything else
+MAX_FOLLOWED_ASIDE = 300          # files that only an extension's own reading leads to (grade_inputs): followed after all the rest, counted on their own
 FOLLOW_SOFT_SECONDS = 20.0        # past this much of the step, no more of those lines are followed (the step itself has 30 seconds)
 CUT_BATCH = 50                    # lines looked at between two looks at the clock
 MAX_FOLLOWED_LONG = 1000          # files that only long lines or spans lead to, counted on their own: they take no place of the MAX_FOLLOWED
@@ -3504,7 +3505,7 @@ def _may_be_started(target, names):
 
 class Followed:
     """The result of following: {relative path: kind} and the names that were not followed, each with the file that held it."""
-    __slots__ = ("kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "last", "extra", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited", "spoken_of")
+    __slots__ = ("kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "last", "extra", "in_aside", "aside", "at_step", "again", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited", "spoken_of")
 
     def __init__(self):
         self.node = None           # the entry whose names are being followed now: a file, `<file>#starterN` or `<package file>#<script>`
@@ -3538,6 +3539,9 @@ class Followed:
         self.extra = set()         # the files only those lines lead to: their own limit, and the grade reads them after every other file
         self.cut_roots = []        # the follow roots of those lines
         self.spoken_of = []        # (page, name, file) where an order of the page speaks of what the named file holds
+        self.in_aside = False      # what only an extension's reading gives is being followed
+        self.aside = set()         # the files only it leads to: their own limit, and the grade reads them after every other file
+        self.at_step, self.again = {}, []          # (file, way) -> the step it was followed from; what a later pass follows again
         self.base_run_by, self.base_media, self.base_obeyed = {}, set(), set()             # as they stood before those lines
         self.cut_from, self.cut_seconds, self.short = None, 0.0, False
         self.noted = set()         # the rows of `not_followed`, so a new one is found at once however long the list is
@@ -3559,7 +3563,7 @@ class Followed:
             self.not_followed.append(row)
 
 
-def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_over=None):
+def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_over=None, aside=(), aside_cut=()):
     """Follow the names of the files a path rule named, up to three steps.
 
     roots     [(relative path, kind, text)] for the obeyed and run-under files a path rule named
@@ -3573,6 +3577,8 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
     started   when the step began (`time.monotonic`), for FOLLOW_SOFT_SECONDS
     hand_over called once before the later lines, with (what was followed without them, the files whose later lines are still to be followed): a caller
               that stops the step in those lines keeps this
+    aside     roots that only an extension's own reading gives: followed after all of the above, so that nothing read without them is left out for them
+    aside_cut what `cut` is, for those roots
     """
     result = Followed()
     started = time.monotonic() if started is None else started
@@ -3587,7 +3593,7 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
             found = []
             entered.update(entry[0] for entry in frontier if entry[1] == _COMMAND)
             for number, entry in enumerate(frontier):
-                if result.last and _short(result, started):          # in the later lines the clock is looked at before each file
+                if (result.last or result.in_aside) and _short(result, started):          # in the later lines the clock is looked at before each file
                     for rel, _kind, _text in frontier[number:] + found:
                         result.waited.setdefault(rel.split("#", 1)[0].rstrip(NAMED), 0)
                     return
@@ -3606,6 +3612,15 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
     start([root for root in roots if LATE not in root[0]])
     result.late.extend(("root", root) for root in roots if LATE in root[0])
     judged, taken, walked_finds, asked = set(), 0, 0, set()
+
+    def keep(waiting):        # what a caller holds if the step is stopped from here on; what this reading writes in `why` is not part of the run
+        why = dict(getattr(resolver, "why", {}))
+        hand_over(_before_the_later_lines(resolver, known, result, over, list(roots)), waiting)
+        if why != getattr(resolver, "why", {}):
+            resolver.why.clear()
+            resolver.why.update(why)
+
+    entries, aside = list(aside), list(aside)
     while True:
         while result.later or result.media_run - judged or taken < len(result.waiting) or walked_finds < len(result.walks):  # the files a command only handles, the same way
             if walked_finds < len(result.walks) and not (result.later or result.media_run - judged or taken < len(result.waiting)):
@@ -3648,16 +3663,27 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
                     walk(found, step + 1)
         if not result.late:
             if not (cut or result.past_lines):
-                break
+                if result.again:              # reached by a shorter way in a later pass: followed once everything else of the pass has its place
+                    again, result.again = result.again, []
+                    for step in sorted({item[3] for item in again}):
+                        walk([item[:3] for item in again if item[3] == step], step + 1)
+                    continue
+                if not aside:
+                    break
+                # What only an extension's reading brings, after everything that is read without it, and on a count of its own.
+                if hand_over is not None:
+                    keep(sorted({root[0].split("#", 1)[0] for root in aside} | set(result.waited)))
+                result.in_aside = True
+                todo, aside = aside, []
+                start([root for root in todo if LATE not in root[0]])
+                result.late.extend(("root", root) for root in todo if LATE in root[0])
+                cut = list(aside_cut)
+                continue
             # The command lines past the limit on listed lines, last of all: so nothing that is read without them is read otherwise.
             if not result.last:
                 if hand_over is not None:
                     waiting = sorted({job[0] for job in cut} | {page[2] for page in result.past_lines})
-                    why = dict(getattr(resolver, "why", {}))
-                    hand_over(_before_the_later_lines(resolver, known, result, over, list(roots)), waiting)
-                    if why != getattr(resolver, "why", {}):           # what the early reading wrote there is not part of the run that goes on
-                        resolver.why.clear()
-                        resolver.why.update(why)
+                    keep(waiting)
                 result.last, result.cut_from = True, time.monotonic()
                 result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
             jobs, cut = list(cut), ()
@@ -3677,7 +3703,7 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
         result.cut_seconds = time.monotonic() - result.cut_from
     else:
         result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
-    _finish(resolver, known, result, over, list(roots) + result.cut_roots)          # what a line past the limit runs is run, as a listed line's is
+    _finish(resolver, known, result, over, list(roots) + entries + result.cut_roots)          # what a line past the limit runs is run, as a listed line's is
     return result
 
 
@@ -3710,6 +3736,7 @@ def _copied(result):
     held.reached, held.named_only, held.long_pages = result.reached.copy(), result.named_only.copy(), result.long_pages.copy()
     held.media_run, held.imports, held.ran, held.bare = result.media_run.copy(), result.imports.copy(), result.ran.copy(), result.bare.copy()
     held.start_names, held.sought, held.handed, held.extra = result.start_names.copy(), result.sought.copy(), result.handed.copy(), result.extra.copy()
+    held.aside, held.at_step, held.again = result.aside.copy(), result.at_step.copy(), result.again.copy()
     held.base_run_by, held.base_media, held.base_obeyed = result.base_run_by.copy(), result.base_media.copy(), result.base_obeyed.copy()
     held.noted, held.waited = result.noted.copy(), result.waited.copy()
     held.walked = None if result.walked is None else result.walked.copy()
@@ -3718,9 +3745,13 @@ def _copied(result):
 
 
 def _before_the_later_lines(resolver, known, result, over, roots):
-    """A copy of what was followed without the later lines, finished as if there were none."""
+    """A copy of what was followed so far, finished as if nothing came after: without the later lines, or with them and without the pass of an
+    extension's own files."""
     held = _copied(result)
-    held.base_run_by, held.base_media, held.base_obeyed = dict(held.run_by), set(held.media_run), set(held.obeyed)
+    if held.last:
+        held.cut_seconds, roots = time.monotonic() - held.cut_from, roots + held.cut_roots
+    else:
+        held.base_run_by, held.base_media, held.base_obeyed = dict(held.run_by), set(held.media_run), set(held.obeyed)
     _finish(resolver, known, held, over, roots)
     return held
 
@@ -4374,7 +4405,11 @@ def _rank(kind):
 def _add(result, known, rel, kind, step, found, text, runs=True):
     _edge(result, rel, runs and kind != "carried")          # a page that is only linked or seen is named, not run
     fresh = rel not in result.kinds and rel not in result.own
-    if result.last:                                 # only a line past the listed ones leads here: a place of its own, also for a file that was left
+    if result.in_aside:                             # only an extension's reading leads here: a place of its own, and none for a file already left out
+        if fresh and rel in result.past:
+            return
+        counted, limit = result.aside, MAX_FOLLOWED_ASIDE
+    elif result.last:                               # only a line past the listed ones leads here: a place of its own, also for a file that was left
         if fresh and rel in result.past and len(result.extra) < MAX_FOLLOWED_CUT:          # past the first limit, which is then listed no more
             result.past.discard(rel)
             result.over_limit[:] = [other for other in result.over_limit if other != rel]
@@ -4398,8 +4433,18 @@ def _add(result, known, rel, kind, step, found, text, runs=True):
             result.over_limit.append(rel)
         return
     have = known.get(rel, frozenset())
-    if kind in have:
+    later = result.in_aside or result.last          # a pass that comes after the ordinary one
+    if kind in have:          # reached by a shorter way than it was followed from: in a later pass it is followed again, and takes no new place
+        if later and text is not None and step < result.at_step.get((rel, kind), 1):
+            result.at_step[(rel, kind)] = step
+            result.again.append((rel, kind, text, step))
         return
+    if text is not None:
+        result.at_step[(rel, kind)] = step
+    if fresh and later:          # read now, so the line that said it is too many steps away is no longer true
+        gone = _say.without_values("%s (more than %d steps from an agent file)" % (rel, MAX_STEPS))[:MAX_NAME_CHARS]
+        result.not_followed[:] = [row for row in result.not_followed if row[1] != gone]
+        result.noted = set(result.not_followed)
     if fresh and counted is not result.kinds:
         counted.add(rel)
     known[rel] = have | {kind}

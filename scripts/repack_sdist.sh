@@ -10,8 +10,10 @@
 #
 #   tar --sort=name --mtime=@SOURCE_DATE_EPOCH --owner=0 --group=0 --numeric-owner, then gzip -n
 #
-# --format=gnu because the posix (pax) format writes a header named after the
-# tar process id, which is a new difference on every run. LC_ALL=C pins the sort.
+# --format=pax because PyPI has said it will refuse the GNU form. A name too long
+# for the plain header gets one extra header, which tar names after its process id
+# and may give the access and change time: exthdr.name and the two deletes pin
+# all of that, so nothing new differs from run to run. LC_ALL=C pins the sort.
 # The archive is extracted with -p so modes survive. Before the original is
 # replaced, a python check compares names, modes, sizes, types and file bytes
 # before and after, and checks that every mtime is SOURCE_DATE_EPOCH, every
@@ -26,7 +28,7 @@ src="$1"
 case "$src" in *.tar.gz) ;; *) die "$src is not a .tar.gz" ;; esac
 [ -f "$src" ] || die "$src does not exist"
 [[ "${SOURCE_DATE_EPOCH:-}" =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH must be a whole number of seconds, got '${SOURCE_DATE_EPOCH:-}'"
-tar --version 2>&1 | head -1 | grep -q 'GNU tar' || die "this needs GNU tar (bsdtar has no --sort and a pax repack is not reproducible)"
+tar --version 2>&1 | head -1 | grep -q 'GNU tar' || die "this needs GNU tar (bsdtar has no --sort and does not pin the pax header names)"
 command -v gzip >/dev/null || die "gzip not found"
 
 work="$(mktemp -d)"
@@ -40,11 +42,11 @@ tops=("$work"/x/*)
 [ "${#tops[@]}" -eq 1 ] && [ -d "${tops[0]}" ] || die "$src must hold exactly one top directory"
 top="$(basename "${tops[0]}")"
 
-tar --format=gnu --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+tar --format=pax --pax-option='exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime' --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
     -C "$work/x" -cf - "$top" | gzip -n -9 > "$work/out.tar.gz"
 
 SRC="$src" OUT="$work/out.tar.gz" python3 - <<'PY'
-import hashlib, os, stat, sys, tarfile
+import gzip, hashlib, os, stat, sys, tarfile
 
 sde = int(os.environ["SOURCE_DATE_EPOCH"])
 
@@ -68,6 +70,12 @@ with open(os.environ["OUT"], "rb") as fh:
     head = fh.read(10)
 if head[:2] != b"\x1f\x8b" or head[4:8] != b"\x00\x00\x00\x00":
     sys.exit("repack_sdist: REFUSED: the gzip header time is not zero")
+# every header on disk, not only the first: a GNU record further down reads the same once it is decoded
+with gzip.open(os.environ["OUT"], "rb") as fh:
+    while (block := fh.read(512)).strip(b"\0"):
+        if block[257:265] != b"ustar\x0000" or block[156:157] in b"LKSMN":
+            sys.exit("repack_sdist: REFUSED: the archive is not in the pax form")
+        fh.seek((int(block[124:136].strip(b"\0 ") or b"0", 8) + 511) // 512 * 512, 1)
 with tarfile.open(os.environ["OUT"], "r:gz") as tf:
     ms = tf.getmembers()
     names = [m.name for m in ms]
@@ -76,8 +84,8 @@ with tarfile.open(os.environ["OUT"], "r:gz") as tf:
     if names != sorted(names, key=lambda n: tuple(n.split("/"))):
         sys.exit("repack_sdist: REFUSED: members are not in sorted tree order")
     for m in ms:
-        if m.mtime != sde or m.uid != 0 or m.gid != 0 or m.uname or m.gname or m.pax_headers:
-            sys.exit(f"repack_sdist: REFUSED: {m.name} still carries mtime {m.mtime} uid {m.uid} gid {m.gid} owner '{m.uname}:{m.gname}' pax {bool(m.pax_headers)}")
+        if m.mtime != sde or m.uid != 0 or m.gid != 0 or m.uname or m.gname or set(m.pax_headers) - {"path", "linkpath"}:
+            sys.exit(f"repack_sdist: REFUSED: {m.name} still carries mtime {m.mtime} uid {m.uid} gid {m.gid} owner '{m.uname}:{m.gname}' pax {sorted(m.pax_headers)}")
 print(f"repack_sdist: {len(ms)} members, content equal before and after, mtime {sde}, owner 0:0, gzip time 0")
 PY
 

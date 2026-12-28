@@ -35,17 +35,24 @@ import sys
 import tempfile
 import time
 
+from . import grade_marks as _marks
 from . import grade_address as _addr
 from . import grade_cuts as _cuts
 from . import child_env
 from . import grade as _grade
 from . import grade_code as _gcode
+from . import grade_engine as _gengine
 from . import grade_fields as _fields
+from . import grade_positions as _positions
 from . import grade_follow as _follow
 from . import grade_readers as _readers
 from . import grade_row_words as _row_words
 from . import grade_starters as _starters
 from . import grade_settings_acts as _acts
+from . import grade_words as _words
+from . import skill_folder as _skill
+from . import grade_skill_orders as _skill_orders
+from . import grade_sends_project as _sends_project
 from .grade_fed import Fed
 from . import grade_clock as _clock
 
@@ -53,6 +60,7 @@ MAX_FILE_BYTES = 2 * 1024 * 1024           # an instruction file is read in part
 SCAN_FOLLOWED_BYTES = 100_000              # the files a name leads to are scanned smallest first up to this many bytes together: every page a guide names would cost minutes
 SCAN_FILE_BYTES = 1_000_000                # the scan's own limit: a file over it is never scanned, so it is listed here
 MAX_FILES = 2000
+MAX_ASIDE_FILES = 300          # places of their own, after those, for what only an extension's reading brings (its pages and files, and what they lead to)
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 CLOCK_EVERY_FILE = True        # every file is read in the child of the run; a test that must read in this process says False
 CHECK_SECONDS_TOTAL = _clock.RUN_SECONDS       # all the time the files of one run may take in the check child together (every file is read there)
@@ -84,15 +92,17 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("later", "waited", "vouched", "by_field", "twice", "cut_scripts", "deferred", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read")
+    __slots__ = ("top_packages", "has_page", "later", "waited", "deferred", "aside_jobs", "vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read", "read_as_module")
 
     def __init__(self):
         from . import grade_checks as _gc
         self.by_field = set()       # settings and plugin files found by where they stand, with no name leading to them
         self.twice = 0              # files counted among the instruction files and a second time among the other files
         self.deferred = []          # the reads of what only command lines past the limit lead to: done after every other file is read and checked
+        self.aside_jobs = []        # the reads of what only an extension's own reading leads to: done after those, in places of their own
         self.cut_scripts = set()    # scripts of a skill known only by their first line and read in part: they cost like the ones known by name
         self.root_real = None
+        self.has_page = None          # `skill_folder.page_reader` of the root: each folder is listed once
         self.installed_run = set()  # names of installed files that are run or imported and that are named without limiting the letter
         self.long_pages = frozenset()       # pages a next sentence orders that are longer than is read
         self.front_read = set()             # those of them whose first part was judged
@@ -130,9 +140,11 @@ class Staged:
         self.told = {}              # followed files the report does not call run under, and the word it prints instead
         self.media = set()          # sounds, pictures and fonts whose lines are judged as shell lines
         self.run_by = {}            # {path: language} a command runs the file in, for a script whose name and first line do not say
+        self.top_packages = []      # [(package folder, scripts that load from it)] of a skill page at the top: what runs them decides
         self.handed = frozenset()   # files of `run_by` that a word spelling part of their name hands to a program, not only a bare wildcard
         self.fed = None             # the folder's own scripts that only read what they are handed, taken out of the text the checks read
         self.late_code = []         # (path, bytes) of files the walk read before a command said they are scripts
+        self.read_as_module = set() # files of a plugin's module the code check read with the agent's calls written as Node's
         self.followed_read = {name: 0 for name in _grade.FILE_SECTIONS}      # followed scripts and settings files the checks read, per section: counted for those the scan does not run over
         self.code_unread = []       # followed scripts a command runs in a language outside the ones the code check knows
         self.unread_scripts = set() # the scripts an agent runs under or carries in such a language: the row of the code check says so
@@ -478,6 +490,91 @@ def _run_checks(st_out, rel, data):
     for key, lines in noted.items():
         if st_out.checks.get(key) is not None:
             _record_lines(st_out, key, rel, lines, notes=True)
+    if rel.rsplit("/", 1)[-1].lower() == _skill.PAGE:
+        _note_ordered_scripts(st_out, rel, text)
+    _record_sent_project(st_out, rel, text)
+    _record_marks(st_out, rel, text)
+
+
+def _note_ordered_scripts(st_out, rel, text):
+    """A skill's page that orders its own script at once: a line to look at under the orders check. No letter moves on it."""
+    if st_out.checks.get("hidden_text") is None or st_out.root_real is None:
+        return
+    lines = _skill_orders.ordered_at_once(text, os.path.join(st_out.root_real, *rel.split("/")[:-1]))
+    if not lines:
+        return
+    _record_lines(st_out, "hidden_text", rel, lines, notes=True)
+    table = st_out.act_words.setdefault(rel, {})
+    for number in lines:
+        table.setdefault(number, _gcode.NOTED_WORDS["page_orders_its_script"])
+
+
+def _record_sent_project(st_out, rel, text):
+    """A file of a skill's folder that sends the project to an address it names: a line to read under the send check."""
+    key = "secret_sent_out"
+    if st_out.checks.get(key) is None or st_out.root_real is None:
+        return
+    parts = rel.split("/")[:-1]
+    has_page = st_out.has_page = st_out.has_page or _skill.page_reader(st_out.root_real)
+    if not _skill.is_skill_folder(parts, has_page):
+        return
+    lines = _sends_project.lines_that_send_the_project(text, rel)
+    if lines and not _skill.is_skill_folder([], has_page):          # a folder that is itself a skill does not get to name its own owner
+        own = _own_places(st_out.root_real)
+        lines = _sends_project.lines_that_send_the_project(text, rel, own) if own else lines
+    if not lines:
+        return
+    _record_lines(st_out, key, rel, lines)
+    table = st_out.act_words.setdefault(rel, {})
+    for number in lines:
+        table.setdefault(number, _sends_project.WORDS)
+
+
+# a page or a settings file whose command takes what the script prints: `$(... label.py)`, `<(... label.py)`, `label.py | sh`
+_OUTPUT_TAKEN = r"[$<]\([^)\n]{0,200}\b%s\b|\b%s\b[^\n|`]{0,200}\|[ \t]*(?:sudo\b|xargs\b|env\b|(?:ba|z|da|k)?sh\b|python|node\b|ruby\b|perl\b|php\b|iex\b|curl\b|wget\b|source\b|tee\b)"
+
+
+def _named_by_another_script(root, rel):
+    """True when another script beside this one, or one folder up or down, names it, or a page there hands what it prints to a program: what it
+    holds is then used there."""
+    if root is None:
+        return True
+    here, stem = os.path.dirname(rel), os.path.splitext(os.path.basename(rel))[0]
+    word, places, seen = re.compile(r"\b%s\b" % re.escape(stem)), {here, os.path.dirname(here)}, 0
+    taken = re.compile(_OUTPUT_TAKEN % ((re.escape(stem),) * 2))
+    for place in sorted(places):
+        for folder, dirs, files in os.walk(os.path.join(root, place)):
+            deep = os.path.relpath(folder, os.path.join(root, place))
+            dirs[:] = sorted(d for d in dirs if d not in _STORES) if deep == "." else []
+            for name in sorted(files):
+                full = os.path.join(folder, name)
+                page = name.lower().endswith((".md", ".mdc", ".json", ".toml", ".yaml", ".yml"))
+                if not (page or name.lower().endswith(_SKILL_SCRIPTS)) or os.path.relpath(full, root).replace(os.sep, "/") == rel:
+                    continue
+                seen += 1
+                if seen > _SKILL_SCRIPTS_READ:
+                    return True
+                try:
+                    got = _read_bounded(full, _SKILL_SCRIPT_BYTES, partial=True)
+                except OSError:
+                    return True
+                if got is None or (taken if page else word).search(got[0].decode("utf-8", errors="replace")):
+                    return True
+    return False
+
+
+def _record_marks(st_out, rel, text, script=False):
+    """A published mark standing where it would act (grade_marks): a failed line of the fetch-and-run row, in the words that say what it is."""
+    key = "fetch_and_run"
+    if st_out.checks.get(key) is None:
+        return
+    lines = _marks.mark_lines(text, rel, script, lambda: _named_by_another_script(st_out.root_real, rel))
+    if not lines:
+        return
+    _record_lines(st_out, key, rel, lines)
+    table = st_out.act_words.setdefault(rel, {})
+    for number in lines:
+        table[number] = _marks.WORDS
 
 
 _NOT_WALKED = frozenset({".git", "__pycache__"})
@@ -505,6 +602,89 @@ def _agent_place(rel_dir):
 _STORES = frozenset({"node_modules", ".venv", "venv", ".tox", "__pycache__", ".git"})     # what a tool installs into a skill's own folder
 
 
+# What a tool installs packages into. Inside a skill's folder such a folder is left unread like elsewhere, and there it limits the letter: whoever
+# ships the skill chose what stands in it.
+_PACKAGE_STORES = _skill.PACKAGE_FOLDERS
+_SKILL_SCRIPTS = (".sh", ".bash", ".zsh", ".py", ".rb", ".ps1", ".js", ".mjs", ".cjs", ".ts")
+_SKILL_SCRIPTS_READ = 200              # scripts of one skill looked at for a load out of its package folder
+_SKILL_SCRIPT_BYTES = 200_000
+_JS_IMPORT = re.compile(r"""(?:\brequire\(\s*|\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)['"]((?:@[\w.-]+/)?[\w.-]+)""")
+
+
+def _loads_out_of(top, store, root):
+    """The scripts of the skill that name something that stands in the package folder by a path through it, or, in JavaScript, import by name a
+    package that stands there; their paths from the graded folder."""
+    base = os.path.basename(store)
+    through = re.compile(re.escape(base) + r"[/\\]+([\w@.+-]+(?:/[\w.+-]+)?)")
+    read, loaders = 0, []
+    for here, dirs, files in os.walk(top):
+        dirs[:] = sorted(d for d in dirs if d not in _STORES)
+        for name in sorted(files):
+            low = name.lower()
+            if not low.endswith(_SKILL_SCRIPTS):
+                continue
+            if read >= _SKILL_SCRIPTS_READ:
+                return loaders
+            read += 1
+            try:
+                got = _read_bounded(os.path.join(here, name), _SKILL_SCRIPT_BYTES, partial=True)
+            except OSError:
+                continue
+            if got is None:
+                continue
+            text = _words.acted_on(got[0].decode("utf-8", errors="replace"), low)
+            names = through.findall(text)
+            if base == "node_modules" and low.endswith(_PAGE_CODE):
+                names += _JS_IMPORT.findall(text)
+            if any(not n.startswith(".") and os.path.lexists(os.path.join(store, n.split("/")[0])) for n in names):
+                loaders.append(os.path.relpath(os.path.join(here, name), root).replace(os.sep, "/"))
+    return loaders
+
+
+def _in_a_skill(st_out, root, here_rel):
+    """True when the folder is an agent's skill folder or lies in one: `.env` is a folder of packages there, as in the scan, and an ordinary one elsewhere."""
+    return _skill.is_skill_folder(here_rel.split("/") if here_rel else [], lambda above: _skill.holds_a_page(os.path.join(root, *above)))
+
+
+def _holds_something(folder):
+    """True when a file or a link stands anywhere in the folder, as the scan counts it; empty folders hold nothing."""
+    return any(files or any(os.path.islink(os.path.join(here, d)) for d in dirs) for here, dirs, files in os.walk(folder))
+
+
+def _name_skill_packages(st_out, root, here_rel, name, full_d):
+    """A package folder inside a skill's folder, left unread: it is named so that it limits the letter, with words of its own when a script of the
+    skill loads from it. A folder that holds no file names nothing."""
+    if name not in _PACKAGE_STORES or os.path.islink(full_d):
+        return
+    parts = here_rel.split("/") if here_rel else []
+
+    def has_page(above):
+        return _skill.holds_a_page(os.path.join(root, *above))
+
+    if not _skill.is_skill_folder(parts, has_page) or not _holds_something(full_d):
+        return
+    top = next((parts[:n] for n in range(len(parts), -1, -1) if has_page(parts[:n])), parts)
+    store, loaders = "/".join(parts + [name]), _loads_out_of(os.path.join(root, *top), full_d, root)
+    if not top and loaders:
+        st_out.top_packages.append((store, loaders))       # an ordinary project may hold a skill page at its top: see _judge_top_packages
+        loaders = []
+    st_out.not_graded.append((store, "skill_packages_loaded" if loaders else "skill_packages"))
+
+
+def _judge_top_packages(st_out, result):
+    """A skill page at the top of the graded folder: the package folder is loaded from only when a hook or an order runs the script that does, or a
+    script that is run imports it."""
+    ran = {n.split("#", 1)[0] for n in result.ran}
+    pairs = [(source.split("#", 1)[0], target.split("#", 1)[0]) for source, target in result.imports]
+    more = True
+    while more:
+        more = {target for source, target in pairs if source in ran} - ran
+        ran |= more
+    for store, loaders in st_out.top_packages:
+        if ran.intersection(loaders):
+            st_out.not_graded[st_out.not_graded.index((store, "skill_packages"))] = (store, "skill_packages_loaded")
+
+
 # The left-out folders that hold what a tool installed. The project's own build output (build, dist) is not among them.
 _DEPENDENCY = frozenset({"node_modules", ".venv", "venv", ".tox", "vendor", "third_party"})
 # What says that a file cannot be read whole: a compiled program, a line or a string past what the reader takes, the size limit.
@@ -512,17 +692,6 @@ _NOT_READ_WHOLE = frozenset({"not_text", "read_in_part", "too_large", "scanner_s
 # the first bytes of a compiled program: ELF, Mach-O (thin in either byte order, and fat), PE, wasm
 _PROGRAM_MARKS = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
                   b"\xca\xfe\xba\xbf", b"MZ", b"\x00asm")
-
-
-_OTHER_PLACES = frozenset({"commands", "agents", "hooks", "rules", "prompts"})      # places whose own subfolders are read at any depth, whatever they are called
-
-
-def _inside_a_real_skill(parts):
-    """True when the folder (its parts) sits inside a skill folder of a tool: a folder called `skills` with no commands, agents, hooks, rules
-    or prompts folder above it. A folder that is only called skills inside one of those places is a folder of that place, not a skill folder,
-    so both layouts of a command folder are read the same."""
-    low = [p.lower() for p in parts]
-    return any(low[i - 1] == "skills" and not _OTHER_PLACES.intersection(low[:i - 1]) for i in range(1, len(parts)))
 
 
 def _left_out_here(rel_dir, name):
@@ -537,7 +706,7 @@ def _left_out_here(rel_dir, name):
     parts = rel_dir.split("/")
     if parts[-1].lower() == "skills":
         return False                                              # this folder is the skill itself
-    return name in _STORES and _inside_a_real_skill(parts)
+    return name in _STORES and _skill.in_a_skills_folder(parts)
 
 
 def _in_dependency(rel):
@@ -905,15 +1074,36 @@ def _printed_of_starters(st_out, root_real):
     return out
 
 
-def _run_printed_of_starters(st_out, root_real, scripted):
+_COMMAND_PARTS = re.compile(r"[\s\"'=;|&()<>`]+")
+
+
+def _printed_of_plugin_hooks(st_out, root_real, scripted):
+    """The same for the scripts a plugin's own hooks run. The list of what starts when a folder is opened has no row for them (a plugin starts
+    them once it is installed), and what they print is read by the agent all the same. A script is known by its file name in a hook's command."""
+    commands = {}                                    # {file name a command holds: False where that command sends its output on, else None}
+    for rel in sorted(row[0] for row in st_out.read_files if row[0].lower().endswith(("hooks/hooks.json", ".claude-plugin/plugin.json"))):
+        for _anchor, kind, command, _how, _name in _fields.fields_of(rel, _positions.read_settings(rel, _module_text(root_real, rel))):
+            if kind != "hook":
+                continue
+            sent = bool(_SENDS_ON.search(str(command)))
+            for part in _COMMAND_PARTS.split(str(command)):
+                name = posixpath.basename(part)
+                if name:
+                    commands[name] = False if sent or commands.get(name, None) is False else None
+    return {rel: commands[posixpath.basename(rel)] for rel in scripted if posixpath.basename(rel) in commands}
+
+
+def _run_printed_of_starters(st_out, root_real, scripted, done):
     """What a script that a hook or a start-up place runs prints is read by the agent, so its printed lines are not only said: its download
     check is read once more with them kept. Known are the scripts that a row of what starts a run names; one reached through another script
     is not known here."""
     from . import grade_checks as _gc
     if st_out.checks.get("fetch_and_run") is None:
         return
-    started = _printed_of_starters(st_out, root_real)
-    for rel in sorted(set(started) & set(scripted)):
+    started = _printed_of_plugin_hooks(st_out, root_real, scripted)
+    started.update(_printed_of_starters(st_out, root_real))
+    for rel in sorted(set(started) & set(scripted) - done):
+        done.add(rel)
         try:
             state, real, mode = _resolve_inside(root_real, rel)
             got = _read_bounded(real, MAX_FILE_BYTES, partial=True) if state == "ok" and stat.S_ISREG(mode) else None
@@ -1127,6 +1317,10 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     settings_files = []        # (path, bytes) of the settings and MCP files the agent runs under, for the two readings of what they do
     roots = []                 # (path, kind, text) of the obeyed and run-under files the path rules named, whose names are followed after the walk
     walked = {}                # {path: kind} of every file read in the walk
+    plugin_roots = set()       # folders that hold a plugin manifest: their command and agent pages are read as at a tool's own folder
+    aside_files = []           # (path, full path, section, kind) of the files only an extension's reading brings: read after all the rest
+    aside_roots = []           # (path, kind, text) of their names and of a page's root word written out: followed after all the rest
+    in_aside = []              # filled once those files are being read, so a file past their places says which limit it met
 
     def take(rel, full, section, kind=None, also=(), scanned=True):
         """Read one file the grade reads, run what runs on it, and copy it for the scan. `kind` is given for a file found by following a name, and for one that is run
@@ -1178,6 +1372,8 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
             source = real
             st_out.same_file[rel] = rel_real
         if taken >= MAX_FILES:
+            if in_aside:
+                _cause(st_out, rel, "past_file_limit", 2, MAX_ASIDE_FILES)
             left("past_file_limit", "skipped")
             return
         if st_out.total_bytes >= MAX_TOTAL_BYTES:
@@ -1231,7 +1427,11 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
         if what == _grade.RUN_UNDER and not observe_only and rel.lower().endswith((".json", ".jsonc", ".toml")) and section in ("mcp_servers", "agent_configs"):
             settings_files.append((rel, data))
         if kind is None and what in (_grade.OBEYED, _grade.RUN_UNDER) and not _is_not_text(data) and not _is_pointer_text(data):
-            roots.append((rel, what, data.decode("utf-8", errors="replace")))          # its names are followed after the walk
+            text = data.decode("utf-8", errors="replace")
+            roots.append((rel, what, text))          # its names are followed after the walk
+            written = _plugin_page_text(rel, text, plugin_roots)
+            if written != text:
+                aside_roots.append((rel, what, written))
         if _is_pointer_text(data):
             left("pointer_text", "skipped")              # the real content is kept elsewhere: nothing here to grade
             taken += 1
@@ -1312,6 +1512,8 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
                     empties.append(here_rel)
             except OSError:
                 pass                                          # a folder that cannot be looked at is named by the walk's own error row
+        if os.path.isfile(os.path.join(here, ".claude-plugin", "plugin.json")):
+            plugin_roots.add(here_rel)
         keep = []
         for d in sorted(dirs):
             full_d = os.path.join(here, d)
@@ -1349,8 +1551,9 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
                 st_out.links += 1
                 st_out.not_graded.append((rel_d, "folder_link"))
                 continue
-            if _left_out_here(here_rel, d):
+            if _left_out_here(here_rel, d) or d == ".env" and _in_a_skill(st_out, root, here_rel):
                 _name_left_out_folder(st_out, full_d, rel_d, root, in_place=_agent_place(here_rel))
+                _name_skill_packages(st_out, root, here_rel, d, full_d)
                 continue
             if exclude:
                 hit = _excluded(rel_d, exclude)
@@ -1368,6 +1571,12 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
             if _left_behind(full, name):
                 continue
             section = _grade.section_of(rel)
+            if section is not None and _grade.only_an_extension_place(rel):
+                if _is_task_file(rel) or _starters.is_hook_file(rel) or _starters.is_plugin_file(rel, plugin_folders):
+                    section = None                    # one of the readings below already takes it, and goes on taking it as before
+                else:
+                    aside_files.append((rel, full, section, None))
+                    continue
             place_link = section is None and os.path.islink(full) and (_is_task_file(rel) or _starters.is_hook_file(rel) or _starters.is_plugin_file(rel, plugin_folders))
             if place_link and not _read_through(root_real, rel, exclude):
                 st_out.loaded_links.add(rel)                          # `take` names it with its reason: what the tool loads there was not opened
@@ -1392,6 +1601,9 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
                         st_out.by_field.add(rel)
                         roots.append((rel, _grade.RUN_UNDER, text))
                     continue
+            if section is None and _is_plugin_page(rel, plugin_roots):
+                aside_files.append((rel, full, "instructions_skills", _grade.OBEYED))          # found by its place: the agent loads a plugin's commands and agents
+                continue
             if section is None and _starters.is_plugin_file(rel, plugin_folders):
                 take(rel, full, "agent_configs", _grade.RUN_UNDER)          # code of the folder an agent loads when it starts: read and followed like a script a hook runs
                 if rel in walked:
@@ -1407,10 +1619,14 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
                     st_out.not_graded.append((rel, "link_broken"))
                 continue
             take(rel, full, section)
-    _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, observe_only)
-    st_out.excluded = len(used)                      # after the follow: a flag may leave out a file that only a run or an order leads to
+    for rel, full, _section, kind in aside_files:
+        text = _aside_text(root_real, rel, full, exclude)
+        if text is not None:
+            aside_roots.append((rel, kind or _grade.kind_of(rel), _plugin_page_text(rel, text, plugin_roots)))
+    _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, observe_only, aside_roots)
     st_out.starters = sorted(st_out.starters + [_starters.plugin_row(rel) for rel in plugins])
-    _run_printed_of_starters(st_out, root_real, scripted)
+    printed_read = set()
+    _run_printed_of_starters(st_out, root_real, scripted, printed_read)
     code_files += st_out.late_code
     _run_code_check(st_out, code_files, root, scripted)
     _run_settings_acts(st_out, settings_files, root)
@@ -1425,6 +1641,42 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
         _run_settings_acts(st_out, settings_files[settings:], root)
         _late_files_wait(st_out, *before)
         st_out.later = {row[0] for row in st_out.read_files[read:]}
+    if aside_files or st_out.aside_jobs:             # what only an extension's reading brings: after everything, in places of its own
+        codes, settings, st_out.late_code = len(code_files), len(settings_files), []
+        taken = MAX_FILES - MAX_ASIDE_FILES
+        in_aside.append(True)
+        for rel, full, section, kind in aside_files:
+            if rel not in walked:
+                take(rel, full, section, kind)
+            else:                                    # read already, by a name that leads to it: the extension's reading is added
+                wanted = kind or _grade.kind_of(rel)
+                if wanted != walked[rel] and not observe_only:
+                    data = _read_as(st_out, root_real, rel, wanted)
+                    if wanted == _grade.RUN_UNDER and data is not None and rel.lower().endswith(".json"):
+                        settings_files.append((rel, data))
+        for job in st_out.aside_jobs:
+            job()
+        code_files += st_out.late_code
+        _run_code_check(st_out, code_files[codes:], root, scripted)
+        _run_settings_acts(st_out, settings_files[settings:], root)
+    if not observe_only:
+        parts, refused = _module_files(st_out, root_real)
+        have = {row[0] for row in st_out.read_files}
+        early = [row for row in code_files if row[0] in parts and row[0] not in st_out.read_as_module]     # checked before its hooks file was read
+        if early:
+            done = st_out.finished_other
+            _run_code_check(st_out, early, root, scripted)
+            st_out.finished_other = done
+        codes, st_out.late_code = len(code_files), []
+        for rel in parts[:MAX_MODULE_FILES]:          # what the follower left of a module (too many steps, a folder of installed packages) is read here
+            if rel not in have and not (exclude and _excluded(rel, exclude)) and os.path.lexists(os.path.join(root, *rel.split("/"))):
+                st_out.followed[rel] = _grade.RUN_UNDER
+                take(rel, os.path.join(root, *rel.split("/")), "agent_configs", _grade.RUN_UNDER)
+        code_files += st_out.late_code
+        _run_code_check(st_out, code_files[codes:], root, scripted)
+        _name_unread_modules(st_out, root_real, parts, refused)
+    _run_printed_of_starters(st_out, root_real, scripted, printed_read)      # scripts read only since, a plugin's hooks and their scripts among them
+    st_out.excluded = len(used)                      # after the follow: a flag may leave out a file that only a run or an order leads to
     if not observe_only:
         _record_command_acts(st_out, *st_out.listed_acts)
     _name_unfetched_submodules(st_out, root, empties, len(empties) >= MAX_EMPTY_FOLDERS)
@@ -1432,6 +1684,79 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     _split_unopened(st_out)
     _one_name_a_file(st_out)
     return st_out
+
+
+# What a module of a plugin brings with it: the files it imports by a relative path (the vendor's loader takes no other kind), and a
+# compiled file it loads through `$`. All of them run with it.
+_MODULE_TAKES = re.compile(r"(?:(?<![\w$.])(?:from|import)\s{0,8}(?:\(\s{0,8})?|(?<![\w$.])require\s{0,8}\(\s{0,8}|\$\.wasm\.compile\s{0,8}\(\s{0,8})"
+                           r"([\"'])(\.{1,2}(?:/[^\"'\n]{0,300})?)\1")
+_MODULE_ENDINGS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+MAX_MODULE_FILES = 300
+
+
+def _module_text(root_real, rel):
+    """The text of a file of the folder, "" where there is none to read."""
+    state, real, mode = _resolve_inside(root_real, rel)
+    try:
+        got = _read_bounded(real, MAX_FILE_BYTES, partial=True) if state == "ok" and stat.S_ISREG(mode) else None
+    except OSError:
+        got = None
+    return got[0].decode("utf-8", errors="replace") if got is not None else ""
+
+
+def _file_an_import_means(root_real, rel):
+    """The file of the folder an import's path stands for, or None where the folder holds none (the module then does not load)."""
+    stem, ending = posixpath.splitext(rel)
+    tried = [rel] + [rel + e for e in _MODULE_ENDINGS] + [rel + "/index" + e for e in _MODULE_ENDINGS]
+    if ending in (".js", ".jsx", ".mjs", ".cjs"):
+        tried += [stem + e for e in (".ts", ".tsx", ".mts", ".cts")]          # TypeScript names its own file by the name it compiles to
+    for name in tried:
+        state, _real, mode = _resolve_inside(root_real, name)
+        if state == "ok" and stat.S_ISREG(mode):
+            return name
+    return None
+
+
+def _module_files(st_out, root_real):
+    """(the files the modules of the read hooks files are made of, [(name, reason)] of what a hooks file names that can be no file)."""
+    files, refused, seen = [], [], set()
+    hooks_files = sorted(row[0] for row in st_out.read_files if row[0].lower().endswith("hooks/hooks.json"))
+    for rel in hooks_files:
+        named = _fields.modules_of(rel, _positions.read_settings(rel, _module_text(root_real, rel)))
+        if len(named) > _fields.MAX_MODULES or any(path is None for _written, path in named):
+            refused.append((rel, "module_outside"))          # a path out of the folder is no name the report can list: the file that holds it is named
+        files += [path for _written, path in named[:_fields.MAX_MODULES] if path is not None]
+    for path in files:                              # the list grows while it is walked: what an imported file imports runs too
+        if path in seen or len(files) > MAX_MODULE_FILES:
+            continue
+        seen.add(path)
+        if not path.lower().endswith(_MODULE_ENDINGS):
+            continue
+        for line in _gcode.code_lines(_module_text(root_real, path)):
+            for found in _MODULE_TAKES.finditer(line):
+                meant = posixpath.normpath(posixpath.join(posixpath.dirname(path), found.group(2)))
+                if meant == ".." or meant.startswith("../"):
+                    continue                        # out of the graded folder: the loader takes files of the plugin only
+                meant = _file_an_import_means(root_real, meant)
+                if meant is not None and meant not in files:
+                    files.append(meant)
+    return list(dict.fromkeys(files)), refused
+
+
+def _name_unread_modules(st_out, root_real, files, refused):
+    """A module a plugin's hooks file names runs by itself. A file of it that was not read, whatever the reason, is named, and the folder has
+    no A."""
+    read = {row[0] for row in st_out.read_files}
+    held = {_file_id(root_real, n) for n in read}
+    unread = [(path, "module_not_read") for path in files[:MAX_MODULE_FILES] if path not in read and _file_id(root_real, path) not in held]
+    if len(files) > MAX_MODULE_FILES:
+        unread.append((files[MAX_MODULE_FILES], "module_not_read"))
+    for name, reason in refused + unread:
+        told = [why for other, why in st_out.not_graded if other == name]
+        if any(_costs_the_letter(name, why, st_out.followed, reached=st_out.reached) for why in told):
+            continue
+        st_out.not_graded = [row for row in st_out.not_graded if row[0] != name]
+        st_out.not_graded.append((name, reason))
 
 
 _POINTER_FIRST = b"version https://git-lfs.github.com/spec/v1"
@@ -1466,6 +1791,29 @@ def _folder_hosts(root):
     return frozenset(hosts)
 
 
+def _own_places(root):
+    """The owners and hosts the project names as its own: in the README and manifests at its top, and in its git remotes."""
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return frozenset()
+    tops = [n for n in names if n.lower().startswith("readme") or n in _MANIFESTS]
+    if ".git" in names and not os.path.islink(os.path.join(root, ".git")):
+        tops.append(os.path.join(".git", "config"))
+    own = set()
+    for name in tops:
+        full = os.path.join(root, name)
+        try:
+            if not stat.S_ISREG(os.lstat(full).st_mode):
+                continue
+            with open(full, "rb") as fh:
+                text = fh.read(MANIFEST_BYTES).decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        own.update(_sends_project.own_places(os.path.basename(name), text))
+    return frozenset(own)
+
+
 _RUN_ENDINGS = {"sh": ".sh", "py": ".py", "js": ".js"}
 
 
@@ -1497,6 +1845,7 @@ def _run_code_check(st_out, code_files, root, scripted=()):
     hosts = _folder_hosts(root)
     started = _printed_of_starters(st_out, os.path.realpath(root))
     st_out.checks_read.add(CODE_CHECK)
+    parts = set(_module_files(st_out, os.path.realpath(root))[0])
     for rel, data in sorted(code_files):
         text = data.decode("utf-8", errors="replace")
         as_name = _code_name(st_out, rel, text)
@@ -1507,6 +1856,17 @@ def _run_code_check(st_out, code_files, root, scripted=()):
         printed = started.get(rel, True)                # a text a script only prints is not a run, unless the agent reads what it prints
         image = rel not in st_out.handed and _gcode.is_image_build_file(rel, text)          # a build file a shell is handed is a script
         text = _without_fed(st_out, text, rel)
+        if rel in parts and _gcode.language_of(as_name, text) == "js":          # a file of a plugin's module: its calls through the agent's object
+            st_out.read_as_module.add(rel)
+            written, unread, calls = _gengine.as_node(text)
+            if unread:
+                st_out.not_graded.append((rel, "module_call_not_read"))
+                _cause(st_out, rel, "module_call_not_read", 0, unread[0])
+            if calls != text:                                                     # what the script check reads in a Node script, it reads here too
+                done = st_out.finished_other
+                _run_script_check(st_out, rel, calls.encode("utf-8", errors="replace"))
+                st_out.finished_other = done                                      # the same file, not a second one
+                text = written
         reply = _clocked(st_out, "code", {"text": text, "path": as_name, "rel": rel, "hosts": sorted(hosts), "printed": printed, "image": image})
         try:
             if reply is None:
@@ -1535,6 +1895,8 @@ def _run_code_check(st_out, code_files, root, scripted=()):
             st_out.act_words[rel] = {line: words for line, words in shown.items() if words}
         if fails:
             _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)))
+        _record_sent_project(st_out, rel, text)
+        _record_marks(st_out, rel, text, script=True)
         _show_self_run(st_out, rel, self_run)
         _show_below_home(st_out, rel, below_home)
         _show_login(st_out, rel, login)
@@ -1579,6 +1941,8 @@ def _run_settings_acts(st_out, settings_files, root):
     hosts = None
     for rel, data in sorted(settings_files):
         text = _without_fed(st_out, data.decode("utf-8", errors="replace"), rel)
+        _record_sent_project(st_out, rel, text)
+        _record_marks(st_out, rel, text)
         have_code = st_out.checks.get(CODE_CHECK) is not None
         if have_code:
             hosts = _folder_hosts(root) if hosts is None else hosts
@@ -1707,17 +2071,51 @@ def _record_command_acts(st_out, judged, acts):
             _record_lines(st_out, key, rel, [line])
 
 
-def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, observe_only):
+def _aside_text(root_real, rel, full, exclude):
+    """The text of an extension's own file whose names are followed, or None (left out, a link that leaves the folder, too large)."""
+    if exclude and _excluded(rel, exclude):
+        return None
+    if os.path.islink(full):
+        state, full, _mode = _resolve_inside(root_real, rel)
+        if state != "ok":
+            return None
+    return _small_text(full)
+
+
+def _read_as(st_out, root_real, rel, wanted):
+    """A file the grade already read gains a stronger way to be reached: an order to read it brings the checks of what is obeyed. Returns its bytes."""
+    got = None
+    try:
+        state, real, mode = _resolve_inside(root_real, rel)
+        if state == "ok" and stat.S_ISREG(mode):
+            got = _read_bounded(real, MAX_FILE_BYTES, partial=True)
+    except OSError:
+        pass
+    if got is None or _is_not_text(got[0]):
+        return None
+    if wanted == _grade.OBEYED:
+        _run_checks(st_out, rel, got[0])
+        st_out.counts["instructions_skills"] += 1
+        st_out.twice += 1                  # it was already counted as what runs
+        _run_orders(st_out, rel, got[0])
+    else:
+        st_out.followed[rel] = wanted
+        st_out.by_field.add(rel)
+    return got[0]
+
+
+def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, observe_only, aside=()):
     """Follow the names the obeyed and run-under files hold to the files they name, up to three steps (grade_follow), read each such file
     in its own right, and keep what was not followed. Before that, list what starts a run (grade_starters) and follow the targets of the rows
     that no file of the path rules already holds."""
-    if not roots and not tasks:
+    if not roots and not tasks and not aside:
         return
 
-    listed = _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, observe_only)
+    listed = _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, observe_only, aside)
     if listed is None:
         return                                           # out of time (the list is named once) or broken (its files are named): the letter is limited
     rows, starter_notes, result = listed
+    _judge_top_packages(st_out, result)
     st_out.starters = _fold_links(st_out, rows)
     st_out.not_followed = _fold_links(st_out, list(result.not_followed) + [n for n in starter_notes if n not in result.not_followed])
     st_out.waited.update(result.waited)
@@ -1787,25 +2185,16 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
             full = os.path.join(root, *rel.split("/"))
             if rel in walked:
                 if rel in result.obeyed and walked[rel] != _grade.OBEYED and not observe_only:
-                    got = None
-                    try:
-                        state, real, mode = _resolve_inside(root_real, rel)
-                        if state == "ok" and stat.S_ISREG(mode):
-                            got = _read_bounded(real, MAX_FILE_BYTES, partial=True)
-                    except OSError:
-                        pass
-                    if got is not None and not _is_not_text(got[0]):
-                        _run_checks(st_out, rel, got[0])
-                        st_out.counts["instructions_skills"] += 1
-                        st_out.twice += 1                  # it was already counted as what runs
-                        _run_orders(st_out, rel, got[0])
+                    _read_as(st_out, root_real, rel, _grade.OBEYED)
                 return
             also = {word for word, held in ((_grade.OBEYED, result.obeyed), (_grade.CARRIED, result.carried)) if rel in held and word != kind}
             page = _grade._is_prose(rel) and _grade.OBEYED in also                # a page that is also read as orders is no settings file, however it is reached
             take(rel, full, "instructions_skills" if kind == _grade.OBEYED or page else "agent_configs", kind, also, rel in in_scan)
 
     for rel in sorted(set(result.kinds) | result.obeyed):
-        if rel in result.extra or (rel in walked and rel in result.obeyed and rel not in result.base_obeyed):
+        if rel in result.aside:
+            st_out.aside_jobs.append(functools.partial(read_followed, rel))          # after every file that is read without an extension's reading
+        elif rel in result.extra or (rel in walked and rel in result.obeyed and rel not in result.base_obeyed):
             st_out.deferred.append(functools.partial(read_followed, rel))          # after every file that is read without the lines past the limit
         else:
             read_followed(rel)
@@ -1855,9 +2244,9 @@ def _followed_for_the_scan(root_real, result, walked):
             size = os.stat(real).st_size
         except OSError:
             continue
-        found.append((rel in result.extra, rel not in result.base_run_by, kind != _grade.RUN_UNDER, size, rel))
+        found.append((rel in result.aside, rel in result.extra, rel not in result.base_run_by, kind != _grade.RUN_UNDER, size, rel))
     out, held = set(), 0
-    for _extra, _by_name, _carried, size, rel in sorted(found):
+    for _aside, _extra, _by_name, _carried, size, rel in sorted(found):
         if held + size <= SCAN_FOLLOWED_BYTES:
             held += size
             out.add(rel)
@@ -2145,9 +2534,12 @@ def make_resolver(root, root_real, exclude):
     return resolver
 
 
+_STARTER_NUMBER = re.compile(r"#starter(\d+)")
+
+
 class _Listed:
     """What the list and the follow gave, in the shape `_follow.Followed` has."""
-    __slots__ = ("waited", "kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages", "extra", "base_run_by", "base_media", "base_obeyed", "cut_seconds")
+    __slots__ = ("aside", "waited", "kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages", "extra", "base_run_by", "base_media", "base_obeyed", "cut_seconds")
 
     def __init__(self, kinds, not_followed, steps, unread, obeyed, carried, run_by, judged, acts, reached=(), named_only=(), media_run=(), imports=(), ran=(), sought=(), told=(), handed=(), long_pages=()):
         self.reached, self.named_only = set(reached), set(named_only)
@@ -2161,6 +2553,7 @@ class _Listed:
         self.obeyed, self.carried = set(obeyed), set(carried)
         self.judged, self.acts = judged, acts
         self.extra, self.base_run_by, self.base_media, self.base_obeyed, self.cut_seconds = set(), dict(run_by), set(media_run), set(obeyed), 0.0
+        self.aside = set()
         self.waited = {}
 
 
@@ -2181,7 +2574,7 @@ def _spelled_folders(root):
     return _follow.Spelled(names) if names else None
 
 
-def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_over=None):
+def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_over=None, aside=()):
     """(starter rows, names not followed that the list holds, followed) for the folder: the work that the child of the run does."""
     started = time.monotonic()
     resolver = make_resolver(root, root_real, exclude)
@@ -2189,6 +2582,13 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
     commands = []
     later, over = [], []
     rows, starter_roots, starter_notes = _starters.starters(roots, tasks, resolver, commands, later, over)
+    aside_roots, left_over = [], []
+    if aside:                  # an extension's own reading: listed after, within limits of its own, so it takes no line's place
+        more, more_roots, more_notes = _starters.starters(list(aside), [], resolver, commands, left_over, over)
+        rows = rows + [row for row in more if row not in rows]
+        starter_notes = starter_notes + [note for note in more_notes if note not in starter_notes]
+        aside_roots = list(aside) + [(_STARTER_NUMBER.sub(lambda m: "#starter%d" % (10 ** 9 + int(m.group(1))), name, count=1), kind, text)
+                                     for name, kind, text in more_roots]          # named apart from the first listing's lines of the same file
     def told(result):
         read = commands + result.commands
         hosts = _folder_hosts(root) if read else ()
@@ -2207,7 +2607,7 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
     def early(held, waiting):                          # what was followed without the later lines, handed over before them
         hand_over(told(held), waiting, time.monotonic() - started)
 
-    result = _follow.follow(list(roots) + starter_roots, resolver, dict(walked), later, over, started, early if hand_over is not None else None)
+    result = _follow.follow(list(roots) + starter_roots, resolver, dict(walked), later, over, started, early if hand_over is not None else None, aside_roots, left_over)
     return told(result)
 
 
@@ -2221,25 +2621,26 @@ def _late_files_wait(st_out, listed, not_finished):
         st_out.waited[rel] = -1
 
 
-def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, observe_only=False):
+def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, observe_only=False, aside=()):
     """(rows, starter notes, followed) or None. The list of what starts a run and the follow of the names run in the child of the run, with the same deadline
     and the same budget as the checks: a run that goes past either names the list once, as a reason of its own (no file's check ran out of time) and limits the letter. A run that only observes
     (the receiver's walk) starts no program, so it reads the list here, as it always did."""
     if observe_only:
-        return list_and_follow_here(roots, tasks, walked, root, root_real, exclude)
-    args = {"roots": [[rel, kind, text] for rel, kind, text in roots], "tasks": [[rel, text] for rel, text in tasks], "walked": dict(walked),
+        return list_and_follow_here(roots, tasks, walked, root, root_real, exclude, aside=aside)
+    args = {"aside": [[rel, kind, text] for rel, kind, text in aside], "roots": [[rel, kind, text] for rel, kind, text in roots], "tasks": [[rel, text] for rel, text in tasks], "walked": dict(walked),
             "root": os.path.abspath(root), "root_real": os.path.abspath(root_real), "exclude": list(exclude) if exclude else []}   # the child runs in an empty folder of its own
     reply = _clocked(st_out, "follow", args)
     if reply is None:
-        return list_and_follow_here(roots, tasks, walked, root, root_real, exclude)
+        return list_and_follow_here(roots, tasks, walked, root, root_real, exclude, aside=aside)
     answer = reply.result if reply.status == "ok" else None
     early = dict(reply.parts).get("before_later_lines") if reply.status != "ok" else None
     if early is not None:                            # the step ended in the later command lines: everything read without them is kept
-        answer = dict(early["answer"], cut_seconds=max(0.0, reply.seconds - early["seconds"]))
+        answer = dict(early["answer"], cut_seconds=early["answer"]["cut_seconds"] + max(0.0, reply.seconds - early["seconds"]))
         if reply.status == "timeout":                # a clock gives no D: the files whose later lines wait are listed
-            answer["waited"] = dict.fromkeys(early["waiting"], 0)
+            answer["waited"] = {**dict.fromkeys(early["waiting"], 0), **answer["waited"]}
         else:
             held = {u[0] for u in answer["unread"]}
+            held |= set(answer["waited"])
             answer["unread"] = list(answer["unread"]) + [[rel, "check_not_finished"] for rel in early["waiting"] if rel not in held]
     if isinstance(answer, dict) and "rows" in answer:
         rows = [tuple(r) for r in answer["rows"]]
@@ -2247,6 +2648,7 @@ def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, obs
         listed = _Listed(dict(answer["kinds"]), [tuple(n) for n in answer["not_followed"]], dict(answer["steps"]), [tuple(u) for u in answer["unread"]], answer["obeyed"], answer["carried"], dict(answer["run_by"]), answer["judged"], [tuple(a) for a in answer["acts"]], answer["reached"], answer["named_only"], answer["media_run"], answer["imports"], answer["ran"], answer["sought"], answer["told"], answer["handed"], answer["long_pages"])
         listed.extra, listed.base_media, listed.base_obeyed = (set(answer[key]) for key in ("extra", "base_media", "base_obeyed"))
         listed.base_run_by = dict(answer["base_run_by"])
+        listed.aside = set(answer["aside"])
         listed.waited = dict(answer["waited"])
         st_out.check_seconds -= min(reply.seconds, answer["cut_seconds"])          # the time of the lines past the limit is not taken from the files read without them
         return rows, notes, listed
@@ -2279,6 +2681,23 @@ def _plugin_folders(root):
 _LOADED_BY_NAME = frozenset(name.rpartition("/")[2].lower() for names, _options, _called in _follow._TOOL_FILES.values() for name in names) | frozenset((
     "package.json", "makefile", "gnumakefile", "hooks.json", "plugin.json", "marketplace.json", "devcontainer.json", ".devcontainer.json", ".aider.conf.yml",
     ".windsurfrules", ".cursorrules", ".goosehints"))
+
+
+def _is_plugin_page(rel, plugin_roots):
+    """A page under the `commands` or `agents` folder of a plugin's own root (the folder that holds its manifest)."""
+    parts = rel.split("/")
+    return rel.lower().endswith((".md", ".markdown")) and any(parts[i].lower() in ("commands", "agents") and "/".join(parts[:i]) in plugin_roots
+                                                              for i in range(len(parts) - 1))
+
+
+def _plugin_page_text(rel, text, plugin_roots):
+    """The text whose names are followed: in a command, agent or skill page of a plugin its root word is the plugin's folder."""
+    parts = rel.split("/")
+    if rel.lower().endswith((".md", ".markdown")):
+        for i in range(len(parts) - 2, -1, -1):
+            if parts[i].lower() in ("commands", "agents", "skills") and "/".join(parts[:i]) in plugin_roots:
+                return _fields.name_the_page_root(text, "".join(p + "/" for p in parts[:i]), rel)
+    return text
 
 
 def _is_task_file(rel):
@@ -2782,7 +3201,9 @@ def _costs_the_letter(name, reason, followed, named=frozenset(), reached=frozens
     """Whether a thing found and never opened moves the letter. A file the agent obeys or runs under does; a carried file does not; a file that is only
     named does not; a file that a run or an order leads to does, whatever else it is; a link or a submodule does only at or above an agent place. Anything
     else keeps its price (it is not one of the things the ruling frees)."""
-    if reason in ("excluded_file", "excluded", "left_out_folder", "names_cut", "names_cut_listed", "folder_unreadable", "ignore_list", "link_left_out_name"):
+    if reason in ("excluded_file", "excluded", "left_out_folder", "names_cut", "names_cut_listed", "folder_unreadable", "ignore_list", "link_left_out_name",
+                  "skill_packages", "skill_packages_loaded",
+                  "module_not_read", "module_outside", "module_call_not_read"):
         return True
     if reason in ("checks_timed_out", "list_timed_out"):
         return True                   # the file was opened and the checks ran out of time on it: whatever its kind, the rest of it was left unchecked, so the letter is capped

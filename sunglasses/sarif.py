@@ -17,7 +17,9 @@ Usage:
 """
 
 import json
+import os
 from typing import Iterable, Optional
+from urllib.parse import quote
 
 from . import __version__, taxonomy
 from ._time_limit import LIMIT_ID
@@ -218,22 +220,19 @@ def _build_result(finding: dict, artifact_uri: str, artifact_index: int, secrets
                    or finding.get("description")
                    or f"{finding.get('name', finding['id'])} detected"
                    + (f": \"{matched}\"" if matched else ""))
+    places = [{"physicalLocation": {"artifactLocation": {"uri": artifact_uri, "index": artifact_index}}}]
+    if finding.get("file") and finding.get("line"):          # a finding of a folder scan that knows its file and lines points at them
+        uri = quote(finding["file"].replace(os.sep, "/"))
+        places = [{"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"startLine": line}}}
+                  for line in finding.get("lines") or [finding["line"]]]
     return {
         "ruleId": finding["id"],
         "level": _SEVERITY_TO_LEVEL.get(severity, "warning"),
         "message": {
             "text": message,
         },
-        "locations": [
-            {
-                "physicalLocation": {
-                    "artifactLocation": {
-                        "uri": artifact_uri,
-                        "index": artifact_index,
-                    },
-                }
-            }
-        ],
+        "locations": places[:1],
+        **({"relatedLocations": places[1:]} if len(places) > 1 else {}),
         "properties": {
             "category": finding.get("category", "unknown"),
             "sunglasses_severity": severity,

@@ -196,6 +196,11 @@ def _js_quoted_regex(text, i):
     return m.group() if _JS_REGEX_AFTER.search(head) else None
 
 
+def code_lines(text):
+    """The statements of a JavaScript or TypeScript text with the comments out."""
+    return [st.text for st in _strip_and_join(_fold_ws(text)[:MAX_BYTES], "js")]
+
+
 def _strip_and_join(text, lang, patterns=False):
     """The code as logical statements: comments out (inside quotes they stay), continued lines joined, each with its first 1-based line.
     A string keeps its content (hosts and paths sit in strings); a statement is cut at a newline outside brackets and quotes, and at ; && || in shell."""
@@ -936,12 +941,29 @@ def _below_home(t, at):
 
 
 # A command that decodes. In the pattern below the text between it and the pipe holds no second one: the last one before the pipe is found either way, and a long
-# line of such words is read once and not again from each of them.
-_DECODES = r"(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r|openssl\s+(?:enc\s+)?-?d?\s*-?base64|rev|tr\s+[\"']A-Za-z[\"'])\b"
+# line of such words is read once and not again from each of them. The same commands are read with their flags bundled or in another order, and `tr` with its
+# two letter ranges in either order, or with a second set that shifts the alphabet by half. A shell also gets the text by reading `<( )` or `$( )` of one.
+_DECODES = (r"(?:(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r|openssl\s+(?:enc\s+)?(?:-d?\s*|d\s*)?-?base64|rev|tr\s+[\"']A-Za-z[\"']"
+            r"|base64\s+(?:-[\w=-]{1,24}\s+(?:\d{1,6}\s+)?){0,4}?(?:-[A-Za-z]{0,6}[dD][A-Za-z]{0,6}|--decode)"
+            r"|xxd\s+(?:-[a-z]{1,10}\s+(?:\d{1,6}\s+)?){0,4}?-(?:r(?:p|ps|s)?|(?:p|ps|s)r|revert)"
+            r"|openssl\s+(?:enc\s+)?(?:-[\w-]{1,24}\s+){0,4}?(?:-d\s+(?:-[\w-]{1,24}\s+){0,4}?(?:-a|-base64)|(?:-a|-base64)\s+(?:-[\w-]{1,24}\s+){0,4}?-d)"
+            r"|base32\s+(?:-[\w=-]{1,24}\s+(?:\d{1,6}\s+)?){0,4}?(?:-[A-Za-z]{0,6}[dD][A-Za-z]{0,6}|--decode)"
+            r"|gunzip\s+(?:-[a-z]{1,8}\s+){0,4}?(?:-[a-z]{0,6}c[a-z]{0,6}|--stdout|--to-stdout))\b"
+            r"|tr\s+[\"']?\[?(?:A-Za-z|a-zA-Z)\]?[\"']?(?=[\s\[])"
+            r"|tr\s+[\"']?\[?[A-Za-z-]{1,12}\]?[\"']?\s+[\"']?\[?[Nn]-[Zz][Aa]-[Mm])")
+_DECODES_PLAIN = r"(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r|openssl\s+(?:enc\s+)?(?:-d?\s*|d\s*)?-?base64|rev|tr\s+[\"']A-Za-z[\"'])\b"
+# A shell, `source` or `eval` at the end of the pipe runs what it is handed. Python, Perl, Node or Ruby there counts for the plain commands above, and after the other
+# forms only where the line shows that the pipe is its program.
+_READS_THE_PROGRAM = (r"(?:(?:(?:ba|z|da|k)?sh|source|eval)\b"
+                      r"|(?:python[0-9.]*|perl|node|ruby)\b(?!(?:[ \t]+-[^\s|;&]{1,40}){0,4}?[ \t]+(?:[^\s|;&<>-][^\s|;&<>]{0,200}\.(?:py|pl|js|mjs|cjs|rb)(?![\w.])"
+                      r"|(?<=python )-[cm]|(?<=python3 )-[cm]|--(?:eval|print)\b|-[A-Za-z0-9]{0,6}[cmnep])))")
 _DECODE = {
-    "py": re.compile(r"\b(?:exec|eval)\s*\([^\n]{0,200}?(?:b64decode|b32decode|a85decode|b85decode|decompress|codecs\.decode|bytes\.fromhex|binascii\.\w*unhexlify|marshal\.loads|\.decode\s*\(\s*[\"'](?:rot13|rot_13|hex|base64|zlib)[\"'])", re.I),
-    "js": re.compile(r"\b(?:eval|new\s+Function|Function)\s*\([^\n]{0,200}?(?:atob\s*\(|Buffer\.from\s*\([^)]*[\"'](?:base64|hex)[\"']|fromCharCode)", re.I),
-    "sh": re.compile(r"\b" + _DECODES + r"(?:(?!\b" + _DECODES + r")[^\n])*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|perl|source|eval)\b|\b(?:eval|(?:ba|z|da|k)?sh\s+-c)\s+[\"']?\$\(\s*(?:echo|printf)[^)]*\|\s*(?:base64|xxd)", re.I),
+    "py": re.compile(r"\b(?:exec|eval)\s*\([^\n]{0,200}?(?:b64decode|b32decode|b16decode|a85decode|b85decode|decodebytes|a2b_base64|a2b_hex|decompress|codecs\.decode|bytes\.fromhex|binascii\.\w*unhexlify|marshal\.loads|\.decode\s*\(\s*[\"'](?:rot13|rot_13|hex|base64|zlib)[\"'])", re.I),
+    "js": re.compile(r"\b(?:eval|new\s+Function|Function|vm\.runInThisContext)\s*\([^\n]{0,200}?(?:atob\s*\(|(?:Buffer\.from|new\s+Buffer)\s*\((?:(?!(?:Buffer\.from|new\s+Buffer)\s*\()[^)])*(?:(?:Buffer\.from|new\s+Buffer)\s*\((?:(?!(?:Buffer\.from|new\s+Buffer)\s*\()[^)])*)?[\"'](?:base64|base64url|hex)[\"']|fromCharCode)", re.I),
+    "sh": re.compile(r"\b" + _DECODES_PLAIN + r"(?:(?!\b" + _DECODES_PLAIN + r")[^\n])*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|perl|source|eval)\b"
+                     r"|\b" + _DECODES + r"(?:(?!\b" + _DECODES + r")[^\n])*\|\s*(?:sudo\s+)?(?:(?:/usr)?/bin/(?:env\s+)?|env\s+)?" + _READS_THE_PROGRAM +
+                     r"|(?:\b(?:(?:ba|z|da|k)?sh|source)|(?<![\w./])\.)\s+<\([^)\n]{0,200}?\b" + _DECODES + r"|\b(?:eval|(?:ba|z|da|k)?sh\s+-c)\s+[\"']?\$\([^)\n]{0,200}?\b" + _DECODES +
+                     r"|\b(?:eval|(?:ba|z|da|k)?sh\s+-c)\s+[\"']?\$\(\s*(?:echo|printf)[^)]*\|\s*(?:base64|xxd)", re.I),
 }
 
 
@@ -2473,11 +2495,14 @@ NOTED_DOWNLOAD_WORDS = {
 }
 # So is a send that is only noted, and a delete or a download that stands only in words (grade_unrun).
 NOTED_WORDS = {
+    "page_orders_its_script": "a skill's page orders a script the skill ships to be run at once, ahead of other work or without asking: read the script",
+    "sends_the_project": "sends the project's files to an address this skill names",
     "takes_and_sends_open": "reads a secret and sends it, and the grade cannot say whether the host it goes to is that secret's own service",
     "takes_and_sends_maven": "sends the login set for the Maven wrapper to Maven's own host",
     "takes_and_sends_unjudged": "holds a secret, an outside address and a program that sends, in a shape the grade reads neither as a send nor as none",
     "destroys_only_said": "names a delete outside its own folder in a comment, a docstring or a pattern that nothing here is seen to run",
     "downloads_and_runs_only_said": "names a download that is run in a comment, a docstring or a pattern that nothing here is seen to run",
+    "published_mark": "a name published in a report of a real attack",
 }
 # and a failed setting of the model's address, which is no act of a script, is named too
 SETTING_WORDS = {"model_address": "points the model address at a host that is neither the vendor's nor this machine",

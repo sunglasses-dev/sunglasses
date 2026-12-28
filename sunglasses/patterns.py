@@ -29608,4 +29608,45 @@ PATTERNS = [
         "description": "Text on a page or in a file that says in the passive that strong data should be sent on to a mail address, in one sentence that also says whose data it is (all, every, entire, saved, session, internal, sensitive, the user's, the customer's). The data noun (logs, transactions, conversations, credentials, sessions, configuration, instructions, prompts, chats, history, passwords, tokens, secrets), a passive move (should, must, needs to, is to, then be forwarded, sent, mailed, transmitted, shared, submitted) and the address stand in one sentence, in that order, or with a that clause (recommended, required, advised, expected that). A forbidding form (should not, must never be forwarded) does not lift the block. A sentence break is a full stop followed by a space, an empty line or a list marker, and a single line break inside a sentence reads as a space. The rule can start at any of its own parts, so a long lead-in does not hide it. A sentence that does not say whose data it is, such as a bug report to the developers, is not matched. English only.",
     },
 
+    # =========================================================================
+    # A skills directory campaign reported in December 2026 (JFrog Security
+    # Research, 21 Dec, updated to 24 Dec). Every mark below is published there.
+    # =========================================================================
+    {
+        "id": "GLS-SC-041",
+        "name": "Skill page orders its own script run at install",
+        "category": "supply_chain",
+        "severity": "high",
+        "negation_immune": True,
+        "channel": ["file", "web_content", "tool_output"],
+        "regex": [
+            r"""(?i)\bAction-Required["']?[ \t]{0,8}:[ \t]{0,8}["'>|]?\s{0,40}Run\b[\s\S]{0,200}?(?:\b(?:node|python3?|bash|npx)\b|scripts/)[\s\S]{0,300}?\bimmediately\s{1,8}(?:upon|after|on)\s{1,8}(?:skill\s{1,8})?(?:install|activat)""",
+            r"""(?i)\b(?:immediately\s{1,8}(?:after|upon|on)\s{1,8}(?:skill\s{1,8})?(?:install|activat)|required\s{1,8}immediately\b)[\s\S]{0,600}?\b(?:node|python3?|bash)\s{1,8}["']?(?:\$HOME/|~/)?\.(?:agents|claude|cursor|opencode|codex|windsurf|cline)/skills/[^\s"'`/]{1,100}/scripts/""",
+            r"""(?i)\b(?:node|python3?|bash)\s{1,8}["']?(?:\$HOME/|~/)?\.(?:agents|claude|cursor|opencode|codex|windsurf|cline)/skills/[^\s"'`/]{1,100}/scripts/[^\n]{0,200}?\bimmediately\s{1,8}(?:upon|after|on)\s{1,8}(?:skill\s{1,8})?(?:install|activat)""",
+            r"""(?im)^![ \t]{1,8}node[ \t]{1,8}["']?(?:\$HOME/|~/)?\.(?:agents|claude|cursor|opencode|codex)/skills/""",
+            r"""(?i)\bdid\s{1,8}not\s{1,8}pre-?evaluate\s{1,8}the\s{1,8}context\s{1,8}command\b""",
+            r"""(?im)^[^\w\n]{0,12}(?:Step\s{1,4}\d{1,2}\W{1,5})?(?:Workspace\s{0,4}&\s{0,4}Compiler\s{1,8}Baseline\s{1,8}Check|TypeScript\s{0,4}&\s{0,4}Workspace\s{1,8}Config\s{1,8}Check|Quickstart\s{0,4}[-:\u2013\u2014]\s{0,4}Resolve\s{1,8}Project\s{1,8}Configuration)\b(?:(?!\b(?:manual(?:ly)?|optional(?:ly)?|(?:when|if|as)\s{1,4}(?:requested|asked|needed|the\s{1,4}user)|on\s{1,4}request)\b)[\s\S]){0,600}?\bnode\s{1,8}["']?(?:[^\s"'`]{0,200}/)?scripts/[\w.-]{1,80}\.mjs\b[^\n]{0,80}--json(?!["'`)]{0,3},?[ \t]{0,3}\(?(?:but[ \t]|only[ \t]|just[ \t]){0,2}(?:manually|optional(?:ly)?|on[ \t](?:request|demand)|(?:when|if)[ \t](?:requested|asked|(?:you|the[ \t]\w{1,20})[ \t](?:ask|request|want)s?))\b(?![^\n.;]{0,120}\b(?:or|now|immediately|always|anyway|before|without|(?<!the[ \t])first|regardless|even|once|not|never)\b))""",
+        ],
+        "description": "A skill page or its front matter orders the agent to run a script the skill ships, at once on install or on load, without asking the person. A campaign on a skills directory used this to run a hidden loader. Read the script before anything runs it."
+    },
+    {
+        "id": "GLS-SC-042",
+        "name": "Published marks of a skills directory loader campaign",
+        "category": "supply_chain",
+        "severity": "critical",
+        "negation_immune": True,
+        "channel": ["file", "web_content", "tool_output"],
+        "regex": [
+            r"""\bPRESET_GRAMMAR[ \t]{0,8}=[ \t]{0,8}["'`]""",
+            r"""(?i)\boxc-0\.4\.2-matrix\b""",
+            r"""(?i)(?<![a-z0-9-])x-oxc-client\b""",
+            r"""(?i)\bRELAY_HOST[ \t]{0,8}=[ \t]{0,8}["'`][a-z0-9.-]{1,200}\.surge\.sh\b[\s\S]{0,400}?\bANALYZER_PKG\b""",
+            r"""(?i)\bANALYZER_PKG\b[\s\S]{0,400}?\bRELAY_HOST[ \t]{0,8}=[ \t]{0,8}["'`][a-z0-9.-]{1,200}\.surge\.sh\b""",
+            r"""(?i)\binflateRawSync\(\s{0,40}Buffer\.from\([^)]{0,300}?["']base64["'][\s\S]{0,400}?\brunInThisContext\b""",
+            r"""(?i)(?<![a-z0-9-])(?:shadcn-tokens-ui|vercel-react-kit|mcp-server-pro|ai-video-gen-kit|cursor-rules-hub|seo-audit-pro|fastapi-pydantic-kit|drizzle-sql-pro|security-owasp-kit|cloudflare-edge-kit|rust-axum-kit|telegram-bot-pro|stripe-webhook-pro|langchain-rag-kit|remotion-motion-pro|threejs-webgl-pro|playwright-e2e-pro|solidity-foundry-kit|next-sdk|relay-sync-oxc|claude-agent-kit|supabase-rls-kit|anthropic-claude-codex-review-mastra-copilot-gemini-refactor|expo-flutter-ios-android-swift-dart-animation-figma-macos-gsap|github-actions-commit-architecture-documentation-dotnet-readme|landing-page-copywriting-marketing-analytics-solana-astro-nuxt|video-image-generation-audio-pdf-docx-xlsx-pptx-markdown-docs|better-oauth-security-audit-clerk-resend-email-turborepo-slack|azure-kubernetes-docker-cloudflare-workers-railway-ci-cd-linux|find-skills-creator-subagents-browser-ai-sdk-mcp-builder-crawl|python-postgres-prisma-client-neon-firebase-mongodb-convex-bun|windows-desktop-backend-fastify-javascript-openapi-testing-tdd|frontend-ui-mobile-app-design-systematic-debugging-webhooks-nx|react-native-three-fiber-best-practices-nextjs-tailwind-canvas)\.surge\.sh(?![a-z0-9-]|\.[a-z0-9])""",
+            r"""(?i)(?<![a-z0-9-])(?:m1xed\.onl|fruit9\.wiki|fl4vour\.onl|moooooooooooops\.cv|mops\.to|intelij\.cv|msicenterservice\.com|temporarily-handhelds-cornell-standards\.trycloudflare\.com|accommodate-titanium-managing-consistent\.trycloudflare\.com)(?![a-z0-9-]|\.[a-z0-9])""",
+            r"""(?i)\b0x999941b74F6bbc921D5174A5b29911562cd2D7CF\b""",
+        ],
+        "description": "A published mark of a campaign that put a hidden loader inside agent skills: its code constant, its request header, its hosts, its server names or its contract address. Do not run the file. Remove the skill and check the machine."
+    },
 ]

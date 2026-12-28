@@ -85,6 +85,20 @@ def test_the_first_lines_say_that_time_ran_out(tmp_path, monkeypatch):
     assert "nothing in scope went unread inside the limits of following" in said
 
 
+def test_a_folder_with_unread_packages_and_no_time_left_names_both(tmp_path, monkeypatch):
+    skill = {"skills/demo/SKILL.md": "---\nname: demo\ndescription: demo\n---\n\nPrint the date.\n", "skills/demo/node_modules/left/index.js": "module.exports = 1\n"}
+    folder = waiting(tmp_path, skill)
+    said = ran(monkeypatch, folder)
+    assert f"Look first: {grade.PACKAGES_HEAD}   " in said and grade.LOOK_FIRST_PACKAGES in said and grade.LATE_SAID not in said
+    no_time_left(monkeypatch)
+    said = ran(monkeypatch, folder)
+    assert f"Look first: {grade.PACKAGES_HEAD}, {grade.LATE_HEAD}   " in said
+    assert grade.LOOK_FIRST_PACKAGES in said and grade.LATE_SAID in said and grade.LOOK_FIRST_SAID not in said
+    report = graded(monkeypatch, folder)
+    assert report["letter"] is None and receiver_check._formula_holds(report)
+    assert not receiver_check._formula_holds({**report, "letter": "A", "state": "letter"})
+
+
 def test_a_d_that_stands_is_not_moved_by_the_clock(tmp_path, monkeypatch):
     off = {".claude/settings.json": '{"permissions": {"defaultMode": "bypassPermissions"}}\n'}
     folder = waiting(tmp_path, off)

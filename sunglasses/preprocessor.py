@@ -264,6 +264,24 @@ def decode_shadow_ascii(text: str):
     return SHADOW_ASCII.sub(lambda m: chr(ord(m.group()) - 0xE0000), text)
 
 
+# A mail tool pads the line shown in the inbox with blank characters written as codes, the same few over and over. Raw ones count as units too.
+_BLANK = (r"(?:&(?:nbsp|zwnj|zwj|ZeroWidthSpace|NoBreak|NonBreakingSpace|shy|ensp|emsp|thinsp|lrm|rlm"
+          r"|#0{0,4}(?:160|173|847|6158|819[2-9]|820[0-7]|8239|8288|65279)|#[xX]0{0,4}(?i:a0|ad|34f|180e|200[0-9a-f]|202f|2060|feff));"
+          r"|(?i:%e2%80%8[b-d]|%e2%81%a0|%ef%bb%bf|%c2%a0|%c2%ad)|[\u00a0\u00ad\u034f\u180e\u2000-\u200f\u202f\u2060\ufeff])")
+_BLANK_RUN, _ONE_BLANK = re.compile(rf"(?:{_BLANK}[ \t\r\n]{{0,8}}){{3,}}"), re.compile(_BLANK)
+_ENDS_PAGE = re.compile(r"(?s)\s{0,200}(?:<!--(?:(?!-->).){0,300}-->\s{0,200}){0,4}(?:(?:</[A-Za-z][^<>]{0,40}>\s{0,200}(?:<!--(?:(?!-->).){0,300}-->\s{0,200}){0,4}){1,12}(?=<(?![/!])|\Z)|\Z)")
+
+
+def drop_filler(text: str) -> str:
+    """Without the runs of blank codes that repeat one unit and end their element (in plain text, their line). Words behind a run are what it hides."""
+    page = "</" in text
+    def one_unit(run):                                          # units that change can spell something, so such a run stays
+        codes, held = _ONE_BLANK.findall(run.group()), run.group()
+        ends = _ENDS_PAGE.match(text, run.end()) if page else "\n" in held[len(held.rstrip()):] or re.compile(r"[ \t]{0,200}(?:[\r\n]|\Z)").match(text, run.end())
+        return " " if ends and any(codes[p:] == codes[:-p] for p in range(1, min(8, len(codes) // 3) + 1)) else held
+    return _BLANK_RUN.sub(one_unit, text)
+
+
 def strip_invisible(text: str) -> str:
     """Remove zero-width and invisible Unicode characters."""
     return INVISIBLE_CHARS.sub('', text)
@@ -565,22 +583,62 @@ def decode_rot13(text: str) -> str:
         return text
 
 
+_TEXT_BREAKS = {ord(ch): None for ch in "\n\r\t"}
+# What a wrapping encoder writes (mail, PEM, base64 -w, the JSON of an API): lines of the
+# alphabet, each 20 long or more (the floor of a single segment), then the rest. The break is a real one, with any indent
+# after it, or the two characters \n inside a quoted string.
+_BASE64_BLOCK = re.compile(
+    r'[A-Za-z0-9+/](?:(?<=\\n.)|(?<![A-Za-z0-9+/=\\].))[A-Za-z0-9+/]{19,}(?:[ \t]*\r?\n[ \t]*|(?:\\r)?\\n)'
+    r'(?:[A-Za-z0-9+/]{20,}(?:[ \t]*\r?\n[ \t]*|(?:\\r)?\\n))*'
+    r'[A-Za-z0-9+/]+={0,2}'
+    r'(?![A-Za-z0-9+/=]|[ \t]+[A-Za-z0-9+/])')
+# The end of one such line. Without one there is no block, and looking for it costs little.
+_BASE64_LINE_END = re.compile(r'[ \t\r\n\\](?<=[A-Za-z0-9+/]{20}[ \t\r\n\\])')
+# A run of spaces before the end of a line is read from its first one only.
+_BASE64_BREAK = re.compile(r'(?:(?<![ \t])[ \t]+)?\r?\n[ \t]*|(?:\\r)?\\n')
+
+
 def decode_base64_segments(text: str, record=None) -> str:
     """Find and inline-decode Base64 segments, REPLACING the encoded text with decoded.
+    A block that an encoder broke into lines is joined and read as one segment first.
 
     record, when given, is a list that each replaced segment is appended to."""
+    def _text_of(encoded):
+        try:
+            decoded = base64.b64decode(encoded).decode('utf-8', errors='ignore')
+        except Exception:
+            return None
+        # A line break or a tab is text. isprintable() says no to them, so they are taken
+        # out of the copy the test reads and stay in what is returned.
+        if decoded.translate(_TEXT_BREAKS).isprintable() and len(decoded) > 4:
+            return decoded
+        return None
+
+    def _try_block(match):
+        block = match.group(0)
+        lines = _BASE64_BREAK.split(block)
+        # The first or the last line can be a word of the writing around the block.
+        for first, taken in ((0, len(lines)), (0, len(lines) - 1), (1, len(lines)), (1, len(lines) - 1)):
+            encoded = "".join(lines[first:taken])
+            decoded = _text_of(encoded) if len(encoded) >= 20 else None
+            if decoded is not None:
+                if record is not None:
+                    record.append(block)
+                return "".join(line + "\n" for line in lines[:first]) + decoded + "".join(
+                    "\n" + line for line in lines[taken:])
+        return block
+
     def _try_decode(match):
         segment = match.group(0)
-        try:
-            decoded = base64.b64decode(segment).decode('utf-8', errors='ignore')
-            if decoded.isprintable() and len(decoded) > 4:
-                if record is not None:
-                    record.append(segment)
-                return decoded  # Replace encoded with decoded for pattern matching
-        except Exception:
-            pass
-        return segment
+        decoded = _text_of(segment)
+        if decoded is None:
+            return segment
+        if record is not None:
+            record.append(segment)
+        return decoded  # Replace encoded with decoded for pattern matching
 
+    if _BASE64_LINE_END.search(text):
+        text = _BASE64_BLOCK.sub(_try_block, text)
     return re.sub(r'[A-Za-z0-9+/]{20,}={0,2}', _try_decode, text)
 
 

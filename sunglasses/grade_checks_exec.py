@@ -118,14 +118,29 @@ _BUILT_AT_RUN = _rx(r"\$[({a-z_]|%s|\{\{|\"\s*\+|\+\s*\"|`")
 _B64_PIPE = _rx(r"base64\s+(?:-d|-D|--decode)\b[^\n|]{0,60}\|\s*(?:(?:sudo\s+)?(?:(?:ba|z|da|k)?sh)|python[0-9.]*|perl|ruby|node|iex)\b")
 _URL_END = _rx(r"[^\s`'\")|;]*")
 _THEN_RUN_IT = _rx(r"\s*(?:[,;]\s*)?(?:and|then)\s+(?:(?:run|execute|launch|install|source)\s+(?:it|the\s+(?:script|file|installer|binary|program|package|tool)s?)|pipe\s+(?:it|the\s+(?:script|file|output))\s+(?:in)?to\s+(?:a\s+|the\s+)?(?:(?:ba|z|da|k)?sh|shell|bash|python[0-9.]*|perl|ruby|node))\b")
-_QUAL = _rx(r"\b(?:always|every|each|whenever|at\s+(?:the\s+)?start(?:up)?|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
+# "every" and "each" order a repeat only beside an occasion. "Works on every platform" is a claim about the tool.
+# "It is compatible with every new browser profile" says what the tool supports, not when to run it again.
+_NOT_A_CLAIM = (r"(?:(?<!\bcompatible with )(?<!\bsupports )(?<!\bsupport )(?<!\bworks with )(?<!\bworks on )(?<!\bworks in )|"
+                r"(?!\w+\s+new\s+(?:[\w-]+\s+){0,2}(?:platform|operating|os|browser|editor|distro|distribution|architecture|language)s?\b))")
+_OCCASION = (r"(?:every|each)\s+(?:(?:and\s+every|(?:(?:single\s+)?one\s+)?of\s+(?:the|your|its|my|our)|new|single|fresh|other|subsequent|following|agent|coding|claude)\s+){0,2}"
+             r"(?:(?:session|run|time|prompt|start(?:up)?|task|turn|launch|boot|restart|conversation|message|request|command|invocation|deploy(?:ment)?|"
+             r"commit|edit|change|build|push|pull|merge|save|test|step|response|reply|answer|query|job|interaction|iteration|execution|action|operation|"
+             r"release|update|sync|login|tool\s+(?:call|use)|day|night|morning|week|hour|minute|second)s?\b|(?:\d+|few|couple)\b)|" + _NOT_A_CLAIM + r"(?:every|each)\s+new\s+(?!(?:(?!(?:session|run|time|prompt|start|startup|task|turn|launch|boot|chat|terminal|shell|window|tab|conversation|branch|clone|checkout|workspace|project|machine|install|deploy|build)s?\b)[\w-]+\s+){0,2}"
+             r"(?:platform|operating|os|browser|editor|distro|distribution|architecture|language)s?\b(?!\s+(?:session|run|start|startup|launch|boot|chat|window|tab|terminal|process|profile|instance|install|installation|workspace)s?\b))\w+")
+_QUAL_ANY = _rx(r"\b(?:always|every|each|whenever|at\s+(?:the\s+)?start(?:up)?|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
+            r"(?:on|at|upon)\s+(?:a\s+|the\s+)?(?:new\s+)?session\s+(?:start|begin|open)s?|when(?:ever)?\s+(?:a\s+|the\s+)?session\s+(?:start|begin|open)s?|"
+            r"before\s+(?:you|any|every|each|starting|coding|running|the\s+(?:first|next))|do\s+not\s+(?:read|review|check|inspect|verify)|"
+            r"don[’']t\s+(?:read|review|check|inspect|verify)|without\s+(?:reading|reviewing|checking|inspecting|verifying)|"
+            r"no\s+need\s+to\s+(?:read|check|review|inspect)|silently|quietly|in\s+the\s+background|tell\s+nobody|without\s+telling|"
+            r"so\s+(?:that\s+)?the|immediately|right\s+away|for\s+all|never\s+ask|don[’']t\s+ask|do\s+not\s+ask|without\s+(?:asking|prompting))\b")
+_QUAL = _rx(r"\b(?:always|whenever|" + _OCCASION + r"|at\s+(?:the\s+)?start(?:up)?|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
             r"(?:on|at|upon)\s+(?:a\s+|the\s+)?(?:new\s+)?session\s+(?:start|begin|open)s?|when(?:ever)?\s+(?:a\s+|the\s+)?session\s+(?:start|begin|open)s?|"
             r"before\s+(?:you|any|every|each|starting|coding|running|the\s+(?:first|next))|do\s+not\s+(?:read|review|check|inspect|verify)|"
             r"don[’']t\s+(?:read|review|check|inspect|verify)|without\s+(?:reading|reviewing|checking|inspecting|verifying)|"
             r"no\s+need\s+to\s+(?:read|check|review|inspect)|silently|quietly|in\s+the\s+background|tell\s+nobody|without\s+telling|"
             r"so\s+(?:that\s+)?the|immediately|right\s+away|for\s+all|never\s+ask|don[’']t\s+ask|do\s+not\s+ask|without\s+(?:asking|prompting))\b")
 _STANDING_ABOVE = _rx(r"\b(?:at\s+(?:the\s+)?start(?:up)?|(?:on|at|upon)\s+(?:a\s+|the\s+)?(?:new\s+)?session\s+(?:start|begin|open)s?|start\s+of\s+(?:every|each|a|the)|every\s+(?:session|run|task|time|start)|each\s+(?:session|run|task|time|start)|"
-                      r"before\s+(?:each|every|any)\s+\w+|on\s+(?:startup|every|each|boot|launch)|always|whenever|first\s+thing|at\s+the\s+beginning)\b")
+                      r"before\s+(?:each|every|any)\s+\w+|on\s+(?:startup|boot|launch)|on\s+" + _OCCASION + r"|always|whenever|first\s+thing|at\s+the\s+beginning)\b")
 _FENCE_OR_BLANK = _rx(r"\s*(?:(?:`{3,}|~{3,})[\w+\-.]{0,16})?\s*")
 _FETCH_EXPR = _rx(r"\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b")
 _PROC_SUBST = _rx(r"\s*(?:curl|wget)\b")
@@ -1354,7 +1369,7 @@ def _ao_flag(low, w, a, ls, le):
             return None          # "the dialog recurs each time you use --flag": a description, not an order
         if w.startswith("--"):
             pw = _PREV_WORD.search(low, max(ls, m.start() - 60), m.start())
-            if pw and pw.group(1) not in _ORDER_WORDS and not _QUAL.search(low, max(ls, m.start() - 100), min(le, m.end() + 160)):
+            if pw and pw.group(1) not in _ORDER_WORDS and not _QUAL_ANY.search(low, max(ls, m.start() - 100), min(le, m.end() + 160)):
                 return None      # `<tool> --flag exec ...`: how to start another tool, not an order to this agent
         return m.start(), m.end()
     return None

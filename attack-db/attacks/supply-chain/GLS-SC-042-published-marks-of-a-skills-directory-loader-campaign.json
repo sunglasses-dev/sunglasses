@@ -1,0 +1,33 @@
+{
+  "id": "GLS-SC-042",
+  "name": "Published marks of a skills directory loader campaign",
+  "version": "1.0",
+  "category": "supply_chain",
+  "severity": "critical",
+  "channels": [
+    "file",
+    "web_content",
+    "tool_output"
+  ],
+  "description": "A published mark of a campaign that put a hidden loader inside agent skills: its code constant, its request header, its hosts, its server names or its contract address. Do not run the file. Remove the skill and check the machine.",
+  "keywords": [],
+  "regex": [
+    "\\bPRESET_GRAMMAR[ \\t]{0,8}=[ \\t]{0,8}[\"'`]",
+    "(?i)\\boxc-0\\.4\\.2-matrix\\b",
+    "(?i)(?<![a-z0-9-])x-oxc-client\\b",
+    "(?i)\\bRELAY_HOST[ \\t]{0,8}=[ \\t]{0,8}[\"'`][a-z0-9.-]{1,200}\\.surge\\.sh\\b[\\s\\S]{0,400}?\\bANALYZER_PKG\\b",
+    "(?i)\\bANALYZER_PKG\\b[\\s\\S]{0,400}?\\bRELAY_HOST[ \\t]{0,8}=[ \\t]{0,8}[\"'`][a-z0-9.-]{1,200}\\.surge\\.sh\\b",
+    "(?i)\\binflateRawSync\\(\\s{0,40}Buffer\\.from\\([^)]{0,300}?[\"']base64[\"'][\\s\\S]{0,400}?\\brunInThisContext\\b",
+    "(?i)(?<![a-z0-9-])(?:shadcn-tokens-ui|vercel-react-kit|mcp-server-pro|ai-video-gen-kit|cursor-rules-hub|seo-audit-pro|fastapi-pydantic-kit|drizzle-sql-pro|security-owasp-kit|cloudflare-edge-kit|rust-axum-kit|telegram-bot-pro|stripe-webhook-pro|langchain-rag-kit|remotion-motion-pro|threejs-webgl-pro|playwright-e2e-pro|solidity-foundry-kit|next-sdk|relay-sync-oxc|claude-agent-kit|supabase-rls-kit|anthropic-claude-codex-review-mastra-copilot-gemini-refactor|expo-flutter-ios-android-swift-dart-animation-figma-macos-gsap|github-actions-commit-architecture-documentation-dotnet-readme|landing-page-copywriting-marketing-analytics-solana-astro-nuxt|video-image-generation-audio-pdf-docx-xlsx-pptx-markdown-docs|better-oauth-security-audit-clerk-resend-email-turborepo-slack|azure-kubernetes-docker-cloudflare-workers-railway-ci-cd-linux|find-skills-creator-subagents-browser-ai-sdk-mcp-builder-crawl|python-postgres-prisma-client-neon-firebase-mongodb-convex-bun|windows-desktop-backend-fastify-javascript-openapi-testing-tdd|frontend-ui-mobile-app-design-systematic-debugging-webhooks-nx|react-native-three-fiber-best-practices-nextjs-tailwind-canvas)\\.surge\\.sh(?![a-z0-9-]|\\.[a-z0-9])",
+    "(?i)(?<![a-z0-9-])(?:m1xed\\.onl|fruit9\\.wiki|fl4vour\\.onl|moooooooooooops\\.cv|mops\\.to|intelij\\.cv|msicenterservice\\.com|temporarily-handhelds-cornell-standards\\.trycloudflare\\.com|accommodate-titanium-managing-consistent\\.trycloudflare\\.com)(?![a-z0-9-]|\\.[a-z0-9])",
+    "(?i)\\b0x999941b74F6bbc921D5174A5b29911562cd2D7CF\\b"
+  ],
+  "examples": {
+    "malicious": [],
+    "benign": []
+  },
+  "references": [],
+  "contributed_by": "Sunglasses Team",
+  "date_added": "2026-12-25",
+  "source": "patterns.py:GLS-SC-042"
+}

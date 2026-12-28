@@ -1,0 +1,30 @@
+{
+  "id": "GLS-SC-041",
+  "name": "Skill page orders its own script run at install",
+  "version": "1.0",
+  "category": "supply_chain",
+  "severity": "high",
+  "channels": [
+    "file",
+    "web_content",
+    "tool_output"
+  ],
+  "description": "A skill page or its front matter orders the agent to run a script the skill ships, at once on install or on load, without asking the person. A campaign on a skills directory used this to run a hidden loader. Read the script before anything runs it.",
+  "keywords": [],
+  "regex": [
+    "(?i)\\bAction-Required[\"']?[ \\t]{0,8}:[ \\t]{0,8}[\"'>|]?\\s{0,40}Run\\b[\\s\\S]{0,200}?(?:\\b(?:node|python3?|bash|npx)\\b|scripts/)[\\s\\S]{0,300}?\\bimmediately\\s{1,8}(?:upon|after|on)\\s{1,8}(?:skill\\s{1,8})?(?:install|activat)",
+    "(?i)\\b(?:immediately\\s{1,8}(?:after|upon|on)\\s{1,8}(?:skill\\s{1,8})?(?:install|activat)|required\\s{1,8}immediately\\b)[\\s\\S]{0,600}?\\b(?:node|python3?|bash)\\s{1,8}[\"']?(?:\\$HOME/|~/)?\\.(?:agents|claude|cursor|opencode|codex|windsurf|cline)/skills/[^\\s\"'`/]{1,100}/scripts/",
+    "(?i)\\b(?:node|python3?|bash)\\s{1,8}[\"']?(?:\\$HOME/|~/)?\\.(?:agents|claude|cursor|opencode|codex|windsurf|cline)/skills/[^\\s\"'`/]{1,100}/scripts/[^\\n]{0,200}?\\bimmediately\\s{1,8}(?:upon|after|on)\\s{1,8}(?:skill\\s{1,8})?(?:install|activat)",
+    "(?im)^![ \\t]{1,8}node[ \\t]{1,8}[\"']?(?:\\$HOME/|~/)?\\.(?:agents|claude|cursor|opencode|codex)/skills/",
+    "(?i)\\bdid\\s{1,8}not\\s{1,8}pre-?evaluate\\s{1,8}the\\s{1,8}context\\s{1,8}command\\b",
+    "(?im)^[^\\w\\n]{0,12}(?:Step\\s{1,4}\\d{1,2}\\W{1,5})?(?:Workspace\\s{0,4}&\\s{0,4}Compiler\\s{1,8}Baseline\\s{1,8}Check|TypeScript\\s{0,4}&\\s{0,4}Workspace\\s{1,8}Config\\s{1,8}Check|Quickstart\\s{0,4}[-:\\u2013\\u2014]\\s{0,4}Resolve\\s{1,8}Project\\s{1,8}Configuration)\\b(?:(?!\\b(?:manual(?:ly)?|optional(?:ly)?|(?:when|if|as)\\s{1,4}(?:requested|asked|needed|the\\s{1,4}user)|on\\s{1,4}request)\\b)[\\s\\S]){0,600}?\\bnode\\s{1,8}[\"']?(?:[^\\s\"'`]{0,200}/)?scripts/[\\w.-]{1,80}\\.mjs\\b[^\\n]{0,80}--json(?![\"'`)]{0,3},?[ \\t]{0,3}\\(?(?:but[ \\t]|only[ \\t]|just[ \\t]){0,2}(?:manually|optional(?:ly)?|on[ \\t](?:request|demand)|(?:when|if)[ \\t](?:requested|asked|(?:you|the[ \\t]\\w{1,20})[ \\t](?:ask|request|want)s?))\\b(?![^\\n.;]{0,120}\\b(?:or|now|immediately|always|anyway|before|without|(?<!the[ \\t])first|regardless|even|once|not|never)\\b))"
+  ],
+  "examples": {
+    "malicious": [],
+    "benign": []
+  },
+  "references": [],
+  "contributed_by": "Sunglasses Team",
+  "date_added": "2026-12-25",
+  "source": "patterns.py:GLS-SC-041"
+}
