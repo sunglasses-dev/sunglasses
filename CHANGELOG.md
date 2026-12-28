@@ -4,6 +4,10 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.40] — 2026-12-28
+
+This release reads more. The grade opens a plugin's and an extension's own files, a folder scan names a line that sends the project to a written address, and the scanner decodes more of what base64 holds. It adds two scan rules, for a campaign reported in a skills directory. A folder that holds a plugin or an extension can get another letter than on 0.6.39, and an honest install line that downloads and runs a script reads Look first there too.
+
 ### Added
 
 - **A folder scan names a line that sends the project to a written address.** In an agent's skill folder and in a page an agent obeys, `scan --dir` and `--repo` show such a line at review level, with its file and line number. Like every finding it ends the scan with exit `1` by default; with `--fail-on low` it is shown and does not. An honest release or backup step can read the same, so read the line before you judge it. It does not name every such line. `scan --file`, a scan of text and the Python API do not look for it.
