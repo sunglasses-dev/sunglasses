@@ -246,7 +246,8 @@ def test_no_spelling_of_a_blob_makes_the_walk_vouch_for_a_wrong_boundary(spell, 
 PRODUCER_STEPS = {
     # writes characters into the plain view that were not in the raw text, or removes some
     "strip_invisible", "normalize_unicode", "replace_homoglyphs", "decode_html_entities",
-    "decode_url_encoding", "decode_hex_escapes", "decode_shadow_ascii", "decode_base64_segments",
+    "decode_url_encoding", "decode_hex_escapes", "decode_shadow_ascii", "decode_base64", "decode_base64_lines",
+    "decode_base64_segments",
 }
 AFTER_THE_PASSES = {"decode_leetspeak", "strip_delimiter_padding", "collapse_whitespace"}
 VIEWS_BEHIND_THE_SEPARATOR = {"decode_rot13", "controls_as_spaces"}
@@ -281,7 +282,7 @@ STATEMENTS = {
     "normalize_with_length: text = decode_html_entities(text, record)": "producer",
     "normalize_with_length: text = decode_url_encoding(text)": "producer",
     "normalize_with_length: text = decode_hex_escapes(text)": "producer",
-    "normalize_with_length: text = decode_base64_segments(text, record)": "producer",
+    "normalize_with_length: text = decode_base64(text, record)": "producer",
     "normalize_with_length: text = decode_leetspeak(text)": "after the passes",
     "normalize_with_length: text = strip_delimiter_padding(text)": "after the passes",
     "normalize_with_length: text = collapse_whitespace(text)": "after the passes",
@@ -318,9 +319,22 @@ STATEMENTS = {
     "decode_shadow_ascii: return SHADOW_ASCII.sub(lambda m: chr(ord(m.group()) - 917504), text)": "producer: shadow view",
     "decode_shadow_ascii: return None": "producer: shadow view",
     "decode_base64_segments: return re.sub('[A-Za-z0-9+/]{20,}={0,2}', _try_decode, text)": "producer (the recorded step)",
+    "decode_base64: reading = Base64Reading.current()": "which of the two base64 readings this scan takes",
+    "decode_base64: return decode_base64_segments(text, record)": "producer: the joined reading, a scan of its own",
+    "decode_base64: unread = []": "bookkeeping: whether the joined reading could say more",
+    "decode_base64: apart = decode_base64_lines(text, record, unread)": "producer",
+    "decode_base64: reading.says_more = decode_base64_segments(text) != apart":
+        "bookkeeping: the scan then reads the text a second time, joined; this text is not touched",
+    "decode_base64: return apart": "producer",
+    "decode_base64_lines: segment = match.group(0)": "producer",
+    "decode_base64_lines: decoded = base64.b64decode(segment).decode('utf-8', errors='ignore')": "producer",
+    "decode_base64_lines: return segment": "producer (left as it was)",
+    "decode_base64_lines: return decoded": "producer",
+    "decode_base64_lines: return re.sub('[A-Za-z0-9+/]{20,}={0,2}', _try_decode, text)": "producer (the recorded step)",
     "decode_base64_segments: segment = match.group(0)": "producer",
     "decode_base64_segments: return segment": "producer (left as it was)",
-    "decode_base64_segments: decoded = base64.b64decode(encoded).decode('utf-8', errors='ignore')": "producer",
+    "decode_base64_segments: raw = base64.b64decode(encoded)": "producer",
+    "decode_base64_segments: decoded = raw.decode('utf-8', errors='ignore')": "producer",
     "decode_base64_segments: return decoded": "producer",
     "decode_base64_segments: return None": "producer",
     "decode_base64_segments: decoded = _text_of(segment)": "producer",

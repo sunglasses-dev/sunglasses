@@ -51,7 +51,7 @@ from .page_parts import MARKS_SINK, cut_page, pack_parts
 from .door_mask import login_strings
 from .door_mask import matched_only as _matched_only
 from .shown_text import READ_CAP, shown_text
-from .preprocessor import (CONTROL_CHARS, ENRICH_MAX_LEN, HOMOGLYPHS, HTML_FALLBACK, INVISIBLE_CHARS, LEET, VIEW_SEP,
+from .preprocessor import (Base64Reading, CONTROL_CHARS, ENRICH_MAX_LEN, HOMOGLYPHS, HTML_FALLBACK, INVISIBLE_CHARS, LEET, VIEW_SEP,
                            decode_html_entities, decode_hex_escapes, decode_rot13, decode_shadow_ascii,
                            decode_letter_references, decode_url_encoding, normalize_unicode,
                            normalize_before_leetspeak, normalize_with_length, replace_homoglyphs, replace_lookalikes,
@@ -870,10 +870,11 @@ def _fold_of(text: str) -> str:
 
 
 @functools.lru_cache(maxsize=4096)
-def _record_of(run: str) -> tuple:
-    """What the pipeline reports when it is given this run alone."""
+def _record_of(run: str, joined: bool = False) -> tuple:
+    """What the pipeline reports when it is given this run alone, in the base64 reading named."""
     record = []
-    normalize_with_length(run, record)
+    with Base64Reading(joined):
+        normalize_with_length(run, record)
     return tuple(record)
 
 
@@ -887,8 +888,10 @@ def _stops_of(raw: str, record: list) -> list:
     if HTML_FALLBACK in record:
         return every
     found, blobs = [], []
+    reading = Base64Reading.current()
+    joined = reading is not None and reading.joined
     for start, run in runs:
-        reported = _record_of(run)
+        reported = _record_of(run, True) if joined else _record_of(run)
         if reported:
             found.append(start)
             blobs.extend(reported)
@@ -6106,6 +6109,51 @@ class SunglassesEngine:
         return result
 
     def _scan_in_context(self, text: str, channel: str, only=None) -> ScanResult:
+        """The scan with each base64 segment read on its own, and, where joining encoded lines or reading
+        a decoded line break says anything else, a second whole scan of the same text in that reading. The
+        second only adds, and it is a scan of its own: a rule can read the text as a whole, so the two
+        readings are never one text."""
+        with Base64Reading() as apart:
+            result = self._scan_one_reading(text, channel, only)
+        return self._with_joined_base64(result, text, channel, only) if apart.says_more else result
+
+    def _with_joined_base64(self, first: ScanResult, text: str, channel: str, only=None) -> ScanResult:
+        """`first` with the findings of the joined base64 reading merged in. Never lowers it: every finding
+        stays, one is added when its rule is not there, and one both readings hold keeps the worse severity.
+        An added finding carries view="base64"."""
+        # The page's two lists were built from the first reading (see _with_view_result).
+        lists = (getattr(_SCAN_LOCAL, "page_rules", None), getattr(_SCAN_LOCAL, "page_keywords", None))
+        _SCAN_LOCAL.page_rules = _SCAN_LOCAL.page_keywords = None
+        merged = copy.copy(first)
+        try:
+            with Base64Reading(joined=True):
+                extra = self._scan_one_reading(text, channel, only)
+        except Exception:
+            merged.extraction_complete = False
+            merged.extraction_warnings = list(first.extraction_warnings) + [
+                "encoded lines were found and their joined text could not be scanned"]
+            return merged
+        finally:
+            _SCAN_LOCAL.page_rules, _SCAN_LOCAL.page_keywords = lists
+        rank = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+        merged.findings = list(first.findings)
+        at = {f["id"]: i for i, f in enumerate(merged.findings)}
+        for finding in extra.findings:
+            i = at.get(finding["id"])
+            if i is None:
+                merged.findings.append({**finding, "view": "base64"})
+            elif rank.get(finding["severity"], 0) > rank.get(merged.findings[i]["severity"], 0):
+                merged.findings[i] = {**finding, "view": "base64"}
+        if merged.findings and not first.findings:
+            merged.page_text, merged._whole = extra.page_text, extra._whole
+        merged.decision = max(first.decision, extra.decision, key=lambda d: self._DECISION_RANK.get(d, 3))
+        merged.latency_ms = round(first.latency_ms + extra.latency_ms, 2)
+        merged.extraction_warnings = list(first.extraction_warnings) + [
+            w for w in extra.extraction_warnings if w not in first.extraction_warnings]
+        merged.extraction_complete = first.extraction_complete and extra.extraction_complete
+        return merged
+
+    def _scan_one_reading(self, text: str, channel: str, only=None) -> ScanResult:
         """`_scan` with the per-scan thread state set up and put back (one scan, one state)."""
         previous = getattr(_SCAN_LOCAL, "ends", None)
         previous_channel = getattr(_SCAN_LOCAL, "channel", None)

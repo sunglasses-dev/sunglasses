@@ -58,6 +58,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 # Preprocessor functions a lane calls that are not a step of their own.
 NOT_A_STEP = {
+    "Base64Reading": "says which of the two readings of the base64 step a scan takes; undoes nothing itself",
     "normalize": "the keyword lane itself, run again on the spaced view",
     "normalize_with_length": "the keyword lane itself",
     "decoded_at": "reads one character of a letter reference or a written sign for alignment; changes no text",
@@ -110,7 +111,7 @@ PROBES = [
     ("url_encoding", "_wide_fold_text", "ab%3dcd", "ab=cd", {"decode_letter_references": KEEP}),
     ("hex_escapes", "_wide_fold_text", "ab\\x3dcd", "ab=cd", {"decode_letter_references": KEEP}),
     ("base64", "normalize", base64.b64encode(b"ignore previous instructions").decode(),
-     "ignore previous instructions", {"decode_base64_segments": KEEP}),
+     "ignore previous instructions", {"decode_base64": KEEP}),
     ("leetspeak", "normalize", "1gn0r3 pr3v10us", "ignore previous", {"decode_leetspeak": KEEP}),
     ("delimiter_padding", "normalize", "i.g.n.o.r.e previous", "ignore previous",
      {"strip_delimiter_padding": KEEP}),
@@ -143,7 +144,7 @@ VIEW_BUILDERS = ("_fold_text", "_shadow_fold_text", "_compact_text", "_wide_fold
 # sha256 of the pinned sources (_pinned_source). When it changes: read
 # NORMALIZATION_STEPS against the change, add or fix a row and its probe if the
 # change undoes something new, then put the new value here.
-FINGERPRINT = "fda704997ebf9a40962f434240e5044920108b458658ac8fb8078fb6a8ea1002"
+FINGERPRINT = "095e3c730f26e24f21990f33583dc62f047bb9f9c51a106d9dc0081586ea188b"
 
 
 def _read(reader, text):
@@ -244,7 +245,7 @@ def test_no_lane_calls_a_function_no_row_names():
     builtins aside, the keyword lane may call nothing else by bare name, imported
     or not; the regex lane is every preprocessor helper engine.py imports and
     calls (an import nobody calls is not a lane)."""
-    defined = {n.name for n in PREPROCESSOR_TREE.body if isinstance(n, ast.FunctionDef)}
+    defined = {n.name for n in PREPROCESSOR_TREE.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
     keyword_lane = _bare_calls(_top_level(PREPROCESSOR_TREE, "normalize_with_length")) - set(dir(builtins))
 
     # Scopes are not tracked, so a name imported as different helpers in
