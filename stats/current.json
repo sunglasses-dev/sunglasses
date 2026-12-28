@@ -1,5 +1,5 @@
 {
-  "version": "0.6.39",
+  "version": "0.6.40",
   "patterns_with_matcher": 1501,
   "listed_patterns": 1572,
   "keywords": 6675,
@@ -21,7 +21,7 @@
   "last_updated": "2026-12-27T10:05:02-08:00",
   "last_updated_by": "release.yml",
   "_note": "THIS IS THE SINGLE SOURCE OF TRUTH. All pages, JSON-LD, meta tags, llms.txt, and sitemap must read from this file. Do NOT hardcode numbers anywhere else.",
-  "released": "2026-12-27",
+  "released": "2026-12-29",
   "scan_speed": {
     "quickstart_median_ms": 1.538,
     "quickstart_input_chars": 18,
