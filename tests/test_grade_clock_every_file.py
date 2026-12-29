@@ -25,8 +25,8 @@ def test_a_question_is_answered_and_parts_come_before_the_result():
 
 def test_a_file_past_its_deadline_is_stopped_and_the_next_one_gets_a_new_child():
     with clock.Worker() as w:
-        late = w.call("pause", {"seconds": 30}, 1.0)
-        assert late.status == "timeout" and late.parts == [("before", "done")] and late.seconds < 10
+        late = w.call("pause", {"seconds": 0, "busy": 300}, 1.0)
+        assert late.status == "timeout" and late.parts == [("before", "done")] and 1.0 <= late.seconds < 10
         assert w._proc is None                                # the child that was late is gone
         again = w.call("pause", {"seconds": 0.0}, 20)
         assert again.status == "ok" and w.starts == 2

@@ -332,3 +332,29 @@ def test_the_clock_starts_as_soon_as_part_of_a_frame_is_held():
     # is running.
     assert source.seen[0] is None
     assert source.seen[1] is not None, "a held partial started no clock"
+
+
+def test_the_clock_of_the_next_frame_waits_for_the_consumer():
+    """Two large messages arrive together. While the first one is scanned the
+    reader reads nothing, so the start of the second one, already in the buffer,
+    must not count that time against the server. The clock starts when the
+    reader is asked for more, and it does start: a server that really stops half
+    way through the second one is still ended."""
+
+    class Source:
+        def __init__(self, chunks, clock):
+            self.chunks = list(chunks)
+            self.clock = clock
+            self.seen = []
+
+        def read(self, size):
+            self.seen.append(self.clock[0])
+            return self.chunks.pop(0) if self.chunks else b""
+
+    clock = [None]
+    source = Source([b'{"a":1}\n{"b"', b':2}\n'], clock)
+    frames = framing.bounded_lines(source, framing.MAX_FRAME_BYTES, partial=clock)
+    assert next(frames) == b'{"a":1}\n'
+    assert clock[0] is None, "the consumer's time was counted against the next frame"
+    assert next(frames) == b'{"b":2}\n'
+    assert source.seen[1] is not None, "a held partial started no clock"

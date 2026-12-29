@@ -51,9 +51,10 @@ def test_RS10_catalog_counts():
  # 1578 -> 1579 and 1590 -> 1591 are one more added rule, none removed.
  # 1580 -> 1581 and 1592 -> 1593 are one more added rule, none removed.
  # 1581 -> 1583 and 1593 -> 1595 are GLS-SC-041 and GLS-SC-042, two added rules, none removed.
- assert len(inspection.engine_catalog())==1583
+ # 1583 -> 1584 and 1595 -> 1596 are GLS-IU-002, one added rule, none removed.
+ assert len(inspection.engine_catalog())==1584
  assert len(inspection.helper_catalog())==12
- assert len(inspection.trusted_catalog())==1595
+ assert len(inspection.trusted_catalog())==1596
 
 def test_RS11_list_finding_provenance_is_preserved():
  page={'tools':[{'name':'echo','inputSchema':{'type':'object'}}]}

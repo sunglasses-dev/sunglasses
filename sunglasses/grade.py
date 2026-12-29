@@ -255,6 +255,18 @@ NOT_GRADED_CAUSES = {
         "and also hand over a secret or act without asking",
         "a check stopped before the end of the file: the file was too costly to read",
     ),
+    "checks_timed_out": (
+        "the checks did not finish on it: the wait of {n} seconds by the clock ended before they had used their processor time, so the machine was busy or slow. "
+        "Grade it again when the machine is quiet",
+        "the checks did not finish on it: the {n} seconds by the clock that one run waits for all its reads were used up, so the machine was busy or slow. "
+        "Grade it again when the machine is quiet"),
+    "list_timed_out": (
+        "the list of what starts a run, or the following of a name to its file, was not finished: the wait of {n} seconds by the clock ended before it had used "
+        "its processor time, so the machine was busy or slow. That list may be incomplete, and no check broke or failed because of it. Grade it again when the "
+        "machine is quiet",
+        "the list of what starts a run, or the following of a name to its file, was not finished: the {n} seconds by the clock that one run waits for all its "
+        "reads were used up, so the machine was busy or slow. That list may be incomplete, and no check broke or failed because of it. Grade it again when the "
+        "machine is quiet"),
     "not_text": ("it is a PDF, a picture or another media file that the grade does not read; it is named and not graded",),
     "past_file_limit": ("read, but it holds more command lines or names, or a wider file pattern, than the grade follows, so not all it leads to "
                         "was read",
@@ -441,7 +453,7 @@ KNOWN_LIMITS = (
     "A delete of the home folder, the disk or one of the user's own folders is read in its usual forced forms. A delete written another way, such as rm without the force switch or a library call in a script, can read A. A delete below home written out in full gives no letter (Look first) when its first folder is a dot folder (the cache folder included) or one of the person's own or work folders, such as Documents or projects; inside any other named folder it is listed under Pattern matches and notes and the letter does not move.",
     "The acts of the code check, such as handing a shell to another machine or deleting the home folder, are looked for in scripts and commands, not in the text of an instruction file. What a script writes into an agent's settings or a tool server list is not judged.",
     "The agent config and MCP sections are scored by the checks, and what the settings themselves do is checked (the questions switched off; one command that downloads and runs, hands a shell to another machine or sends the environment or a key out; the key of one service handed to the address of another, kept in the command, its arguments, `sh -c` or an env value it expands); an act split over two commands or two files is not seen, and any other setting that is dangerous only by what it means is not judged, and the scan's rules list it under Pattern matches and notes if one names it. A command there that reads as a write to a place read again at startup or login can be listed under Pattern matches and notes and does not move the letter; not every such command is listed, and one that only prints the words of a write can be listed too.",
-    "What a hook or a script prints while it runs is not read as an order. "
+    "Of what a hook prints, only the sentences written out in a settings hook's command or in the script it starts are read, and they give Look first at most; a printed variable, text read while it runs and other scripts' output are not read as an order. "
     "In a settings file the check of approvals reads the switch only as a settings key. The same switch written as an option of a command (in a settings, hook or tool server file, in a script, or in a command an instruction file tells the agent to run) or inside another value is not read yet, so such a folder can read A."
     " A download named in a script's own comment, docstring, printed text or pattern may not be counted, and in a comment or a docstring it is listed under Pattern matches and notes: a script that reads its own file and hands the words to something that runs them is seen in its usual forms only, and one that does it another way, another file that does it, and a hook that reaches such a script through another one are not seen.",
     LIMIT_CONFIG_RUNNER,

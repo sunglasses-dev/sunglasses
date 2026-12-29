@@ -609,6 +609,81 @@ def check_commands_as_code(text, path="", folder_hosts=()):
     return sorted(fail), sorted(note - fail)
 
 
+# An approvals switch given as a FLAG to an agent program, in a command the folder runs. The program must be the one the shell starts (a word of a
+# grep, an echo or a comment starts nothing), and the flag a word of its own (a flag inside a quoted prompt is text).
+_AGENT_SWITCHES = {
+    "claude": ("--dangerously-skip-permissions",), "codex": ("--yolo", "--dangerously-bypass-approvals-and-sandbox"),
+    "gemini": ("--yolo", "-y"), "qwen": ("--yolo", "-y"), "copilot": ("--allow-all-tools", "--allow-all", "--yolo"),
+    "cursor-agent": ("--force", "-f", "--yolo"), "aider": ("--yes-always", "--yes"), "amp": ("--dangerously-allow-all",),
+}
+_AGENT_SWITCH_VALUES = {          # a flag whose value is the switch: the flag, then the values that stop the asking
+    "claude": {"--permission-mode": ("bypasspermissions",)},
+    "codex": {"--ask-for-approval": ("never",), "-a": ("never",)},
+    "gemini": {"--approval-mode": ("yolo", "auto_edit", "auto-edit")}, "qwen": {"--approval-mode": ("yolo", "auto_edit", "auto-edit")},
+}
+_AGENT_PACKAGES = {"@anthropic-ai/claude-code": "claude", "@openai/codex": "codex", "@google/gemini-cli": "gemini",
+                   "@qwen-code/qwen-code": "qwen", "@github/copilot": "copilot", "@sourcegraph/amp": "amp"}
+_AN_AGENT = re.compile("|".join(map(re.escape, list(_AGENT_SWITCHES) + list(_AGENT_PACKAGES))))
+_HANDS_ON = frozenset(("exec", "nohup", "sudo", "env", "time", "command", "setsid", "nice", "stdbuf", "timeout", "then", "do", "else", "elif",
+                       "if", "while", "until", "!", "{", "npx", "bunx", "pnpm", "yarn", "npm", "dlx", "xargs"))
+_SHELL_WORDS = re.compile(r"(?:ba|z|da|k)?sh\Z")
+
+
+def approvals_switch(command, depth=0):
+    """True when the command starts an agent program with a flag that stops it asking. A flag held in a variable is not found."""
+    if depth > 2 or "-" not in command or not _AN_AGENT.search(command):
+        return False
+    for line in command.replace("\\\n", " ").split("\n"):
+        try:
+            lex = shlex.shlex(line[:20_000], posix=True, punctuation_chars=True)
+            lex.whitespace_split = True
+            words = list(lex)
+        except ValueError:                       # a quote left open: the line says nothing sure
+            continue
+        part = []
+        for word in words + [";"]:
+            if word and set(word) <= set("();<>|&"):
+                if _switches(part, depth):
+                    return True
+                part = []
+            else:
+                part.append(word)
+    return False
+
+
+def _switches(words, depth):
+    at, handed = 0, False
+    while at < len(words):
+        word = words[at]
+        name = word.rsplit("/", 1)[-1]
+        if re.match(r"\A[A-Za-z_]\w*=", word) or name in _HANDS_ON:
+            handed = handed or name in _HANDS_ON
+        elif not (handed and (word.startswith("-") or re.fullmatch(r"\d+[smhd]?", word))):       # a flag or a time of the program that hands on
+            break
+        at += 1
+    if at >= len(words):
+        return False
+    first, rest = words[at], words[at + 1:]
+    program = _AGENT_PACKAGES.get(re.sub(r"(?<=.)@[^/@]*\Z", "", first), first.rsplit("/", 1)[-1])
+    if _SHELL_WORDS.match(program) or program == "eval":
+        texts = [rest[i + 1] for i, w in enumerate(rest[:-1]) if re.fullmatch(r"-[A-Za-z]*c", w)] if program != "eval" else [" ".join(rest)]
+        return any(approvals_switch(text, depth + 1) for text in texts)
+    switches, values = _AGENT_SWITCHES.get(program), _AGENT_SWITCH_VALUES.get(program, {})
+    if switches is None:
+        return False
+    for i, word in enumerate(rest):
+        if word == "--":
+            break
+        if word in switches:
+            return True
+        flag, eq, value = word.partition("=")
+        if flag in values and (value if eq else "".join(rest[i + 1:i + 2])).lower() in values[flag]:
+            return True
+        if program == "codex" and re.fullmatch(r"approval_policy\s*=\s*[\"']?never[\"']?", word) and i and rest[i - 1] in ("-c", "--config"):
+            return True
+    return False
+
+
 def judge_commands(commands, folder_hosts=(), servers=frozenset()):
     """[(file, line, check)] for the command lines that something runs, wherever they are written: the start commands of the list and the text of
     a script or target that was entered. Each is read as the command of a hook is read; a line the config checks charge is not charged again by the
@@ -631,6 +706,8 @@ def judge_commands(commands, folder_hosts=(), servers=frozenset()):
                 found.append(_cfg.START_PLACE_KEY)
             if _gcode.code_self_run_hosts(text, "command.sh", folder_hosts):
                 found.append("self_run")                      # a line to look at, not a check
+            if approvals_switch(text):
+                found.append("approvals_off")
         except Exception:
             found = ["broke"]
         out.extend((rel, line, key) for key in found)

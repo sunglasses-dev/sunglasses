@@ -252,17 +252,21 @@ def bounded_lines(source, limit=MAX_FRAME_BYTES, unterminated=None,
             # inclusive cap passes. Keeping it also means what the reader
             # forwards is byte-for-byte what arrived, rather than a
             # reconstruction that happens to look the same.
-            # BEFORE the yield, not after. Assembly of THIS frame is finished
-            # the moment it is complete; what remains in the buffer is a new
-            # partial whose clock starts now.
+            # CLEARED BEFORE the yield. Assembly of THIS frame is finished the
+            # moment it is complete. What remains in the buffer is the start of
+            # the next one, and its clock starts AFTER the yield, when this
+            # loop reads again: while the consumer scans, nobody reads, and that
+            # time is not the server's. Two large replies arriving together
+            # ended the whole session when the first took over 2 s to scan.
             #
             # Clearing it after the yield made the clock keep running for as
             # long as the CONSUMER took, and the consumer is where a slow
             # client blocks. A stalled write then read as a frame the server
             # was slow to send, so the session tore down against the wrong
             # deadline and blamed the wrong end of the wire.
-            partial[0] = time.monotonic() if buffer else None
+            partial[0] = None
             yield line + b"\n"
+            partial[0] = time.monotonic() if buffer else None
         if len(buffer) > limit:
             yield buffer[:limit + 1]
             buffer = b""

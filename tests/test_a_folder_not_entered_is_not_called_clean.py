@@ -65,7 +65,7 @@ def test_the_root_git_folder_is_the_trees_own_metadata_and_is_not_counted(tmp_pa
 
 def test_a_finding_is_still_a_finding_and_the_exit_is_one(tmp_path):
     code, out, _ = _scan(_repo(tmp_path, "node_modules", text=BLOCK))
-    assert code == 1 and "BLOCK" in out and "looks clean" not in out and "No threats found in the files read." not in out
+    assert code == 1 and "PLACES TO READ: " in out and "looks clean" not in out and "No threats found in the files read." not in out
 
 
 def test_the_exit_code_is_the_same_with_and_without_the_folder(tmp_path):

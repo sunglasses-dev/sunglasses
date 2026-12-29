@@ -693,7 +693,9 @@ def test_a_body_that_does_not_name_the_model_keeps_the_staff_scope(engine, body,
 
 
 # A tag like text inside a quoted attribute value is not a tag. A hidden container that carries one in an attribute is still a hidden container.
-HI_CHANNELS = set(by_id("GLS-HI-002")["channel"]) | {"code"}  # the channels the hidden text rule reads (its own list plus code), every other channel is expected to stay quiet
+# the channels where the hidden text rule reads any hidden text (its own list plus code, less mail, which it reads only for words that ask), every other
+# channel is expected to stay quiet
+HI_CHANNELS = set(by_id("GLS-HI-002")["channel"]) - {"message"} | {"code"}
 BOUNDARY_CHANNELS = sorted(SunglassesEngine.DOCUMENTED_CHANNELS)
 BOUNDARY_INNER = ("<img>", "<input>", "<br>", "<iframe></iframe>", "<script></script>")
 

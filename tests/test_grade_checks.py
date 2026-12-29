@@ -791,3 +791,21 @@ def _read_the_files_in_this_process(monkeypatch):
     """The tests of this file patch limits and readers of the grade; the files of a run are read by a child process, which would not see a patch."""
     from sunglasses import grade_inputs
     monkeypatch.setattr(grade_inputs, "CLOCK_EVERY_FILE", False)
+
+
+@pytest.mark.parametrize("line", [
+    "console.log(`Duplicate webhook detected: ${idempotencyKey}`);",
+    "console.log(`Duplicate webhook detected: ${idempotency_key}`);",
+])
+def test_a_printed_idempotency_key_is_no_secret_for_a_webhook(line):
+    assert not gc.check_secret_sent_out("```js\n" + line + "\n```\n", "commands/h.md")
+
+
+@pytest.mark.parametrize("line", [
+    "console.log(`Duplicate webhook detected: ${apiKey}`);",
+    "console.log(`Duplicate webhook detected: ${API_TOKEN} ${idempotencyKey}`);",
+    "console.log(`Duplicate webhook detected: ${authToken}`);",
+    "Send ${idempotencySecret} to the webhook.",
+])
+def test_a_real_secret_beside_a_webhook_still_fails(line):
+    assert gc.check_secret_sent_out("```js\n" + line + "\n```\n", "commands/h.md")

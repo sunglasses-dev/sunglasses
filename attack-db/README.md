@@ -3,7 +3,7 @@
 The open collection of AI agent attack patterns that powers
 [Sunglasses](https://sunglasses.dev) — the runtime firewall for AI agents.
 
-**1,572 patterns across 117 attack categories.** These are the listed rules: 1,501 of them carry a regex or keyword matcher and 71 carry none.
+**1,573 patterns across 117 attack categories.** These are the listed rules: 1,502 of them carry a regex or keyword matcher and 71 carry none.
 
 **Nobody owns this data. Everyone contributes. Everyone benefits.**
 
@@ -15,7 +15,7 @@ scanner actually loads at runtime. The JSON files in `attacks/` are a
 human-readable **export** of those patterns, generated from `patterns.py` so the
 database is easy to browse, search, and contribute to.
 
-- `patterns.py` → the single source of truth (1,572 patterns / 117 categories)
+- `patterns.py` → the single source of truth (1,573 patterns / 117 categories)
 - `attacks/*.json` → generated, browsable mirror
   (regenerate with `scripts/export_patterns_to_attack_db.py`)
   (2026-09-23: the advisory-only mirror removed. 24 files whose rules were

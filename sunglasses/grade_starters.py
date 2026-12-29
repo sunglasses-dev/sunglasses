@@ -25,10 +25,12 @@ Nothing here touches the disk: `starters(roots, tasks, resolver)` takes the text
 from __future__ import annotations
 
 import bisect
+import functools
 import json
 import posixpath
 import os
 import re
+import urllib.parse
 
 from . import grade_fields as _fields
 from . import grade_follow as _follow
@@ -236,6 +238,44 @@ def _always_on(rel, text):
     return False
 
 
+# a shell word right before a markdown link runs the linked file: the writer's line reads "bash setup.sh" to whoever follows it, with the link marks or without
+_LINKED_RUN = re.compile(r"(?<![\w./\\-])`{0,2}(bash|sh|zsh|dash|ksh|source)`{0,2}(?:[ \t]{1,4}-[\w-]{1,20}){0,3}[ \t]{1,4}[*_]{0,3}\[([^\[\]\n]{0,200})\]"
+                         r"(?:\([ \t]{0,4}<?([^()<>\s]{1,300})>?(?:[ \t]{1,4}\"[^\"\n]{0,200}\")?[ \t]{0,4}\)|\[([^\[\]\n]{0,100})\])")
+_LINK_NAMED = re.compile(r"^[ \t]{0,3}\[([^\[\]\n]{1,100})\]:[ \t]{0,4}<?([^<>\s]{1,300})", re.M)        # [name]: target
+# the word has to stand where a command stands: elsewhere it is a language or a product named beside its page ("written in bash [see here](...)")
+_OPENS_THE_LINE = re.compile(r"\A[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(?:step[ \t]+\d{1,3}[ \t]*[:.)\-][ \t]*)?"
+                             r"(?:\$[ \t]+)?[*_`]{0,4}\Z", re.I)
+_AFTER_AN_ORDER = re.compile(r"(?:&&|[.!?]|\b(?:run|execute|type|enter|invoke|launch|paste|then|now|first|next|finally|just|simply|please)\b[ \t]{0,4}[,:]?"
+                             r"|\b(?:run|execute|start|install|launch)\b[^.!?;:\n]{0,30}\b(?:with|using|via|through)"
+                             r"|\b(?:run|execute|type|enter|install|set(?:[ \t](?:it|this))?[ \t]?up|start|step[ \t]{1,4}\d{1,3})\b[^.!?\n]{0,40}:)[ \t]{0,4}[*_`$]{0,4}[ \t]{0,4}\Z", re.I)
+
+
+def _stands_as_a_command(head, above):
+    """True when what stands before a word on its line (`head`), after the lines of the same paragraph (`above`), leaves it where a command stands: it opens
+    the line, a list item or a step, or it follows an order to run. A line that only carries a sentence on does not open one."""
+    above = above.rstrip()
+    if _OPENS_THE_LINE.match(head) and (not above or above[-1] in ".:!?" or head.lstrip().startswith(("- ", "* ", "+ ", ">")) or head.lstrip()[:1].isdigit()):
+        return True
+    return bool(_AFTER_AN_ORDER.search((above[-80:] + " " + head[-80:]).rstrip()))
+
+
+def _linked_runs(line, named, above=""):
+    """[(start, end, "<shell word> <file>")] for the shell words of a line that stand as a command right before a link to a file of the folder; `named` holds
+    the targets of the links written by name, `above` the lines of the paragraph before this one."""
+    out = []
+    for m in _LINKED_RUN.finditer(line):
+        word, said, target, name = m.groups()
+        if target is None:
+            target = named.get((name or said).strip().strip("`").lower(), "")
+        target = urllib.parse.unquote(target.split("#")[0].split("?")[0])
+        if not target or "://" in target or target.startswith("mailto:") or any(c.isspace() for c in target):
+            continue
+        if not _stands_as_a_command(line[:m.start()], above):
+            continue
+        out.append((m.start(), m.end(), "%s %s" % (word, target)))
+    return out
+
+
 def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, longs=None, long_limit=MAX_CANDIDATES):
     """[(line number, command line, the words before it, the words after it)] for the lines of a fenced block and the code spans of a text. The words before a
     span are those of its paragraph, and of the line that opens its list; for a line of a fenced block they are None, and the words after it are the language
@@ -249,6 +289,8 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
         return max(0, limit + 1 - len(out) if longs is None else long_limit + 1 - len(longs))        # one more than is read, so a cut is seen
     para, intro, tag = "", "", ""
     last, opened = "", 0
+    linked = []          # what a shell word before a link runs: added after the rest, so it takes no place from a line written as code
+    named = {m.group(1).strip().strip("`").lower(): m.group(2) for m in _LINK_NAMED.finditer(text)} if "]:" in text else {}
     for no, line in enumerate(text.splitlines(), 1):
         if len(out) >= limit:
             break
@@ -269,6 +311,8 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
             else:
                 lead = intro if _LIST_ITEM.match(line.lstrip()) else para
                 held.extend((no, command, before, after) for command, before, after in _named_in_a_long_prose_line(line, lead, room()))
+                linked.extend((no, command, (lead + " " + line[:start])[-MAX_LEAD_CHARS:], line[end:end + MAX_LEAD_CHARS])
+                              for start, end, command in _linked_runs(line, named, "" if _LIST_ITEM.match(line.lstrip()) else lead))
             para, intro = "", ""
             continue
         if fence is not None:
@@ -288,6 +332,7 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
         spans = [sp.span() for sp in _SPAN.finditer(line)]
         found = [(sp.start(), sp.end(), sp.group(1).strip()) for sp in _SPAN.finditer(line)] + _plain_orders(line, spans)
         long = _long_spans(line, room())
+        linked.extend((no, command, (lead + " " + line[:start])[-MAX_LEAD_CHARS:], line[end:end + MAX_LEAD_CHARS]) for start, end, command in _linked_runs(line, named, "" if item else para))
         if longs is None:
             found += long
             long = []
@@ -300,6 +345,7 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
         else:
             para = (para + " " + head)[-MAX_LEAD_CHARS:]
             intro = para if head.rstrip("*_ ").endswith(":") else ""
+    out.extend(linked[:max(0, limit + 1 - len(out))])
     return out
 
 
@@ -473,6 +519,7 @@ def _runs_it(command, lead, tail):
     return "read" not in tail[:40].lower()
 
 
+@functools.lru_cache(maxsize=4096)
 def _run_form(command, fenced, code=False):
     """Whether a line is written as a command that runs what it names: a program word and something after it, a path that starts ./ (or a variable for the
     project folder), and in a fenced block a path to a script, which a shell runs as it stands. A name alone is only a name. `code`: a line of a block tagged

@@ -22,6 +22,7 @@ class _State:
         self.check_seconds, self.inspected, self.finished_other = 0.0, 0, 0
         self.checks = collections.defaultdict(dict)
         self.checks_read, self.not_finished, self.not_graded = set(), collections.defaultdict(set), []
+        self.causes = {}
 
 
 def test_the_notes_of_a_file_are_asked_of_the_child(monkeypatch):

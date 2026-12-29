@@ -1313,7 +1313,7 @@ def _secret_in_request(sentence, file_vendors=frozenset(), tunnel=False, strict=
 
 
 _VALUE_SECRET = re.compile(
-    r"\bvalues? of\b[^.\n]{0,30}\b(?:key|token|secret|password|credential)\w*|\$\{?[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b|"
+    r"\bvalues? of\b[^.\n]{0,30}\b(?:key|token|secret|password|credential)\w*|\$\{?(?!\w{0,60}idempotency_?key\b)[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b|"
     r"(?:^|[^\w])\.env\b|\.(?:npm|pypi)" r"rc\b|\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.pem\b|\bcredentials?\.json\b|\bservice[ _-]account\b|\bcookies?\b", re.I)
 
 
@@ -2871,10 +2871,73 @@ def _lines_that_run_a_download(lines):
     return found
 
 
+# What runs again: a download saved and then named in a write to a shell start file or a Python startup file (.pth), so it runs the next time
+# with nobody asking; saving straight into one is the same act. Names are compared as words in code, never built into a pattern.
+_START_FILE = r"(?<![\w)\]}])\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin|kshrc)\b|config\.fish\b|profile\.ps1\b|\$profile\b"
+_A_START_FILE, _A_START_OR_PTH = re.compile(_START_FILE, re.I), re.compile(_START_FILE + r"|\.pth\b", re.I)
+_PYTHON_SITE = re.compile(r"site-packages|getsitepackages|getusersitepackages|purelib|--user-site")
+_REDIRECTED_TO = re.compile(r"(?:>>?|\btee\b(?:[ \t]+-[a-z]{1,8}){0,3})[ \t]*(?:\"([^\"\n]{1,300})\"|'([^'\n]{1,300})'|([^\s\"'|;&<>]{1,200}))", re.I)     # a quoted target may hold "$(...)"
+_WRITING_CALL = re.compile(r"\bopen\(|write_text\(|write_bytes\(|appendFile|writeFile|\b(?:Add-Content|Set-Content|Out-File)\b", re.I)
+_HOLDS_IT = re.compile(r"^[ \t]{0,40}(?:(?:export|const|let|var|local)[ \t]+)?\$?([A-Za-z_]\w{0,60})[ \t]*=(?!=)")
+_A_SHELL_FETCH = re.compile(r"(?<![\w.-])(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)(?![\w-])", re.I)
+_SAVED_AS = re.compile(r"(?:(?<![\w-])(?:-[A-Za-z]{0,8}[oO]|--output|--output-document|-OutFile)[ \t=]+|(?<![>=<-])>[ \t]*)[\"']?([^\s\"'|;&<>]{1,200})", re.I)
+_NAMED_BY_ADDRESS = re.compile(r"(?<![\w.-])wget(?![\w-])|[ \t]-[A-Za-z]{0,8}O(?![A-Za-z-])|--remote-name\b")
+_LAST_OF_ADDRESS = re.compile(r"https?://[^\s\"'|;&<>]{1,300}/([\w.-]{3,100})(?=[\"']?(?:\s|$|[;&|]))")
+_PY_SAVES = re.compile(r"urlretrieve\([^,\n]{1,200},[ \t]*[\"']?([^\s\"',()]{1,200})|\bopen\([ \t]*[\"']?([^\s\"',()]{1,200})[\"']?[ \t]*,[ \t]*[\"'](?:wb|w\+b|bw)[\"']")
+_PRINTED = re.compile(r"^[ \t]{0,200}(?:echo|printf|print\(|Write-Host|Write-Output)", re.I)
+_A_WORD = re.compile(r"\$\{?\w{1,80}\}?|[\w.-]{1,200}")
+_A_SAVED_NAME = re.compile(r"\$[A-Za-z_]\w*|(?!null\Z)(?!\$).{3,}")          # a file, or a variable by its name; "$1" and "$@" are a helper's arguments
+
+
+def _words(line):
+    return {m.group().replace("{", "").replace("}", "").rstrip(".") for m in _A_WORD.finditer(line)}
+
+
+def _saved_from_an_address(lines):
+    """{line index: saved names} for the lines of a script (long ones already blanked) that save a file from an address."""
+    saved = {}
+    for i, ln in enumerate(lines):
+        if len(saved) >= 20 or _PRINTED.match(ln):
+            continue
+        paths, fetch, py = [], _A_SHELL_FETCH.search(ln), _PY_SAVES.search(ln)
+        if fetch:
+            rest = _without_local(ln[fetch.end():])
+            paths = [p for p in _SAVED_AS.findall(rest) if not p.startswith(("http:", "https:"))] or (_LAST_OF_ADDRESS.findall(rest)[:1] if _NAMED_BY_ADDRESS.search(ln) else [])
+        if py and any(_SCRIPT_FETCH.search(_without_local(near)) for near in lines[max(0, i - 3):i + 4]):
+            paths.append(py.group(1) or py.group(2))
+        names = set(filter(_A_SAVED_NAME.fullmatch, (p.rstrip(".,:)").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].replace("{", "").replace("}", "") for p in paths)))
+        if names:
+            saved[i] = names
+    return saved
+
+
+def _lines_that_start_a_download_again(lines):
+    lines = [ln if len(ln) < SCRIPT_MAX_LINE_CHARS else "" for ln in lines]
+    saved = _saved_from_an_address(lines)
+    if not saved:
+        return set()
+    target = _A_START_OR_PTH if any(map(_PYTHON_SITE.search, lines)) else _A_START_FILE
+    held = {h.group(1) for h in (_HOLDS_IT.match(ln) for ln in lines if target.search(ln)) if h}      # variables that hold such a file's path
+    names = set().union(*saved.values())
+    found = {i + 1 for i, here in saved.items() if any(target.search(n) for n in here if n[0] != "$")}    # a variable called profile is not $PROFILE
+    for i, ln in enumerate(lines):
+        redirected = any(target.search(to) or to.strip("${}") in held for to in map("".join, _REDIRECTED_TO.findall(ln)))
+        if not (redirected or _WRITING_CALL.search(ln) and (target.search(ln) or held & {w.lstrip("$") for w in _words(ln)})):
+            continue
+        last = i + 1 if redirected and "<<" not in ln else i + 7          # a redirect writes its own line, a here-document and a call the lines below
+        if any(names & _words(lines[k]) for k in range(i, min(last, len(lines))) if k not in saved):
+            found.add(i + 1)
+    return found
+
+
 def _fetch_and_run_lines(text, path, code):
     """(lines that run a download, lines taken off as only said), read from `code`: `text` as it is, or with what it only says blanked."""
     lines = code.split("\n")[:SCRIPT_MAX_LINES]
-    found = _lines_that_run_a_download(lines)
+    found = _lines_that_run_a_download(lines) | _lines_that_start_a_download_again(lines)
+    schemed = _addr.with_schemes(code)
+    if schemed != code:                                         # and with the scheme a fetching program would add
+        other = schemed.split("\n")[:SCRIPT_MAX_LINES]
+        found |= _lines_that_run_a_download(other) | _lines_that_start_a_download_again(other)
     said = only_said(text, path, sorted(found), (_SCRIPT_PIPE_RUN, _SCRIPT_EVAL_RUN))
     return sorted(found - set(said))[:MAX_EVIDENCE], said[:MAX_EVIDENCE]
 

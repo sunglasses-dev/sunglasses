@@ -414,12 +414,14 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
     # (SIGABRT). An interrupt that lands anywhere else in `main`, or inside
     # the teardown itself, is not handled here.
     interrupted = False
+    # The pump threads hand their scans to this thread, the one place a time limit can be armed.
+    scans = inspection.ScanDesk(over=done.is_set).open()
     try:
         reader.start()
         client.start()
         watchdog.start()
         try:
-            done.wait()
+            scans.serve(until=done.is_set)
         except KeyboardInterrupt:
             interrupted = True
     finally:
@@ -434,8 +436,11 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
         # A thread that could not be started is not joined,
         # or the join's own RuntimeError would skip the stop below.
         if reader.ident is not None:
-            reader.join(timeout=bounds.KILL_GRACE_MS / 1000
-                        if stalled and stalled[0] == "SCAN_DEADLINE" else 5)
+            wait_s = (bounds.KILL_GRACE_MS / 1000
+                      if stalled and stalled[0] == "SCAN_DEADLINE" else 5)
+            # Responses still being read are scanned here while the reader is waited for.
+            scans.serve(until=lambda: not reader.is_alive(), seconds=wait_s)
+            reader.join(timeout=0)
         code = _exit_code(session, child)
         if interrupted:
             code = EXIT_INTERRUPTED
@@ -451,6 +456,8 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
         close_scan = getattr(engine.scan, "close", None)
         if close_scan is not None:
             close_scan()
+        # Last, after the log is closed: a thread still waiting for a scan is answered.
+        scans.close()
     return code
 
 

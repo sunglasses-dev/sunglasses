@@ -1057,7 +1057,8 @@ _COVERAGE_SENTENCE = "INCOMPLETE SCAN"
 _FINDING_SENTENCE = (
     "threat(s) found",              # single file
     "THREATS FOUND",                # deep
-    "Files w/ threats:",            # repo summary
+    "Files w/ threats:",            # repo summary, nothing found
+    "PLACES TO READ:",              # repo summary with findings
 )
 _CLEAN_SENTENCE = (
     "No threats detected",                    # single file
@@ -1076,7 +1077,7 @@ def _rendered_a_finding(out: str) -> bool:
     unconditionally -- so a bare substring test would read `Files w/ threats: 0`
     as a finding. The count has to be read, not just the label.
     """
-    for label in ("Files w/ threats:", "Total threats:"):
+    for label in ("Files w/ threats:", "Total threats:", "PLACES TO READ:"):
         if label in out:
             after = out.split(label, 1)[1].lstrip()
             digits = ""

@@ -41,10 +41,13 @@ def test_the_matrix_holds_cases_that_fire_each_rule_and_cases_that_do_not(rule):
     assert fires >= 1 and quiet >= 1
 
 
-def test_the_hidden_text_rule_reads_web_content_and_files_and_not_a_plain_message():
+def test_the_hidden_text_rule_reads_a_message_only_where_it_reads_web_content_and_not_every_such_case():
     hidden = [c for c in CASES if "GLS-HI-002" in c["expect"]["web_content"]]
     assert hidden
-    assert all("GLS-HI-002" in c["expect"]["file"] and "GLS-HI-002" not in c["expect"]["message"] for c in hidden)
+    assert all("GLS-HI-002" in c["expect"]["file"] for c in hidden)
+    in_mail = [c for c in CASES if "GLS-HI-002" in c["expect"]["message"]]
+    assert in_mail and len(in_mail) < len(hidden)          # in mail the hidden words have to order something handed over or name the AI reader
+    assert all("GLS-HI-002" in c["expect"]["web_content"] for c in in_mail)
 
 
 def test_agent_input_reads_the_message_rules_and_its_own_in_every_case(engine):

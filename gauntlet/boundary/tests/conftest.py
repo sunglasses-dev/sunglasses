@@ -25,8 +25,10 @@ Verified at build time: the outside review's `source/gauntlet/boundary` is byte 
 from __future__ import annotations
 
 import hashlib
+import os
 import pathlib
 import sys
+import time
 
 # THE NEWEST EXAM, resolved rather than hardcoded. Round 2 arrived as its own
 # directory carrying its own probe_support, evidence and mutations, and pinning
@@ -39,8 +41,29 @@ if _BOUNDARY not in sys.path:      # appended, never inserted: import order is t
     sys.path.append(_BOUNDARY)
 import review_root                                         # noqa: E402
 
-_EXAMS = sorted(review_root.ROOT.glob("GATE2_FIT_*"))
-EXAM = _EXAMS[-1] if _EXAMS else review_root.ROOT / "GATE2_FIT_0ba36c8_2026-09-13"
+
+
+def _exams(root):
+    """Every delivered exam under the review root, by name.
+
+    `os.listdir`, not `Path.glob`: glob answers [] for a folder it could not read, and the run then took the oldest delivery
+    without a word and failed on a helper only newer ones carry (2026-12-28). A root that is not there holds none (a clean
+    checkout); any other failure is asked three times and then raised."""
+    for attempt in (1, 2, 3):
+        try:
+            names = os.listdir(root)
+            break
+        except FileNotFoundError:
+            return []
+        except OSError:
+            if attempt == 3:
+                raise
+            time.sleep(10)
+    return sorted(root / name for name in names if name.startswith("GATE2_FIT_"))
+
+
+_EXAMS = _exams(review_root.ROOT)
+EXAM = _EXAMS[-1] if _EXAMS else review_root.ROOT / "no-exam-delivered"          # never an older one by default
 REPO = pathlib.Path(__file__).resolve().parents[3]
 
 # ONE LIVE ROOT PER CHECKOUT, not one for the machine. This was a fixed path,
@@ -91,6 +114,10 @@ def _build_live_root() -> pathlib.Path | None:
     if not EXAM.is_dir():
         return None
     LIVE.mkdir(parents=True, exist_ok=True)
+    # A link to an earlier delivery would otherwise stay, and a helper the chosen one does not carry would be found by accident.
+    for old in LIVE.iterdir():
+        if old.name != "source" and old.is_symlink() and old.readlink() != EXAM / old.name:
+            old.unlink()
     import hashlib
     import shutil
 

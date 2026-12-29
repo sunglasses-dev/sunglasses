@@ -244,7 +244,7 @@ def test_known_findings_stay_in_human_output(capsys, monkeypatch, tmp_path):
     code, out, _ = run(capsys, monkeypatch, "--dir", root, "--baseline", str(path))
     assert code == 0
     assert "stub high" in out and "KNOWN" in out
-    assert "Total threats:   1" in out
+    assert "PLACES TO READ: 1 in 1 file." in out
 
 
 def test_known_findings_are_suppressed_not_dropped_in_sarif(capsys, monkeypatch, tmp_path):

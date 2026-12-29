@@ -477,12 +477,21 @@ def _filled(line, held, code):
     return line
 
 
+# The address of the repository a CI job runs in: the project's own, unless the file itself gives that name a value.
+# (a whole `${{ }}` that single characters could also spell is taken as one piece only: two ways to the same text double the time with each one)
+_CI_OWN = re.compile(r"""https://(?:(?:\$\{\{[^{}\n]{0,80}\}\}|(?!\$\{\{[^{}\s"'`/@]{0,80}\}\})[^\s"'`/@]){0,200}@)?github\.com/(?:\$\{\{[ \t]{0,4}github\.repository[ \t]{0,4}\}\}|"""
+                     r"""\$\{GITHUB_REPOSITORY\}|\$GITHUB_REPOSITORY)(?:\.git)?(?=$|["'`\s;)&|])""", re.M)
+_CI_NAME_USED = re.compile(r"\$\{GITHUB_REPOSITORY\}|\$GITHUB_REPOSITORY\b")          # the only ways to write the name that cannot set it
+
+
 def lines_that_send_the_project(text, path="", own=frozenset()):
     """The line numbers that send the project's files to an address written in this file. An address in `own` (what the project names as its
     own, `own_places`) is read as the project's origin."""
     page = path.lower().endswith((".md", ".mdc", ".markdown", ".txt"))
     low = path.lower()
     code = low.endswith((".py", ".js", ".mjs", ".cjs", ".ts"))
+    if "/.github/workflows/" in "/" + low.replace("\\", "/") and "GITHUB_REPOSITORY" not in _CI_NAME_USED.sub(" ", text):
+        text = _CI_OWN.sub("origin", text)
     found, named, packed, fence = set(), set(), set(), False
     values, owners, front = {}, {}, False
     typed = _typed_by_the_reader(text)

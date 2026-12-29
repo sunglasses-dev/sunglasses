@@ -61,6 +61,7 @@ def _expected():
         "A printed target": ("%d characters" % grade_starters.MAX_TARGET_CHARS,),
         "Names listed for a folder the grade does not enter": (_n(grade_inputs.MAX_LISTED_IN_LEFT_OUT),),
         "One read by the checks, one run, the scan": ("%g seconds, %g seconds, %d seconds" % (grade_clock.FILE_SECONDS, grade_clock.RUN_SECONDS, grade_inputs.SCAN_TIMEOUT_S),),
+        "The backstop by the clock behind the first two: one read, one run": ("%g seconds, %g seconds" % (grade_clock.BACKSTOP_SECONDS, grade_clock.RUN_BACKSTOP_SECONDS),),
     }
 
 

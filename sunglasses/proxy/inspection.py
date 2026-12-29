@@ -25,19 +25,22 @@ looked.
 
 WHAT THIS IS NOT, IN THE DEFAULT MODE: the worker PROCESS. By default
 (`--worker inprocess`) the engine runs in this process, so contract row 8.4's kill on
-deadline and contract row 8.7's worker stdout bound do not apply to it and a scan that
-hangs stalls the session rather than being killed at 2,000 ms. The session
-holds the message throughout, so nothing is released by the stall, but the
-bound is not enforced on that path and saying otherwise would be the kind of
-claim this lane exists to refuse. `--worker process` runs this same function
-in a child (`worker_process.ProcessScan`) where both bounds ARE enforced; it is
-opt-in, and the sentence above stays true of the default.
+deadline and contract row 8.7's worker stdout bound do not apply to it. What holds there
+is the time limit on rules (`PROXY_RULE_S` and `PROXY_SCAN_S`, processor seconds): a rule
+or a scan that reaches it ends, the result is incomplete and the message is withheld. The
+limit counts rules, not the work outside them, and it needs the process's CPU timer, so
+where that timer cannot be taken (Windows, a host that holds it) a scan runs with no
+limit. `--worker process` runs this same function in a child
+(`worker_process.ProcessScan`), where the child can also be killed; it is opt-in.
 """
 from __future__ import annotations
 
 import contextlib
+import queue
 import threading
+import time
 
+from .. import _time_limit
 from . import selector, worker
 
 STATUS_COMPLETE = "complete"
@@ -92,12 +95,115 @@ def in_a_tool_listing():
     return getattr(_LISTING, "on", False)
 
 
+# The time limit the proxy puts on each scan, in processor seconds: one rule, and one scan.
+PROXY_RULE_S = 10.0
+PROXY_SCAN_S = 120.0
+
+# How long after the session is over a scan may still go on starting rules.
+CLOSING_GRACE_S = 5.0
+
+
+class ScanDesk:
+    """Scans handed to one thread, which runs them under the proxy's time limit.
+
+    The CPU timer of a time limit can only be taken on a process's main thread, and the proxy
+    scans on its two pump threads. So the thread that made the desk (the main thread, idle while a
+    session runs) takes each scan, runs it and hands the answer back. `over` says the session has
+    ended: `CLOSING_GRACE_S` after that is first seen, no further rule starts and the result is
+    incomplete. A scan asked for after `close()` is not run and raises TimeoutError."""
+
+    def __init__(self, over=lambda: False):
+        self.owner = threading.current_thread()
+        self._over = over
+        self._cut_at = None
+        self._jobs = queue.Queue()
+        self._lock = threading.Lock()
+        self._closed = False
+        self._previous = None
+
+    def open(self):
+        """From here until `close()`, every engine scan of this module goes through this desk."""
+        global _desk
+        self._previous, _desk = _desk, self
+        return self
+
+    def clock(self):
+        """The limit's CPU clock. It jumps far ahead once the closing grace is used."""
+        if self._cut_at is None and self._over():
+            self._cut_at = time.monotonic() + CLOSING_GRACE_S
+        cut = self._cut_at is not None and time.monotonic() >= self._cut_at
+        return time.process_time() + (1e9 if cut else 0.0)
+
+    def limit(self):
+        """The limit for a scan run on this thread, or nothing where the timer cannot be taken."""
+        if _time_limit.unavailable_reason() is not None:
+            return {}
+        return {"time_limit": _time_limit.TimeLimit(PROXY_RULE_S, PROXY_SCAN_S, clock=self.clock)}
+
+    def run(self, job):
+        """`job()` on the desk's thread, its value or its exception. Called from any thread."""
+        if threading.current_thread() is self.owner:
+            return job()
+        ticket = [job, threading.Event(), None, None]          # job, done, value, error
+        with self._lock:
+            if self._closed:
+                raise TimeoutError("the proxy is closing")
+            self._jobs.put(ticket)
+        ticket[1].wait()
+        if ticket[3] is not None:
+            raise ticket[3]
+        return ticket[2]
+
+    def serve(self, until, seconds=None):
+        """Run handed scans on this thread until `until()` is true, or `seconds` have passed."""
+        end = None if seconds is None else time.monotonic() + seconds
+        while not until() and (end is None or time.monotonic() < end):
+            try:
+                ticket = self._jobs.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            try:
+                ticket[2] = ticket[0]()
+            except Exception as error:  # noqa: BLE001 - raised again on the thread that asked
+                ticket[3] = error
+            except BaseException:
+                ticket[3] = TimeoutError("the scan was interrupted")
+                raise
+            finally:
+                ticket[1].set()
+
+    def close(self):
+        """Answer every scan still waiting as not finished, so no thread waits for ever."""
+        global _desk
+        if _desk is self:
+            _desk = self._previous
+        with self._lock:
+            self._closed = True
+        while True:
+            try:
+                ticket = self._jobs.get_nowait()
+            except queue.Empty:
+                return
+            ticket[3] = TimeoutError("the proxy is closing")
+            ticket[1].set()
+
+
+_desk = None
+
+
 def _engine_scan(engine, text, channel):
-    if not in_a_tool_listing():
-        return engine.scan(text, channel=channel)
-    from ..engine import _reading_a_tool_listing
-    with _reading_a_tool_listing():
-        return engine.scan(text, channel=channel)
+    desk = _desk
+    listing = in_a_tool_listing()          # a fact about the asking thread, read before the hand-over
+
+    def job():
+        limit = {} if desk is None else desk.limit()
+        if not listing:
+            return engine.scan(text, channel=channel, **limit)
+        from ..engine import _reading_a_tool_listing
+        with _reading_a_tool_listing():
+            return engine.scan(text, channel=channel, **limit)
+
+    return job() if desk is None else desk.run(job)
 
 
 # contract row 4.6's helper lane pins, which are string literals at their call sites in

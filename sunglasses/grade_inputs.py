@@ -33,6 +33,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from . import grade_marks as _marks
@@ -346,7 +347,19 @@ def _clocked(st_out, op, args):
         return _clock.Reply("timeout", [], None, 0.0)
     reply = worker.call(op, args, max(0.1, min(_gc.CHILD_SECONDS, left)))
     st_out.check_seconds += reply.seconds
+    if reply.status == "timeout":
+        _say_what_stopped(st_out, op, args, reply)
     return reply
+
+
+def _say_what_stopped(st_out, op, args, reply):
+    """A row for a read the clock's backstop ended says so, because grading again on a quiet machine helps there. Where the file's own limit ended a read of
+    it too, the row says that, whichever came first."""
+    row, reason = (".", "list_timed_out") if op == "follow" else (args.get("row") or args.get("rel") or args.get("path"), "checks_timed_out")
+    if reply.by_clock:
+        _cause(st_out, row, reason, 0 if reply.by_clock[0] == "question" else 1, int(reply.by_clock[1]))
+    else:
+        st_out.causes[row, reason] = _grade.NOT_GRADED_REASONS[reason][1]
 
 
 def _without_fed(st_out, text, rel):
@@ -363,7 +376,7 @@ def _checks_results(st_out, text, rel, only=None):
     reply = _clocked(st_out, "checks", {"text": text, "path": rel, "only": list(only) if only else None})
     if reply is None:
         left = CHECK_SECONDS_TOTAL - st_out.check_seconds
-        began = time.monotonic()
+        began = time.monotonic()                          # this child, of a run that has none of its own, is stopped by the clock
         seconds = max(0.0, min(_gc.CHILD_SECONDS, left))
         results = _gc.run_checks(text, rel, seconds=seconds, only=only) if only else _gc.run_checks(text, rel, seconds=seconds)
         if len(text) > _gc.CHILD_FROM_CHARS:
@@ -385,10 +398,10 @@ def _notes_results(st_out, text, rel, fails):
     text = _without_fed(st_out, text, rel)
     reply = _clocked(st_out, "notes", {"text": text, "path": rel, "fails": fails})
     if reply is None:
-        began = time.monotonic()
+        began = _clock.seconds_used()
         found = _gc.run_notes(text, fails, rel)
         if len(text) > _gc.CHILD_FROM_CHARS:
-            st_out.check_seconds += time.monotonic() - began
+            st_out.check_seconds += _clock.seconds_used() - began
         return found, None
     if reply.status == "ok" and isinstance(reply.result, dict) and isinstance(reply.result.get("notes"), dict):
         return reply.result["notes"], None
@@ -868,11 +881,11 @@ def _run_orders(st_out, rel, data):
     if left <= 0:
         st_out.not_graded.append((rel, "checks_timed_out"))
         return
-    began = time.monotonic()
+    began = _clock.seconds_used()
     text = data.decode("utf-8", errors="replace")
-    reply = _clocked(st_out, "orders", {"text": text, "seconds": max(1.0, min(10.0, left))})
+    reply = _clocked(st_out, "orders", {"text": text, "row": rel, "seconds": max(1.0, min(10.0, left))})
     if reply is not None:
-        st_out.orders_seconds += time.monotonic() - began
+        st_out.orders_seconds += reply.seconds
         answer = reply.result if reply.status == "ok" else None
         # What was found before a stop stands: the stop's own cost is added to it, never put in its place.
         seen = [v for k, v in reply.parts if k == "order" and isinstance(v, dict)]
@@ -902,7 +915,7 @@ def _run_orders(st_out, rel, data):
         st_out.not_graded.append((rel, "checks_timed_out"))
         return
     finally:
-        st_out.orders_seconds += time.monotonic() - began
+        st_out.orders_seconds += _clock.seconds_used() - began
     if found:
         st_out.orders[rel] = found
 
@@ -967,7 +980,7 @@ def _read_front_hooks(st_out, rel, data, root):
     hosts = sorted(_folder_hosts(root)) if have_code else []
     found = {}
     try:
-        reply = _clocked(st_out, "config", {"text": text, "path": as_settings})
+        reply = _clocked(st_out, "config", {"text": text, "path": as_settings, "row": rel})
         if reply is None:
             found = dict(_cc.read_config(as_settings, text))
         elif reply.status == "ok" and "found" in reply.result:
@@ -979,7 +992,7 @@ def _read_front_hooks(st_out, rel, data, root):
                      "image_from_stranger_registry_with_key")
             answers = None
             if _CLOCK[0] is not None:
-                reply = _clocked(st_out, "acts", {"text": text, "path": as_settings, "hosts": hosts, "names": list(names)})
+                reply = _clocked(st_out, "acts", {"text": text, "path": as_settings, "row": rel, "hosts": hosts, "names": list(names)})
                 if reply.status != "ok" or not isinstance(reply.result, dict):
                     return broke("checks_timed_out" if reply.status == "timeout" else "check_not_finished")
                 answers = reply.result
@@ -1093,6 +1106,58 @@ def _printed_of_plugin_hooks(st_out, root_real, scripted):
     return {rel: commands[posixpath.basename(rel)] for rel in scripted if posixpath.basename(rel) in commands}
 
 
+# the sentences a hook writes out and prints: the agent reads them
+_LITERAL = r"""(\"\"\"[\s\S]{0,4000}?\"\"\"|\'\'\'[\s\S]{0,4000}?\'\'\'|"(?:[^"\\]|\\[\s\S]){0,2000}"|'(?:[^'\\]|\\[\s\S]){0,2000}'|`(?:[^`\\]|\\[\s\S]){0,4000}`)"""
+_PRINTS = tuple(re.compile(rx, re.M) for rx in (
+    r"(?:^|[;&|({]|\bthen\b|\belse\b|\bdo\b)[ \t]{0,40}(?:>&[12][ \t]{1,4})?(?:echo|printf|Write-Output|Write-Host)[ \t]{1,8}(?:-(?:[neE]|-)[ \t]{1,4}){0,3}"
+    r"""(?:(?:"%[^"\n]{0,20}"|'%[^'\n]{0,20}')[ \t]{1,8})?"""                # printf's format, when the words come after it
+    + _LITERAL[:-1] + r"""|[A-Za-z][^\n;&|<>$"'`()]{0,2000})"""
+    + r"(?![^\n|;&>]{0,200}(?<![2-9])>(?!>?[ \t]{0,4}(?:&|/dev/(?:std|tty))))",          # not into a file
+    r"(?:\bprint|sys\.std(?:out|err)\.write|console\.(?:log|error|warn|info)|process\.std(?:out|err)\.write)[ \t]{0,4}\(\s{0,80}[frbu]{0,2}" + _LITERAL,
+    r"""(?:\b(?:additionalContext|additional_context|reason|systemMessage|permissionDecisionReason|stopReason|agentMessage)\b["']?[ \t]{0,4}[:=]\s{0,80}[frbu]{0,2}|--arg[ \t]{1,8}\w{1,40}[ \t]{1,8})""" + _LITERAL,
+    r"""\bcat\b(?:[^\n>]|>&[12]){0,80}<<-?[ \t]{0,4}['"]?(\w{1,40})['"]?(?![^\n]{0,80}>[ \t]{0,4}[^&\s])[^\n]{0,80}\n([\s\S]{0,6000}?)\n[ \t]{0,40}\1[ \t]{0,40}$"""))
+
+
+def _printed_text(text):
+    """The sentences `text` prints from what is written in it, each on its own line number, every other line empty."""
+    breaks, said = [m.start() for m in re.finditer("\n", text)], {}
+    for found in (found for rx in _PRINTS for found in rx.finditer(text)):
+        body = found.group(found.lastindex).strip("\"'`").replace("\\n", " ").replace('\\"', '"')
+        for at, part in enumerate(body.split("\n"), bisect.bisect_left(breaks, found.start(found.lastindex))):
+            if len(re.findall(r"[A-Za-z][A-Za-z'’]+", part)) >= 4:
+                said.setdefault(at, {})[part] = None
+    return "\n".join(" ".join(said.get(at, ())) for at in range(max(said, default=-1) + 1))
+
+
+def _read_hook_prints(st_out, root_real, scripted):
+    """What a hook prints is read by the agent: the written sentences of its command, and of the script it starts, go through the order checks like
+    the lines of an instruction file. Look first at most, and each such line says that a hook prints it."""
+    from . import grade_checks as _gc
+    rows = [r for r in st_out.starters if r[2] == "hook" and r[3] in (_starters.BY_ITSELF, _starters.AFTER_APPROVAL)]
+    hook_files, started = {r[0] for r in rows}, {t for r in rows for t in r[4].split(", ")}
+    for rel in sorted(hook_files | (started & set(scripted))):
+        state, real, _mode = _resolve_inside(root_real, rel)
+        text = _small_text(real) if state == "ok" else None
+        if text and rel in hook_files:                            # the hook file itself: its commands, each on its line
+            at = {}
+            for line, kind, command, _how, _name in _starters._settings_rows(rel, text):
+                at.setdefault(line, []).append(command.replace("\n", " ") if kind == "hook" else "")
+            text = "\n".join(" ; ".join(at.get(line, ())) for line in range(1, max(at, default=0) + 1))
+        said = _printed_text(text or "")
+        for key, lines in (_checks_results(st_out, said, rel).items() if said else ()):
+            if key == CODE_CHECK or st_out.checks.get(key) is None:
+                continue
+            if not isinstance(lines, list):
+                st_out.not_finished[key].add(rel)
+                why = "checks_timed_out" if lines == _gc.BUDGET_TIME else "check_not_finished"
+                if (rel, why) not in st_out.not_graded:
+                    st_out.not_graded.append((rel, why))
+            elif lines and not _grade.lowers_the_letter(key, rel, st_out.followed):
+                _record_lines(st_out, key, rel, lines)
+                for n in lines:
+                    _say_also(st_out, rel, n, _gcode.SETTING_WORDS["hook_prints"])
+
+
 def _run_printed_of_starters(st_out, root_real, scripted, done):
     """What a script that a hook or a start-up place runs prints is read by the agent, so its printed lines are not only said: its download
     check is read once more with them kept. Known are the scripts that a row of what starts a run names; one reached through another script
@@ -1118,6 +1183,10 @@ def _run_printed_of_starters(st_out, root_real, scripted, done):
                 lines = sorted(set(_gc.script_fetch_and_run(text, rel, started[rel])) | set(_gc.script_package_address_lines(text, rel)))
             elif reply.status == "ok" and "lines" in reply.result:
                 lines = reply.result["lines"]
+            elif reply.status == "timeout":
+                st_out.not_finished["fetch_and_run"].add(rel)
+                st_out.not_graded.append((rel, "checks_timed_out"))
+                continue
             else:
                 raise ValueError("the child did not answer")
         except Exception:
@@ -1627,6 +1696,7 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     st_out.starters = sorted(st_out.starters + [_starters.plugin_row(rel) for rel in plugins])
     printed_read = set()
     _run_printed_of_starters(st_out, root_real, scripted, printed_read)
+    _read_hook_prints(st_out, root_real, scripted)
     code_files += st_out.late_code
     _run_code_check(st_out, code_files, root, scripted)
     _run_settings_acts(st_out, settings_files, root)
@@ -1890,6 +1960,9 @@ def _run_code_check(st_out, code_files, root, scripted=()):
             st_out.not_finished[CODE_CHECK].add(rel)
             st_out.not_graded.append((rel, "check_not_finished"))
             continue
+        switched = _gcode.approvals_switch_lines(text, as_name) if st_out.checks.get("approvals_off") is not None else []
+        if switched:
+            _record_lines(st_out, "approvals_off", rel, switched)
         shown = {line: "; ".join(_gcode.ALL_WORDS[a] for a in acts if a in _gcode.ALL_WORDS) for line, acts in named.items()}
         if any(shown.values()):
             st_out.act_words[rel] = {line: words for line, words in shown.items() if words}
@@ -2576,7 +2649,7 @@ def _spelled_folders(root):
 
 def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_over=None, aside=()):
     """(starter rows, names not followed that the list holds, followed) for the folder: the work that the child of the run does."""
-    started = time.monotonic()
+    started = _clock.seconds_used()
     resolver = make_resolver(root, root_real, exclude)
     resolver.spelled = _spelled_folders(root)
     commands = []
@@ -2605,7 +2678,7 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
         return [(rel, line, kind, runs, words.target(rel, shown), gate) for rel, line, kind, runs, shown, gate in rows], [], result
 
     def early(held, waiting):                          # what was followed without the later lines, handed over before them
-        hand_over(told(held), waiting, time.monotonic() - started)
+        hand_over(told(held), waiting, _clock.seconds_used() - started)
 
     result = _follow.follow(list(roots) + starter_roots, resolver, dict(walked), later, over, started, early if hand_over is not None else None, aside_roots, left_over)
     return told(result)
@@ -3507,3 +3580,25 @@ def collect_machine(runner=_run):
     except (subprocess.TimeoutExpired, OSError):
         evidence = "unchecked"
     return {"guard": guard, "evidence": evidence}
+
+
+class MachineAside:
+    """collect_machine on a thread of its own, begun when this is made; `answer` waits for it and gives what it gave, or raises what it raised.
+    The thread is not a daemon: a run that stops before it asks for the answer still lets the check end and take its working folder away."""
+
+    def __init__(self):
+        self._given = self._raised = None
+        self._thread = threading.Thread(target=self._ask)
+        self._thread.start()
+
+    def _ask(self):
+        try:
+            self._given = collect_machine()
+        except BaseException as exc:                    # handed to the caller, who meets it where the check used to stand
+            self._raised = exc
+
+    def answer(self):
+        self._thread.join()
+        if self._raised is not None:
+            raise self._raised
+        return self._given

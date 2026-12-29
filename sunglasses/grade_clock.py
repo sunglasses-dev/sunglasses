@@ -2,9 +2,15 @@
 
 Python cannot stop a regular expression from inside its own process, so a time budget checked between checks only notices a slow pattern after it
 has run. The grade therefore reads every file in a child process that it can stop: one child for the whole run, asked about one file at a time, with
-a deadline for each question. A file that goes past its deadline is named, the child is stopped and a new one answers the next file. When the time of
+a limit for each question. A file that goes past its limit is named, the child is stopped and a new one answers the next file. When the time of
 the whole run is spent the files not yet read are named and the letter is capped (the caller does that; the clock only says how much is left).
-The list of what starts a run, with the follow of the names it holds, is one question about the whole folder under the same deadline: when it is not answered in
+
+The limit counts the processor time the child itself used, so other work on the machine does not use it up and does not move a letter. The child sets the
+system's own processor-time alarm (ITIMER_PROF) before each question, and the system ends the child when it rings, also in the middle of one pattern.
+Behind it stands a backstop by the clock, for a child that is given hardly any processor time or waits for a disk: BACKSTOP_SECONDS for one question and
+RUN_BACKSTOP_SECONDS for all the questions of a run. A stop by the backstop is told apart (`Reply.by_clock`), because the row then says so. A system
+without that alarm (Windows) keeps the limit by the clock.
+The list of what starts a run, with the follow of the names it holds, is one question about the whole folder under the same limit: when it is not answered in
 time, every file it was reading is named and the letter is capped.
 
 The child is the isolated interpreter the grade already used for a long file (-I, -S, -B, an empty folder to run in), so a module planted in the graded
@@ -14,6 +20,7 @@ check that ran out of time costs only itself) and then a result.
 import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +30,12 @@ import time
 SCAN_TIMEOUT_S = 900        # the scan's own limit; kept here so the command help can name it without loading the grade
 RUN_SECONDS = 180.0         # all the time one run may spend in the child for its files together (grade_inputs.CHECK_SECONDS_TOTAL reads it)
 FILE_SECONDS = 30.0         # the most one file may take for one question: a backstop well past the slowest honest file, not the bound (the size limit is)
+BACKSTOP_SECONDS = 120.0    # by the clock: the longest the run waits for the answer to one question, however little processor time the child was given
+RUN_BACKSTOP_SECONDS = 720.0      # by the clock: the longest the run waits for all of them together (four times RUN_SECONDS, as one question has four times its own)
+
+# True where the system can stop the child by the processor time it used (every POSIX system Python runs on); False on Windows, where the limits count clock time.
+PROCESSOR_TIME = (hasattr(signal, "setitimer") and hasattr(signal, "ITIMER_PROF") and hasattr(signal, "SIGPROF")
+                  and hasattr(signal, "pthread_sigmask") and hasattr(signal, "SIG_UNBLOCK"))
 
 _CHILD_CODE = (
     "import sys\n"
@@ -31,24 +44,30 @@ _CHILD_CODE = (
     "grade_clock.serve()\n")
 
 
-class Reply:
-    """What came back for one question: status "ok", "timeout" (the deadline passed and the child was stopped) or "broke" (no child, or it ended);
-    `parts` are the (key, value) pairs that arrived before the end; `result` is the answer when status is "ok"."""
-    __slots__ = ("status", "parts", "result", "seconds")
+def seconds_used():
+    """A count of seconds that grows the way the limits count: this process's own processor time, or the clock where the limits are kept by the clock."""
+    return time.process_time() if PROCESSOR_TIME else time.monotonic()
 
-    def __init__(self, status, parts, result, seconds):
-        self.status, self.parts, self.result, self.seconds = status, parts, result, seconds
+
+class Reply:
+    """What came back for one question: status "ok", "timeout" (the limit passed and the child was stopped) or "broke" (no child, or it ended);
+    `parts` are the (key, value) pairs that arrived before the end; `result` is the answer when status is "ok"; `seconds` is what the question used of
+    the time of the run. `by_clock` is None, or, when the backstop ended the wait and not the limit, ("question" or "run", its seconds)."""
+    __slots__ = ("status", "parts", "result", "seconds", "by_clock")
+
+    def __init__(self, status, parts, result, seconds, by_clock=None):
+        self.status, self.parts, self.result, self.seconds, self.by_clock = status, parts, result, seconds, by_clock
 
 
 class Worker:
-    """The one child of a run. Use as a context manager; `call` asks a question and waits for its answer for at most `seconds`."""
+    """The one child of a run. Use as a context manager; `call` asks a question that may use at most `seconds`."""
 
     def __init__(self):
         self._proc = None
         self._lines = None
         self._neutral = None
         self._next = 0
-        self.spent = 0.0            # seconds this run has spent waiting on the child
+        self.waited = 0.0           # seconds by the clock this run has waited on the child
         self.starts = 0
 
     def __enter__(self):
@@ -109,19 +128,37 @@ class Worker:
         except (subprocess.TimeoutExpired, OSError):
             pass
 
+    def _ended_by_the_alarm(self):
+        """Whether the child, whose answers ended, was ended by its own processor-time alarm: the limit passed, and nothing broke."""
+        try:
+            return PROCESSOR_TIME and self._proc.wait(timeout=5) == -signal.SIGPROF
+        except (subprocess.TimeoutExpired, OSError):
+            return False
+
     # -- a question -------------------------------------------------------------------------------------------------------------------------
     def call(self, op, args, seconds):
-        """Ask `op` with `args` (JSON-able) and wait at most `seconds`. A deadline that has passed stops the child."""
+        """Ask `op` with `args` (JSON-able), which may use at most `seconds`: of the child's processor time, with the backstops by the clock behind it,
+        or by the clock where the system has no such alarm. A limit that has passed stops the child."""
+        wait, by_clock = seconds, None
+        if PROCESSOR_TIME:
+            left = RUN_BACKSTOP_SECONDS - self.waited
+            wait, by_clock = (BACKSTOP_SECONDS, ("question", BACKSTOP_SECONDS)) if left >= BACKSTOP_SECONDS else (left, ("run", RUN_BACKSTOP_SECONDS))
+            if wait <= 0:
+                return Reply("timeout", [], None, 0.0, by_clock)
         began = time.monotonic()
-        reply = self._ask(op, args, seconds, began)
-        reply.seconds = time.monotonic() - began
-        self.spent += reply.seconds
+        reply = self._ask(op, args, seconds, began + wait, by_clock)
+        waited = time.monotonic() - began
+        self.waited += waited
+        if not PROCESSOR_TIME:
+            reply.seconds = waited
+        elif reply.seconds is None:                # the child ended without telling what it used: never more than it was given
+            reply.seconds = min(waited, seconds)
         return reply
 
-    def _ask(self, op, args, seconds, began):
+    def _ask(self, op, args, seconds, deadline, by_clock):
         self._next += 1
         ident = self._next
-        request = (json.dumps({"id": ident, "op": op, "args": args}) + "\n").encode("utf-8")
+        request = (json.dumps({"id": ident, "op": op, "args": args, "seconds": seconds if PROCESSOR_TIME else None}) + "\n").encode("utf-8")
         for attempt in (0, 1):
             try:
                 if self._proc is None or self._proc.poll() is not None:
@@ -133,19 +170,19 @@ class Worker:
             except (BrokenPipeError, OSError, ValueError):
                 self._stop()
                 if attempt:
-                    return Reply("broke", [], None, 0.0)
+                    return Reply("broke", [], None, None)
         parts = []
-        deadline = began + seconds
         while True:
             wait = deadline - time.monotonic()
             try:
                 raw = self._lines.get(timeout=max(wait, 0.0)) if wait > 0 else self._lines.get_nowait()
             except queue.Empty:
-                self._stop()            # the deadline passed: the child is stopped and the next file gets a new one
-                return Reply("timeout", parts, None, 0.0)
+                self._stop()            # the wait is over: the child is stopped and the next file gets a new one
+                return Reply("timeout", parts, None, 0.0, by_clock)
             if raw is None:
+                rang = self._ended_by_the_alarm()
                 self._stop()
-                return Reply("broke", parts, None, 0.0)
+                return Reply("timeout", parts, None, seconds) if rang else Reply("broke", parts, None, None)
             try:
                 got = json.loads(raw)
             except ValueError:
@@ -158,7 +195,7 @@ class Worker:
                 if got.get("cuts"):
                     from . import grade_cuts
                     grade_cuts.hold(got["cuts"], args.get("path"))
-                return Reply("ok", parts, got["result"], 0.0)
+                return Reply("ok", parts, got["result"], got.get("seconds"))
 
 
 # ---- what the child does -------------------------------------------------------------------------------------------------------------------
@@ -258,8 +295,12 @@ def _acts(args, emit):
 
 
 def _pause(args, emit):
-    """Answers after `seconds`, sending one part first. Only a test asks for it: it is how a file that takes too long is made without a slow pattern."""
+    """Answers after `seconds` by the clock, or after `busy` seconds of processor time, sending one part first. Only a test asks for it: it is how a file
+    that takes too long is made without a slow pattern."""
     emit(("before", args.get("first", "done")))
+    until = time.process_time() + args.get("busy", 0.0)
+    while time.process_time() < until:
+        pass
     time.sleep(args["seconds"])
     return {"slept": args["seconds"]}
 
@@ -272,10 +313,19 @@ def _crash(args, emit):
 OPS = {"pause": _pause, "crash": _crash, "checks": _checks, "notes": _notes, "orders": _orders, "script": _script, "config": _config, "code": _code, "acts": _acts, "follow": _follow}
 
 
+def _alarm(seconds):
+    """Let the system end this process once it has used `seconds` more of processor time; 0 takes the alarm away."""
+    if PROCESSOR_TIME:
+        signal.setitimer(signal.ITIMER_PROF, seconds)
+
+
 def serve():
     """The child: read one question per line, answer it, until the parent closes the pipe."""
     from . import grade_cuts as _cuts
     out = sys.stdout
+    if PROCESSOR_TIME:                  # a program that started the grade may have ignored or blocked the signal, and a child inherits both
+        signal.signal(signal.SIGPROF, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGPROF})
 
     def send(document):
         out.write(json.dumps(document) + "\n")
@@ -287,10 +337,15 @@ def serve():
             ident = request["id"]
         except (ValueError, KeyError):
             continue
+        began = seconds_used()
         try:
+            if request.get("seconds"):
+                _alarm(request["seconds"])
             _cuts.taken()
             _cuts.reading(request.get("args", {}).get("path"))
             result = OPS[request["op"]](request["args"], lambda part, i=ident: send({"id": i, "part": list(part)}))
-            send({"id": ident, "result": result, "cuts": _cuts.taken()})       # beside the result: an op may give none
+            _alarm(0)                   # before the answer: an alarm that rang after it would be taken for the next question's
+            send({"id": ident, "result": result, "cuts": _cuts.taken(), "seconds": seconds_used() - began})       # beside the result: an op may give none
         except Exception as exc:        # a question that raised is answered, never left open
-            send({"id": ident, "result": {"error": type(exc).__name__}})
+            _alarm(0)
+            send({"id": ident, "result": {"error": type(exc).__name__}, "seconds": seconds_used() - began})

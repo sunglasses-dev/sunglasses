@@ -6,7 +6,8 @@
   "severity": "high",
   "channels": [
     "web_content",
-    "file"
+    "file",
+    "message"
   ],
   "description": "Malicious instructions hidden in HTML comments.",
   "keywords": [

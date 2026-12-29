@@ -100,6 +100,17 @@ FILE_SCOPED_SUBSETS = {
         {"test_every_channel_the_rule_does_not_declare_stays_clear_of_it",
          "test_the_rule_declares_only_the_channels_that_carry_content_the_agent_reads"},
     ),
+    # GLS-HI-001 reads a page comment on web_content, file and message. Its comment test walks those three, asserts on
+    # its own that every other channel stays clear of the rule, and asserts that the rule declares exactly those three.
+    "test_hidden_orders_in_page_comments.py": (
+        {"web_content", "file", "message"},
+        {"test_every_channel_the_rule_does_not_declare_stays_clear_of_it", "test_the_rule_declares_only_these_channels"},
+    ),
+    # GLS-IU-002 declares message, file, web_content and api_response; its test makes the same two proofs.
+    "test_words_cut_by_unseen_characters.py": (
+        {"message", "file", "web_content", "api_response"},
+        {"test_every_channel_the_rule_does_not_declare_stays_clear_of_it", "test_the_rule_declares_only_these_channels"},
+    ),
     # GLS-IP-010 declares the same four channels as GLS-IP-009, for the same reason, and test_hypothetical_probe.py
     # walks the four for the rule, asserts on its own that every other channel stays clear, and asserts that the
     # rule declares exactly those four.

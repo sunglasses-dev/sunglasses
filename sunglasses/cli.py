@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import collections
+import contextlib
 import copy
 import errno
 import json
@@ -84,6 +85,12 @@ def _apply_color_policy():
         GREEN = RED = YELLOW = CYAN = BOLD = DIM = RESET = ""
 
 
+# The screen word over a finding that is let through. The engine's word for it, `allow_redacted`, reads like a yes and like
+# something was removed, and neither is meant, so the screen says the grade's own words and keeps the engine's word in
+# brackets. Every machine document and exit code keeps the engine's word.
+_LOOK_FIRST = "LOOK FIRST"
+
+
 def print_result(result, verbose=False, show_secrets=False):
     """Pretty-print a scan result."""
     if result.is_clean:
@@ -116,9 +123,11 @@ def print_result(result, verbose=False, show_secrets=False):
         }
         sev_color = severity_colors.get(result.severity, YELLOW)
 
-        print(f"\n  {RED}{BOLD}{result.decision.upper()}{RESET} "
-              f"{sev_color}[{result.severity.upper()}]{RESET} "
-              f"{DIM}({result.latency_ms}ms){RESET}")
+        to_look = result.decision == "allow_redacted"
+        word, word_color, machine = (_LOOK_FIRST, YELLOW, " (allow_redacted)") if to_look else (result.decision.upper(), RED, "")
+        print(f"\n  {word_color}{BOLD}{word}{RESET} "
+              f"{sev_color}[{result.severity.upper()}]{RESET}"
+              f"{DIM}{machine} ({result.latency_ms}ms){RESET}")
         # The deduped VIEW, not result.findings — one matched span, one threat
         # line. Three findings quoting the identical text under three
         # different attack names is how a reader stops trusting the verdict.
@@ -129,7 +138,9 @@ def print_result(result, verbose=False, show_secrets=False):
         _shown = _time_limit.threats_only(reported)
         _unfinished = _time_limit.ended_counts(list(getattr(result, "time_limit_ended", None) or []))
         _tail = f", {_unfinished}" if _unfinished else ""
-        print(f"  {BOLD}{len(_shown)} threat(s) found{_tail}:{RESET}{extra}\n")
+        lines_only = bool(_shown) and all(f["severity"] == "review" for f in _shown)
+        what = "line(s) to read" if lines_only else "threat(s) found"
+        print(f"  {BOLD}{len(_shown)} {what}{_tail}:{RESET}{extra}\n")
 
         for i, f in enumerate(reported, 1):
             fc = severity_colors.get(f["severity"], YELLOW)
@@ -1179,6 +1190,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
     time_limit_list = []         # (path, reason) for files where a rule reached its time limit
     printed_threat_files = 0     # the printed counts leave out a time-limit finding; the JSON fields keep it
     printed_threats = 0
+    unlisted = []                # files that answered with a threat and listed no finding
     total_threats = 0
     all_findings = []
     # sha256 of the bytes each file was judged on, only when --fail-on / --baseline are in use.
@@ -1303,6 +1315,8 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             # release exists to remove, in the counters rather than the verdict.
             reported = scan_result.reported_findings()
             total_threats += len(reported)
+            if not reported:
+                unlisted.append(rel_path)
             _real = _time_limit.threats_only(reported)
             printed_threats += len(_real)
             printed_threat_files += 1 if _real else 0
@@ -1328,6 +1342,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                                                   secret_strings(scan_result.findings, scan_result.logins)),
                         "taxonomy": for_category(finding.get("category", "unknown")),
                         **({"line": finding["line"]} if finding.get("line") else {}),
+                        **({_WORDS_ALONE: True} if finding.get(_WORDS_ALONE) else {}),
                         **({"lines": finding["lines"]} if finding.get("lines") else {}),
                     },
                 })
@@ -1353,6 +1368,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
                         # Beside the window until the print (or the report file), which shows these instead.
                         **({"matched_words": f["matched_words"]} if cut and "matched_words" in f else {}),
                         **({"line": f["line"]} if f.get("line") else {}),
+                        **({"rests_on_words": True} if f.get("rests_on_words") else {}),
                         **({"lines": f["lines"]} if f.get("lines") else {}),
                     }, logins)
                     for f in scan_result.findings
@@ -1620,11 +1636,19 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
         sys.exit(repo_exit)
 
     # Human-readable output
-    print(f"\n  {BOLD}SCAN COMPLETE{RESET}")
+    # "Complete" never stands above a list of what was not read.
+    unfinished = files_incomplete or time_limit_list or unread_skips or folder_gaps
+    print(f"\n  {BOLD}{'RESULT' if unfinished else 'SCAN COMPLETE'}{RESET}")
     print(f"  {DIM}{'─' * 50}{RESET}")
+    if threats_held:
+        # A folder is a list of places for a person to read: nothing is stopped here, so the screen
+        # opens with how many there are and which to read first. The JSON and SARIF documents and the
+        # exit code are not changed by any of this.
+        print(f"  {BOLD}{_places_first_line(printed_threats, printed_threat_files, all_findings, incomplete)}{RESET}")
     print(f"  {'Repo' if kind == 'repo' else 'Directory'}:{' ' * (13 if kind == 'repo' else 8)}{CYAN}{_printable(repo_name)}{RESET} ({_printable(repo_url)})")
     print(f"  Files scanned:   {BOLD}{files_scanned}{RESET}")
-    print(f"  Files w/ threats: {BOLD}{printed_threat_files}{RESET}")
+    if not threats_held:
+        print(f"  Files w/ threats: {BOLD}{printed_threat_files}{RESET}")
     if files_incomplete or time_limit_list or unread_skips or folder_gaps:
         # The banner introduces the list, so it is printed before it: a header
         # that promises a list of what went unread has to arrive before the list,
@@ -1672,8 +1696,11 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
           f"{BOLD}{len(folder_gaps)}{RESET} folders  "
           f"{DIM}(+ {n_dependency} dependency/VCS, {n_tool_cache} tool-cache folders, "
           f"not entered){RESET}")
-    print(f"  Total threats:   {BOLD}{printed_threats}{RESET}")
-    print(f"  Decision:        {BOLD}{str(summary['decision']).upper()}{RESET}")
+    if not threats_held:
+        print(f"  Total threats:   {BOLD}{printed_threats}{RESET}")
+        decision_word = str(summary["decision"])
+        decision_word = f"{_LOOK_FIRST} (allow_redacted)" if decision_word == "allow_redacted" else decision_word.upper()
+        print(f"  Decision:        {BOLD}{decision_word}{RESET}")
     if policy:
         print(f"  Known (baseline): {BOLD}{policy['known_count']}{RESET}   "
               f"New: {BOLD}{len(policy['new_severities'])}{RESET}   "
@@ -1684,43 +1711,9 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
     print(f"  Scan time:       {DIM}{elapsed_ms:.0f}ms{RESET}")
 
     if threats_held:
-        print(f"\n  {BOLD}Severity Breakdown:{RESET}")
-        for sev in ["critical", "high", "medium", "low"]:
-            count = severity_counts[sev]
-            if count > 0:
-                sev_color = RED if sev in ("critical", "high") else YELLOW if sev == "medium" else CYAN
-                print(f"    {sev_color}{sev.upper():>10s}: {count}{RESET}")
-
-        print(f"\n  {BOLD}Categories:{RESET}")
-        for cat, count in sorted(category_counts.items(), key=lambda x: -x[1]):
-            print(f"    {count:>4d}  {cat}")
-
-        print(f"\n  {BOLD}Top Findings:{RESET}")
-        shown = set()
-        for item in all_findings:
-            fkey = (item["finding"]["id"], item["file"])
-            if fkey in shown:
-                continue
-            shown.add(fkey)
-            f = item["finding"]
-            sev_color = RED if f["severity"] in ("critical", "high") else YELLOW if f["severity"] == "medium" else CYAN
-            marker = ""
-            status = policy["by_key"].get((item["file"], f["id"])) if policy else None
-            if status == "known":
-                marker = f" {CYAN}KNOWN{RESET}"
-            elif status == "below":
-                marker = f" {DIM}(below --fail-on){RESET}"
-            print(f"    {sev_color}[{f['severity'].upper()}]{RESET} {f['name']}{marker}")
-            where = (", lines " + ", ".join(map(str, f["lines"])) if len(f.get("lines") or ()) > 1
-                     else f", line {f['line']}" if f.get("line") else "")
-            print(f"      {DIM}File: {_printable(item['file'])}{where}{RESET}")
-            # The entries of all_findings were built at the door above: both texts already carry the marker.
-            print(f"      {DIM}Match: \"{_printable_match(f.get('shown_text') or f.get('matched_text', ''))}\"{RESET}")
-            if len(shown) >= 20:
-                remaining = len(all_findings) - 20
-                if remaining > 0:
-                    print(f"    {DIM}... and {remaining} more findings{RESET}")
-                break
+        for name in unlisted:
+            print(f"\n  {RED}{_printable(name)}{RESET}: answered with a threat and listed no place. Read this file.")
+        _print_places(all_findings, policy, getattr(args, "verbose", False))
         _hint = _review_only_line(args, (item["finding"].get("severity", "low") for item in all_findings), not incomplete)
         if _hint:
             print(f"\n  {DIM}{_hint}{RESET}")
@@ -1730,6 +1723,7 @@ def _scan_tree_inner(args, engine, tmp_dir, source, kind, root_fd, announce=None
             # The banner itself is printed above, next to the list it heads.
             print(f"  {DIM}Findings above are from the inspected scope only; see "
                   f"the INCOMPLETE SCAN list.{RESET}")
+        print(f"\n  Exit code:       {repo_exit}")
         print()
     elif incomplete:
         print(f"\n  {YELLOW}{BOLD}No threats found in the inspected scope.{RESET}")
@@ -2069,6 +2063,186 @@ def _annotate_single_policy(args, output):
     output["findings"] = marked
 
 
+# The order the folder screen lists severities in. A level not named here (`review`) comes last.
+# The two rules that read one private-key header, and the key a finding carries when it rests on words alone.
+_KEY_RULES = ("GLS-SD-002", "GLS-SD-004")
+_WORDS_ALONE = "rests_on_words"
+_PLACE_ORDER = ("critical", "high", "medium", "low")
+# Up to this many places, every one of them gets its own line.
+_PLACES_LISTED_WHOLE = 40
+# A rule row of a longer report names this many of its files.
+# A row by rule names every file. Past this many files of one rule in one folder, the folder stands for them.
+_PLACE_FILES_IN_A_FOLDER = 40
+
+
+def _one_key_header_once(all_findings):
+    """The two private-key rules read one header: a folder report tells it once, under the worse level of
+    the two, with both rules named. Every other surface lists both, as before."""
+    def rank(item):
+        sev = item["finding"]["severity"]
+        return _PLACE_ORDER.index(sev) if sev in _PLACE_ORDER else len(_PLACE_ORDER)
+
+    keys = {}
+    for item in all_findings:
+        if item["finding"]["id"] in _KEY_RULES:
+            keys.setdefault(item["file"], []).append(item)
+    told, dropped = {}, set()
+    for hits in keys.values():
+        best = min(hits, key=rank)
+        others = sorted({h["finding"]["id"] for h in hits} - {best["finding"]["id"]})
+        dropped.update(id(h) for h in hits if h is not best)
+        if others:
+            told[id(best)] = {**best, "also": others}
+    return [told.get(id(item), item) for item in all_findings if id(item) not in dropped]
+
+
+def _places_first_line(total, files, all_findings, incomplete):
+    """`total` counts what was found by the engine's view; a key header told once is counted once."""
+    once = _one_key_header_once(all_findings)
+    total -= len(all_findings) - len(once)
+    threats = _time_limit.threats_only([item["finding"] for item in once])
+    critical = [f for f in threats if f.get("severity") == "critical"]
+    words = sum(1 for f in critical if f.get(_WORDS_ALONE))
+    line = f"PLACES TO READ: {total} in {files} file{'' if files == 1 else 's'}."
+    # Every level there is, so a folder with no critical line does not read as the milder one.
+    levels = collections.Counter(str(f.get("severity", "low")) for f in threats)
+    order = ("critical", "high", "medium", "low")
+    said = []
+    for level in (*order, *sorted(set(levels) - set(order))):
+        if levels[level]:
+            alone = f" ({words} of them on words alone)" if level == "critical" and words else ""
+            said.append(f"{levels[level]} {level}{alone}")
+    if said:
+        line += f" {', '.join(said)}."
+    k = len(critical)
+    if k and not words:
+        line += f" Read the critical {'one' if k == 1 else 'ones'} first."
+    elif k > words:
+        line += f" Read the other critical {'one' if k - words == 1 else 'ones'} first."
+    if incomplete:
+        line += " NOT EVERYTHING WAS READ, listed below."
+    return line
+
+
+def _file_lines(files, width=100):
+    """The files of one row, packed into short lines. A folder with more than `_PLACE_FILES_IN_A_FOLDER` of
+    them stands with its count, and says where each is named."""
+    folders = {}
+    for path in files:
+        folders[os.path.dirname(path)] = folders.get(os.path.dirname(path), 0) + 1
+    names, told = [], set()
+    for path in files:
+        folder = os.path.dirname(path)
+        if folders[folder] <= _PLACE_FILES_IN_A_FOLDER:
+            names.append(_printable(path))
+        elif folder not in told:
+            told.add(folder)
+            names.append(f"{_printable(folder or '.')}/ ({folders[folder]} files, each named with --verbose)")
+    lines = []
+    for name in names:
+        if lines and len(lines[-1]) + 2 + len(name) <= width:
+            lines[-1] += f", {name}"
+        else:
+            lines.append(name)
+    return lines
+
+
+def _print_places(all_findings, policy, verbose):
+    """The places of a folder or repo report. The critical ones come first, one line each, and the rest by
+    rule with a count and the files; a short report, and `--verbose`, give every place its own line. A finding
+    that rests on words alone comes after all the others, whatever its level, and is never left out."""
+    def rank(sev):
+        return _PLACE_ORDER.index(sev) if sev in _PLACE_ORDER else len(_PLACE_ORDER)
+
+    def color(sev):
+        return RED if sev in ("critical", "high") else YELLOW if sev == "medium" else CYAN
+
+    # The quoted words were built at the door above and already carry any masking.
+    def words_of(f):
+        return _printable_match(f.get("shown_text") or f.get("matched_text", ""))
+
+    def mark(hits):
+        status = policy["by_key"].get((hits[0]["file"], hits[0]["finding"]["id"])) if policy else None
+        return (f" {CYAN}KNOWN{RESET}" if status == "known"
+                else f" {DIM}(below --fail-on){RESET}" if status == "below" else "")
+
+    def where(hits):
+        f = hits[0]["finding"]
+        if len(f.get("lines") or ()) > 1:          # one finding that stands on several lines names them all
+            return ", lines " + ", ".join(map(str, f["lines"]))
+        return f":{f['line']}" if f.get("line") else ""
+
+    def again(hits):
+        return f" x{len(hits)}" if len(hits) > 1 else ""
+
+    def line(hits):
+        item, f = hits[0], hits[0]["finding"]
+        ids = ", ".join([f["id"], *item.get("also", ())])
+        print(f"    {color(f['severity'])}[{f['severity'].upper()}]{RESET} {_printable(item['file'])}{where(hits)}"
+              f"  {f['name']} ({ids}){again(hits)}{mark(hits)}  {DIM}Match: \"{words_of(f)}\"{RESET}")
+
+    def lines(places_to_print):
+        """One line a place. Unless --verbose, the same words under one rule in several files are one row."""
+        same = {}
+        for n, hits in enumerate(places_to_print):
+            f = hits[0]["finding"]
+            quoted = words_of(f)
+            key = (f["id"], f["severity"], quoted) if quoted and not verbose else n
+            same.setdefault(key, []).append(hits)
+        for rows in same.values():
+            if len(rows) == 1:
+                line(rows[0])
+                continue
+            item, f = rows[0][0], rows[0][0]["finding"]
+            ids = ", ".join([f["id"], *item.get("also", ())])
+            print(f"    {color(f['severity'])}[{f['severity'].upper()}]{RESET} {len(rows)} files  {f['name']} ({ids})"
+                  f"  {DIM}Match: \"{words_of(f)}\"{RESET}")
+            names = [f"{h[0]['file']}{where(h)}{again(h)}{' (KNOWN)' if 'KNOWN' in mark(h) else ' (below --fail-on)' if mark(h) else ''}"
+                     for h in rows]
+            for text in _file_lines(names):
+                print(f"           {text}")
+
+    def by_rule(title, rows_of_places):
+        print(f"\n  {BOLD}{title}{RESET}")
+        rules = {}
+        for hits in rows_of_places:
+            rules.setdefault((hits[0]["finding"]["id"], hits[0]["finding"]["severity"]), []).append(hits)
+        # Worst level first, then the rarest rule first: a rule that fired once is the one worth opening.
+        for (rule_id, sev), rows in sorted(rules.items(),
+                                           key=lambda kv: (rank(kv[0][1]), len(kv[1]), kv[0][0])):
+            ids = ", ".join([rule_id, *rows[0][0].get("also", ())])
+            print(f"    {sum(len(h) for h in rows):>5d}  {color(sev)}[{sev.upper()}]{RESET} "
+                  f"{rows[0][0]['finding']['name']} ({ids})")
+            for text in _file_lines([h[0]["file"] for h in rows]):
+                print(f"           {DIM}{text}{RESET}")
+
+    # One line for a rule in a file, however often it fired there.
+    places = {}
+    # A rule that ran out of time is not a place: its file is named with the unread ones, above.
+    for item in (i for i in _one_key_header_once(all_findings) if i["finding"]["id"] != _time_limit.LIMIT_ID):
+        key = (item["finding"]["id"], item["file"], bool(item["finding"].get(_WORDS_ALONE)))
+        places.setdefault(key, []).append(item)
+    ordered = sorted(places.values(), key=lambda hits: rank(hits[0]["finding"]["severity"]))
+    words = [h for h in ordered if h[0]["finding"].get(_WORDS_ALONE)]
+    others = [h for h in ordered if not h[0]["finding"].get(_WORDS_ALONE)]
+    whole = verbose or len(ordered) <= _PLACES_LISTED_WHOLE
+    first = others if whole else [h for h in others if h[0]["finding"]["severity"] == "critical"]
+    rest = others[len(first):]
+
+    if first:
+        print()
+    lines(first)
+    if rest:
+        by_rule("The rest, by rule:", rest)
+    if words and verbose:
+        print(f"\n  {BOLD}Resting on words alone:{RESET}")
+        lines(words)
+    elif words:
+        by_rule("Resting on words alone, by rule:", words)
+    if (rest or words) and not verbose:
+        print(f"\n  {DIM}Every place with its own line: --verbose, or --json.{RESET}")
+
+
 def _folder_decision(file_results):
     """The decision a folder carries: the worst decision of every child that holds a threat, whether or not the
     child lists a finding (a child that answers with a decision and no finding still counts)."""
@@ -2243,24 +2417,24 @@ class _LazyEngine:
     def scan(self, text, channel="message"):
         engine = self._engine()
         budget = self._budget(True)
-        if budget is None:
-            return engine.scan(text, channel=channel)
-        try:
-            return engine.scan(text, channel=channel, time_limit=budget)
-        except _time_limit.TimeLimitUnavailable as exc:
-            self._degrade(str(exc))
+        if budget is not None:
+            try:
+                return engine.scan(text, channel=channel, time_limit=budget)
+            except _time_limit.TimeLimitUnavailable as exc:
+                self._degrade(str(exc))
+        with _time_limit.off():          # the line printed for this scan says there is no limit
             return engine.scan(text, channel=channel)
 
     def scan_file(self, filepath):
         engine = self._engine()
         budget = self._budget(False)      # a file: the rule limit only, the file deadline is its outer belt
-        if budget is None:
-            return engine.scan_file(filepath)
-        try:
-            with engine.time_limit_scope(budget):
-                return engine.scan_file(filepath)
-        except _time_limit.TimeLimitUnavailable as exc:
-            self._degrade(str(exc))
+        if budget is not None:
+            try:
+                with engine.time_limit_scope(budget):
+                    return engine.scan_file(filepath)
+            except _time_limit.TimeLimitUnavailable as exc:
+                self._degrade(str(exc))
+        with _time_limit.off():
             return engine.scan_file(filepath)
 
 
@@ -2481,7 +2655,9 @@ def _run_scan(args):
                     print(f"  {DIM}{'─' * 50}{RESET}", file=chatter)
                     print(f"  {DIM}Transcribing audio with Whisper... (this may take a while){RESET}", file=chatter)
                     start = time.time()
-                    result_dict = scanner.scan_deep(filepath)
+                    # `--rule-time-limit 0` means off here too.
+                    with contextlib.nullcontext() if rule_s else _time_limit.off():
+                        result_dict = scanner.scan_deep(filepath)
                     elapsed = time.time() - start
 
                     if result_dict.get("error"):
@@ -4817,7 +4993,7 @@ def main():
     grade_parser = subparsers.add_parser(
         "grade",
         help="Grade the agent-facing files of a folder, and this machine's guard and signed log",
-        description=_grade_help(),
+        description=_grade_help() if "grade" in sys.argv[1:] else GRADE_HELP,      # the whole text loads the checks: no other command waits for them
         formatter_class=argparse.RawDescriptionHelpFormatter)
     grade_parser.add_argument("path", nargs="?", default=".", help="Folder to grade (default: the current folder)")
     grade_parser.add_argument("--json", action="store_true", help="Output the grade as one JSON document")
@@ -5182,7 +5358,7 @@ def _grade_help():
     from . import grade_checks as _gc
     names = ", ".join(name.lower() for _key, name in _gc.enabled_checks()) or "none"
     from . import grade_clock as _clock
-    time_line = (f"\n\nTime: each read of a file by the checks has {_clock.FILE_SECONDS:g} seconds, and one run spends at most {_clock.RUN_SECONDS:g} seconds on those reads "
+    time_line = (f"\n\nTime: each read of a file by the checks has {_clock.FILE_SECONDS:g} seconds of processor time, and one run spends at most {_clock.RUN_SECONDS:g} seconds of it on those reads "
                  f"together; a script that two checks read can take up to {2 * _clock.FILE_SECONDS:g} seconds, and the run's {_clock.RUN_SECONDS:g} seconds cover it. "
                  f"The walk of the folder, the first reading of each file from disk and the scan are not counted, so a run can take longer than {_clock.RUN_SECONDS:g} seconds "
                  f"by the clock; a file opened because a name leads to it is read inside the child's call and is counted. "
@@ -5193,8 +5369,11 @@ def _grade_help():
                  "When no check and no scan finished on any file, no grade is made, the files are named and the exit is 2. "
                  f"The scan has its own {_clock.SCAN_TIMEOUT_S:g} seconds; a scan that does not finish in them stops the command with exit 2 and no report. "
                  "What a run stopped by a time limit names can differ from one run to the next and from one machine to another, and a folder near a limit can read A on a fast machine and D on a slow one. "
-                 "The time limits count clock time, so on a very busy machine a very large script can be named as not finished, "
-                 "and the letter can then be lower than on a quiet one; run the grade again when the machine is quiet.")
+                 "Processor time is the time the machine really worked on the read, so other programs running at the same time do not use it up. "
+                 f"Behind it stands a backstop by the clock: a read is stopped after {_clock.BACKSTOP_SECONDS:g} seconds, and the reads of one run together after {_clock.RUN_BACKSTOP_SECONDS:g} seconds. "
+                 "A file stopped by the backstop is named with a sentence that says so, and the letter is limited; run the grade again when the machine is quiet. "
+                 "On Windows these limits count clock time, so on a very busy machine a very large script can be named as not finished, "
+                 "and the letter can then be lower than on a quiet one.")
     return GRADE_HELP + f"\n\nChecks on instruction files and skills: {names}." + time_line
 
 
@@ -6066,6 +6245,7 @@ def cmd_grade(args):
             graded_id = (made.st_dev, made.st_ino)               # what the graded folder is, taken now and kept for where the files may go
         except OSError as exc:
             return refuse(f"the graded folder could not be looked at ({exc.__class__.__name__})")
+        asked = None if args.no_machine else _inputs.MachineAside()       # it says nothing of the folder, so it is asked while the folder is read
         try:
             with tempfile.TemporaryDirectory(prefix="sunglasses-grade-") as stage:
                 staged = _inputs.stage_files(root, stage, exclude=args.exclude or ())
@@ -6075,7 +6255,7 @@ def cmd_grade(args):
                 ng_pairs = list(staged.not_graded)
         except OSError as exc:
             return refuse_ungraded(f"the working folder for the scan could not be made or read ({exc.__class__.__name__})")
-        machine = None if args.no_machine else _inputs.collect_machine()
+        machine = None if asked is None else asked.answer()
         doc = _grade.grade(scan, machine, date=date, tool_version=__version__, **_inputs.grade_arguments(staged),
                            provenance=_prov.collect(root, formula_version=_grade.FORMULA_VERSION, exclude=args.exclude or (),
                                                     fail_below=floor, no_machine=args.no_machine, from_scan=False,

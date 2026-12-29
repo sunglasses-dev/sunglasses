@@ -788,7 +788,7 @@ def test_the_timer_is_armed_once_for_each_window_and_never_when_the_time_limit_i
         return real(which, seconds, *rest)
 
     monkeypatch.setattr(signal, "setitimer", spy)
-    engine.scan(TEXT)
+    engine.scan(TEXT, time_limit=None)
     assert arms == [], "a scan with no time limit must not touch the timer"
     windows = []
     real_call = _time_limit._Run.call
@@ -1170,7 +1170,8 @@ def test_the_decision_and_every_json_field_stay_as_built_when_only_a_rule_ended(
 def test_a_directory_counts_no_threat_when_only_a_rule_ended_and_counts_a_real_hit_beside_one(
         monkeypatch, capsys, tmp_path):
     code, out = _tree_scan(monkeypatch, capsys, tmp_path, ["a.txt", "slow.txt"])
-    assert "Files w/ threats: 0" in out and "Total threats:   0" in out
+    assert "PLACES TO READ: 0 in 0 files." in out
+    assert "answered with a threat and listed no place" not in out
     assert out.count("To give each rule more time: --rule-time-limit SECONDS") == 1
     assert out.index("INCOMPLETE SCAN") < out.index("To give each rule more time")
 
@@ -1178,7 +1179,7 @@ def test_a_directory_counts_no_threat_when_only_a_rule_ended_and_counts_a_real_h
 @needs_timer
 def test_a_directory_with_a_real_hit_beside_a_limit_end_counts_the_hit_once(monkeypatch, capsys, tmp_path):
     code, out = _tree_scan(monkeypatch, capsys, tmp_path, ["a.txt", "slow.txt", "slowhit.txt"])
-    assert "Files w/ threats: 1" in out and "Total threats:   1" in out
+    assert "PLACES TO READ: 1 in 1 file." in out
 
 
 @needs_timer

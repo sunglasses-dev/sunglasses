@@ -361,12 +361,12 @@ class _Python:
 class Reading:
     """carries(statement): False only when this reading finds nothing secret that the statement sends."""
 
-    def __init__(self, text, lang, stmts, is_source, sink_rx, split):
+    def __init__(self, text, lang, stmts, is_source, sink_rx, split, by_text=True):
         self.lang, self.is_source, self.sink_rx, self.split = lang, is_source, sink_rx, split
         self.parts = {}
         self.held, self.attrs, self.returned, self.python, self.gave_up = set(), set(), set(), None, False
         try:
-            if lang not in _BY_TEXT or _BY_TEXT[lang].search(text):
+            if lang not in _BY_TEXT or by_text and _BY_TEXT[lang].search(text):   # by_text False: the question is about the `exec` itself
                 raise _GiveUp                                 # a shell script, or a file that reaches names by their text
             if lang == "py":
                 self.python = _Python(text)

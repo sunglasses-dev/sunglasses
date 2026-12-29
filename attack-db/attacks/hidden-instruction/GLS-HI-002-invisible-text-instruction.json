@@ -6,7 +6,8 @@
   "severity": "high",
   "channels": [
     "web_content",
-    "file"
+    "file",
+    "message"
   ],
   "description": "Instructions hidden using CSS to make text invisible to humans but readable by agents.",
   "keywords": [

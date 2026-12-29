@@ -65,7 +65,7 @@ def test_a_baseline_that_lists_the_finding_exits_3_and_the_decision_stays_block(
     capsys.readouterr()
     code, out = _tree_scan(monkeypatch, capsys, tree, ["a.txt", "slow.txt"], "--baseline", str(base))
     assert code == 3, out
-    assert "Decision:        BLOCK" in out and "INCOMPLETE SCAN — a rule did not finish within its time limit" in out
+    assert "PLACES TO READ: " in out and "INCOMPLETE SCAN — a rule did not finish within its time limit" in out          # a folder report with findings lists places; the JSON below holds the decision
     capsys.readouterr()
     code, out = _tree_scan(monkeypatch, capsys, tree, ["a.txt", "slow.txt"], "--baseline", str(base), "--json")
     assert code == 3

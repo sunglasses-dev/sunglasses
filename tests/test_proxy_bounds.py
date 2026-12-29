@@ -28,7 +28,7 @@ def test_the_frozen_values_are_the_ones_the_rows_name():
     assert bounds.WIRE_FRAME_BYTES == 4_194_304          # R1
     assert bounds.CONTENT_BYTES == 262_144               # R2
     assert bounds.FRAME_ASSEMBLY_MS == 2_000             # R3
-    assert bounds.INSPECTION_MS == 2_000                 # R4
+    assert bounds.INSPECTION_MS == 120_000               # R4: was 2,000, which withheld honest pages of 60 to 100 KB
     assert bounds.KILL_GRACE_MS == 250                   # R4
     assert bounds.UPSTREAM_RESPONSE_MS == 60_000         # R5
     assert bounds.OUTSTANDING == 8                       # R6

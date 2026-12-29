@@ -157,10 +157,57 @@ def test_every_time_and_owner_field_is_pinned(two):
         assert {(m.uid, m.gid) for m in ms} == {(0, 0)}
         names = [m.name for m in ms]
         assert names == sorted(names, key=lambda n: tuple(n.split("/"))), "members are in sorted tree order"
-        assert not any(m.pax_headers for m in ms), "a short name needs no extra header"
+        assert not any(m.pax_headers for m in ms), "short names need no pax header"
 
 
-LONG = [("pkg-1.0/pkg/" + "a" * 60 + "/" + "b" * 60 + ".json", b"{}\n", 0o644), ("pkg-1.0/pkg/" + "c" * 130 + ".json", b"[]\n", 0o644)]
+LONG = ["pkg-1.0/pkg/" + "a_long_folder_name_of_forty_characters__/" * 2 + "and_a_file_name_that_does_not_fit.json",
+        "pkg-1.0/pkg/one_long_file_name_in_a_short_folder_" + "x" * 80 + ".json",
+        "pkg-1.0/pkg/another_long_file_name_in_a_short_folder_" + "y" * 80 + ".json"]
+LONG_DIRS = DIRS + ["/".join(LONG[0].split("/")[:n]) for n in (3, 4)]
+
+
+@needs_gnu_tar
+def test_the_archive_is_pax_and_a_long_name_is_all_its_extra_headers_hold(tmp_path):
+    """PyPI will refuse GNU style headers. The raw bytes are read, because tarfile hides the difference."""
+    files = FILES + [(n, b"{}\n", 0o644) for n in LONG]
+    a = make_sdist(tmp_path / "a.tar.gz", mtime=1700000000, uid=1001, uname="runner", gzip_mtime=5, files=files, dirs=LONG_DIRS)
+    b = make_sdist(tmp_path / "b.tar.gz", mtime=1790999999, uid=501, uname="laptopuser", gzip_mtime=6, files=files, dirs=LONG_DIRS, reverse=True)
+    before = members(a)
+    ra, rb = repack(a), repack(b)
+    assert ra.returncode == 0, ra.stderr
+    assert rb.returncode == 0, rb.stderr
+    assert "3 long names" in ra.stdout
+    assert sha(a) == sha(b), "a process id, an owner or a clock time got into a header"
+    assert members(a) == before and set(LONG) <= set(before)
+    raw = gzip.decompress(a.read_bytes())
+    assert raw[257:265] == b"ustar\x0000", "GNU style archives start with 'ustar  '"
+    assert b"././@LongLink" not in raw and b"ustar  \0" not in raw
+    with tarfile.open(a, "r:gz") as tf:
+        assert {tuple(m.pax_headers) for m in tf.getmembers()} == {(), ("path",)}
+
+
+@needs_gnu_tar
+@pytest.mark.parametrize("swap", [
+    "--format=gnu",                                                  # the old format
+    "--format=posix --pax-option=exthdr.name=%d/PaxHeaders.%p/%f,delete=atime,delete=ctime",   # the process id is back in the name
+    "--format=posix --pax-option=exthdr.name=%d/PaxHeaders/%f,comment:=x",                     # one key more than the path
+])
+def test_it_refuses_a_header_that_is_not_plain_pax(tmp_path, swap):
+    """A tar that writes something else than it was asked for must not get a file out."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "tar").write_text(f'''#!/bin/bash
+real={shutil.which("tar")}
+args=()
+for a in "$@"; do case "$a" in --format=posix) args+=({swap}) ;; --pax-option=*) ;; *) args+=("$a") ;; esac; done
+exec "$real" "${{args[@]}}"
+''')
+    (stub / "tar").chmod(0o755)
+    p = make_sdist(tmp_path / "a.tar.gz", mtime=1, uid=1, uname="u", gzip_mtime=1, files=FILES + [(n, b"{}\n", 0o644) for n in LONG], dirs=LONG_DIRS)
+    assert "pax" in _refused(p, path_prefix=str(stub)).stderr
+
+
+TRAIN_LONG = [("pkg-1.0/pkg/" + "a" * 60 + "/" + "b" * 60 + ".json", b"{}\n", 0o644), ("pkg-1.0/pkg/" + "c" * 130 + ".json", b"[]\n", 0o644)]
 
 
 @needs_gnu_tar
@@ -168,8 +215,8 @@ def test_long_names_are_kept_in_the_pax_form_and_nothing_of_the_run_is_in_the_ar
     """PyPI said on Dec 26 2026 that it will refuse archives with GNU headers. A name past 100
     characters is where the two forms differ, and where the pax form can carry a process id or a time."""
     dirs = DIRS + ["pkg-1.0/pkg/" + "a" * 60]
-    a = make_sdist(tmp_path / "a.tar.gz", mtime=5, uid=1001, uname="runner", gzip_mtime=5, files=FILES + LONG, dirs=dirs)
-    b = make_sdist(tmp_path / "b.tar.gz", mtime=9, uid=501, uname="me", gzip_mtime=9, files=FILES + LONG, dirs=dirs, reverse=True)
+    a = make_sdist(tmp_path / "a.tar.gz", mtime=5, uid=1001, uname="runner", gzip_mtime=5, files=FILES + TRAIN_LONG, dirs=dirs)
+    b = make_sdist(tmp_path / "b.tar.gz", mtime=9, uid=501, uname="me", gzip_mtime=9, files=FILES + TRAIN_LONG, dirs=dirs, reverse=True)
     before = members(a)
     ra, rb = repack(a), repack(b)
     assert ra.returncode == 0 and rb.returncode == 0, ra.stderr + rb.stderr
@@ -251,7 +298,7 @@ def test_it_refuses_a_missing_file(tmp_path):
 
 def test_it_refuses_a_tar_that_is_not_gnu_tar(tmp_path):
     """Runs everywhere. A stub tar that claims to be bsdtar must stop the script before it
-    touches anything: bsdtar has no --sort and does not pin the pax header names."""
+    touches anything: bsdtar has no --sort and no --pax-option."""
     stub = tmp_path / "bin"
     stub.mkdir()
     (stub / "tar").write_text('#!/bin/sh\necho "bsdtar 3.5.3 - libarchive 3.5.3"\n')
