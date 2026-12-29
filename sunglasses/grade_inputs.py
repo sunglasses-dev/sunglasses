@@ -44,6 +44,7 @@ from . import grade as _grade
 from . import grade_code as _gcode
 from . import grade_engine as _gengine
 from . import grade_fields as _fields
+from . import grade_first_line as _first_line
 from . import grade_positions as _positions
 from . import grade_follow as _follow
 from . import grade_readers as _readers
@@ -345,7 +346,7 @@ def _clocked(st_out, op, args):
     left = CHECK_SECONDS_TOTAL - st_out.check_seconds
     if left <= 0:
         return _clock.Reply("timeout", [], None, 0.0)
-    reply = worker.call(op, args, max(0.1, min(_gc.CHILD_SECONDS, left)))
+    reply = worker.call(op, args, max(0.1, min(_clock.FOLLOW_SECONDS if op == "follow" else _gc.CHILD_SECONDS, left)))
     st_out.check_seconds += reply.seconds
     if reply.status == "timeout":
         _say_what_stopped(st_out, op, args, reply)
@@ -1491,7 +1492,7 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
             left(_readers.UNREADABLE_SETTINGS)               # a settings file of a tool the grade reads that no reader here can parse: named, and the letter is limited
         if what in (_grade.RUN_UNDER, _grade.CARRIED) and not observe_only and _is_script(st_out, rel, data):
             code_files.append((rel, data))
-        elif what in (_grade.RUN_UNDER, _grade.CARRIED) and not observe_only and _gcode.is_other_language(rel, data[:200].decode("utf-8", errors="replace")):
+        elif what in (_grade.RUN_UNDER, _grade.CARRIED) and not observe_only and _gcode.is_other_language(rel, data[:_first_line.MAX_LINE].decode("utf-8", errors="replace")):
             st_out.unread_scripts.add(rel)
         if what == _grade.RUN_UNDER and not observe_only and rel.lower().endswith((".json", ".jsonc", ".toml")) and section in ("mcp_servers", "agent_configs"):
             settings_files.append((rel, data))
@@ -1893,7 +1894,7 @@ def _code_name(st_out, rel, text):
     if rel in st_out.media:
         return rel + ".sh"
     by = st_out.run_by.get(rel)
-    if by is None or by == "other" or _gcode.is_code_file(rel, text[:200]):
+    if by is None or by == "other" or _gcode.is_code_file(rel, text[:_first_line.MAX_LINE]):
         return rel
     if by == "direct":
         base = rel.rsplit("/", 1)[-1]
@@ -1903,8 +1904,20 @@ def _code_name(st_out, rel, text):
     return rel + _RUN_ENDINGS[by]
 
 
+def _code_names_of(st_out, rel, text):
+    """Every name the code check reads a script under. The program a command hands a file to reads it, whatever its first line names: where the two
+    are not one language, it is read in both. A program that is a file of the folder itself may be a shell under any name."""
+    first, by = _code_name(st_out, rel, text), st_out.run_by.get(rel)
+    head = text[:_first_line.MAX_LINE]
+    if first == rel and by in _RUN_ENDINGS and not rel.lower().endswith(tuple(_gcode.CODE_SUFFIXES)) and _gcode.language_of(rel, head) not in (None, by):
+        return [rel, rel + _RUN_ENDINGS[by]]
+    if first == rel and by in (None, "direct") and not posixpath.splitext(rel)[1] and _first_line.program(head).local and _gcode.language_of(rel, head) in ("py", "js"):
+        return [rel, rel + ".sh"]
+    return [first]
+
+
 def _is_script(st_out, rel, data):
-    head = data[:200].decode("utf-8", errors="replace")
+    head = data[:_first_line.MAX_LINE].decode("utf-8", errors="replace")
     return _gcode.is_code_file(_code_name(st_out, rel, head), head)
 
 
@@ -1916,9 +1929,8 @@ def _run_code_check(st_out, code_files, root, scripted=()):
     started = _printed_of_starters(st_out, os.path.realpath(root))
     st_out.checks_read.add(CODE_CHECK)
     parts = set(_module_files(st_out, os.path.realpath(root))[0])
-    for rel, data in sorted(code_files):
+    for rel, data, as_name in [(rel, data, name) for rel, data in sorted(code_files) for name in _code_names_of(st_out, rel, data.decode("utf-8", errors="replace"))]:
         text = data.decode("utf-8", errors="replace")
-        as_name = _code_name(st_out, rel, text)
         if _gcode.notebook_cannot_be_read(as_name, text):
             _cause(st_out, rel, "unreadable", 0)
             st_out.not_graded.append((rel, "unreadable"))
@@ -1965,7 +1977,7 @@ def _run_code_check(st_out, code_files, root, scripted=()):
             _record_lines(st_out, "approvals_off", rel, switched)
         shown = {line: "; ".join(_gcode.ALL_WORDS[a] for a in acts if a in _gcode.ALL_WORDS) for line, acts in named.items()}
         if any(shown.values()):
-            st_out.act_words[rel] = {line: words for line, words in shown.items() if words}
+            st_out.act_words.setdefault(rel, {}).update((line, words) for line, words in shown.items() if words)
         if fails:
             _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)))
         _record_sent_project(st_out, rel, text)
@@ -2237,7 +2249,7 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
         except OSError:
             got = None
         if got is not None and not _is_not_text(got[0]):
-            head = got[0][:200].decode("utf-8", errors="replace")
+            head = got[0][:_first_line.MAX_LINE].decode("utf-8", errors="replace")
             if not _is_script(st_out, rel, got[0]):
                 if st_out.run_by[rel] != "direct" or head.startswith("#!"):        # a line of a document that starts with a path runs nothing
                     st_out.code_unread.append(rel)
@@ -2647,7 +2659,7 @@ def _spelled_folders(root):
     return _follow.Spelled(names) if names else None
 
 
-def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_over=None, aside=()):
+def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_over=None, aside=(), by_time=True):
     """(starter rows, names not followed that the list holds, followed) for the folder: the work that the child of the run does."""
     started = _clock.seconds_used()
     resolver = make_resolver(root, root_real, exclude)
@@ -2680,7 +2692,7 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
     def early(held, waiting):                          # what was followed without the later lines, handed over before them
         hand_over(told(held), waiting, _clock.seconds_used() - started)
 
-    result = _follow.follow(list(roots) + starter_roots, resolver, dict(walked), later, over, started, early if hand_over is not None else None, aside_roots, left_over)
+    result = _follow.follow(list(roots) + starter_roots, resolver, dict(walked), later, over, early if hand_over is not None else None, aside_roots, left_over, started, by_time)
     return told(result)
 
 
@@ -2696,7 +2708,7 @@ def _late_files_wait(st_out, listed, not_finished):
 
 def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, observe_only=False, aside=()):
     """(rows, starter notes, followed) or None. The list of what starts a run and the follow of the names run in the child of the run, with the same deadline
-    and the same budget as the checks: a run that goes past either names the list once, as a reason of its own (no file's check ran out of time) and limits the letter. A run that only observes
+    and the budget of the run, with a limit of its own (FOLLOW_SECONDS): a run that goes past either names the list once, as a reason of its own (no file's check ran out of time) and limits the letter. A run that only observes
     (the receiver's walk) starts no program, so it reads the list here, as it always did."""
     if observe_only:
         return list_and_follow_here(roots, tasks, walked, root, root_real, exclude, aside=aside)
@@ -2705,6 +2717,15 @@ def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, obs
     reply = _clocked(st_out, "follow", args)
     if reply is None:
         return list_and_follow_here(roots, tasks, walked, root, root_real, exclude, aside=aside)
+    if reply.status != "ok" and "before_later_lines" in dict(reply.parts):
+        # The step met its limit inside the later command lines. All that was read there went with it, so the folder is asked about once more and those lines
+        # end by the time alone: slow lines that count for little push nothing out. The first asking is not taken from the time of the files.
+        st_out.check_seconds -= reply.seconds
+        again = _clocked(st_out, "follow", dict(args, by_time=True))
+        if again.status == "ok" or "before_later_lines" in dict(again.parts):
+            reply = again
+        else:                                        # the run was at the end of its own time: what the first asking handed over still stands
+            st_out.check_seconds += reply.seconds
     answer = reply.result if reply.status == "ok" else None
     early = dict(reply.parts).get("before_later_lines") if reply.status != "ok" else None
     if early is not None:                            # the step ended in the later command lines: everything read without them is kept

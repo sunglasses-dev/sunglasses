@@ -10,8 +10,8 @@ system's own processor-time alarm (ITIMER_PROF) before each question, and the sy
 Behind it stands a backstop by the clock, for a child that is given hardly any processor time or waits for a disk: BACKSTOP_SECONDS for one question and
 RUN_BACKSTOP_SECONDS for all the questions of a run. A stop by the backstop is told apart (`Reply.by_clock`), because the row then says so. A system
 without that alarm (Windows) keeps the limit by the clock.
-The list of what starts a run, with the follow of the names it holds, is one question about the whole folder under the same limit: when it is not answered in
-time, every file it was reading is named and the letter is capped.
+The list of what starts a run, with the follow of the names it holds, is one question about the whole folder with a limit of its own (FOLLOW_SECONDS): when it
+is not answered in time, every file it was reading is named and the letter is capped.
 
 The child is the isolated interpreter the grade already used for a long file (-I, -S, -B, an empty folder to run in), so a module planted in the graded
 folder is never loaded. Requests and answers are one JSON document per line. An answer is a list of parts (one per check, sent as that check ends, so a
@@ -30,6 +30,7 @@ import time
 SCAN_TIMEOUT_S = 900        # the scan's own limit; kept here so the command help can name it without loading the grade
 RUN_SECONDS = 180.0         # all the time one run may spend in the child for its files together (grade_inputs.CHECK_SECONDS_TOTAL reads it)
 FILE_SECONDS = 30.0         # the most one file may take for one question: a backstop well past the slowest honest file, not the bound (the size limit is)
+FOLLOW_SECONDS = 60.0       # the most the list of what starts a run may take, with the following of its names: a question about the whole folder, not about one file
 BACKSTOP_SECONDS = 120.0    # by the clock: the longest the run waits for the answer to one question, however little processor time the child was given
 RUN_BACKSTOP_SECONDS = 720.0      # by the clock: the longest the run waits for all of them together (four times RUN_SECONDS, as one question has four times its own)
 
@@ -267,7 +268,7 @@ def _follow(args, emit):
     def hand_over(listed, waiting, seconds):          # sent before the later command lines, so a step stopped in them keeps the rest
         emit(("before_later_lines", {"answer": answer(listed), "waiting": waiting, "seconds": seconds}))
 
-    return answer(gi.list_and_follow_here(roots, tasks, args["walked"], args["root"], args["root_real"], tuple(args["exclude"]) or None, hand_over, aside))
+    return answer(gi.list_and_follow_here(roots, tasks, args["walked"], args["root"], args["root_real"], tuple(args["exclude"]) or None, hand_over, aside, bool(args.get("by_time"))))
 
 def act_readings():
     """{name: reading} of the settings-file readings the grade asks about one file, by the name the parent sends."""

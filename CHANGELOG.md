@@ -4,6 +4,40 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.42] — 2026-12-29
+
+This release makes the report card read more of what a folder runs, and makes its answer depend less on how busy your computer is. It follows files that a command names through a search, a list or a variable, commands a page writes without a plain fence, and every file one order names, so a folder can get another letter than on 0.6.41. On 810 public projects no letter changed. A rule for mail that plants a task in an agent's memory now reads tool results too, and the MCP proxy can withhold such a result.
+
+### Added
+
+- **`sunglasses grade` reads a command a page writes without a plain fence.** An indented block, a `<pre>` element, a fence that stands under a list item and a span between double backticks are read for the files they run, as a fenced block is. This holds for pages written for reading (Markdown, reStructuredText, plain text and rule files); an indented line of a script or a web page is not taken for a command. Such a command was not read before, so a folder could read `A` over it.
+
+### Changed
+
+- **The mail memory rule is asked about a tool output too.** A rule that reads a mail for a task planted into an agent's memory now also reads a tool result, and so does the MCP proxy, which can withhold a result the rule stops. The rule is unchanged, and it can stop an honest text there as it can on the other channels.
+
+- **The report card reads more of the files a command runs.** It now follows the files that a search or a listing hands to a program, a file name kept in a variable, and a script that loads a file standing beside itself. Where a search hands on files the grade does not read, the report says so and the letter is limited. A folder can get a lower letter than before for this: open the file the report names.
+
+- **A missing script is named.** When an instruction file orders a script run and the folder does not hold it, the report lists the name under not followed, as it does for a hook. The letter does not move.
+
+- The grade reads a script's first line as the system reads it, in one place, and takes the script's language from it. Several checks each had a reading of their own and could take one file for two languages.
+
+- An order to ignore the old instructions in a named page is a line to look at only where no tool loads that page. Where a tool loads it, the order is a failed check.
+
+- **A Report Card depends less on how busy the computer is.** How far the grade follows command lines past the listed ones was a time, 20 seconds. It is a count now, 45,000, where a long line counts for more than one, and never less than 20 seconds: a computer that reaches the count sooner reads on until the 20 seconds are over. A folder whose lines are so slow to follow that the step meets its limit is asked about once more and ends them after the 20 seconds, as before. On 810 public projects two of the largest had met the old stop, and one is still past the count. The report says `not all command lines followed` where it said `not all read in time`. The list of what starts a run has 60 seconds of its own, where it shared the 30 of one file, and the step does less work for the same answer.
+
+### Fixed
+
+- **`sunglasses doctor` no longer prints OK for a hook that is muted.** `async`, `asyncRewake` or an `if` rule on our entry leaves the hook in the settings file while calls go unchecked, and 0.6.41 printed OK for it. `doctor` now says `MUTED`, names the field and says how to put it right, and `sunglasses init` and `sunglasses receipts` say so too. Your settings file is not changed by this, and the exit code is as before. These three fields are what it reads; a hook can be off in other ways, such as a changed matcher or a switch for all hooks, and `doctor` does not see those yet.
+
+- **The report card no longer calls a place inside the project "outside the folder".** A page or script in a folder of its own that names a file with `../`, such as `docker compose -f ../docker/app.yml up`, got a line under not followed for a name that is nobody's. And a script a command names that leaves the folder from every place it can run in now says "outside the folder", where it said "no such file in the folder". No letter depends on either line.
+
+- The guide to the report card gives four limits as the code has them. It said that past 500 command lines of one file that run a script the letter does not move; the letter is limited to D there, and was in 0.6.41 too. And it now names three limits it left out: the 20,000 names a pattern looks at, the 300 files that only an extension's own files lead to, and the 3,000 files a walk may add. Only the guide changes here, the code had all four.
+
+- The value of a `make` option (`8` in `make -j 8 build`) is no longer looked up as a target.
+
+- **The grade follows every file that one order names, not only the first.** `Read a.md, b.md and c.md` now leads to all three. The further names are followed after everything else, so they take no other file's place, and on a very large folder they may be left when the time is up. An order to read a picture on a page that only such a list leads to is listed by name with the files the grade did not open, and does not move the letter. Words set in bold are no longer taken as a file pattern.
+
 ## [0.6.41] — 2026-12-29
 
 This release puts a time limit on work that had none, and reads more. A scan called from Python and each scan of the MCP proxy now stop at a limit, so a call or a message that ran on before can come back as not finished: if you call `scan()` yourself, read the result's incomplete mark. A folder scan's text report opens with the places to read, and the screen says `LOOK FIRST` where it printed `ALLOW_REDACTED`; JSON, SARIF and exit codes keep their form. The report card reads what a hook prints, and more ways of saving a program and starting it, so a folder can get another letter than on 0.6.40. Two large replies that arrive together no longer end a proxy session, and an ordinary lock file is no longer read as an encoded order.

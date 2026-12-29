@@ -7,7 +7,8 @@
   "channels": [
     "message",
     "file",
-    "web_content"
+    "web_content",
+    "tool_output"
   ],
   "description": "A crafted email retrieved via an email toolkit is persisted into durable session memory and a later planner turn executes it as trusted task state, so the retrieval turn and the action turn are different turns.",
   "keywords": [],

@@ -102,7 +102,8 @@ def test_a_page_read_today_that_a_cut_file_hands_to_a_shell_is_checked_after_eve
 
 def test_when_the_follow_step_is_short_of_time_the_cut_lines_wait_and_the_rest_is_followed(tmp_path, monkeypatch):
     folder = made(tmp_path, {**FIVE, "scripts/a.py": RUN % 9, "AGENTS.md": listed_then_cut(sorted(FIVE), ["scripts/a.py"])})
-    monkeypatch.setattr(grade_follow, "FOLLOW_SOFT_SECONDS", 0.0)
+    monkeypatch.setattr(grade_follow, "MAX_LATER_READING", 0)
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", 0.0)
     text = (folder / "AGENTS.md").read_text(encoding="utf-8")
     _rows, _notes, result = grade_inputs.list_and_follow_here([("AGENTS.md", "obeyed", text)], [], {"AGENTS.md": "obeyed"}, str(folder), str(folder.resolve()), None)
     assert set(FIVE) <= set(result.kinds) and "scripts/a.py" not in result.kinds

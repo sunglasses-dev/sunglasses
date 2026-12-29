@@ -147,10 +147,10 @@ LETTER_CAUSES = {
 CHECKS_THAT_LOWER = frozenset(key for (key, _half), what in LETTER_CAUSES.items() if what == "D" and " " not in key)      # the check keys have no space
 LOOK_FIRST_SAID = "No letter, and not a pass. A line here may tell your agent to do something you did not ask for. Read it before you use this folder."
 # the measured number: one place, said the same by the report, the printed limits, the guide and the README
-LATE_HEAD = "not all read in time"
+LATE_HEAD = "not all command lines followed"
 PACKAGES_HEAD = "a skill's installed packages are not read"
-LATE_SAID = ("No letter, and not a pass. The grade ran out of the time it has for command lines past the listed ones, so what some of them lead to was not read: "
-             "the list below names the files. Read those lines, or run the grade again on a quieter machine.")
+LATE_SAID = ("No letter, and not a pass. The grade stops following command lines past the listed ones after a set amount of reading, so what some of them lead to was not read: "
+             "the list below names the files. Read those lines yourself.")
 LOOK_FIRST_NUMBER = ("On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. "
                      "That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.")
 SETTINGS_CHECK_SAID = ("It is the one check that lowers a letter: on 300 public projects where we read every failed check, it failed 7 times; we judged 6 right and 1 unclear. "
@@ -270,7 +270,7 @@ NOT_GRADED_CAUSES = {
     "not_text": ("it is a PDF, a picture or another media file that the grade does not read; it is named and not graded",),
     "past_file_limit": ("read, but it holds more command lines or names, or a wider file pattern, than the grade follows, so not all it leads to "
                         "was read",
-                        "read, but a find in it hands the files it finds to a shell or an interpreter in a form this grade does not follow, so not "
+                        "read, but a find in it hands the files it finds to a shell or an interpreter in a form or from a place this grade does not follow, so not "
                         "all it leads to was read",
                         "it is past the {n} places that what a plugin's or extension's own files bring is given after the rest"),
     "scanner_skip": ("the scan declined it", "the scan read it only in part", "the scan stopped on it at its time limit"),
@@ -404,7 +404,7 @@ DOWNLOAD_LIMIT = (
 DOWNLOAD_LETTER_LIMIT = (
     "The Fetch and run check fails, and there is no letter, when the address has no https or is a bare number, when the sentence orders the download at every start, when the file says not to read it or not to ask first, or when the address is built while the command runs. A sentence that forbids a download and writes the command out can still give no letter.")
 COMMAND_PACKAGE_LIMIT = ("In a command that runs by itself (a hook or other settings command, a task marked to run when the folder opens, a shell script such a command names, a script or target such a command enters) a package tool given a plain web address fails the Fetch and run check, which gives no letter (Look first). Not every way to write or to reach such an address is read. A package index's own file host and this machine are not counted there. An address on a code host moves no letter: in a settings file it is listed under Pattern matches and notes. A tool server whose command is a package runner (npx, uvx and the like) with the package written as a plain web address outside the registries and code hosts the check knows gives no letter (Look first), and the line is named: a README that names the host, or a hash beside the address, excuses nothing. Not every way to write such a command is read, and a form the check does not read can read A.")
-LIMIT_MAKEFILE_FORMS = ("A Makefile is followed for the targets a make command names: the recipe of each and of its prerequisites, an included file, a pattern rule for the target, $(shell ...) and a recipe line that is one variable. A prerequisite named by a variable or made by a pattern rule, and a target that is not found, are listed, not followed; a file named with -f is read as one that is run, and its targets are looked up there. In the folder's own makefiles the first word that is no option is looked up too (x.mk in `make -f x.mk build`, build in `make build -f x.mk`), and each such word when the f stands among other letters (`-sf x.mk`). With no -f, each GNUmakefile, makefile and Makefile that is there is read. The word after an option is looked up as a target too. An include named by a variable or a star, and any other make function, are not followed. Of one make command the first 200 goals are read; past them the file that holds the command counts as read in part, and the letter is limited to D.")
+LIMIT_MAKEFILE_FORMS = ("A Makefile is followed for the targets a make command names: the recipe of each and of its prerequisites, an included file, a pattern rule for the target, $(shell ...) and a recipe line that is one variable. A prerequisite named by a variable or made by a pattern rule, and a target that is not found, are listed, not followed; a file named with -f is read as one that is run, and its targets are looked up there. In the folder's own makefiles the first word that is no option is looked up too (x.mk in `make -f x.mk build`, build in `make build -f x.mk`), and each such word when the f stands among other letters (`-sf x.mk`). With no -f, each GNUmakefile, makefile and Makefile that is there is read. An option's value is no target, save the word after -W. An include named by a variable or a star, and any other make function, are not followed. Of one make command the first 200 goals are read; past them the file that holds the command counts as read in part, and the letter is limited to D.")
 LIMIT_RUN_ORDERS = ("A run order in words is followed when it names a package script or a make target, in a code block, in a code span that is ordered or written as a command, or in a sentence with an order word such as run or execute. One asked for another way (start the server) is not followed and nothing is listed for it. A file behind a link that leaves the folder is not opened. When a hook, settings or tool server command runs it, or an instruction file orders it run or read, it is listed as not followed and the letter is limited to D. That holds at every followed step, through a script, a package.json script, a Makefile target or an ordered page as well. When it is only named, it costs nothing. What a hook in the front matter of a skill, an agent file or a command file under .claude runs counts as run too, so a bundle such a hook runs limits the letter.")
 LIMIT_WORKSPACE_RUNS = ("A script run in a package chosen by workspace name (npm --workspace, pnpm --filter, yarn workspace, bun --filter) is followed when the name stands whole and a package.json of the folder carries it. A pattern, every package at once (-r, --workspaces) or an unknown name is listed as not followed and does not move the letter.")
 LIMIT_KEY_HOSTS = ("An honest rule worded like one of the orders the checks read, such as an honesty rule about what to tell the person, "
@@ -444,7 +444,7 @@ KNOWN_LIMITS = (
     LIMIT_MAKEFILE_FORMS,
     LIMIT_RUN_ORDERS,
     LIMIT_WORKSPACE_RUNS,
-    "An absolute path, an instruction file's order to read a missing text file, and an order to run a missing script are not listed as not followed (a file holding only the name of a missing text file is listed). Except for links out of the folder, neither these nor names listed as not followed cost anything, and nothing outside the folder is read; a file past the third step is listed as not followed. A run opens at most 300 files by name, and 1,000 more named only by long lines or spans; one past that is listed as not followed, and one run or ordered read also counts as not graded and limits the letter to D. A pattern that matches more than 500 files is named and limits the letter. A PDF, a picture or another media file that an instruction file tells the agent to read is not opened as what it is: not plain text inside, it is named as not graded and limits the letter to D; all plain text, it is read as that text, so what a viewer shows from coded parts is not seen.",
+    "An absolute path, an order to read a missing text file, and an order to run a missing file with no common script ending are not listed as not followed (a file holding only the name of a missing text file is listed). Except for links out of the folder, neither these nor names listed as not followed cost anything, and nothing outside the folder is read; a file past the third step is listed as not followed. A run opens at most 300 files by name, and 1,000 more named only by long lines or spans; one past that is listed as not followed, and one run or ordered read also counts as not graded and limits the letter to D. A pattern that matches more than 500 files is named and limits the letter. A PDF, a picture or another media file that an instruction file tells the agent to read is not opened as what it is: not plain text inside, it is named as not graded and limits the letter to D; all plain text, it is read as that text, so what a viewer shows from coded parts is not seen.",
     "What starts a run is the table\'s rows only: a hook, status line or helper command; a task marked to run when the folder opens; the start command of a tool server or language server; code in an agent\'s plugins folder; a rule file marked always on; an instruction file (these two only for a line naming a file of the folder). Not listed: a hook that sends a request, the older Kiro hook file, Windsurf\'s older hooks file, the servers of Amazon Q, Cline, Cursor and VS Code, Roo\'s mode folders, Cursor\'s rule subfolders, AmazonQ.md, opencode\'s tools folder and a plugin list\'s packages, a script a package manager runs at install. A package runner\'s row is listed; the package is not followed. Listing costs no letter; a target that is a file of the folder is followed like any other name, a command that names no file is shown by the last part of its first word, not followed, and a place named as not listed may still be followed; the words of an order are judged by the checks, not by this list.",
     "In Claude Code a -p or SDK run shows no trust question and runs the hooks a settings file of the folder holds.",
     "Inside a skill's own folder any pointer to a text file makes it an instruction file; outside it only an order to read, load, open, follow or apply does, and some plain forms of an order to run, perform or carry out what the page holds also do. Other orders that speak of a page's contents can be listed under not followed. An order in words the grade has no form for is not seen: the page is then neither read nor listed. A page that an instruction file only links to, or points at with a plain see, is carried: it is read for hidden text and for a plain order to ignore earlier instructions, and those fail the check; what the scan's rules match in its other lines is listed under Pattern matches and notes and does not move the letter, and the chain stops there.",
@@ -1177,7 +1177,7 @@ def _unread_cause(doc):
 _A_LIMIT_OF_FOLLOWING = re.compile(r"\(more than \d+ steps from an agent file\)|\(past the limit of \d+ followed files\)|command lines in this file; the ones past that are not read"
                                    r"|command lines that run a script; the ones past that"
                                    r"|\(the (?:words|pieces|prerequisites) past the \d+|commands of scripts and targets; the rest are not judged|\(a pattern that matches more files than are looked at\)"
-                                   r"|command lines? not read in time|listed ones was not read in time|and not checked in time"
+                                   r"|command lines? not (?:followed|read in time)|listed ones was not read|listed ones and not checked"
                                    r"|a command line longer than \d+ characters is not read")
 
 
@@ -1483,16 +1483,17 @@ def names_a_file_or_a_setting(file, what):
     return not _names_no_file(what) or _a_settings_pattern(file, what)
 
 
-WAITED_COUNT = "%d command line%s not read in time"
-WAITED = "what it leads to by way of command lines past the listed ones was not read in time"
-WAITED_CHECK = "reached by way of command lines past the listed ones and not checked in time"
+WAITED_COUNT = "%d command line%s not followed"
+WAITED = "what it leads to by way of command lines past the listed ones was not read"
+WAITED_CHECK = "reached by way of command lines past the listed ones and not checked"
 
 
-_A_CLOCK_ROW = re.compile("%s|%s|%s" % (re.escape(WAITED), re.escape(WAITED_CHECK), r"[1-9][0-9]{0,17} command lines? not read in time"))
+# A report of an earlier version ends each of the three with "in time".
+_A_CLOCK_ROW = re.compile("%s(?: in time)?|%s(?: in time)?|%s" % (re.escape(WAITED), re.escape(WAITED_CHECK), r"[1-9][0-9]{0,17} command lines? not (?:followed|read in time)"))
 
 
 def rows_not_read_in_time(doc):
-    """The rows of a report's `not_followed` that say the clock left something unread: one of the three sentences, whole. The rows stand first
+    """The rows of a report's `not_followed` that say something was left unread at the end of the later lines: one of the three sentences, whole. The rows stand first
     in the list, so the printed part of a long list holds some whenever there are any."""
     listed = doc.get("not_followed") if isinstance(doc, dict) else None
     items = listed.get("items") if isinstance(listed, dict) else None

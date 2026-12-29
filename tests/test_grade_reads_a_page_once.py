@@ -19,15 +19,13 @@ def _nothing_kept():
 
 def test_the_searches_of_one_page_run_once_for_every_question(monkeypatch):
     ran = []
-    was = gf._MD_LINK
+    was = gf._pointers_in
 
-    class Counted:
-        @staticmethod
-        def finditer(text):
-            ran.append(text)
-            return was.finditer(text)
+    def counted(source):
+        ran.append(source)
+        return was(source)
 
-    monkeypatch.setattr(gf, "_POINTERS", ((Counted, False),) + gf._POINTERS[1:])
+    monkeypatch.setattr(gf, "_pointers_in", counted)
     first = gf.obeyed_pointers(PAGE)
     once = len(ran)
     assert once == len(gf._readings(PAGE))

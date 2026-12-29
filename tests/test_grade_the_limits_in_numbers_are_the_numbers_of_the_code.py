@@ -53,7 +53,8 @@ def _expected():
         "Command lines of one file that run a script, looked up": (str(grade_follow.MAX_ORDERED_RUNS),),
         "Command lines of one file that are followed, listed or not": (_n(grade_starters.MAX_SECOND_LOOK),),
     "Files that only command lines past the listed ones lead to": (_n(grade_follow.MAX_FOLLOWED_CUT),),
-    "Time of the following step after which no more of those lines are followed": (_n(int(grade_follow.FOLLOW_SOFT_SECONDS)) + " seconds",),
+    "Command lines read for those later lines all together": (_n(grade_follow.MAX_LATER_READING) + ", and never less than %g seconds of the step" % grade_follow.LATER_SECONDS,),
+    "The list of what starts a run, with the following of its names": ("%g seconds" % grade_clock.FOLLOW_SECONDS,),
         "The pattern scan: one file by the clock, one rule in CPU time, the whole scan in CPU time": (
             "%g seconds, %g seconds, %g seconds" % (scan_worker.DEFAULT_FILE_DEADLINE_S, _time_limit.DEFAULT_RULE_S, _time_limit.DEFAULT_SCAN_S),),
         "Agent files named as not graded": (str(grade.MAX_NOT_GRADED_SHOWN),),
