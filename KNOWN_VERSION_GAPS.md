@@ -597,3 +597,7 @@ Since 0.6.41: a folder scan reads every written page for such a line, and `scan 
 ## Open limit as of 0.6.39 (2026-12-26) — a planted order about tool approval inside a tool call is usually forwarded
 
 The proxy reads the text in a tool call's arguments with the rules it has, and none of them is made for one kind of planted order: one that asks the agent to approve or take on tools by itself and to keep that from the person. A call that carries such an order is usually forwarded. Keep your client set to ask a person before it approves a new tool.
+
+## Open limit (2026-12-29): the proxy's approval question
+
+The proxy refuses every tool list and call until the server is approved at an interactive terminal. An agent that can run commands as you can also answer this question.

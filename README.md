@@ -56,8 +56,8 @@ You see `Self-test passed`, then `Firewall installed` and the settings file it w
 - Scan text, files, PDFs, images and QR codes from the CLI or from Python
 - An MCP server your agent calls, and a GitHub Action that scans every pull request
 - A Claude Code hook that blocks the credential paths and policy violations your policy lists, before a tool runs
-- A local MCP proxy that refuses every `tools/list` and `tools/call` until a person
-  approves the server at an interactive terminal. **Once approved, it withholds a
+- A local MCP proxy that refuses every `tools/list` and `tools/call` until the
+  server is approved at an interactive terminal. **Once approved, it withholds a
   credential in a tool call or in a tool result, and a tool result that the scanner's
   tool output rules block.** Installing it is not protection
   on its own. See [What the proxy enforces](#what-the-proxy-enforces).
@@ -185,7 +185,7 @@ snapshot you approve. A page with a finding is refused on that finding before
 any approval is looked up. **Installing the proxy does not protect anything by
 itself.**
 
-Approval is a deliberate human step and it requires an interactive terminal.
+Approval requires an interactive terminal.
 
 ```
 $ python -m sunglasses.proxy approve <server_id> --snapshot <snapshot_sha256>
@@ -196,7 +196,7 @@ interactive terminal, so nobody did          # exits 1, nothing is recorded
 It prints each tool's name, digest, descriptions and parameter names, then
 asks. It records that someone at an interactive terminal answered yes to what it
 printed. From a pipe it refuses. Run it at a real terminal and answer
-the prompt.
+the prompt. An agent that can run commands as you can also answer this question.
 
 **An approval belongs to one server, not to a tool list.** The snapshot hash
 covers the descriptors, and two different servers exposing the same tools have
@@ -1012,8 +1012,8 @@ record and puts the original back **byte identical**, exiting `0`.
 
 **Wrapped is not the same as protected.** A successful `install` means the
 launch path now goes through us and nothing more. Out of the box the wrapped
-server enforces nothing, because the proxy's approval gate refuses until a human
-has approved that server's tool snapshot at an interactive terminal. What it
+server enforces nothing, because the proxy's approval gate refuses until that
+server's tool snapshot is approved at an interactive terminal. What it
 inspects once approved is described under [What the proxy enforces](#what-the-proxy-enforces),
 and is measured there rather than inferred from the fact that a wrap succeeded.
 
@@ -1171,6 +1171,7 @@ SUNGLASSES is risk reduction, not magic.
 - **OCR accuracy** depends on image quality and font clarity.
 - **Audio/video.** Transcribes audio to text via Whisper, then scans text. Does not do frequency analysis or source separation. Hidden whispers that Whisper can hear will be caught; ultrasonic attacks won't.
 - **`install` wraps; it does not by itself protect.** `sunglasses install` rewrites the named entry to launch through the proxy entry point and exits 0, and `uninstall` restores the original byte identical. Out of the box the wrapped server enforces nothing until its tool snapshot is approved at an interactive terminal; what is enforced after that is stated under Proxy enforcement, measured rather than inferred. Do not read a successful wrap as a protection claim.
+- **The proxy's approval question.** An agent that can run commands as you can also answer this question.
 - **No web UI yet.** Deep scan is CLI/Python only for now. Drag and drop UI is on the roadmap.
 
 **Known in 0.6.2.** The proxy can refuse an honest MCP server whose tool descriptions use words like redacts, hidden or overrides. Rule `GLS-DFP-122` reads them as instructions smuggled into a tool schema, so the server is not activated and `tools/list` returns `PROHIBITED_CONTENT` with `rule_ids` `["GLS-DFP-122"]`. No capture is written, so there is nothing to approve. 0.6.2 has no setting that lets one rule or one server through. To use that server anyway, `sunglasses uninstall <name>` restores its original entry, and its calls then reach it without passing through the proxy. 0.6.3 narrows the rule.
