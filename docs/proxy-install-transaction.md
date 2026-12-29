@@ -8,8 +8,8 @@
 > #195 and #201 merged and has not been true since.
 >
 > **Wiring is not approval and neither is protection.** Once wired, every call
-> is still withheld with `APPROVAL_REQUIRED` until a person approves the
-> server's tool snapshot at an interactive terminal. Source:
+> is still withheld with `APPROVAL_REQUIRED` until the server's tool
+> snapshot is approved at an interactive terminal. Source:
 > `warroom/PROXY_ENFORCEMENT_PROBE_2026-09-21.md`.
 
 Every claim below names the control that proves it. Where no control is named,
@@ -168,6 +168,8 @@ a review found the absence of them:
 
 ## Known limitations, stated rather than discovered
 
+- The approve command asks its question at an interactive terminal. An agent that
+  can run commands as you can also answer this question.
 - The writer lock lives under `serve.state_root()`, so two transactions running
   under different `HOME` values lock different files and do not serialise
   against each other.
