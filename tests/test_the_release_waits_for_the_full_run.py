@@ -27,6 +27,7 @@ looks = json.loads((here / "looks.json").read_text())
 args = sys.argv[1:]
 n = int((here / "n").read_text())
 if args[:2] == ["run", "list"]:
+    assert args[args.index("--commit") + 1] == "%s"          # asked by commit: a red run cannot fall off a list of the newest runs
     n += 1
     (here / "n").write_text(str(n))
 look = looks[min(n, len(looks)) - 1]
@@ -41,12 +42,16 @@ else:
 """
 
 
-def run(number, conclusion=None, bad=None, sha=SHA):
+def run(number, conclusion=None, bad=None, sha=SHA, event="push"):
     """One made run: ended with `conclusion`, or still going; `bad` names a job that did not pass."""
+    if conclusion == "cancelled":          # as GitHub writes it: what had not ended is cancelled, and the two jobs that sum up fail
+        jobs = [{"name": n, "status": "completed", "startedAt": "2026-12-28T10:00:00Z", "completedAt": "2026-12-28T10:40:00Z",
+                 "conclusion": "failure" if n in ("coverage", "certify", bad) else "success" if n == "classify" else "cancelled"} for n in LEGS]
+        return {"databaseId": number, "headSha": sha, "status": "completed", "conclusion": conclusion, "event": event, "jobs": jobs}
     jobs = [{"name": n, "status": "completed", "conclusion": "failure" if n == bad else "success"} if conclusion or i < 9 or n == bad
             else {"name": n, "status": "in_progress", "conclusion": ""} for i, n in enumerate(LEGS)]
     return {"databaseId": number, "headSha": sha, "status": "completed" if conclusion else "in_progress",
-            "conclusion": conclusion or "", "event": "push", "jobs": jobs}
+            "conclusion": conclusion or "", "event": event, "jobs": jobs}
 
 
 GOING, GREEN = run(1), run(1, "success")
@@ -55,7 +60,7 @@ GOING, GREEN = run(1), run(1, "success")
 @pytest.fixture
 def release(tmp_path):
     shim = tmp_path / "gh"
-    shim.write_text(SHIM % sys.executable)
+    shim.write_text(SHIM % (sys.executable, SHA))
     shim.chmod(0o755)
     env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ["PATH"])
 
@@ -84,11 +89,63 @@ def test_a_run_that_has_ended_is_not_waited_for(release):
     assert (w.returncode, n, c.returncode) == (0, 1, 0)
 
 
-@pytest.mark.parametrize("end", ["failure", "cancelled", "timed_out"])
+@pytest.mark.parametrize("end", ["failure", "cancelled", "timed_out", "stale"])
 def test_a_run_that_ends_without_passing_is_refused_by_the_certification(release, end):
     w, c, _ = release([[GOING], [run(1, end)]])
     assert w.returncode == 0 and c.returncode == 2, (w.stderr, c.stdout)
     assert end in c.stderr
+
+
+def test_a_cancelled_run_is_no_verdict_beside_a_green_one(release):
+    for looks in ([[run(2, "cancelled"), GREEN]], [[GREEN, run(2, "cancelled")]], [[run(2, "cancelled"), GOING], [run(2, "cancelled"), GREEN]]):
+        w, c, n = release(looks)
+        assert (w.returncode, n) == (0, len(looks)) and c.returncode == 0, (w.stderr, c.stderr)
+        assert "run 1," in c.stdout
+
+
+@pytest.mark.parametrize("red", [run(2, "failure", bad="integrity (3.10, 4)"), run(2, "cancelled", bad="integrity (3.10, 4)"), run(2, bad="integrity (3.10, 4)")],
+                         ids=["ended", "cancelled_after_it", "still_going"])
+def test_a_failed_test_job_in_any_run_of_the_commit_refuses_beside_a_green_one(release, red):
+    for runs in ([red, GREEN], [GREEN, red]):
+        w, c, _ = release([runs])
+        assert w.returncode == 2 or c.returncode == 2, c.stdout
+        assert "run 2" in (w.stderr + (c.stderr if c else ""))
+
+
+def test_a_job_stopped_at_its_own_time_limit_is_a_failure_and_one_stopped_before_is_not(release):
+    hung = run(2, "cancelled")
+    leg = next(j for j in hung["jobs"] if j["name"] == "integrity (3.9, 1)")
+    leg["completedAt"] = "2026-12-28T16:00:05Z"
+    _, c, _ = release([[GREEN, hung]])
+    assert c.returncode == 2 and "integrity (3.9, 1)" in c.stderr
+    leg["completedAt"] = "2026-12-28T15:50:00Z"
+    _, c, _ = release([[GREEN, hung]])
+    assert c.returncode == 0, c.stderr
+
+
+def test_the_time_limits_are_those_of_the_workflow():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        from require_release_certification import JOB_LIMITS, SUMMARY_JOBS
+    finally:
+        sys.path.pop(0)
+    jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "pattern-integrity.yml").read_text(encoding="utf-8"))["jobs"]
+    assert JOB_LIMITS == {n: j["timeout-minutes"] for n, j in jobs.items() if n not in SUMMARY_JOBS}
+
+
+def test_a_pull_request_s_run_never_certifies_and_does_not_end_the_wait(release):
+    pr = run(2, "success", event="pull_request")
+    w, c, _ = release([[pr]])
+    assert c.returncode == 2 and "tests another tree" in c.stderr
+    w, c, n = release([[pr, GOING], [pr, GREEN]])
+    assert (w.returncode, n) == (0, 2) and "run 1," in c.stdout, c.stderr
+
+
+def test_the_same_run_green_after_its_failed_jobs_ran_again_certifies(release):
+    _, c, _ = release([[run(1, "failure", bad="fast (2)")]])
+    assert c.returncode == 2
+    _, c, _ = release([[GREEN]])
+    assert c.returncode == 0, c.stderr
 
 
 def test_an_ended_run_with_a_missing_leg_is_still_refused(release):
@@ -109,9 +166,9 @@ def test_a_job_that_already_failed_ends_the_wait_and_is_named(release):
     assert (w.returncode, n) == (2, 2) and "integrity (3.10, 3)" in w.stderr
 
 
-def test_a_second_run_that_can_still_pass_is_waited_for(release):
-    w, c, n = release([[run(2, bad="integrity (3.10, 3)"), GOING], [run(2, bad="integrity (3.10, 3)"), GREEN]])
-    assert (w.returncode, n) == (0, 2) and c.returncode == 0, (w.stderr, c.stderr)
+def test_a_second_run_does_not_outwait_a_failed_one(release):
+    w, _, n = release([[run(2, bad="integrity (3.10, 3)"), GOING]])
+    assert (w.returncode, n) == (2, 1) and "run 2" in w.stderr
 
 
 def test_the_limit_is_a_refusal(release):

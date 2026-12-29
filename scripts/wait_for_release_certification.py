@@ -8,12 +8,13 @@ run that needs about three hours, so the release failed red and a person had to
 start it again (0.6.40, 2026-12-28).
 
 This script only WAITS. It never says that a commit is certified: when a run on
-the commit has ended, whatever its result, it exits 0 and the certification
-script, unchanged, reads the result and decides. It ends the wait early, with a
-refusal, wherever waiting cannot help:
+the commit has ended with a verdict, or none is going any more, it exits 0 and
+the certification script reads the runs and decides. A cancelled run and a pull
+request's run are no verdict on the commit and do not end the wait. It ends the
+wait early, with a refusal, wherever waiting cannot help:
 
   - no run exists for the commit
-  - every run that is still going already has a job that did not pass
+  - a run that is still going, or one that was cancelled, has a failed test job
   - the API fails several times in a row
   - the named limit is reached
 
@@ -28,10 +29,10 @@ import subprocess
 import sys
 import time
 
-WORKFLOW = "pattern-integrity"
+from require_release_certification import WORKFLOW, failed_jobs
+
 POLL_SECONDS = 120
 API_FAILURES_IN_A_ROW = 5
-BAD = {"failure", "cancelled", "timed_out", "startup_failure", "action_required", "stale"}
 
 
 class ApiFailed(Exception):
@@ -60,23 +61,28 @@ def gh_json(args: list[str]):
 
 def look(sha: str, repo: str) -> tuple[str, str]:
     """One look at the commit's runs: ("ended" | "missing" | "red" | "going", words for the log)."""
-    runs = gh_json(["run", "list", "--repo", repo, "--workflow", f"{WORKFLOW}.yml",
-                    "--limit", "60", "--json", "databaseId,headSha,status,conclusion"])
+    runs = gh_json(["run", "list", "--repo", repo, "--workflow", f"{WORKFLOW}.yml", "--commit", sha,
+                    "--limit", "60", "--json", "databaseId,headSha,status,conclusion,event"])
     mine = [r for r in runs if str(r.get("headSha", "")).lower() == sha]
     if not mine:
         return "missing", f"no {WORKFLOW} run exists for {sha}"
     ended = [r for r in mine if r.get("status") == "completed"]
-    if ended:
-        return "ended", f"run {ended[0]['databaseId']} ended: {ended[0].get('conclusion')}"
-    words, red = [], 0
+    verdict = [r for r in ended if r.get("conclusion") != "cancelled"
+               and (r.get("event") != "pull_request" or r.get("conclusion") != "success")]
+    if verdict or len(ended) == len(mine):
+        r = (verdict or ended)[0]
+        return "ended", f"run {r['databaseId']} ended: {r.get('conclusion')}"
+    words, red = [], False
     for r in mine:
+        if r.get("conclusion") == "success":
+            continue
         jobs = gh_json(["run", "view", str(r["databaseId"]), "--repo", repo, "--json", "jobs"]).get("jobs") or []
-        bad = [j.get("name", "?") for j in jobs if j.get("conclusion") in BAD]
+        bad = failed_jobs(r, jobs)
         done = sum(1 for j in jobs if j.get("status") == "completed")
-        red += bool(bad)
-        words.append(f"run {r['databaseId']}: {done} of {len(jobs)} jobs ended"
-                     + (f", did not pass: {', '.join(sorted(bad))}" if bad else ""))
-    return ("red" if red == len(mine) else "going"), "; ".join(words)
+        red = red or bool(bad)
+        words.append(f"run {r['databaseId']} {r.get('conclusion') or 'going'}: {done} of {len(jobs)} jobs ended"
+                     + (f", failed: {', '.join(bad)}" if bad else ""))
+    return ("red" if red else "going"), "; ".join(words)
 
 
 def main() -> int:
