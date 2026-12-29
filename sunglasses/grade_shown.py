@@ -15,11 +15,11 @@ import re
 import tokenize
 import warnings
 
+from . import grade_first_line as _first_line
+
 MAX_CHARS = 2_000_000                  # a longer file is read as it is
 _EXT = {".sh": "sh", ".bash": "sh", ".zsh": "sh", ".ps1": "ps", ".psm1": "ps", ".py": "py", ".pyw": "py",
         ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js"}
-_SHEBANG = (("py", re.compile(r"python[\d.]*\b")), ("js", re.compile(r"\b(?:node|deno|bun)\b")), ("ps", re.compile(r"\bpwsh\b")),
-            ("sh", re.compile(r"\b(?:ba|z|da|k)?sh\b")))
 _FETCHER = re.compile(r"(?<![\w./\-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)(?![\w\-])", re.I)
 _WORD = re.compile(r"(?<![\w\-$./=])[A-Za-z][A-Za-z']+(?![\w\-/=])")
 # words that may stand before a command which is still run
@@ -124,10 +124,8 @@ def language(text, path):
     ext = posixpath.splitext(path.lower())[1]
     if ext:
         return _EXT.get(ext)
-    if text.startswith("#!"):
-        first = text[:200].split("\n", 1)[0]
-        return next((lang for lang, rx in _SHEBANG if rx.search(first)), None)
-    return None
+    named = _first_line.program(text)
+    return named.language if named.language == "sh" or named.language != "other" and not named.local else None
 
 
 def is_a_sentence(said):

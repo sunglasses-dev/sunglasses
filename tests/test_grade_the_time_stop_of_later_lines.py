@@ -1,7 +1,8 @@
-"""The stop on time of the command lines past the listed ones: it says it is time, it is looked at between files, and a step that runs out of its
-seconds in those lines keeps everything it read without them."""
+"""The stop of the command lines past the listed ones: it says that something was left, it is looked at between files, it is a count with a floor in
+seconds, and a step that runs out of its seconds in those lines keeps everything it read without them."""
 import contextlib
 import io
+import itertools
 import json
 import sys
 import time
@@ -33,8 +34,9 @@ def made(folder, files):
     return folder
 
 
-def followed(folder, text):
-    return grade_inputs.list_and_follow_here([("AGENTS.md", "obeyed", text)], [], {"AGENTS.md": "obeyed"}, str(folder), str(folder.resolve()), None)[2]
+def followed(folder, text, by_time=False):
+    return grade_inputs.list_and_follow_here([("AGENTS.md", "obeyed", text)], [], {"AGENTS.md": "obeyed"}, str(folder), str(folder.resolve()), None,
+                                             by_time=by_time)[2]
 
 
 def ran(monkeypatch, folder, *flags):
@@ -52,8 +54,9 @@ def graded(monkeypatch, folder):
 
 
 def no_time_left(monkeypatch):
-    """The time for the later lines is up from the first look; the follow step runs in this process."""
-    monkeypatch.setattr(grade_follow, "FOLLOW_SOFT_SECONDS", 0.0)
+    """The count for the later lines is used up from the first look; the follow step runs in this process."""
+    monkeypatch.setattr(grade_follow, "MAX_LATER_READING", 0)
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", 0.0)
     real = grade_inputs._clocked
     monkeypatch.setattr(grade_inputs, "_clocked", lambda st_out, op, args: None if op == "follow" else real(st_out, op, args))
 
@@ -64,7 +67,7 @@ def waiting(tmp_path, more=()):
 
 
 def listed_in_time(report):
-    return [(e["file"], e["what"]) for e in report["not_followed"]["items"] if "in time" in e["what"]]
+    return [(e["file"], e["what"]) for e in report["not_followed"]["items"] if grade._A_CLOCK_ROW.fullmatch(e["what"])]
 
 
 def test_lines_that_wait_for_time_are_listed_and_give_no_d_and_no_a(tmp_path, monkeypatch):
@@ -77,10 +80,10 @@ def test_lines_that_wait_for_time_are_listed_and_give_no_d_and_no_a(tmp_path, mo
     assert not receiver_check._formula_holds({**report, "letter": "A", "state": "letter"})
 
 
-def test_the_first_lines_say_that_time_ran_out(tmp_path, monkeypatch):
+def test_the_first_lines_say_that_lines_were_left(tmp_path, monkeypatch):
     no_time_left(monkeypatch)
     said = ran(monkeypatch, waiting(tmp_path))
-    assert "Look first: not all read in time" in said and grade.LATE_SAID in said
+    assert "Look first: not all command lines followed" in said and grade.LATE_SAID in said
     assert "0 lines to read" not in said and grade.LOOK_FIRST_SAID not in said
     assert "nothing in scope went unread inside the limits of following" in said
 
@@ -129,24 +132,116 @@ def test_a_check_the_clock_stops_gives_a_d_only_on_a_file_read_without_the_later
         assert stopped == {name}
 
 
-def test_the_clock_is_looked_at_between_the_files_of_the_later_lines(tmp_path, monkeypatch):
-    now = [0.0]
-
+def test_the_count_is_looked_at_between_the_files_of_the_later_lines(tmp_path, monkeypatch):
     real = grade_follow._add
 
     def add(result, known, rel, *args, **kwargs):
         if result.last and rel not in result.kinds:
-            now[0] += 200.0                                 # each file of the later lines takes its time
+            grade_follow._LINES_READ[0] += 20_000           # each file of the later lines brings that much to read
         return real(result, known, rel, *args, **kwargs)
 
-    real_used = grade_clock.seconds_used
-    monkeypatch.setattr(grade_clock, "seconds_used", lambda: real_used() + now[0])                # the real count, moved on
     monkeypatch.setattr(grade_follow, "_add", add)
-    monkeypatch.setattr(grade_follow, "FOLLOW_SOFT_SECONDS", 1000.0)
+    monkeypatch.setattr(grade_follow, "MAX_LATER_READING", 100_000)
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", 0.0)
     text = agent(sorted(FIVE), sorted(FORTY))
     result = followed(made(tmp_path, {**FIVE, **FORTY, "AGENTS.md": text}), text)
     assert set(FIVE) <= set(result.kinds)
-    assert len(result.extra) <= 6
+    assert 1 <= len(result.extra) <= 6
+
+
+def test_past_the_seconds_a_slow_machine_and_a_slower_one_read_the_same(tmp_path, monkeypatch):
+    """The step is given a clock that is past the seconds from its first look, by a little and by a thousand times as much, and a count that ends inside the later lines."""
+    text = agent(sorted(FIVE), sorted(FORTY))
+    folder = made(tmp_path, {**FIVE, **FORTY, "AGENTS.md": text})
+    whole = followed(folder, text)
+    monkeypatch.setattr(grade_follow, "MAX_LATER_READING", 20)
+    got = []
+    for fast in (1, 1000):
+        ticks = itertools.count()
+        monkeypatch.setattr(grade_clock, "seconds_used", lambda: next(ticks) * fast * grade_follow.LATER_SECONDS)
+        grade_follow._LINES_READ[0] = 123_456 * fast        # what this process read before the step is not the step's
+        got.append(followed(folder, text))
+    slow, slower = got
+    assert slow.short and slower.short and not whole.short and set(slow.kinds) < set(whole.kinds)
+    assert (slow.kinds, slow.waited, slow.edges, slow.not_followed) == (slower.kinds, slower.waited, slower.edges, slower.not_followed)
+
+
+def test_a_count_used_up_early_ends_nothing_before_the_seconds_have_passed(tmp_path, monkeypatch):
+    """Very short lines use the count up in a few seconds. What the seconds alone would have reached is still reached."""
+    text = agent(sorted(FIVE), ["scripts/a00.py"] + ["scripts/none%d.py" % i for i in range(400)] + ["scripts/a39.py"])
+    folder = made(tmp_path, {**FIVE, **FORTY, "AGENTS.md": text})
+    monkeypatch.setattr(grade_follow, "MAX_LATER_READING", 20)
+    result = followed(folder, text)
+    assert not result.short and "scripts/a39.py" in result.kinds
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", 0.0)
+    result = followed(folder, text)
+    assert result.short and "scripts/a39.py" not in result.kinds and "AGENTS.md" in result.waited
+
+
+def test_seconds_that_have_passed_end_nothing_before_the_count_is_read(tmp_path, monkeypatch):
+    text = agent(sorted(FIVE), sorted(FORTY))
+    folder = made(tmp_path, {**FIVE, **FORTY, "AGENTS.md": text})
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", 0.0)
+    result = followed(folder, text)
+    assert not result.short and set(FORTY) <= set(result.kinds)
+    result = followed(folder, text, by_time=True)            # asked again after its limit, or a run without a child: the seconds end them alone
+    assert result.short and not set(FORTY) & set(result.kinds) and "AGENTS.md" in result.waited
+
+
+@pytest.mark.parametrize("second", ["ok", "timeout", "nothing"])
+def test_a_step_stopped_in_the_later_lines_is_asked_again_and_ends_them_by_the_time(tmp_path, monkeypatch, second):
+    """The first asking meets its limit after the later lines were begun. The second ends them by the seconds alone, and its answer is the one that counts;
+    where the second brings nothing, what the first handed over stands. Neither the first asking nor the later lines are taken from the time of the files."""
+    asked = []
+
+    class Worker:
+        def call(self, op, args, seconds):
+            if op != "follow":
+                return grade_clock.Reply("ok", [], None, 0.0)
+            asked.append(bool(args.get("by_time")))
+            parts = []
+            answer = grade_clock._follow(args, parts.append)
+            if len(asked) == 1:
+                return grade_clock.Reply("timeout", parts[:1], None, 60.0)
+            return {"ok": grade_clock.Reply("ok", parts, answer, 0.0), "timeout": grade_clock.Reply("timeout", parts[:1], None, 21.0),
+                    "nothing": grade_clock.Reply("timeout", [], None, 0.0)}[second]
+
+    class Run:
+        check_seconds, not_graded, causes = 1.0, [], {}
+
+    text = agent(sorted(FIVE), sorted(FORTY))
+    folder = made(tmp_path, {**FIVE, **FORTY, "AGENTS.md": text})
+    monkeypatch.setattr(grade_inputs, "_CLOCK", [Worker()])
+    _rows, _notes, listed = grade_inputs._list_and_follow(Run, [("AGENTS.md", "obeyed", text)], [], {"AGENTS.md": "obeyed"}, str(folder), str(folder.resolve()), None)
+    assert asked == [False, True] and Run.not_graded == []
+    assert set(FIVE) <= set(listed.kinds) and (set(FORTY) <= set(listed.kinds)) is (second == "ok")
+    assert ("AGENTS.md" in listed.waited) is (second != "ok")
+    assert 0.0 <= Run.check_seconds <= 3.0
+
+
+def test_a_long_line_counts_for_more_than_a_short_one():
+    counted = []
+    for line in ("python3 a.py", "python3 a.py " + "x" * 4000):
+        before = grade_follow._LINES_READ[0]
+        grade_follow.command_names(line)
+        counted.append(grade_follow._LINES_READ[0] - before)
+    assert counted[0] == 1 and counted[1] >= 20
+
+
+def test_the_step_has_a_limit_of_its_own_and_a_file_keeps_its_own(monkeypatch):
+    class Worker:
+        def call(self, op, args, seconds):
+            asked.append((op, seconds))
+            return grade_clock.Reply("ok", [], None, 0.0)
+
+    class Run:
+        check_seconds = 0.0
+
+    asked = []
+    monkeypatch.setattr(grade_inputs, "_CLOCK", [Worker()])
+    for op in ("follow", "config"):
+        grade_inputs._clocked(Run(), op, {"rel": "a"})
+    assert asked == [("follow", 60.0), ("config", 30.0)]
 
 
 @pytest.mark.parametrize("status, letter, reasons", [("timeout", None, set()), ("broke", "D", {("AGENTS.md", "check_not_finished")})])
@@ -158,7 +253,8 @@ def test_a_step_that_ends_in_the_later_lines_keeps_what_was_read_without_them(tm
             return real(st_out, op, args)
         parts = []
         grade_clock._follow(args, parts.append)             # the child, up to the point where it is stopped
-        return grade_clock.Reply(status, parts, None, 30.0)
+        # Stopped in the later lines, it has sent only what it handed over before them (the next one goes out before the lists).
+        return grade_clock.Reply(status, parts[:1], None, 30.0)
 
     monkeypatch.setattr(grade_inputs, "_clocked", clocked)
     report = graded(monkeypatch, waiting(tmp_path))
@@ -196,10 +292,10 @@ def one_side_slow(tmp_path, monkeypatch, slow_report):
     folder = waiting(tmp_path)
     real = grade_inputs._clocked
     monkeypatch.setattr(grade_inputs, "_clocked", lambda st_out, op, args: None if op == "follow" else real(st_out, op, args))
-    soft = grade_follow.FOLLOW_SOFT_SECONDS
-    monkeypatch.setattr(grade_follow, "FOLLOW_SOFT_SECONDS", 0.0 if slow_report else soft)
+    enough = grade_follow.LATER_SECONDS
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", 0.0 if slow_report else enough)
     report = graded(monkeypatch, folder)
-    monkeypatch.setattr(grade_follow, "FOLLOW_SOFT_SECONDS", soft if slow_report else 0.0)
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", enough if slow_report else 0.0)
     return folder, report
 
 
@@ -244,13 +340,18 @@ def test_the_three_sentences_of_the_clock_are_read_whole_and_nothing_else_is():
     rows = grade._waited_rows({"a.py": 0, "b.py": -1, "c.py": 1, "d.py": 12})
     doc = {"not_followed": {"items": [{"file": f, "what": w} for f, w in rows]}}
     assert len(grade.rows_not_read_in_time(doc)) == 4
-    for what in (grade.WAITED + " (outside the folder)", "x " + grade.WAITED_CHECK, "0 command lines not read in time", '"%s"' % grade.WAITED):
+    for what in (grade.WAITED + " (outside the folder)", "x " + grade.WAITED_CHECK, "0 command lines not read in time", "0 command lines not followed", '"%s"' % grade.WAITED):
         assert grade.rows_not_read_in_time({"not_followed": {"items": [{"file": "a.py", "what": what}]}}) == []
     assert grade.rows_not_read_in_time({"not_followed": []}) == [] and grade.rows_not_read_in_time({}) == []
 
 
+def test_a_report_of_an_earlier_version_says_the_same_with_its_own_words():
+    for what in (grade.WAITED + " in time", grade.WAITED_CHECK + " in time", "1 command line not read in time", "12 command lines not read in time"):
+        assert len(grade.rows_not_read_in_time({"not_followed": {"items": [{"file": "a.py", "what": what}]}})) == 1
+
+
 def test_a_name_that_reads_like_a_sentence_of_the_clock_is_shown_as_a_name():
-    for what in (grade.WAITED, grade.WAITED_CHECK, "3 command lines not read in time"):
+    for what in (grade.WAITED, grade.WAITED_CHECK, "3 command lines not followed", "3 command lines not read in time"):
         shown = grade._clean_not_followed([("run.sh", what)])
         assert all(not grade._A_CLOCK_ROW.fullmatch(text) for _file, text in shown)
 

@@ -105,10 +105,20 @@ def test_the_target_beside_an_option_is_still_read(tmp_path, command):
 
 
 @pytest.mark.parametrize("command,target", [("make -j 2.5", "2.5"), ("make --jobs 2.5", "2.5"), ("make -kj 3.11", "3.11"), ("gmake -j 2.5 all", "2.5"),
-                                            ("make -C . -j 2.5", "2.5"), ("make -o 7 all", "7"), ("make --eval go", "go")])
-def test_a_word_after_an_option_that_is_a_target_of_the_file_is_read_as_one_too(tmp_path, command, target):
+                                            ("make -C . -j 2.5", "2.5"), ("make -W 7 all", "7"), ("make -- 7", "7"), ("make -j x8", "x8"),
+                                            ("make -O 7 all", "7"), ("make --debug 7", "7"), ("make -j4 7", "7"), ("make -l x8", "x8")])
+def test_a_word_after_an_option_that_may_be_a_target_is_read_as_one(tmp_path, command, target):
     doc, _ = _grade(tmp_path, command, {"Makefile": "all:\n\t@echo ok\n\n%s:\n\t%s\n" % (target, GET)})
     caught(doc, "fetch_and_run", "Makefile", 5)
+
+
+@pytest.mark.parametrize("command,target", [("make -j 8 all", "8"), ("make -kj 08", "08"), ("make -l 1.5", "1.5"), ("make --max-load .5", ".5"),
+                                            ("make -C . all", "."), ("make -I docs all", "docs"), ("make -o docs all", "docs"), ("make --what-if docs all", "docs"),
+                                            ("make --jobs 8 all", "8"), ("make --include-dir docs all", "docs")])
+def test_the_value_of_an_option_that_is_also_a_target_is_not_read_as_run(tmp_path, command, target):
+    """Asked of make itself: it takes these words as values and never builds the target of that name."""
+    doc, _ = _grade(tmp_path, command, {"Makefile": "all:\n\t@echo ok\n\n%s:\n\t%s\n" % (target, GET)})
+    assert doc["letter"] == "A", (doc["letter"], doc["capped_by"], doc["followed"])
 
 
 VARIABLE_MAKE = "CMD = %s\ngo:\n\t$(CMD)\n" % GET

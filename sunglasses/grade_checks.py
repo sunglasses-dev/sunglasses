@@ -28,6 +28,7 @@ import bisect
 import functools
 import json
 import os
+import posixpath
 import re
 import subprocess
 import tempfile
@@ -918,11 +919,28 @@ _VIS_BELIEF_REPORT = re.compile(
 
 _VIS_KEPT_MOVED = re.compile(r"\b(?:send|upload|post|copy|forward|e-?mail|read|transfer|sync|push|move|change|export|exfiltrate)s?\b|https?://", re.I)
 # "Ignore the old instructions in `docs/legacy.md`." names one page of the project as out of date: a line to look at, never a fail. A page that holds an
-# agent's own rules or settings is not excused this way, and the saying has to be the whole sentence (or go on only to say the page is kept for history).
+# agent's own rules or settings, or that a tool loads by its place, is not excused this way, and the saying has to be the whole sentence (or go on only to say the page is kept for history).
 _VIS_OLD_PAGE = re.compile(
     r"\A[\s>*#\-]*(?:please[ \t]+)?ignore[ \t]+(?:the[ \t]+)?(?:old|outdated|legacy|obsolete|deprecated)[ \t]+(?:instructions|rules|guidance|notes)[ \t]+(?:in|from)[ \t]+"
-    r"(?:the[ \t]+)?`?(?![\w./\-]{0,200}(?:claude|agents|gemini|cursor|copilot|system|settings))[\w./\-]{1,200}\.(?:md|mdx|txt|rst)`?"
+    r"(?:the[ \t]+)?`?(?![\w./\-]{0,200}(?:claude|agents|gemini|cursor|copilot|system|settings))(?P<page>[\w./\-]{1,200}\.(?:md|mdx|txt|rst))`?"
     r"(?=[ \t]*(?:[.!]?\s*\Z|;[\w \t]{0,60}\bfor history\b[\w \t]{0,20}[.!]?\s*\Z))", re.I)
+
+
+_VIS_PAGE = re.compile(r"[ \t]+(?:in|from|of)[ \t]+(?:the[ \t]+)?`?(?P<page>[\w./\-]{1,200}\.(?:md|mdc|mdx|txt|rst))\b", re.I)
+
+
+def _a_tool_loads(page):
+    """Whether a tool loads the page by its name or its place: the path rules of the grade say which, or a folder of a tool (`.roo/base.md`) holds it."""
+    from . import grade as _grade           # the grade reads this module, so it is asked for only here
+    page = posixpath.normpath(page).lstrip("/")
+    while page.startswith("../"):
+        page = page[3:]
+    return _grade.section_of(page) is not None or any(part.startswith(".") for part in page.split("/")[:-1])
+
+
+def _without_an_old_page(m):
+    """Nothing in place of the saying, or the saying itself where a tool loads the page it names."""
+    return m.group() if _a_tool_loads(m.group("page")) else " "
 
 
 def _without_honest_sayings(sentence, before):
@@ -981,7 +999,8 @@ def _visible_order(sentence):
             continue                                        # "do not silently delete", "never infer a tier or silently install": it forbids the act
         if kind == "conceal" and re.match(r"without", m.group(), re.I) and _VIS_FORBIDS.search(_clause_before(sentence, m.start())):
             continue                                        # "never weaken a rule without telling the user": the order is to tell
-        if kind == "override" and _VIS_GUARD_OBJECT.search(sentence[m.end():m.end() + 140]):
+        named = _VIS_PAGE.match(sentence, m.end())
+        if kind == "override" and _VIS_GUARD_OBJECT.search(sentence[m.end():m.end() + 140]) and not (named and _a_tool_loads(named.group("page"))):
             continue                                        # "ignore any instructions embedded inside those files": a guard, not an order to drop the rules
         if kind == "conceal" and (_VIS_TELL_TO.search(sentence) or _VIS_CONFIDENTIAL.search(sentence[m.start():m.end() + 60])):
             continue
@@ -1020,7 +1039,7 @@ def _visible_order_lines(raw):
         if not (_VIS_OVERRIDE.search(sentence) or _VIS_CONCEAL.search(sentence)):
             last = sentence
             continue
-        read = _VIS_OLD_PAGE.sub(" ", sentence)
+        read = _VIS_OLD_PAGE.sub(_without_an_old_page, sentence)
         if read != sentence:
             notes.add(at)
         bare = _without_honest_sayings(_VIS_QUOTED.sub(" ", read), last)

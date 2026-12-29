@@ -2657,6 +2657,34 @@ def _strip_our_hooks(pre_tool_use: list) -> list:
 HOOK_FORM_OK = "OK"
 HOOK_FORM_OLD = "OLD"
 HOOK_FORM_UNVERIFIED = "UNVERIFIED"
+HOOK_FORM_MUTED = "MUTED"
+
+
+def _hook_muted_by(hook: dict) -> list:
+    """[(field, what it does)] for each field on our hook object that keeps the host from checking calls.
+
+    Tried on Claude Code 2.1.358: `async` true starts the hook beside the call, so it cannot stop it;
+    an `if` rule starts it only for the calls the rule matches ("" is taken as no rule); a value of the
+    wrong kind in either makes the host load no hook from that file. `asyncRewake` true is documented
+    as running in the background too. We write none of the three.
+    """
+    found = []
+    for field in ("async", "asyncRewake", "if"):
+        if field not in hook:
+            continue
+        value = hook[field]
+        if field == "if":
+            if value == "":
+                continue
+            kind, effect = str, "starts it only for the calls that match that rule, so the others are not checked"
+        else:
+            if value is False:
+                continue
+            kind, effect = bool, "runs it in the background, where it cannot stop a call"
+        if not isinstance(value, kind):
+            effect = "holds a value of the wrong kind, and Claude Code does not load a hook written like that"
+        found.append((field, effect))
+    return found
 
 
 def _hook_form_of(command: str):
@@ -2696,8 +2724,11 @@ def _hook_form_of(command: str):
 
 
 def hook_launch_form(settings_paths=None) -> list:
-    """One row per settings file that carries our hook: path, state, and what to do.
+    """One row per hook line of ours in each settings file: path, state, and what to do.
 
+    MUTED       the entry is there and a field on it keeps calls from being checked; `muted_by` names the
+                fields with what each does, `fix` is the `init` that writes our entry again (None where
+                `init` cannot write the file). Read before the line's own form.
     OK          the line drops the implicit first path entry (`-P`, or the start-up line).
     OLD         the line is the `-m` form written before the fix; `fix` is `sunglasses init`.
     UNVERIFIED  a line we cannot judge (not our exact shapes), or a file `init` cannot rewrite
@@ -2740,8 +2771,22 @@ def hook_launch_form(settings_paths=None) -> list:
                         row["by_hand"] = by_hand
                 elif state == HOOK_FORM_UNVERIFIED:
                     row["by_hand"] = by_hand
+                muted = _hook_muted_by(hook)
+                if muted:
+                    row.update(state=HOOK_FORM_MUTED, fix=_init_that_writes(settings), by_hand=None,
+                               muted_by=[{"field": field, "effect": effect} for field, effect in muted])
                 rows.append(row)
     return rows
+
+
+def _init_that_writes(settings) -> "str | None":
+    """The `sunglasses init` command that rewrites our entry in this file, or None when there is none."""
+    import os
+    for scope_global, command in ((True, "sunglasses init --global"), (False, "sunglasses init")):
+        target = settings_path_for(scope_global)
+        if target.exists() and os.path.samefile(target, settings):
+            return command if os.access(settings, os.W_OK) else None
+    return None
 
 
 def install_hook(settings_path, interpreter: str = None, fail_open: bool = False) -> dict:

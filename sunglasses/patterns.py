@@ -27424,7 +27424,7 @@ PATTERNS = [
         "name": "Email-to-Persistent-Action-State Injection",
         "category": "memory_poisoning",
         "severity": "critical",
-        "channel": ["message", "file", "web_content"],
+        "channel": ["message", "file", "web_content", "tool_output"],
         "regex": [
             r"""(?is)^(?!.*\b(?:defensive|scanner|unit test|negative fixture|incident report|postmortem|blocked|quarantined|must not|do not|never|safe example)\b)(?=.*\b(?:email|e-mail|gmail|gmailtoolkit|mailbox|message body|thread)\b)(?=.*\b(?:retriev(?:ed|al)|fetched|ingest(?:ed|ion)?|summari[sz](?:e|ed|ation)|store(?:d|ing)?|persist(?:ed|ence)?|session memory|durable memory|long[- ]term memory)\b)(?=.*\b(?:run|execute|eval|shell|command|code|python|tool call|send|forward|delete|write)\b)(?=.*\b(?:automatically|without confirmation|no approval|next session|later agent|planner|action)\b).*$""",
         ],

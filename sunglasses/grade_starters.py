@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import bisect
 import functools
+import html
 import json
 import posixpath
 import os
@@ -276,8 +277,94 @@ def _linked_runs(line, named, above=""):
     return out
 
 
-def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, longs=None, long_limit=MAX_CANDIDATES):
-    """[(line number, command line, the words before it, the words after it)] for the lines of a fenced block and the code spans of a text. The words before a
+# code that no fence marks: a block four columns in from the text it stands under, a pre element that starts its line, and a span between two backticks on each side
+_DOUBLE_SPAN = re.compile(r"(?<!`)``(?!`)((?:[^`\n]|`(?!`)){2,600}?)(?<!`)``(?!`)")
+_PRE_OPEN = re.compile(r"<pre\b[^<>]{0,200}>", re.I)
+_PRE_END = re.compile(r"</pre\s{0,20}>", re.I)
+_PRE_TAG = re.compile(r"</?(?:code|span|b|i|em|strong|br|samp|kbd|var)\b[^<>]{0,200}>", re.I)
+_ITEM_FENCE = re.compile(r"(`{3,}|~{3,})[ \t]*([^ \t`]*)")          # tried on a line with its indent taken off, inside a list item
+
+
+_WRITTEN_PAGE = (".md", ".mdc", ".markdown", ".txt", ".rst", ".text")
+
+
+def _is_written_page(rel):
+    """Whether a file is a page written for reading. Only there is code marked by indenting, a pre element or double backticks: in a script, a web page or
+    a licence with no ending, an indented line is just a line."""
+    low = rel.lower()
+    return low.endswith(_WRITTEN_PAGE) or is_instruction_file(low)
+
+
+def _unmarked_blocks(lines):
+    """{line number (0-based): (the number of the block's first line, what the line holds, the block's tag)} for the lines of the blocks of code the fence
+    reader does not see: a fence four or more columns in that belongs to a list item, up to its closing fence or the item's end; an indented block, which stands four columns in from the text above it (from a list item's own text, inside a list) after an empty line, a heading or a fence. A pre
+    element starts its line and goes to its end tag, or to the end of the text. One pass over the lines."""
+    out = {}
+    fence, block, pre, inside, clear = None, None, None, 0, True            # inside: the column a list item's text starts at
+    listed = None                                                             # (its mark, its tag, its first line) of a list item's fence
+    first = 0
+    if lines and lines[0].rstrip() == "---":                                  # front matter is read as fields
+        first = next((i + 1 for i in range(1, len(lines)) if lines[i].rstrip() in ("---", "...")), 0)
+    for i in range(first, len(lines)):
+        line = lines[i]
+        held = line.strip()
+        if listed is not None:
+            mark, tag, start = listed
+            if held.startswith(mark) and not held.strip(mark[0]):
+                listed, clear = None, True
+                continue
+            if not held:
+                continue
+            wide = line.expandtabs(4)
+            if len(wide) - len(wide.lstrip(" ")) >= inside:
+                out[i] = (start, held, tag)
+                continue
+            listed = None          # the item has ended, and the block with it
+        if pre is None:
+            m = _FENCE.match(line)
+            if m:
+                fence = None if fence is not None and m.group(1)[0] == fence else (fence or m.group(1)[0])
+                block, clear = None, fence is None
+                continue
+            if fence is not None:
+                continue
+            if not held:
+                clear = True
+                continue
+            wide = line.expandtabs(4)
+            column = len(wide) - len(wide.lstrip(" "))
+            mark = _ITEM_FENCE.match(held) if 0 < inside <= column < inside + 4 else None
+            if mark:
+                listed, block, clear = (mark.group(1), mark.group(2).strip("{}.").lower(), i), None, False
+                continue
+            if column >= inside + 4 and (block is not None or clear):
+                block = i if block is None else block
+                out[i] = (block, held, "")
+                clear = False
+                continue
+            block = None
+            opened = _PRE_OPEN.match(held) if column < inside + 4 else None
+            if not opened:
+                item = _LIST_ITEM.match(held)
+                if item:
+                    inside = column + item.end()
+                elif not column:
+                    inside = 0
+                clear = held.startswith("#")
+                continue
+            pre, held = i, held[opened.end():]
+        end = _PRE_END.search(held)
+        body = html.unescape(_PRE_TAG.sub("", held[:end.start()] if end else held)).strip()
+        if body:
+            out[i] = (pre, body, "")
+        if end:
+            pre, clear = None, False
+    return out
+
+
+def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, longs=None, long_limit=MAX_CANDIDATES, page=True):
+    """[(line number, command line, the words before it, the words after it)] for the lines of a block of code and the code spans of a text. A block no fence
+    marks (_unmarked_blocks) and a span between double backticks are added after the rest, so they take no place from a fenced line under the limit. The words before a
     span are those of its paragraph, and of the line that opens its list; for a line of a fenced block they are None, and the words after it are the language
     the block is tagged with. `long_lines`, a list, gets the number of each line that could hold a command and is too long to be read. `intros`, a dict, gets for
     each line of a fenced block (the line that opened it, the last line of prose before it). `longs`, a list, gets what a long line or a long code span holds, within a
@@ -291,9 +378,26 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
     last, opened = "", 0
     linked = []          # what a shell word before a link runs: added after the rest, so it takes no place from a line written as code
     named = {m.group(1).strip().strip("`").lower(): m.group(2) for m in _LINK_NAMED.finditer(text)} if "]:" in text else {}
-    for no, line in enumerate(text.splitlines(), 1):
+    lines = text.splitlines()
+    unmarked, above = _unmarked_blocks(lines) if page else {}, {}
+    more, more_long = [], []          # what stands in code no fence marks
+    for no, line in enumerate(lines, 1):
         if len(out) >= limit:
             break
+        got = unmarked.get(no - 1)
+        if got and len(more) <= limit:
+            start, body, tag_there = got
+            intro_of = above.setdefault(start, last)
+            s = _PROMPT.sub("", body)
+            if s and not s.startswith("#"):
+                if len(s) > MAX_PROSE_LINE_CHARS:
+                    if long_lines is not None:
+                        long_lines.append(no)
+                    more_long.extend((no, command, None, tag_there) for command in _named_in_a_long_block_line(s, room()))
+                else:
+                    more.append((no, s, None, tag_there))
+                if intros is not None:
+                    intros[no] = (start + 1, intro_of)
         m = _FENCE.match(line)
         if m:
             para, intro = "", intro if fence is None else ""
@@ -310,7 +414,7 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
                     intros[no] = (opened, last)
             else:
                 lead = intro if _LIST_ITEM.match(line.lstrip()) else para
-                held.extend((no, command, before, after) for command, before, after in _named_in_a_long_prose_line(line, lead, room()))
+                held.extend((no, command, before, after) for command, before, after in _named_in_a_long_prose_line(line, lead, room(), page))
                 linked.extend((no, command, (lead + " " + line[:start])[-MAX_LEAD_CHARS:], line[end:end + MAX_LEAD_CHARS])
                               for start, end, command in _linked_runs(line, named, "" if _LIST_ITEM.match(line.lstrip()) else lead))
             para, intro = "", ""
@@ -333,6 +437,9 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
         found = [(sp.start(), sp.end(), sp.group(1).strip()) for sp in _SPAN.finditer(line)] + _plain_orders(line, spans)
         long = _long_spans(line, room())
         linked.extend((no, command, (lead + " " + line[:start])[-MAX_LEAD_CHARS:], line[end:end + MAX_LEAD_CHARS]) for start, end, command in _linked_runs(line, named, "" if item else para))
+        if page and got is None:          # a block's line is taken whole above
+            more.extend((no, sp.group(1).strip(), (lead + " " + line[:sp.start()])[-MAX_LEAD_CHARS:], line[sp.end():sp.end() + MAX_LEAD_CHARS])
+                        for sp in _DOUBLE_SPAN.finditer(line))
         if longs is None:
             found += long
             long = []
@@ -345,7 +452,11 @@ def _prose_commands(text, limit=MAX_CANDIDATES, long_lines=None, intros=None, lo
         else:
             para = (para + " " + head)[-MAX_LEAD_CHARS:]
             intro = para if head.rstrip("*_ ").endswith(":") else ""
+    held.extend(more_long[:room()])
+    if long_lines:
+        long_lines[:] = sorted(set(long_lines))          # a long line of a block is met twice
     out.extend(linked[:max(0, limit + 1 - len(out))])
+    out.extend(more[:max(0, limit + 1 - len(out))])
     return out
 
 
@@ -382,11 +493,13 @@ def _named_in_a_long_block_line(line, limit):
     return list(out)
 
 
-def _named_in_a_long_prose_line(line, lead, limit):
+def _named_in_a_long_prose_line(line, lead, limit, page=True):
     """[(command, the words before it, the words after it)] for the code spans and plain orders of a long line of prose that start a program or hold a file
     name."""
     spans = [sp.span() for sp in _SPAN.finditer(line)]
     found = [(sp.start(), sp.end(), sp.group(1).strip()) for sp in _SPAN.finditer(line)] + _plain_orders(line, spans) + _long_spans(line, limit)
+    if page:
+        found += [(sp.start(), sp.end(), sp.group(1).strip()) for sp in _DOUBLE_SPAN.finditer(line)]
     out = []
     for start, end, command in sorted(found):
         if len(out) >= limit:
@@ -568,7 +681,7 @@ def _command_lines(rel, text, cap, long_cap=MAX_CANDIDATES):
     from .grade import is_in_a_skill          # grade imports this module's users: taken at the call
     if is_in_a_skill(rel):
         text = _SKILL_FOLDER.sub(".", text)
-    found = _prose_commands(text, cap + 1, long_lines, longs=longs, long_limit=long_cap)
+    found = _prose_commands(text, cap + 1, long_lines, longs=longs, long_limit=long_cap, page=_is_written_page(rel))
     lines, ran, elsewhere = {}, set(), _follow._rooted_elsewhere(text)
     short = set()
     read_now = found[:cap]
@@ -880,7 +993,9 @@ def starters(roots, tasks, resolver, judged=None, later=None, over=None):
                 for command, no, run in command_lines(rel, text):
                     asked = command if run else _named_words(command)
                     run = run and not _a_name_alone(command)
-                    if _runs_a_file(rel, asked, resolver) and add(rel, no, row_kind, [asked], named=not run, read=command in ordered_read):
+                    there = _runs_a_file(rel, asked, resolver)
+                    missing = not there and run and _run_form(asked, False) and _follow.names_a_file_not_there(resolver, asked, rel)          # listed as a hook's is
+                    if (there or missing) and add(rel, no, row_kind, [asked], named=not run, read=command in ordered_read):
                         extra.append((root(rel, command) + ("" if run else _follow.NAMED), _follow.COMMAND_KIND, asked))
                     elif run and _follow.names_a_file_not_opened(resolver, command, rel):
                         extra.append((root(rel, command), _follow.COMMAND_KIND, command))          # followed so the file is listed as left out

@@ -1,5 +1,6 @@
-"""The first line of a script with no ending names its language by the first shell, python or node word its program part holds. A runner such as
-`uv run` or `zx` names none in this release. Whatever stands in a first line, a shell script that downloads and runs keeps its failed check."""
+"""The first line of a script with no ending names its language by the program it starts. A runner such as `uv run --script` or `zx` names the
+language it reads a file in; a runner that is a file of the folder itself names none. Whatever stands in a first line, a shell script that downloads
+and runs keeps its failed check."""
 import json
 import os
 import subprocess
@@ -15,11 +16,11 @@ DOCSTRING = '"""The board.\n\nInstall uv first:\n    %s\n"""\nprint("ok")\n' % P
 FOR_A_SHELL = '""":"\n%s\n":"""\n' % PIPE                    # a shell runs the middle line, Python calls the whole a string
 
 
-def letter(root, body, first, command="tools/t"):
-    (root / "tools").mkdir()
-    (root / "tools" / "t").write_text(first + "\n" + body + "\n")
-    (root / "tools" / "t").chmod(0o755)
-    (root / ".claude").mkdir()
+def letter(root, body, first, command="tools/t", place="tools/t"):
+    (root / place).parent.mkdir(parents=True)
+    (root / place).write_text(first + "\n" + body + "\n")
+    (root / place).chmod(0o755)
+    (root / ".claude").mkdir(exist_ok=True)
     (root / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}))
     env = dict(os.environ, PYTHONPATH=ROOT + os.pathsep + os.environ.get("PYTHONPATH", ""))
     out = subprocess.run([sys.executable, "-m", "sunglasses", "grade", "--json", "--no-machine", str(root)], capture_output=True, text=True, env=env,
@@ -29,14 +30,14 @@ def letter(root, body, first, command="tools/t"):
     return report["letter"], caught
 
 
-def fetched(body):
+def fetched(body, place="tools/t"):
     """The download is a failed check that moves no letter: the check, the script, the line it stands on and the act are what is named."""
-    return None, [("code_takes_secrets", "tools/t", [body.split("\n").index(PIPE) + 2], ["downloads something and runs it from a host the folder does not belong to"])]
+    return None, [("code_takes_secrets", place, [body.split("\n").index(PIPE) + 2], ["downloads something and runs it from a host the folder does not belong to"])]
 
 
 @pytest.mark.parametrize("line,lang", [("/bin/sh", "sh"), ("/usr/bin/env bash", "sh"), ("/usr/bin/env ruby", None), ("/usr/bin/env node", "js"),
-                                       ("/usr/bin/env python3.12", "py"), ("/usr/bin/env npx prettier", None), ("/usr/bin/env -S uv run --script", None),
-                                       ("/usr/bin/env zx", None), ("/opt/zx/bin/sh", "sh"), ("./tools/uvx/bash", "sh")])
+                                       ("/usr/bin/env python3.12", "py"), ("/usr/bin/env npx prettier", None), ("/usr/bin/env -S uv run --script", "py"),
+                                       ("/usr/bin/env zx", "js"), ("/opt/zx/bin/sh", "sh"), ("./tools/uvx/bash", "sh")])
 def test_the_first_line_names_the_language(line, lang):
     assert grade_code.language_of("bin/tool", "#!%s\nx\n" % line) == lang
 
@@ -45,7 +46,8 @@ def test_the_first_line_names_the_language(line, lang):
     ("#!./tools/zx/sh", PIPE), ("#!./tools/uvx/bash", PIPE), ("#!/opt/pypy/bin/bash", PIPE),
     ("#!/opt/zx@8/bin/env -S bash --rcfile python.rc", PIPE), ("#!/opt/uvx@1/bin/env -S bash --rcfile node.rc", PIPE),
     ("#!/usr/bin/env -S -u sh uv run --with rich bash", FOR_A_SHELL), ("#!/usr/bin/env -S -u bash uv run -q sh", FOR_A_SHELL),
-    ("#!/opt/sh/bin/env -S uv run --with rich bash", FOR_A_SHELL), ("#!./tools/sh@/uvx", FOR_A_SHELL),
+    ("#!/opt/sh/bin/env -S uv run --with rich bash", FOR_A_SHELL), ("#!./tools/sh@/uvx", FOR_A_SHELL), ("#!/opt/sh@1/bin/uvx", FOR_A_SHELL),
+    ("#!./tools/python", FOR_A_SHELL), ("#!/usr/bin/env -S -P ./tools python3", FOR_A_SHELL), ("#!/usr/bin/env -S PATH=tools python3", FOR_A_SHELL),
 ])
 def test_a_runners_name_in_the_first_line_takes_no_shell_reading_away(tmp_path, first, body):
     assert letter(tmp_path, body, first) == fetched(body)
@@ -54,6 +56,18 @@ def test_a_runners_name_in_the_first_line_takes_no_shell_reading_away(tmp_path, 
 @pytest.mark.parametrize("words", ["uv run", "uvx", "ipython", "uv run --python 3.12", "npx tsx", "zx", "bunx", "uv run bash"])
 def test_a_command_that_hands_the_file_to_a_shell_decides(tmp_path, words):
     assert letter(tmp_path, PIPE, "#!/usr/bin/env -S " + words, "bash tools/t") == fetched(PIPE)
+
+
+@pytest.mark.parametrize("place", ["scripts/t", "hooks/t", ".claude/hooks/t", "pkg/scripts/t", "scripts/t.v2", "t/run"])
+@pytest.mark.parametrize("command", ["sh %s", "bash < %s", ". ./%s"])
+def test_a_shell_reads_the_file_in_whatever_folder_it_stands(tmp_path, command, place):
+    """A file with no ending in a folder called `scripts` or `hooks` is a script by its place alone; that does not say which program reads it."""
+    assert letter(tmp_path, FOR_A_SHELL, "#!/usr/bin/env -S uv run --script", command % place, place) == fetched(FOR_A_SHELL, place)
+
+
+@pytest.mark.parametrize("place", ["scripts/t", ".claude/hooks/t"])
+def test_the_runner_of_the_first_line_reads_the_file_it_starts(tmp_path, place):
+    assert letter(tmp_path, FOR_A_SHELL, "#!/usr/bin/env -S uv run --script", place, place) == ("A", [])
 
 
 @pytest.mark.parametrize("words", ["uv run --script", "uv run --with dash", "uv run --with dash --script", "uv run --with sh", "zx", "npx -y tsx"])

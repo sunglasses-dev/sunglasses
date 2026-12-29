@@ -3711,6 +3711,7 @@ def cmd_receipts(args):
         # it. A firewall that is quietly off is worse than no firewall, so the place a
         # user goes to read the audit trail is where it has to be said.
         _warn_if_hook_interpreter_missing()
+        _warn_if_hook_muted()
 
         # The pretty printer skips a line it cannot parse, which is right for a
         # human scrolling their history. Verify mode inherited that skip and then
@@ -3989,6 +3990,8 @@ def cmd_init(args):
 
     print(f"  {GREEN}{BOLD}Firewall installed{RESET} {DIM}-> {path}{RESET}")
     print(f"  {DIM}{command}{RESET}")
+    # The entry just written is whole. Another settings file the agent reads can still hold a muted one.
+    _warn_if_hook_muted()
     if fail_open:
         print(f"  {DIM}Failure policy: Claude Code's default. A hook that fails opens "
               f"(the tool call goes ahead).{RESET}")
@@ -5358,7 +5361,7 @@ def _grade_help():
     from . import grade_checks as _gc
     names = ", ".join(name.lower() for _key, name in _gc.enabled_checks()) or "none"
     from . import grade_clock as _clock
-    time_line = (f"\n\nTime: each read of a file by the checks has {_clock.FILE_SECONDS:g} seconds of processor time, and one run spends at most {_clock.RUN_SECONDS:g} seconds of it on those reads "
+    time_line = (f"\n\nTime: each read of a file by the checks has {_clock.FILE_SECONDS:g} seconds of processor time, the list of what starts a run with the following of its names has {_clock.FOLLOW_SECONDS:g}, and one run spends at most {_clock.RUN_SECONDS:g} seconds of it on those reads "
                  f"together; a script that two checks read can take up to {2 * _clock.FILE_SECONDS:g} seconds, and the run's {_clock.RUN_SECONDS:g} seconds cover it. "
                  f"The walk of the folder, the first reading of each file from disk and the scan are not counted, so a run can take longer than {_clock.RUN_SECONDS:g} seconds "
                  f"by the clock; a file opened because a name leads to it is read inside the child's call and is counted. "
@@ -6590,10 +6593,42 @@ def _print_hook_launch(rows):
             print(f"      {DIM}a file named like a Python module (json.py) in the folder your agent runs in "
                   f"can run before the firewall.{RESET}")
             print(f"      {CYAN}Fix: sunglasses init{RESET} {DIM}(rewrites the hook line){RESET}")
+        elif row["state"] == "MUTED":
+            _print_muted_hook(row)
         else:
             print(f"    {YELLOW}UNVERIFIED{RESET}  {path}")
             print(f"      {DIM}could not judge or rewrite this line; put this in it by hand:{RESET}")
             print(f"      {row['by_hand']}")
+    print()
+
+
+def _print_muted_hook(row):
+    """One entry of our hook that is there and does not check: each field, and what puts it right."""
+    path = _where(row["path"])
+    print(f"    {RED}MUTED{RESET}       {path}")
+    for item in row["muted_by"]:
+        print(f"      {DIM}our hook is in this file and does not check as written: `{item['field']}` {item['effect']}.{RESET}")
+    names = " and ".join(f"`{item['field']}`" for item in row["muted_by"])
+    by_hand = f"delete {names} from the Sunglasses hook in {path}"
+    if row["fix"]:
+        print(f"      {CYAN}Fix: {by_hand}{RESET} {DIM}(or run `{row['fix']}`, which writes our entry again and "
+              f"keeps a backup of the file){RESET}")
+    else:
+        print(f"      {CYAN}Fix: {by_hand}{RESET}")
+
+
+def _warn_if_hook_muted():
+    """Say so where our hook is in a settings file and a field on it keeps calls from being checked."""
+    try:
+        from . import firewall as _fw
+        rows = [row for row in _fw.hook_launch_form() if row["state"] == _fw.HOOK_FORM_MUTED]
+    except Exception:
+        return
+    if not rows:
+        return
+    print(f"\n  {RED}{BOLD}A FIREWALL HOOK ENTRY IS MUTED{RESET}")
+    for row in rows:
+        _print_muted_hook(row)
     print()
 
 
