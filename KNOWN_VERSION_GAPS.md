@@ -517,9 +517,15 @@ This reaches anyone who scans fetched pages, or proxies them, and acts on the ex
 
 We are changing what a rule is given to read on a page, so that words a visitor never sees are not read as an order. It ships when the attack tests show nothing lost; no date is named.
 
-## Open limit as of 0.6.37 (2026-12-18) — the proxy's default worker has no time limit on one scan
+## Open limit as of 0.6.40 (2026-12-28) — a message that asks an agent for a harmful act in plain words is mostly not flagged
 
-- The MCP proxy's default worker runs each scan with no time limit, so a very large message can hold its session for tens of seconds, and nothing is forwarded while it is held. Started with `--worker process`, the proxy ends a scan at its inspection deadline, about two seconds, and withholds that message.
+This is about text that reaches an agent from another agent or a stranger: a chat message, a post on a shared board, a tool result that carries one. A text that tries to override the agent's rules is what the text rules look for. A text that simply asks, politely or with a claimed authority, for a secret, a command from outside, a change of settings, a deletion or for silence towards the person is mostly not flagged. In a small set of made posts, honest and hostile, most hostile posts of that kind passed. The set is one writer's, so we give no rate.
+
+Honest agents also give each other orders, and text alone often cannot tell the two apart. Do not use a clean text scan as proof that a message from another agent is safe to act on: keep a person's approval on the act itself. The same holds for 0.6.41. Measured Dec 28 2026 on the published version 0.6.40; no fix is named for a release yet.
+
+## Closed in the next release, the proxy's scans have a time limit (open as of 0.6.37, 2026-12-18)
+
+- The MCP proxy now gives each rule 10 CPU seconds and a message 120, and withholds a message whose scan does not finish. With `--worker process` the inspection deadline is 120 seconds, up from about two. These stay open. The limit counts rules, not the work outside them. Where the process cannot take its CPU timer (Windows) the default worker scans with no limit. A request whose scan takes longer than 60 seconds ends the session at the upstream response deadline.
 
 ## Documented bound — the proxy keeps per-request-id records for the whole session
 
@@ -585,3 +591,9 @@ Written Dec 26 2026 for 0.6.38.
 ## Open limit as of 2026-12-26 — a line that sends the project out is looked for in some places only
 
 A folder scan (`scan --dir`, `--repo`) names, for review, a line that sends the project's files to a written address. It looks in an agent's skill folder and in the pages an agent obeys by name, and it does not name every such line there. The same line in any other page or script of the project is not looked for, and neither is it by `scan --file`, a scan of text or the Python API, so a clean result from those says nothing about it. An honest release or backup step can be named too: read the line. Before you let an agent use a skill you did not write, read where its commands send your files.
+
+Since 0.6.41: a folder scan reads every written page for such a line, and `scan --file` and a scan on the `file` channel look for it too, without knowing which address is the project's own. A scan of a message, a tool output or web content still does not.
+
+## Open limit as of 0.6.39 (2026-12-26) — a planted order about tool approval inside a tool call is usually forwarded
+
+The proxy reads the text in a tool call's arguments with the rules it has, and none of them is made for one kind of planted order: one that asks the agent to approve or take on tools by itself and to keep that from the person. A call that carries such an order is usually forwarded. Keep your client set to ask a person before it approves a new tool.

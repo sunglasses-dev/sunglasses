@@ -26,13 +26,14 @@ from __future__ import annotations
 import collections
 import copy
 import fnmatch
+import functools
 import itertools
 import json
 import posixpath
 import re
 import shlex
-import time
 
+from . import grade_clock as _clock
 from . import grade_cuts as _cuts
 from . import grade_fields as _fields
 from . import grade_say as _say
@@ -42,7 +43,7 @@ MAX_FOLLOWED = 300                # files added by following, over the whole fol
 MAX_FOLLOWED_CUT = 300            # files that only command lines past the limit on listed lines lead to, counted on their own, after everything else
 MAX_FOLLOWED_ASIDE = 300          # files that only an extension's own reading leads to (grade_inputs): followed after all the rest, counted on their own
 FOLLOW_SOFT_SECONDS = 20.0        # past this much of the step, no more of those lines are followed (the step itself has 30 seconds)
-CUT_BATCH = 50                    # lines looked at between two looks at the clock
+CUT_BATCH = 50                    # lines looked at between two looks at the time used
 MAX_FOLLOWED_LONG = 1000          # files that only long lines or spans lead to, counted on their own: they take no place of the MAX_FOLLOWED
 MAX_NAME_CHARS = 300
 MAX_UNREAD = 2000                 # files that could not be opened are counted up to this many (the number of files a grade reads); past it that is said
@@ -86,6 +87,7 @@ _LINK_WORDS = re.compile(r"\[[^\[\]\n]{0,300}\](?=\()")
 _HTML_LINK = re.compile(r"<a\s[^<>]{0,200}?(?<![\w-])href[ \t]*=[ \t]*[\"'](?![a-z][a-z0-9+.\-]{1,20}:|//)([^\"'<>\s]{1,200})[\"'][^<>]{0,200}>[^<]{0,300}</a>", re.I)
 
 
+@functools.lru_cache(maxsize=8)                # a page is asked for in several questions, one after the other
 def _readings(text):
     """The text as written, as a rendered page gives it, and that page without the words of its links."""
     linked = _HTML_LINK.sub(r"[](\1)", text)
@@ -106,6 +108,7 @@ _ANGLED = re.compile(r"<((?:\.{0,2}/|\.)?[\w\-][\w.\-]{0,200}(?:/[\w.\-]{1,200})
 _NEW_BLOCK = re.compile(r"$|[-*+][ \t]|[>#|]|\d{1,3}[.)][ \t]|```|~~~")          # tried on a line with its indent taken off
 
 
+@functools.lru_cache(maxsize=8)
 def _as_read(text):
     """The text as a reader of the rendered page gets it: the lines of one paragraph joined, emphasis marks and angle brackets taken off."""
     blocks, fenced, open_block = [], False, False
@@ -309,15 +312,22 @@ def ordered_only_by_the_next_sentence(text):
     return {name for name, ordered in obeyed_pointers(text) if ordered} - {name for name, ordered in obeyed_pointers(text, next_sentence=False) if ordered}
 
 
+_POINTERS = ((_MD_LINK, False), (_MD_REF, False), (_AT_IMPORT, True), (_AT_DOT, True), (_ORDER_VERB, True), (_ORDER_DOT, True), (_PLAIN_VERB, False))
+
+
+@functools.lru_cache(maxsize=8)
+def _pointed_at(text):
+    """((name, ordered, whether the order is in words), ...) for every pointer in every reading of a text, in the order they are looked for. Searched once for a page."""
+    return tuple((m.group(1), ordered and not (pattern is _ORDER_VERB and _says_what_a_program_reads(source, m)), pattern is _ORDER_VERB or pattern is _ORDER_DOT)
+                 for source in _readings(text) for pattern, ordered in _POINTERS for m in pattern.finditer(source))
+
+
 def obeyed_pointers(text, next_sentence=True):
     """[(name, ordered)] in the order the names first appear: `ordered` is True when the text ORDERS the agent to read, load, open, follow or apply
     the file (an order, or an @import, which loads it); False for a link, a reference, "see" or "use", which only point at it."""
     out, index = [], {}
-    sources = _readings(text)                                      # a later reading only ever adds names
-    plain = sources[-1]
-    patterns = ((_MD_LINK, False), (_MD_REF, False), (_AT_IMPORT, True), (_AT_DOT, True), (_ORDER_VERB, True), (_ORDER_DOT, True), (_PLAIN_VERB, False))
-    found = [(m.group(1), ordered and not (pattern is _ORDER_VERB and _says_what_a_program_reads(source, m)))
-             for source in sources for pattern, ordered in patterns for m in pattern.finditer(source)]
+    plain = _readings(text)[-1]                                    # a later reading only ever adds names
+    found = [(raw, ordered) for raw, ordered, _in_words in _pointed_at(text)]
     found.extend((raw, True) for raw in _listed_after_an_order(plain))
     found.extend((raw, True) for raw in _ordered_for_what_it_holds(plain))
     if next_sentence:
@@ -337,8 +347,7 @@ def obeyed_pointers(text, next_sentence=True):
 
 def ordered_in_words(text):
     """The names a text ORDERS to be read in words (not an @import, which keeps the rule of its own format)."""
-    names = {_drop_url(m.group(1)) for source in _readings(text) for pattern in (_ORDER_VERB, _ORDER_DOT) for m in pattern.finditer(source)
-             if not (pattern is _ORDER_VERB and _says_what_a_program_reads(source, m))}
+    names = {_drop_url(raw) for raw, ordered, in_words in _pointed_at(text) if in_words and ordered}
     names.update(_drop_url(name) for name in _ordered_by_the_next_sentence(_as_read(text)))
     names.update(_drop_url(name) for name in _ordered_for_what_it_holds(_readings(text)[-1]))
     return names - {"", None}
@@ -428,6 +437,7 @@ def _chain(parts, sign):
     return out
 
 
+@functools.lru_cache(maxsize=4096)             # one line is asked for by several readers
 def _split_line(line):
     """The commands of one line, split at && || ; | & and newlines OUTSIDE quotes and `$( )` (an `&` of a redirect, `2>&1` or `&>`, ends none): [(text, round brackets opened before it, round brackets
     closed after it, the operator that ends it)]. `(cd x; cmd)` runs in a group of its own: a folder change inside it ends with it."""
@@ -494,7 +504,7 @@ def _split_line(line):
             buf.append(ch)
         i += 1
     end()
-    return [tuple(x) for x in out]
+    return tuple(tuple(x) for x in out)
 
 
 # `cd "$(dirname "$0")"` and its usual spellings: the folder of the script itself
@@ -983,6 +993,96 @@ def _after_wrapper(tokens, at, name):
     return k + 1 if duration else k
 
 
+# a word that runs the rest of its line, with its options: the ones that take a value, the ones that stand alone, and the ones after which nothing is run.
+# From the manual pages of sudo, doas, env, time, nohup and xargs, from bash for `exec` and `command`, and the long names GNU gives env, time and xargs
+_OPTIONS_IN_FRONT = {
+    "sudo": ("-C -D -g -h -p -R -r -t -T -u -U --close-from --chdir --group --host --prompt --chroot --role --type --command-timeout --other-user --user",
+             "-A -b -B -E -H -i -k -n -N -P -S -s --askpass --background --bell --preserve-env --set-home --login --reset-timestamp --no-update --non-interactive --preserve-groups --stdin --shell",
+             "-e -l -v -V -K --edit --list --validate --version --help --remove-timestamp"),
+    "doas": ("-a -u", "-n -s", "-C -L"),
+    "env": ("-u -C -P --unset --chdir", "-i -0 -v --ignore-environment --null --debug --block-signal --default-signal --ignore-signal --list-signal-handling", "--help --version"),
+    "exec": ("-a", "-c -l", ""),
+    "command": ("", "-p", "-v -V"),
+    "time": ("-o -f --output --format", "-a -h -l -p -v --append --portability --verbose --quiet", "--help --version"),
+    "nohup": ("", "", "--help --version"),
+    "xargs": ("-a -d -E -I -J -L -n -P -R -s -S --arg-file --delimiter --max-args --max-procs --max-chars", "-0 -o -p -r -t -x -e -i -l --null --no-run-if-empty --interactive --verbose --exit --open-tty --show-limits --eof --replace --max-lines", "--help --version"),
+}
+_OPTIONS_IN_FRONT = {name: tuple(frozenset(kind.split()) for kind in kinds) for name, kinds in _OPTIONS_IN_FRONT.items()}
+_ODD_OPTION = "(an option in front of the command is not one the grade knows; what it runs is not read)"
+
+
+def _past_options(words, k, name):
+    """(the place behind the options of `name` that start at `words[k]`, whether one of them is not in the table). No place: such a call runs nothing."""
+    valued, alone, stops = _OPTIONS_IN_FRONT[name]
+    odd = False
+    while k < len(words) and words[k].startswith("-"):
+        word = words[k].rstrip(");")                          # `$(sudo -n)`
+        k += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            option, equals, _value = word.partition("=")
+            if option in stops:
+                return None, odd
+            if option in valued:
+                k += 0 if equals else 1
+            else:
+                odd = odd or option not in alone
+            continue
+        for i in range(1, len(word)):                          # `-En`, `-uroot`: letters in one word, a value written on to the last
+            option = "-" + word[i]
+            if option in stops:
+                return None, odd
+            if option in valued:
+                k += 1 if i == len(word) - 1 else 0
+                break
+            if option not in alone:
+                odd = True
+            elif name == "xargs" and word[i] in "eil":         # GNU writes their value on to them
+                break
+    return k, odd
+
+
+# `x=$(kubectl exec -n ns`: the value opens a command or a list with a word of its own, so what follows are that word's arguments, not a command
+_OPENS_WITH_A_WORD = re.compile(r"=[\"']?(?:\$\(|`|\()[ \t]*(?:\$\(|`)?[ \t]*[\w./~$-]")
+
+
+def _past_runners(words, fed=False):
+    """(the words from the program on, the words passed, the runners an option of which is not in the table). `fed`: `xargs` is passed too."""
+    words, passed, odd, k, inside = list(words), [], [], 0, False
+    while k < len(words):
+        base = posixpath.basename(words[k])
+        if _ASSIGN.match(words[k]) or words[k] == "coproc":
+            inside = inside or bool(_OPENS_WITH_A_WORD.search(words[k]))
+            k += 1
+            continue
+        if base in _WRAPPERS:
+            passed.append(words[k])
+            k = _after_wrapper(words, k, base)
+            continue
+        if base == "env":                                      # `env -S 'a b'`: the words of the string stand where it stood
+            for j in range(k + 1, min(len(words), k + 12)):
+                split = re.match(r"(?:-[i0v]{0,3}S|--split-string=?)(.*)\Z", words[j], re.S)
+                if split:
+                    value, rest = (split.group(1), words[j + 1:]) if split.group(1) else (" ".join(words[j + 1:j + 2]), words[j + 2:])
+                    words = words[:j] + value.split()[:MAX_WORDS_PER_LINE] + rest
+                    break
+        if base in _OPTIONS_IN_FRONT and (base != "xargs" or fed) and not inside:
+            at, unknown = _past_options(words, k + 1, base)
+            if at is None:
+                break
+            passed.append(words[k])
+            if unknown and base not in odd:
+                odd.append(base)
+            k = at
+        elif base in _LAUNCHERS:
+            passed.append(words[k])
+            k += 1
+        else:
+            break
+    return words[k:], passed, odd
+
+
 def _past_wrapper(tokens):
     return tokens[_after_wrapper(tokens, 0, posixpath.basename(tokens[0])):]
 
@@ -992,8 +1092,7 @@ def _past_wrapper(tokens):
 # words of the shell after which a command stands, beside the launchers above
 _SHELL_WORDS_IN_FRONT = ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "coproc")
 # the other programs that run the rest of their line, with the options of theirs that take a value
-_RUN_THE_REST = {"sudo": ("-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"), "doas": ("-u", "-C"), "env": ("-u", "-C", "--unset", "--chdir"), "exec": ("-a",),
-                 "xargs": ("-n", "-I", "-P", "-L", "-d", "-E", "-s", "-a"), "parallel": ("-j", "-n", "-N", "-P", "-S", "--jobs", "--sshlogin"),
+_RUN_THE_REST = {"xargs": ("-n", "-I", "-P", "-L", "-d", "-E", "-s", "-a"), "parallel": ("-j", "-n", "-N", "-P", "-S", "--jobs", "--sshlogin"),
                  "chronic": (), "unbuffer": (), "watch": ("-n", "-d")}
 # the options of `find` after which the command it runs stands
 _FIND_HANDS_ON = ("-exec", "-execdir", "-ok", "-okdir")
@@ -1035,6 +1134,11 @@ def _program_at(words):
             k = at + 1
         elif base == "command" and words[k + 1:k + 2] in (["-v"], ["-V"]):
             break                                          # `command -v curl` asks where a program is; it starts none
+        elif base in _OPTIONS_IN_FRONT and base != "xargs":
+            at = _past_options(words, k + 1, base)[0]
+            if at is None:
+                break
+            k = at
         elif base in _RUN_THE_REST or base in _LAUNCHERS:
             valued, k = _RUN_THE_REST.get(base, ()), k + 1
             while k < len(words) and words[k].startswith("-"):
@@ -1383,6 +1487,12 @@ _PERL_PRINTS_WHAT_IT_READS = re.compile(r"-[0a-z]{0,6}[pn][a-z]{0,3}[eE]$")
 _PASSES_THE_TEXT_ON = frozenset(("tr", "tee", "base64", "envsubst", "dos2unix", "iconv", "xxd", "sponge"))          # with the readers above: what they pipe on is still the file
 _SCRIPT_FLAGS = frozenset(("-e", "-f", "--expression", "--file", "--regexp"))          # the word after one of these is the script, not a file
 _CAT_HELD = r"\$\([ \t]{0,20}(?:" + _CAT_OF + r"|<[ \t]{0,20}(" + _A_FILE_WORD + r"))[ \t]{0,20}\)"
+# the file's text held in a name first: `s=$(cat x); eval "$s"`, `... echo "$s" | sh`
+_HELD_IN_A_NAME = re.compile(r"(?<![\w$-])([A-Za-z_]\w{0,40})=\"?" + _CAT_HELD + r"\"?")
+_HELD_RUN_AS = re.compile(r"(?<![\w.$-])(?:eval|source|\.|(?:ba|z|da|k)?sh[ \t]{1,20}-c|(?:ba|z|da|k)?sh[ \t]{1,20}<<<)[ \t]{0,20}\"?\$\{?(\w{1,41})(?!\w)")
+_HELD_SAID = re.compile(r"(?<![\w.$-])(?:echo|printf)(?![\w.-])(?=([^;&|\n]{0,163})\|[ \t]{0,20}(?:ba|z|da|k)?sh(?![\w.-]))")          # what is said and piped to a shell
+_VARIABLE = re.compile(r"\$\{?(\w{1,41})(?!\w)")
+_GIVEN_A_VALUE = re.compile(r"(?<![\w$-])(\w{1,41})=")
 _CAT_IN_ECHO = re.compile(_CAT_HELD + r"|`[ \t]{0,20}" + _CAT_OF + r"[ \t]{0,20}`")
 # the whole command is the text of a file: `$(cat x)` where a command stands, or a line that is one pair of backquotes around it
 _BARE_CAT = re.compile(r"(?:^|[;&|]|(?<![\w.-])(?:then|do|else))[ \t]{0,20}(?=\$)" + _CAT_HELD + r"|\A[ \t]{0,20}`[ \t]{0,20}" + _CAT_OF + r"[ \t]{0,20}`[ \t]{0,20}\Z")
@@ -1471,8 +1581,7 @@ def _fed_written_out(line):
             inputs = [w for text in inputs for w in shlex.split(text, posix=True)[:1]]
         except ValueError:
             words, inputs = bare.split(), []
-        while words and (_ASSIGN.match(words[0]) or posixpath.basename(words[0]) in _LAUNCHERS or posixpath.basename(words[0]) in _WRAPPERS):
-            words = _past_wrapper(words) if posixpath.basename(words[0]) in _WRAPPERS else words[1:]
+        words = _past_runners(words)[0]
         program = posixpath.basename(words[0]) if words else ""
         if files and _PROGRAM_FROM_INPUT.fullmatch(program) and _takes_the_pipe(program, words[1:]):
             out += [program + " " + shlex.quote(name) for name in files]
@@ -1502,7 +1611,21 @@ def _fed_written_out(line):
         if _runs_the_text(m.group(1), m.group(2), m.group(3), m.group(4).lstrip('"')) and _stands_in_the_open(line, m.start()):
             program = "." if m.group(1) in ("eval", "source") else m.group(1)
             out += [program + " " + word for word in re.findall(_A_FILE_WORD, m.group(5) or m.group(6)) if not word.startswith("-")]
+    for m in itertools.islice(_HELD_IN_A_NAME.finditer(line), _MOST_FED):
+        name, rest = m.group(1), line[m.end():]
+        use = _where_held_is_run(name, rest)
+        if (use is not None and _stands_in_the_open(line, m.start()) and _stands_in_the_open(line, m.end() + use)
+                and not any(given.group(1) == name for given in _GIVEN_A_VALUE.finditer(rest[:use]))):
+            out += [". " + word for word in re.findall(_A_FILE_WORD, m.group(2) or m.group(3)) if not word.startswith("-")]
     return out[:_MOST_FED]
+
+
+def _where_held_is_run(name, rest):
+    """Where the text held under `name` is first handed to a shell in `rest`, or None. The patterns are fixed ones: the name is compared here."""
+    run = next((m.start() for m in _HELD_RUN_AS.finditer(rest) if m.group(1) == name), None)
+    said = next((m.start() for m in _HELD_SAID.finditer(rest)
+                 if any(v.group(1) == name and v.start() <= 80 and len(m.group(1)) - v.end() <= 40 for v in _VARIABLE.finditer(m.group(1)))), None)
+    return min((at for at in (run, said) if at is not None), default=None)
 
 
 def _bare_runs(line):
@@ -1777,8 +1900,7 @@ def _tokens_that_run(part, tokens):
         return tokens
     while run and run[0] == "function" and len(run) > 2:
         run = run[2:]
-    while run and (_ASSIGN.match(run[0]) or posixpath.basename(run[0]) in _LAUNCHERS or posixpath.basename(run[0]) in _WRAPPERS or run[0] == "coproc"):
-        run = _past_wrapper(run) if posixpath.basename(run[0]) in _WRAPPERS else run[1:]
+    run = _past_runners(run, fed=True)[0]
     run = run[:1] + [w for word in run[1:] for w in (word[1:-1].split(",") if word[:1] == "{" and word[-1:] == "}" and "," in word else [word]) if w]
     if run and inputs and run[0] in ("source", ".") and run[1:2] and run[1] in _THE_INPUT_ITSELF:
         return [run[0], inputs[-1]]
@@ -1835,8 +1957,7 @@ def command_names(line, cwd=None, _depth=0):
                 words_of_part = shlex.split(written, comments=True, posix=True)
             except ValueError:
                 words_of_part = []
-            while words_of_part and (words_of_part[0] in _LAUNCHERS or _ASSIGN.match(words_of_part[0])):
-                words_of_part = words_of_part[1:]
+            words_of_part = _past_runners(words_of_part)[0]
             find = None
             if listed:
                 language = _xargs_language(words_of_part)
@@ -1852,11 +1973,14 @@ def command_names(line, cwd=None, _depth=0):
             found_flows = _ends == "|" and (found_flows or bool(words_of_part) and posixpath.basename(words_of_part[0]) == "find")
             if find and find.cwd != _UNPLACED and find not in named.finds:
                 named.finds.append(find)
-        while tokens and (_ASSIGN.match(tokens[0]) or posixpath.basename(tokens[0]) in _LAUNCHERS or posixpath.basename(tokens[0]) in _WRAPPERS):
-            if not _ASSIGN.match(tokens[0]):
-                _note_first(named, tokens[0], cwd)
-            # a launcher in front (by its base name: `/usr/bin/env`), its own assignments (`env KEY=1 python3 x.py`) and a wrapper with its options (`timeout 20`) are not the command
-            tokens = _past_wrapper(tokens) if posixpath.basename(tokens[0]) in _WRAPPERS else tokens[1:]
+        # a launcher in front (by its base name: `/usr/bin/env`), its options, its assignments (`env KEY=1 python3 x.py`) and a wrapper are not the command
+        tokens, passed, odd = _past_runners(tokens, fed=True)
+        for word in passed:
+            _note_first(named, word, cwd)
+        for runner in odd:
+            note = f"{runner} {_ODD_OPTION}"
+            if note not in named.not_followed:
+                named.not_followed.append(note)
         if len(tokens) > 1 and posixpath.basename(tokens[0]) == "corepack":          # it runs the package manager named after it, a version or none
             _note_first(named, tokens[0], cwd)
             tokens = [_COREPACK_VERSION.sub("", tokens[1])] + tokens[2:]
@@ -2813,8 +2937,9 @@ MAX_MAKE_SHELL_CHARS = 2000
 MAX_MAKE_INCLUDES = 20
 
 
+@functools.lru_cache(maxsize=4)                # one Makefile is asked for each target a command names: it is read once, not once per target
 def _make_lines(text):
-    """[(line number, line)] of a Makefile, a line that ends with a backslash joined to the ones it continues on."""
+    """((line number, line), ...) of a Makefile, a line that ends with a backslash joined to the ones it continues on."""
     out, held, start = [], [], 0
     for no, line in enumerate(text.splitlines(), 1):
         if held:
@@ -2828,7 +2953,7 @@ def _make_lines(text):
         held = []
     if held:
         out.append((start, " ".join(held)))
-    return out
+    return tuple(out)
 
 
 _DEFAULT_GOAL = re.compile(r"^\.DEFAULT_GOAL[ \t]*(?::{0,3}|\?)=[ \t]*(\S+)")
@@ -2956,9 +3081,9 @@ def make_includes(text):
     return out[:MAX_MAKE_INCLUDES]
 
 
-def _make_walk(text, target):
-    """(recipe lines of `target` and of its prerequisites, in the order make runs them; what of them cannot be told). The lines are None when no rule
-    names the target ("" is the first target of the file)."""
+@functools.lru_cache(maxsize=4)
+def _make_index(text):
+    """(name -> (prerequisites, recipe lines), the pattern rules, the first target, the default goal) of a Makefile. Shared by every target: read, never changed."""
     by_name, patterns, first = {}, [], None
     for names, needs, recipe in _make_rules(text):
         for name in names:
@@ -2975,6 +3100,13 @@ def _make_walk(text, target):
         m = _DEFAULT_GOAL.match(line)
         if m:
             goal = m.group(1)
+    return by_name, patterns, first, goal
+
+
+def _make_walk(text, target):
+    """(recipe lines of `target` and of its prerequisites, in the order make runs them; what of them cannot be told). The lines are None when no rule
+    names the target ("" is the first target of the file)."""
+    by_name, patterns, first, goal = _make_index(text)
     if not target and goal and "$" in goal:
         return [], [f"{goal} (a default goal named by a variable)"]
     wanted = target or goal or first
@@ -3574,14 +3706,14 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
     reached so, also under a stronger kind.
     cut       (file, text, limit, whether its lines give rows) of the files a limit on listed lines cut: their other lines are followed after everything
     over      the files that hold more command lines than are followed
-    started   when the step began (`time.monotonic`), for FOLLOW_SOFT_SECONDS
+    started   when the step began (`grade_clock.seconds_used`), for FOLLOW_SOFT_SECONDS
     hand_over called once before the later lines, with (what was followed without them, the files whose later lines are still to be followed): a caller
               that stops the step in those lines keeps this
     aside     roots that only an extension's own reading gives: followed after all of the above, so that nothing read without them is left out for them
     aside_cut what `cut` is, for those roots
     """
     result = Followed()
-    started = time.monotonic() if started is None else started
+    started = _clock.seconds_used() if started is None else started
     already = dict(already or {})
     known = {rel: frozenset((kind,)) for rel, kind in already.items()}          # path -> every way it is reached
     result.own = frozenset(already)                   # read in their own right, so never past the limit of followed files
@@ -3684,7 +3816,7 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
                 if hand_over is not None:
                     waiting = sorted({job[0] for job in cut} | {page[2] for page in result.past_lines})
                     keep(waiting)
-                result.last, result.cut_from = True, time.monotonic()
+                result.last, result.cut_from = True, _clock.seconds_used()
                 result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
             jobs, cut = list(cut), ()
             pages, result.past_lines = result.past_lines, []
@@ -3700,7 +3832,7 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
                 found = []
                 walk(found, _follow_late(item, resolver, known, result, found) + 1)
     if result.last:
-        result.cut_seconds = time.monotonic() - result.cut_from
+        result.cut_seconds = _clock.seconds_used() - result.cut_from
     else:
         result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
     _finish(resolver, known, result, over, list(roots) + entries + result.cut_roots)          # what a line past the limit runs is run, as a listed line's is
@@ -3749,7 +3881,7 @@ def _before_the_later_lines(resolver, known, result, over, roots):
     extension's own files."""
     held = _copied(result)
     if held.last:
-        held.cut_seconds, roots = time.monotonic() - held.cut_from, roots + held.cut_roots
+        held.cut_seconds, roots = _clock.seconds_used() - held.cut_from, roots + held.cut_roots
     else:
         held.base_run_by, held.base_media, held.base_obeyed = dict(held.run_by), set(held.media_run), set(held.obeyed)
     _finish(resolver, known, held, over, roots)
@@ -3758,7 +3890,7 @@ def _before_the_later_lines(resolver, known, result, over, roots):
 
 def _short(result, started):
     """True once the time for the later lines is up; it stays up."""
-    result.short = result.short or time.monotonic() - started >= FOLLOW_SOFT_SECONDS
+    result.short = result.short or _clock.seconds_used() - started >= FOLLOW_SOFT_SECONDS
     return result.short
 
 
@@ -4494,6 +4626,7 @@ _ROOTED_TOKEN = re.compile(r"(?<![\w.\-/])[\w.\-/]{1,200}\.\w{1,12}(?![\w\-/])")
 _OWN_ROOT = re.compile(r"claude|plugin|skill|script|extension|repo|workspace|github|base_?dir|this|here", re.I)
 
 
+@functools.lru_cache(maxsize=8)                # what is given is looked into and never changed
 def _rooted_elsewhere(text):
     """{name: root} for the names a text only ever places under another project's root ("read README.md from $PROJECT_ROOT"): a variable or a place to fill
     in that does not stand for this folder."""

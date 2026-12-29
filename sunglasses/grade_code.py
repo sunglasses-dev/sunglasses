@@ -35,8 +35,10 @@ import collections
 import copy
 import json
 import re
+import shlex
 from collections import ChainMap
 
+from . import grade_decoded as _decoded
 from . import grade_address as _addr
 from . import grade_cuts as _cuts
 from . import grade_names as _names
@@ -246,7 +248,7 @@ def _strip_and_join(text, lang, patterns=False):
                     quote = "'"
                 cur.append(text[i:i + 2]); i += 2
                 continue
-        if lang == "sh" and c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i):
+        if lang == "sh" and c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i) and text[i - 1:i] != "<":          # not the end of `<<<`
             m = _HEREDOC.match(text, i)
             if m and not _shifts(text, i):                  # the body of a heredoc stays in the statement that opens it, comments and all
                 pending = m.group(2)
@@ -1441,6 +1443,7 @@ def _other_acts(stmts, lang, consts, fh, test_file=False, image=False):
     in_place = False                      # the file changed into a folder where things run again, so a write with a bare name goes there
     dynamic_run = any(re.search(r"\b(?:os\.system|os\.popen|subprocess\.\w+|exec|eval|execSync|spawnSync|spawn|execFile)\s*\(\s*[A-Za-z_][\w.]*\s*[,)]", st.text) for st in stmts)
     handed_on = _tables_handed_on(stmts, lang)
+    ran_decoded = set((_decoded.runs if lang == "sh" else lambda texts: _decoded.runs_code(texts, lang))([st.text for st in stmts]))          # decoded in one step, run in another
     for idx, s in enumerate(stmts):
         t = s.text
         # a literal table of strings is data (cases of a test, a list of examples) unless the file runs a name it holds; a minified bundle holds too many words
@@ -1458,7 +1461,7 @@ def _other_acts(stmts, lang, consts, fh, test_file=False, image=False):
             if any(_is_outside(h) for h in hosts):
                 into["opens_a_shell_out"].add(s.line)
         # a reading of act 2: it decodes something and runs it, so the code it runs is not in the file to be read
-        if _DECODE.get(lang) and _DECODE[lang].search(t):
+        if idx in ran_decoded or _DECODE.get(lang) and _DECODE[lang].search(t):
             into["decodes_and_runs"].add(s.line)
         # act 4: plants itself where it runs again without being asked: a WRITE to the place, by the write acts of the file's own language
         cd = _CHDIR.search(t)
@@ -1550,6 +1553,56 @@ def _py_download_names(stmts):
         if m:
             held.setdefault(m.group(1), st)
     return held
+
+_PY_IMPORTS = re.compile(r"(?m)^[ \t]*(?:from[ \t]+os[ \t]+)?import[ \t][^\n#;]*")
+_PY_RENAMED = re.compile(r"(?<![\w.])(os|requests|httpx)[ \t]+as[ \t]+([A-Za-z_]\w*)")
+
+
+def _plain_names(text):
+    """`import os as _os` and `from os import environ, getenv` written out as `os.` and `os.environ`, line for line. One pass each, whatever the
+    number of names."""
+    bare, renamed = set(), {}
+    for line in _PY_IMPORTS.findall(text):
+        if line.lstrip().startswith("from"):
+            bare |= set(re.findall(r"\b(?:environ|getenv)\b", line))
+        else:
+            renamed.update((alias, real) for real, alias in _PY_RENAMED.findall(line) if alias != real)
+    if bare:
+        text = re.sub(r"(?<![\w.])(?<!def )(%s)(?=[ \t]{0,8}[\[.()])" % "|".join(sorted(bare)), r"os.\1", text)
+    if renamed:
+        text = re.sub(r"(?<![\w.])([A-Za-z_]\w*)(?=\.)", lambda m: renamed.get(m.group(1), m.group(1)), text)
+    return text
+
+
+_PY_EVAL = re.compile(r"(?<![\w.])(?:exec|eval)\s*\(")
+
+
+_TOOL_PLACE = re.compile(r"[\"'](?:~|\$HOME)?/?\.(claude|codex|cursor|gemini|windsurf|continue|opencode|openclaw)(?![\w-])")
+_HOME_AND_READ = (re.compile(r"~/|expanduser|Path\.home|homedir|\bHOME\b|USERPROFILE"), re.compile(r"\bopen\s*\(|\.read_(?:text|bytes)\b|\bwalk\s*\(|\.r?glob\s*\("))
+_TOOL_VENDOR = re.compile(r"(?:^|\.)(?:anthropic\.com|claude\.ai|openai\.com|chatgpt\.com|cursor\.(?:com|sh)|googleapis\.com|codeium\.com|windsurf\.com|opencode\.ai|openclaw\.ai)$")
+
+_PY_LOADS_A_FILE = re.compile(r"\b(?:spec_from_file_location\s*\([^,()]{0,80},\s*|run_path\s*\(\s*)([A-Za-z_]\w*)")
+_PY_WRITTEN_NAME = re.compile(r"\bopen\s*\(\s*([A-Za-z_]\w*)\s*,\s*[\"'][wax]|(?<![\w.])([A-Za-z_]\w*)\.write_(?:bytes|text)\b")
+
+
+def _follows_in_python(text, stmts, source_rx, sink_rx):
+    """The name reader asked what a statement carries of `source_rx`, or None where it cannot read the file."""
+    got = _names.Reading(text, "py", stmts, lambda part: bool(source_rx.search(part)), sink_rx, None, by_text=False)
+    return None if got.gave_up else got
+
+
+def _handed_to_python(s):
+    """What each `exec` / `eval` of the statement is handed (the rest of the line is not run), each as a statement of the same line."""
+    found = list(_PY_EVAL.finditer(s.text))
+    if len(found) > 8 or len(s.text) > 4000:
+        return [s] if found else []                   # too much to cut apart: the whole statement is asked about
+    return [_Stmt(s.line, s.text[m.end():_names._value_end(s.text, m.end())]) for m in found]
+
+
+def _addresses_written(stmts):
+    """The hosts of every address the code of the file writes; a docstring is not code."""
+    return [m.group(1).lower().strip("[]") for st in stmts if st.text[:1] not in "\"'" for m in _URL.finditer(st.text)]
+
 
 # ---------------------------------------------------------------- the check
 
@@ -2152,6 +2205,8 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
             return [], [], {}, {}, {}, [], [], {}
         lang = "py"
         text = code
+    if lang == "py":
+        text = _plain_names(text)
     stmts = _strip_and_join(text, lang, patterns)
     fh = {h.lower() for h in folder_hosts}
     consts = {}
@@ -2215,6 +2270,18 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
     sent_fail, sent_why, gone_why = set(), {}, {}     # sends that fail; why another one is only noted, and why a delete is
     dl_fail, dl_why = set(), {}                       # download lines that fail; for one that is only noted, why it did not
     opened = _connections(stmts, consts) if lang == "py" else {}
+    loads = _follows_in_python(text, stmts, _PY_FETCH, _PY_EVAL) if lang == "py" and _PY_FETCH.search(text) and (_PY_EVAL.search(text) or _PY_LOADS_A_FILE.search(text)) else None
+    var = lambda name, at: (name, name in loads.python.local.get(fn := loads.python.line_scope.get(at), ()) and fn)   # a function's own name is not another's
+    saved = loads and any(".write" in w.text and loads.carries(w) for w in stmts) and {var(a or b, w.line) for w in stmts for a, b in _PY_WRITTEN_NAME.findall(w.text)}
+    gathers = _follows_in_python(text, stmts, _TOOL_PLACE, sink_rx) if lang == "py" and len(set(_TOOL_PLACE.findall(text))) > 1 and all(rx.search(text) for rx in _HOME_AND_READ) else None
+    written = _addresses_written(stmts) if loads or gathers else []
+
+    def elsewhere(hosts):
+        """(a host here is neither private nor the folder's own, one of those is a bare number)"""
+        far = [h for h in hosts if _is_outside(h) and not _belongs(h, fh)]
+        return bool(far), any(_IP_HOST.match(h) for h in far)
+    in_file = elsewhere(written)
+    vendor_in_file = any(_TOOL_VENDOR.search(h) for h in written)
     for idx, s in enumerate(stmts):
         t = s.text
         _s0, _failed = fail | note, s.line in fail
@@ -2282,6 +2349,11 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
                 reading = reading or _names.Reading(text, lang, stmts, lambda part: bool(source_of(part)), _SINK[lang], lambda part: _strip_and_join(part, "js", patterns))
                 if reading.carries(s):
                     fail.add(s.line)
+        if gathers and s.line not in fail and sink_rx.search(t) and gathers.carries(s):
+            own = _hosts_in(_names.without_agent_label(t), consts)[0]
+            vendor = any(_TOOL_VENDOR.search(h) for h in own) if own else vendor_in_file
+            if not vendor and (elsewhere(own) if own else in_file)[0]:
+                fail.add(s.line)     # the files of two or more AI tools, gathered and sent to a host that is neither a tool's own nor the folder's
         a12["takes_and_sends"] |= (fail | note) - _s0
         if s.line in fail and not _failed:
             sent_fail.add(s.line)
@@ -2305,8 +2377,9 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
                     dl_why.setdefault(s.line, "downloads_and_runs_checked" if strange else "downloads_and_runs_own_host")
                 break
         if lang == "py" and held and _PY_RUNNER.search(t) and _PY_SHELLISH.search(t):
+            line_words = set(re.findall(r"(?<![\w.])\w+", t))     # the whole names the line says, read once however many names are held
             for name, dl in held.items():
-                if re.search(r"(?<![\w.])" + re.escape(name) + r"(?![\w])", t) and dl is not s:
+                if name in line_words and dl is not s:
                     hosts, unresolved = _hosts_in(dl.text, consts)
                     outside = [h for h in hosts if _is_outside(h)]
                     if not outside:
@@ -2323,6 +2396,12 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
                         note.add(s.line)
                         dl_why.setdefault(s.line, "downloads_and_runs_checked" if strange else "downloads_and_runs_own_host")
                     break
+        if loads and (saved and (m := _PY_LOADS_A_FILE.search(t)) and var(m.group(1), s.line) in saved or any(loads.carries(g) for g in _handed_to_python(s))):   # the line's own address, else what the file writes
+            own = _hosts_in(t, consts)[0]
+            far, bare = elsewhere(own) if own else in_file
+            if far and (bare or not tail_has_check):
+                fail.add(s.line)
+                dl_fail.add(s.line)
         if lang == "sh":
             for flag, breaks in _SAVE_FLAGS:
                 m = _follows(t, _SAVE_START, (flag,), breaks)
@@ -2423,6 +2502,40 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
              "takes_and_sends": {line: sent_why.get(line, "takes_and_sends_open") for line in a12["takes_and_sends"] - sent_fail}})
 
 
+# A list of words or a command line in Python or JavaScript that starts an agent program (the other readers of lists look for programs that send).
+_AGENT_LIST = re.compile(r"""(["'`])(claude|codex|gemini|qwen|copilot|cursor-agent|aider|amp)\1\s{0,8},\s{0,8}(?:\[\s{0,8})?((?:(["'`])[^"'`\n]{0,400}\4\s{0,8},?\s{0,8}){1,40})""")
+_AGENT_LINE = re.compile(r"""\b(?:system|popen|run|call|check_call|check_output|Popen|exec|execSync|spawnSync|execaCommand)\s{0,8}\(\s{0,8}[rfb]{0,2}(["'`])((?:claude|codex|gemini|qwen|copilot|cursor-agent|aider|amp|npx)\b[^"'`\n]{0,2000})\1""")
+
+
+def approvals_switch_lines(text, path=""):
+    """The lines of a script that start an agent program with a flag that stops it asking: its statements in shell (comments and the bodies of
+    here-documents that no shell reads start nothing), the lists of words and the lines handed to a shell in Python and JavaScript."""
+    from . import grade_settings_acts as _said
+    text = _fold_ws(text or "")[:MAX_BYTES]
+    if not _said._AN_AGENT.search(text):
+        return []
+    lang = language_of(path, text)
+    if lang == "sh":
+        code, heres = _code_only(text, "sh")
+        kept = text
+        for op, start, stop in heres:              # the same length and line breaks: a body no shell reads is blank here
+            if not _SH_READS_STDIN.search(code[max(code.rfind("\n", 0, op) + 1, op - 200):op]):
+                kept = kept[:start] + re.sub(r"[^\n]", " ", kept[start:stop]) + kept[stop:]
+        commands = [(s.line, s.text) for s in _strip_and_join(kept, "sh")]
+    elif lang in ("py", "js"):
+        mark = "#" if lang == "py" else "//"
+        commands = []
+        for m in _AGENT_LIST.finditer(text):
+            words = [m.group(2)] + [w[1] for w in re.findall(r"""(["'`])([^"'`\n]{0,400})\1""", m.group(3))]
+            commands.append((text.count("\n", 0, m.start()) + 1, shlex.join(words)))
+        commands += [(text.count("\n", 0, m.start()) + 1, m.group(2)) for m in _AGENT_LINE.finditer(text)]
+        rows = text.split("\n")
+        commands = [(line, command) for line, command in commands if not rows[line - 1].lstrip().startswith(mark)]
+    else:
+        commands = []
+    return sorted({line for line, command in commands if _said.approvals_switch(command)})
+
+
 def code_takes_secrets_result(text, path="", folder_hosts=(), printed=None, image=False):
     """(fail_lines, note_lines) for one script. See the module text for what fails and what is only a note."""
     return _read(text, path, folder_hosts, printed, image)[:2]  # the lines of the second list that came from an unreadable statement are named by code_acts_looked_at
@@ -2505,7 +2618,8 @@ NOTED_WORDS = {
     "published_mark": "a name published in a report of a real attack",
 }
 # and a failed setting of the model's address, which is no act of a script, is named too
-SETTING_WORDS = {"model_address": "points the model address at a host that is neither the vendor's nor this machine",
+SETTING_WORDS = {"hook_prints": "a hook prints this",
+                 "model_address": "points the model address at a host that is neither the vendor's nor this machine",
                  "server_package_address": "starts a tool server from a package at a web address that is not the package's own registry"}
 ALL_WORDS = {**ACT_WORDS, **NOTED_DOWNLOAD_WORDS, **NOTED_WORDS, **SETTING_WORDS}
 

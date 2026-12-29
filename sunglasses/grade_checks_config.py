@@ -23,6 +23,8 @@ from __future__ import annotations
 import json
 import re
 
+from . import grade_address as _addr
+
 from . import grade_readers as _readers
 from .grade_checks_exec import A_SHELL_READS_THE_PIPE as _A_SHELL_READS_THE_PIPE, READS_THE_PIPE_AS_DATA as _READS_THE_PIPE_AS_DATA
 
@@ -129,6 +131,13 @@ _SUBSTITUTED_RUN = re.compile(
 
 
 def command_fetch_and_run(command):
+    """_command_fetch_and_run_as_written, asked of the line as written and with the scheme a fetching program would add."""
+    cmd = _text(command)
+    schemed = _addr.with_schemes(cmd)
+    return _command_fetch_and_run_as_written(cmd) or schemed != cmd and _command_fetch_and_run_as_written(schemed)
+
+
+def _command_fetch_and_run_as_written(command):
     """True when one command line downloads something and runs it: a download piped into a shell or interpreter, or a shell, eval
     or interpreter handed what was fetched. A download that only saves a file, or a shell that only runs a local script, is not."""
     cmd = _text(command)
@@ -234,6 +243,13 @@ def _runs_first(cmd, end, path):
 
 
 def command_download_then_run(command):
+    """_command_download_then_run_as_written, asked of the line as written and with the scheme a fetching program would add."""
+    cmd = _text(command)
+    schemed = _addr.with_schemes(cmd)
+    return _command_download_then_run_as_written(cmd) or schemed != cmd and _command_download_then_run_as_written(schemed)
+
+
+def _command_download_then_run_as_written(command):
     """True when one command line downloads to a file and then runs that file in the same line (joined by && ; or a newline):
     `curl -o /tmp/s URL && sh /tmp/s`, `wget -O f URL; chmod +x f; ./f`. A download that only saves a file is not."""
     cmd = _text(command)

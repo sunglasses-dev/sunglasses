@@ -38,6 +38,7 @@ import threading
 import time
 
 from . import _platform
+from . import _time_limit
 from . import child_env
 from .extractors.dispatch import NonRegularFile, UnreadableFile
 from .extractors.member import Member
@@ -160,7 +161,8 @@ def _answer(engine, request, limit=None):
             target = request["path"]
         else:
             return {"ok": False, "error": "fault"}
-        scope = engine.time_limit_scope(limit) if limit is not None else contextlib.nullcontext()
+        # No limit from the parent means off: the parent has said so on the screen.
+        scope = engine.time_limit_scope(limit) if limit is not None else _time_limit.off()
         with scope:
             return {"ok": True, "result": _plain(engine.scan_file(target))}
     except NonRegularFile as exc:

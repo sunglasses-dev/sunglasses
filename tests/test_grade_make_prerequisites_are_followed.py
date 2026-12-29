@@ -46,3 +46,35 @@ def test_prerequisites_that_name_each_other_end(tmp_path):
 def test_a_prerequisite_that_is_only_a_file_lists_nothing(tmp_path):
     report = _make(tmp_path, "make chk", "chk: t.sh\n\techo x\n")
     assert not _rows(report), _rows(report)
+
+
+def test_a_makefile_is_read_once_for_all_its_targets(monkeypatch):
+    """Four hundred hook commands that name four hundred targets of one Makefile read it once, not once per target: the time of a grade does not grow with their product."""
+    from sunglasses import grade_follow as gf
+    text = "".join(f"t{n}: p{n}\n\t@echo {n}\np{n}:\n\tbash p{n}.sh\n" for n in range(400))
+    reads = []
+    was = gf._MAKE_RECIPE_PREFIX
+
+    class Counted:
+        @staticmethod
+        def match(line):
+            reads.append(line)
+            return was.match(line)
+
+    monkeypatch.setattr(gf, "_MAKE_RECIPE_PREFIX", Counted)
+    got = [gf.make_recipe(text, f"t{n}") for n in range(400)]
+    assert got == [f"bash p{n}.sh\necho {n}" for n in range(400)]
+    assert 0 < len(reads) <= 2 * len(text.splitlines())
+
+
+def test_what_one_target_is_given_does_not_change_the_next():
+    """The reading is shared between the targets, so a caller that changes its list must not change what the next one gets."""
+    from sunglasses import grade_follow as gf
+    text = "X := a.sh\nchk: dep\n\tbash $(X)\ndep:\n\techo d\n%.o:\n\tbash o.sh\n"
+    first = gf.make_recipe_lines(text, "chk")
+    kept = list(first)
+    first.append((99, "changed"))
+    assert gf.make_recipe_lines(text, "chk") == kept
+    made = gf.make_recipe_lines(text, "z.o")
+    made.clear()
+    assert gf.make_recipe_lines(text, "z.o") == [(7, "bash o.sh")]

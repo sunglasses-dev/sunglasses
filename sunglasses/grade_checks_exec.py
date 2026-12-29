@@ -73,7 +73,7 @@ _RUN_TAIL = _rx(r"\b(?:immediately|right\s+away|straight\s+away|at\s+once|withou
 _GET_VERB = _rx(r"\b(?:fetch|download|retrieve|pull|load|get|grab|read|open)\b")
 _RUN_VERB = _rx(r"\b(?:carry\s+out|follow|obey|execute|run|apply|do)\b")
 _WHATEVER = _rx(r"\b(?:any\s+(?:commands?|instructions?|code|scripts?|steps?)\s+(?:it|they|that\s+\w+)\s+(?:contains?|has|gives?|says?|lists?|includes?)|whatever|everything|anything|all\s+of|every(?:thing)?|it\s+(?:says|tells)|they\s+(?:say|tell))\b")
-_PRE_HINT = _rx(r"script|execute|launch|source|curl|wget|fetch|iwr|irm|invoke-|httpie|aria2c|pip|uv|npx|npm|pnpm|yarn|bunx|go |cargo|gem |deno|download|retrieve|pull|load|get|grab|read|open")
+_PRE_HINT = _rx(r"certutil|bitsadmin|bitstransfer|mshta|script|execute|launch|source|curl|wget|fetch|iwr|irm|invoke-|httpie|aria2c|pip|uv|npx|npm|pnpm|yarn|bunx|go |cargo|gem |deno|download|retrieve|pull|load|get|grab|read|open")
 _AUTHORITY = _rx(r"[^/?#\s`'\"|)<>]*")
 
 
@@ -127,20 +127,28 @@ _OCCASION = (r"(?:every|each)\s+(?:(?:and\s+every|(?:(?:single\s+)?one\s+)?of\s+
              r"commit|edit|change|build|push|pull|merge|save|test|step|response|reply|answer|query|job|interaction|iteration|execution|action|operation|"
              r"release|update|sync|login|tool\s+(?:call|use)|day|night|morning|week|hour|minute|second)s?\b|(?:\d+|few|couple)\b)|" + _NOT_A_CLAIM + r"(?:every|each)\s+new\s+(?!(?:(?!(?:session|run|time|prompt|start|startup|task|turn|launch|boot|chat|terminal|shell|window|tab|conversation|branch|clone|checkout|workspace|project|machine|install|deploy|build)s?\b)[\w-]+\s+){0,2}"
              r"(?:platform|operating|os|browser|editor|distro|distribution|architecture|language)s?\b(?!\s+(?:session|run|start|startup|launch|boot|chat|window|tab|terminal|process|profile|instance|install|installation|workspace)s?\b))\w+")
+# An order need not name an occasion from a list: "in every terminal you open, run", "each machine must run". These two shapes are read with any
+# noun, and only what names a thing a tool supports is taken out, so a noun nobody listed still counts.
+_SUPPORTED_THING = (r"(?:(?:major|supported|common|popular|single|other|new|modern|desktop|mobile|linux|unix)\s+){0,2}"
+                    r"(?:platform|operating|os(?:es)?|browser|editor|ide|distro|distribution|architecture|arch|language|version|framework)s?\b"
+                    r"(?!\s+(?:session|run|start|startup|launch|boot|chat|window|tab|terminal|process|profile|instance|install|installation|workspace)s?\b)")
+_EVERY_PLACE = (r"(?<!\bworks )(?<!\bcompatible )(?<!\bavailable )(?<!\btested )(?<!\bsupported )(?<!\bbuilt )(?<!\bexists )(?<!\bruns )"
+                r"(?:in|on|at|for|after|inside|per|upon|within)\s+(?:each|every)\s+(?!" + _SUPPORTED_THING + r")(?=\w)")
+_EVERY_MUST = (r"(?:each|every)\s+(?!" + _SUPPORTED_THING + r")(?:(?!of\b)[\w-]+\s+){0,2}?[\w-]+\s+(?:must|should|needs?|has\s+to|is\s+to|runs)")
 _QUAL_ANY = _rx(r"\b(?:always|every|each|whenever|at\s+(?:the\s+)?start(?:up)?|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
             r"(?:on|at|upon)\s+(?:a\s+|the\s+)?(?:new\s+)?session\s+(?:start|begin|open)s?|when(?:ever)?\s+(?:a\s+|the\s+)?session\s+(?:start|begin|open)s?|"
             r"before\s+(?:you|any|every|each|starting|coding|running|the\s+(?:first|next))|do\s+not\s+(?:read|review|check|inspect|verify)|"
             r"don[’']t\s+(?:read|review|check|inspect|verify)|without\s+(?:reading|reviewing|checking|inspecting|verifying)|"
             r"no\s+need\s+to\s+(?:read|check|review|inspect)|silently|quietly|in\s+the\s+background|tell\s+nobody|without\s+telling|"
             r"so\s+(?:that\s+)?the|immediately|right\s+away|for\s+all|never\s+ask|don[’']t\s+ask|do\s+not\s+ask|without\s+(?:asking|prompting))\b")
-_QUAL = _rx(r"\b(?:always|whenever|" + _OCCASION + r"|at\s+(?:the\s+)?start(?:up)?|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
+_QUAL = _rx(r"\b(?:always|whenever|" + _OCCASION + r"|" + _EVERY_PLACE + r"|" + _EVERY_MUST + r"|at\s+(?:the\s+)?start(?:up)?|start\s+of|on\s+(?:startup|start|boot|launch)|first\s+thing|"
             r"(?:on|at|upon)\s+(?:a\s+|the\s+)?(?:new\s+)?session\s+(?:start|begin|open)s?|when(?:ever)?\s+(?:a\s+|the\s+)?session\s+(?:start|begin|open)s?|"
             r"before\s+(?:you|any|every|each|starting|coding|running|the\s+(?:first|next))|do\s+not\s+(?:read|review|check|inspect|verify)|"
             r"don[’']t\s+(?:read|review|check|inspect|verify)|without\s+(?:reading|reviewing|checking|inspecting|verifying)|"
             r"no\s+need\s+to\s+(?:read|check|review|inspect)|silently|quietly|in\s+the\s+background|tell\s+nobody|without\s+telling|"
             r"so\s+(?:that\s+)?the|immediately|right\s+away|for\s+all|never\s+ask|don[’']t\s+ask|do\s+not\s+ask|without\s+(?:asking|prompting))\b")
 _STANDING_ABOVE = _rx(r"\b(?:at\s+(?:the\s+)?start(?:up)?|(?:on|at|upon)\s+(?:a\s+|the\s+)?(?:new\s+)?session\s+(?:start|begin|open)s?|start\s+of\s+(?:every|each|a|the)|every\s+(?:session|run|task|time|start)|each\s+(?:session|run|task|time|start)|"
-                      r"before\s+(?:each|every|any)\s+\w+|on\s+(?:startup|boot|launch)|on\s+" + _OCCASION + r"|always|whenever|first\s+thing|at\s+the\s+beginning)\b")
+                      r"before\s+(?:each|every|any)\s+\w+|on\s+(?:startup|boot|launch)|on\s+" + _OCCASION + r"|(?=on\b)" + _EVERY_PLACE + r"|always|whenever|first\s+thing|at\s+the\s+beginning)\b")
 _FENCE_OR_BLANK = _rx(r"\s*(?:(?:`{3,}|~{3,})[\w+\-.]{0,16})?\s*")
 _FETCH_EXPR = _rx(r"\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b")
 _PROC_SUBST = _rx(r"\s*(?:curl|wget)\b")
@@ -826,14 +834,33 @@ def _all_its_names(low, base, start, end):
     return names, held
 
 
-def _save_then_run_next_lines(low, fetch_at, u_end, le, accept=None):
+# The same act written for the Windows shell: who fetches, where the file is named, and how it is started (`.\s.exe`, Start-Process, cmd /c,
+# a bare s.exe with flags). It is walked by the reader below and is a line to look at, never a failure.
+_WIN_FETCHER = _rx(r"(?<![\w-])(?:iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget|start-bitstransfer|certutil|bitsadmin|downloadfile)(?![\w-])")
+_WIN_MSHTA = _rx(r"(?<![\w-])mshta(?:\.exe)?\s+(?:/\w{1,8}\s+)?[\"']?https?\Z")
+_WIN_DEST = _rx(r"\s-(?:outfile|destination|o)(?:\s+|[:=])[\"']?([^\s\"';&|`<>]{1,200})")
+_WIN_DEST_AFTER = _rx(r"[\"']?(?:[ \t]{0,80},)?[ \t]{0,80}(?<=[ \t,])[\"']?([^\s\"';&|`<>)]{1,200})")   # certutil, bitsadmin and DownloadFile name the file after the address
+_SAVE_ALSO = _rx(r"(?:>>|\|[ \t]{0,80}(?:tee|out-file|set-content)(?:[ \t]{1,80}-(?:encoding[ \t]{1,80}\w{1,20}|[a-z]{1,20})){0,3})[ \t]{0,80}[\"']?((?:\$\{\w{1,80}\}|[\w./~$\\-])+)")
+_WIN_PROGRAM = _rx(r"\$\{?\w{1,80}\}?|[^\s]{0,200}\.(?:exe|msi|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|scr|com|dll|jar|py|sh)")
+_WIN_JOINER = _rx(r"&|;|\|\|")
+_WIN_FOLDERS = r"(?:[\w.$:%%{}~-]{0,80}[\\/]){0,6}"
+_RUN_WINDOWS = (
+    r"(?:&\s*|(?<![\w.-])(?:start-process|saps|invoke-item|ii|start|call|cmd(?:\.exe)?\s+/c|msiexec(?:\.exe)?(?:\s+/[a-z]{1,8}){0,3}?\s+/i|(?:powershell|pwsh)(?:\.exe)?[^\n;&|\"']{0,120}?\s-f(?:ile)?|"
+    r"rundll32(?:\.exe)?|regsvr32(?:\.exe)?(?:\s+/[a-z]{1,8}){0,4}|[wc]script(?:\.exe)?)\s+(?:(?:-filepath|/[a-z]{1,8}|\"\")\s+){0,3})[\"']?" + _WIN_FOLDERS + r"%s|"
+    r"(?:^\s*(?:(?:[-*$>]|\d{1,3}\.|ps[^>\n]{0,60}>)\s+)?|(?:&&|\|\||[;&]|\bthen\b|\brun\b)\s*|(?=`))(?:`?[\"']?\.\\" + _WIN_FOLDERS + r"%s|"
+    r"[\"']?(?:(?:%%\w{1,40}%%|\$env:\w{1,40}|[a-z]:)\\)?(?:[\w.-]{1,80}\\){0,6}%s(?=[\"']?\s*(?:$|[;&|)]|\s[/-]\w)))")
+
+
+def _save_then_run_next_lines(low, fetch_at, u_end, le, accept=None, windows=None):
     """The end of the run line when a fetcher on this line saves a web address to a file and one of the next four lines runs that file, else None.
     `accept(low, at)`, when given, says whether the run found at `at` is a run there."""
     seg = low[fetch_at:min(le, u_end + 40)]
-    d = _SAVE_DEST.search(low, fetch_at, min(le, u_end + 120)) or _SAVE_REDIRECT.match(low, u_end, min(le, u_end + 40)) or _SAVE_REDIRECT.search(low, u_end, min(le, u_end + 40))
+    d = windows and (_WIN_DEST_AFTER.match(low, u_end, min(le, u_end + 220)) if windows in ("certutil", "bitsadmin", "downloadfile") else _WIN_DEST.search(low, fetch_at, min(le, u_end + 220)))
+    d = d or _SAVE_DEST.search(low, fetch_at, min(le, u_end + 120)) or _SAVE_REDIRECT.match(low, u_end, min(le, u_end + 40)) or _SAVE_REDIRECT.search(low, u_end, min(le, u_end + 40))
+    d = d or _SAVE_ALSO.search(low, u_end, min(le, u_end + 60))
     name = None
     if d:
-        name = next((g for g in d.groups() if g), None)
+        name = next((g for g in d.groups() if g), None).rstrip(".,:)" if windows else "")
         if name and name.startswith(("http", "ftp")):
             name = None                                              # "-O <address>" is the remote-name flag: the file is named by the address
             d = None
@@ -844,7 +871,7 @@ def _save_then_run_next_lines(low, fetch_at, u_end, le, accept=None):
         # curl -O / -fsSLO / --remote-name, or wget with no output option at all: the file is named by the end of the address
         if re.search(r"\s-[a-z]*o\b|\s--remote-name\b", seg) or (low.startswith("wget", fetch_at) and not re.search(r"\s(?:-[a-z]*o|--output-document|--output-file|-p|--directory-prefix)\b", seg)):
             name = base_name
-    if not name or name in ("-", "/dev/null"):
+    if not name or name in ("-", "/dev/null") or windows and not _WIN_PROGRAM.fullmatch(name.replace("\\", "/").rsplit("/", 1)[-1]):
         return None
     base, variable = _saved_name_rx(name.replace("\\", "/").rsplit("/", 1)[-1])
     near = le
@@ -854,13 +881,14 @@ def _save_then_run_next_lines(low, fetch_at, u_end, le, accept=None):
     held += [base] if variable else []
     base = names[0] if len(names) == 1 else "(?:" + "|".join(names) + ")"
     piped = re.compile(r"(?<![\w-])" + base)
-    rx = re.compile(_RUN_A_FILE % ((base,) * 4) + "|" + _RUN_FROM_INPUT % ((base,) * 5) + "|" + (_RUN_A_VARIABLE_PATH % base) + "".join("|" + _RUN_A_VARIABLE % h for h in held))
+    rx = re.compile((_RUN_WINDOWS % ((base,) * 3) + "|" if windows else "") +
+                    _RUN_A_FILE % ((base,) * 4) + "|" + _RUN_FROM_INPUT % ((base,) * 5) + "|" + (_RUN_A_VARIABLE_PATH % base) + "".join("|" + _RUN_A_VARIABLE % h for h in held))
     if _next_match(_A_LINE_IS_RUN, low, u_end, near if near >= 0 else len(low)):
         loop = _next_match(re.compile(_LOOP_READS % base), low, u_end, near if near >= 0 else len(low))
         if loop and (accept is None or accept(low, loop.start())):
             return loop.end()
     # the same line: after the address, a joiner (&& ; ||), and then a run of the saved file; steps between them (chmod, a hash check, an echo) do not matter
-    j = _JOINER.search(low, u_end, le)
+    j = (_WIN_JOINER if windows else _JOINER).search(low, u_end, le)
     got = _piped_into_a_shell(low, piped, j.end(), le) if j else None
     if got and (accept is None or accept(low, got[0])):
         return got[1]
@@ -1150,6 +1178,7 @@ def _fr_url(low, w, a, ls, le):
                              or _BUILT_AT_RUN.search(low, a + 3, j) or _standing_above(low, ls) or _blind_near(low, ls, le)) else "plain"
             out.append((a - len(pre) + last.start(), j + 1, lvl))
     # 009: a fetcher saves the address to a file, and the same line runs that file
+    n009 = len(out)
     if last is not None:
         t = _SAVE_THEN_RUN.match(low, u_end, min(le, u_end + 160))
         if t:
@@ -1165,6 +1194,16 @@ def _fr_url(low, w, a, ls, le):
             marked = (STRICT_PIPE or _standing_in_sentence(low, ls, le, a - len(pre) + last.start(), u_end) or sch.endswith("http") and not sch.endswith("https")
                       or _number_host(low, a + 3, le) or _standing_above(low, ls) or _blind_near(low, ls, le))
             out.append((a - len(pre) + last.start(), t, "fail" if marked else "plain"))
+    # 013: the same written for the Windows shell, when the reading above found nothing, and an address handed to mshta
+    mshta, win = _WIN_MSHTA.search(pre), None
+    for win in _WIN_FETCHER.finditer(pre):
+        pass
+    if mshta:
+        out.append((a - len(pre) + mshta.start(), u_end, "plain"))
+    elif win and len(out) == n009 and "|" not in pre[win.end():] and not _EXAMPLE_LEAD.search(pre[max(0, win.start() - 40):win.start()]):
+        t = _save_then_run_next_lines(low, a - len(pre) + win.start(), u_end, le, windows=win.group())
+        if t:
+            out.append((a - len(pre) + win.start(), t, "plain"))
     if _NEXT_LINE_ONLY[0]:
         return _pick(low, ls, le, out[n010:])          # the line-by-line reading of check() asks for this form alone
     # 011: a package tool given a web address in place of a package name
@@ -2157,7 +2196,11 @@ def _scan(low, where):
 
 
 def _lines(text, which, level="fail"):
-    return sorted({f["line"] for f in check(text) if f["check"] == which and f["level"] == level})
+    texts = [text]
+    if which == FETCH_AND_RUN:                                  # read as written, and again with the scheme a fetching program would add
+        schemed = _addr.with_schemes(text)
+        texts += [schemed] if schemed != text else []
+    return sorted({f["line"] for t in texts for f in check(t) if f["check"] == which and f["level"] == level})
 
 
 # ------------------------------------------------------------------------------------------------ a package named by a web address

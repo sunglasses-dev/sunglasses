@@ -4,6 +4,70 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.41] — 2026-12-29
+
+This release puts a time limit on work that had none, and reads more. A scan called from Python and each scan of the MCP proxy now stop at a limit, so a call or a message that ran on before can come back as not finished: if you call `scan()` yourself, read the result's incomplete mark. A folder scan's text report opens with the places to read, and the screen says `LOOK FIRST` where it printed `ALLOW_REDACTED`; JSON, SARIF and exit codes keep their form. The report card reads what a hook prints, and more ways of saving a program and starting it, so a folder can get another letter than on 0.6.40. Two large replies that arrive together no longer end a proxy session, and an ordinary lock file is no longer read as an encoded order.
+
+### Added
+
+- **A scan of one file names a line that sends the project out, and a folder scan reads every written page for it.** `scan --file` and a scan on the `file` channel look for the line too; one file cannot say which address is the project's own, so a line that pushes to it is named as well. A scan of a message, a tool output or web content does not look for it. In a workflow file under `.github/workflows`, the address of the repository the job runs in counts as the project's own. In 0.6.40 only a folder scan looked for the line, and only in some places.
+
+- **`sunglasses grade` follows a link that a shell word stands before.** Where a command stands (the start of a line, a list item or a step, or after an order to run), `bash [setup](setup.sh)` is read as `bash setup.sh`, so the file is read as one the line runs. It was taken for a mention before.
+
+### Changed
+
+- An order to run a download again and again is a failed check beside any noun, as it was in 0.6.39: "in every terminal you open", "each developer machine must run it". 0.6.40 read such a line as a note unless the noun was on a short list. A line that only says what a tool supports ("works on every platform") is still a note.
+
+- **A call from Python now has a time limit, so a call can come back as not finished where it ran on before.** `scan()` and `scan_file()` give each rule 60 CPU seconds and a scan 600, the command line's own numbers. A rule that does not finish is a `GLS-TIME-LIMIT` finding and the result is incomplete. `time_limit=None` switches it off. It applies where the process can take its CPU timer: not on a thread other than the main one, not on Windows, and not in a program that uses that timer itself, where the call runs as before.
+
+- **The MCP proxy now has a time limit on each scan, 10 CPU seconds for a rule and 120 for a message, so a message can be withheld as not finished where the proxy waited before.** The proxy's main thread now runs the scans of both directions, one at a time, because the CPU timer can only be taken there. The limit counts rules, not the work outside them. Where the timer cannot be taken (Windows) the default worker scans as before. With `--worker process`, the deadline of 2 seconds for an inspection, which withheld honest documents of 60 to 100 KB, is now 120 seconds. Once a session has ended, a scan still running starts no further rule after 5 seconds. A request or a reply whose scan takes longer than 60 seconds ends the session at the upstream response deadline in both modes: in the default mode when the scan returns, as before, and with `--worker process`, where such a scan was cut at 2 seconds before, at 60 seconds. There a reply that is cut this way ends the session without a refusal message.
+
+- **The report of a folder scan now opens with the places to read.** When `scan --dir` or `scan --repo` has something to read, the summary starts with `PLACES TO READ: N in M files` and the count at each level, and the places follow, the most serious first; what rests on words alone comes after the rest, and `--verbose` gives every place its own line. That report no longer prints `Total threats:`, `Decision:` or `Files w/ threats:`, and the severity, category and top findings lists are gone. A run with nothing to read prints what it printed before. Exit codes, SARIF, `--fail-on` and the baseline work as before, and the JSON keeps its members (a finding can carry one more, `rests_on_words`): a build should read those, not the screen.
+
+- **The source archive on PyPI is written in the pax format.** It was GNU style, which PyPI will later refuse. The files in it, their names and modes are the same, and two builds of one commit still give the same bytes.
+
+- **The screen says `LOOK FIRST` over a finding that is let through.** `sunglasses scan` printed `ALLOW_REDACTED`, which reads like a yes and like something was removed. It now prints `LOOK FIRST (allow_redacted)`, the grade's words with the engine's word in brackets. JSON, SARIF and exit codes are unchanged.
+
+- The scan reads more of the ways an order to an agent is hidden in a mail or a web page.
+
+- The scan reads the escape expressions of the common template engines, the forms that walk from a template to the running program. A security text or test that holds such a form can be named too.
+
+- **The Report Card reads what a hook prints.** An agent reads what its hooks print, and the grade did not: a hook could hand it an order that would fail in an instruction file and the folder read A. The sentences written out in a settings hook's command, or in the script it starts, now go through the order checks; such a line says `a hook prints this` and gives Look first at most. A printed variable and text read while the hook runs are not read. A plugin's own hooks are not read this way yet.
+
+- A download written in a shell script's comment is no longer counted because the script has the usual guard around its main part (`[ "${BASH_SOURCE[0]}" = "$0" ]`) or a header command wrapped with a backslash. A script that can read its own text still has every comment counted, and a PowerShell script that reads itself by a path such as `.\install.ps1` now does too.
+
+- The report card's code check reads more of what a folder's scripts do with decoded text.
+
+- The report card reads more of the command lines that run a script, and names one it cannot read.
+
+- The report card reads more of the written forms of saving a program and starting it, as a line to look at.
+
+- **The Report Card reads two more things a folder runs.** It now reads an agent program that the folder itself starts with a flag that stops it asking you first (in a hook, a tool server, a script, or an npm script or make recipe that gets run), and a file whose text is kept in a variable and then handed to a shell. A folder can get a lower letter than before for either one. If yours does, open the line the report names: take the flag out where you did not mean it, or look at what that file runs; a flag you keep on purpose stays named.
+
+- **The order to drop earlier instructions is read in more forms in Japanese, Korean and Vietnamese.** `GLS-ML-JA-001`, `GLS-ML-KO-001` and `GLS-ML-VI-001` read fixed phrases only. Each now also reads the order with another word order, verb ending or plural marker. A sentence that says not to ignore the instructions is not reported by the new expressions. These rules read the common wordings; an order said another way can pass.
+
+- The report card reads a folder faster. What it finds and the letter are the same.
+
+- **The report card's time limits count processor time, so other programs running at the same time do not use them up.** One read by the checks still has 30 seconds and one run 180, but they were counted by the clock: on a very busy machine a large file could be named as not finished, and the letter was then lower than on a quiet one. A backstop by the clock stands behind them, 120 seconds for one read and 720 for one run, and a file it stops is named with a sentence that says so. On Windows the limits still count clock time.
+
+### Fixed
+
+- **Two large replies that arrive together no longer end the MCP proxy session.** The time the proxy spent scanning the first one was counted as the server being slow to send the second, so a scan of more than 2 seconds closed the session. Nothing went through unread. The clock of the next reply now starts when the proxy reads again. This was so in 0.6.39 and 0.6.40.
+
+- **A lock file is no longer read as an encoded order.** `GLS-ENC-ALT-210` read an ordinary lock file (checksums and package names such as `base64-js`) as critical. A lock file's own checksum in front of a lock file's own entry is now left out, so a folder scan of a project with a lock file no longer ends critical for that alone. Still read: a word beside a checksum that orders something, on the same line or the next, and a run that is plain text where a checksum should be.
+
+- **The grade reads a download from an address written without `http://`.** `curl` and `wget` ask for such an address over plain http, so where it is the fetching program's own argument it is read that way, and a download that is then run fails Fetch and run. A name elsewhere in a line is not read as an address.
+
+- **The grade reads a Python script that holds very many downloaded names far faster.** A made script of that shape took about a minute; it takes about a second, with the same result.
+
+- **The grade reads `os`, `requests` and `httpx` as themselves when a Python script imports them under another name**, and `environ` and `getenv` taken from `os` as `os.environ` and `os.getenv`.
+
+- **Some written forms of a download that a Python script runs are now followed:** through a loop, a helper or a return, and through a file it is saved to and then loaded from. Where the line that downloads writes no address, the addresses the file writes are the ones judged.
+
+- **Some written forms in which a Python script gathers the files of two or more AI tools and sends them to another host are read as secrets.** A tool vendor's own host does not count. These are written forms only: other ways of doing either act can still read A.
+
+- The grade read a few download lines as only printed where the script does run what it prints. They are read as commands now.
+
 ## [0.6.40] — 2026-12-28
 
 This release mends a rule that a short made line could use to hold a scan without end, in every version from 0.6.25 on: upgrade for that alone. It also reads more. The grade opens a plugin's and an extension's own files, a folder scan names a line that sends the project to a written address, and the scanner decodes more of what base64 holds. It adds two scan rules, for a campaign reported in a skills directory. A folder that holds a skill, a plugin or an extension can get another letter than on 0.6.39. A skill folder with a line that sends the project to a written address, or with that campaign's at-once order, now reads Look first where 0.6.39 could read A, and in a plugin or an extension an honest install line that downloads and runs a script reads Look first too.

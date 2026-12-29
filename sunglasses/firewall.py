@@ -3284,7 +3284,10 @@ def check_fuzzy(tool_name: str, tool_input: dict) -> "Decision | None":
         if _FUZZY_ENGINE is None:
             from .engine import SunglassesEngine
             _FUZZY_ENGINE = SunglassesEngine()
-        return _FUZZY_ENGINE.scan(text, channel="message")
+        # The hook holds this scan to its own wall-clock budget.
+        from . import _time_limit
+        with _time_limit.off():
+            return _FUZZY_ENGINE.scan(text, channel="message")
 
     # Building the engine and scanning both count against the budget: that is
     # the lane's whole wall-clock cost, and the harness's clock covers all of it.

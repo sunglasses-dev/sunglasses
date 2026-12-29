@@ -84,8 +84,8 @@ class ProtectedEngine(SunglassesEngine):
     def _holding_back(self) -> bool:
         return bool(getattr(self._in_file_scan, "engines", {}).get(id(self), False))
 
-    def scan(self, text: str, channel: str = "message") -> "ScanResult":
-        result = super().scan(text, channel=channel)
+    def scan(self, text: str, channel: str = "message", **limit) -> "ScanResult":
+        result = super().scan(text, channel=channel, **limit)
         if not self._holding_back():
             self._log(result, channel)
         return result

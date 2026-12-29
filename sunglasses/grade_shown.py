@@ -8,6 +8,7 @@ not close, a script that can read its own text. A comment on its own line is sai
 keeps its line in a script that holds a way to run a text, or that names itself. What a script, or what calls it, reads back from such a line and
 runs is not seen here (a stated limit)."""
 import ast
+import bisect
 import io
 import posixpath
 import re
@@ -195,7 +196,11 @@ _PRINT = re.compile(r"[ \t]*(?:echo(?:[ \t]+-[neE]+)*|printf(?![ \t]+-v))(?:[ \t
 _FIRST_WORD = re.compile(r"[ \t]*\w+")
 _CAT_ALONE = re.compile(r"[ \t]*cat[ \t]*<<-?[ \t]*([\"']?)\w+\1[ \t]*\r?")
 # what sends on the output of a block or of the whole script, or makes echo, printf or cat something else
-_OUTPUT_SENT = re.compile(r"(?:\}|\)|\bdone|\bfi|\besac)[ \t]*(?:\d>(?:&\d|[ \t]*/dev/null)[ \t]*)*(?:\|(?!\|)|(?<![0-9])1?>(?!&2)(?![ \t]*/dev/null)|&>(?![ \t]*/dev/null))"
+_OUTPUT_SENT = re.compile(r"(?:\}|\)|\bdone|\bfi|\besac)(?:[ \t]*\d>(?:&\d|[ \t]*/dev/null)|"
+                          # what the block reads may stand between its closing word and the pipe that takes what it writes; each part takes the
+                          # blanks in front of it, so a run of them can be cut in one way only
+                          r"[ \t]+<[ \t]*<\([^()\n]*\)|[ \t]+0?<(?:<<)?(?![<(])(?:[ \t]*(?:[^\s|;&<>()\"']|\"[^\"\n]*\"|'[^'\n]*')+)?)*[ \t]*"
+                          r"(?:\|(?!\|)|(?<![0-9])1?>(?!&2)(?![ \t]*/dev/null)|&>(?![ \t]*/dev/null))"
                           r"|\bexec[ \t]+(?:1?>|&>)|\bcoproc\b|\b(?:echo|printf|cat)[ \t]*\([ \t]*\)|\bfunction[ \t]+(?:echo|printf|cat)\b|\balias[ \t]+(?:echo|printf|cat)="
                           r"|\([ \t]*\)[ \t\r\n]*(?:if|for|while|until|case|\[\[)(?![\w-])")
 _FUNCTION = re.compile(r"(?:^|[;&{(]|\bthen\b|\bdo\b)[ \t]*(?:function[ \t]+([\w.:-]+)(?:[ \t]*\([ \t]*\))?|([\w.:-]+)[ \t]*\([ \t]*\))[ \t\r\n]*([{(])", re.M)
@@ -203,6 +208,36 @@ _SENT_ON = r"(?:(?<!\|)\|(?!\|)|(?<![0-9>&])1?>(?!&2)(?![ \t]*/dev/null)|&>(?![ 
 # a command named by a variable whose output is taken: any function of the file may be the one
 _BY_VARIABLE = re.compile(r"(?:\$\(|<\(|`)[ \t]*\"?\$(?:\{?[@*]|\{?\w+\}?(?=\"?[ \t)`]))"
                           r"|(?:^|[;&|({]|\bthen\b|\bdo\b)[ \t]*\"?\$(?:\{[\w@*]+(?:\[[@*]\])?\}|[\w@*]+)\"?(?=[ \t|>])[^\n;]*?" + _SENT_ON, re.M)
+
+
+_PROCESS_SUB, _CASE_WORD = re.compile(r"[<>]\("), re.compile(r"(?<![\w.\-])case(?![\w.\-])")
+
+
+def _outside_process_substitutions(bare, spans):
+    """`spans` without those inside `<( )` or `>( )`, which may close lines later: what is written there goes to the command that takes it.
+    Where the end cannot be told (not closed, or a `case` whose patterns close brackets) every span from there on goes."""
+    starts, ends = [], []
+    for m in _PROCESS_SUB.finditer(bare):
+        if ends and m.start() < ends[-1]:
+            continue
+        depth, j = 1, m.end()
+        while j < len(bare):
+            depth += (bare[j] == "(") - (bare[j] == ")")
+            if not depth:
+                break
+            j += 1
+        if depth or _CASE_WORD.search(bare, m.end(), j):
+            j = len(bare)
+        starts.append(m.start())
+        ends.append(j)
+    if not starts:
+        return spans
+    out = []
+    for a, b in spans:
+        k = bisect.bisect_left(starts, a) - 1
+        if k < 0 or a >= ends[k]:
+            out.append((a, b))
+    return out
 
 
 def _taken(keep, bare, name):
@@ -214,7 +249,10 @@ def _taken(keep, bare, name):
 def _only_printed(text, comments, plain, quoted, bodies):
     """The spans of the texts a shell script prints to its own output and does nothing else with."""
     spans = []
+    b = -1
     for start in sorted(set(plain)):
+        if start <= b:
+            continue
         a = text.rfind("\n", 0, start) + 1
         b = text.find("\n", start)
         b = len(text) if b < 0 else b
@@ -236,6 +274,7 @@ def _only_printed(text, comments, plain, quoted, bodies):
     bare = _blank(keep, quoted + [(a, b) for a, b, _cat, _written in bodies])
     if _OUTPUT_SENT.search(bare):
         return []
+    spans = _outside_process_substitutions(bare, spans)
     functions = {}
     for m in _FUNCTION.finditer(bare):
         opening = m.group(3)
@@ -353,7 +392,10 @@ def _sh(text, name, printed=False):
     own = _on_their_own_line(text, comments)
     out = []
     if not _ERRORS_GO_ON.search(code):
+        b = -1
         for start in plain:
+            if start <= b:
+                continue                     # this line has been looked at: once, however many texts it holds
             a = text.rfind("\n", 0, start) + 1
             b = text.find("\n", start)
             b = n if b < 0 else b

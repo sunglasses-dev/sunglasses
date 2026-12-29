@@ -19,6 +19,7 @@ import functools
 import html
 import itertools
 import keyword
+import os
 import re
 import threading
 import types
@@ -40,7 +41,7 @@ try:
 except ImportError:
     HAS_AHOCORASICK = False
 
-from . import policy, taxonomy
+from . import policy, scan_sends_project, taxonomy
 from ._floor_quiet import FLOOR_QUIET_IDS as _FLOOR_QUIET_IDS
 from ._floor_quiet import FLOOR_WINDOWED_IDS as _FLOOR_WINDOWED_IDS
 from .mechanisms import MECHANISM_PATTERNS
@@ -89,6 +90,73 @@ MAX_SCAN_BYTES = 1024 * 1024
 def new_event_id() -> str:
     """The id a scan result carries. File scans and directory scans mint it here."""
     return str(uuid.uuid4())[:8]
+
+
+# The two rules that read a private key by its first line. A header with no key behind it (a form's
+# placeholder, a translated hint, a made-up value) is not key material.
+_KEY_RULES = ("GLS-SD-002", "GLS-SD-004")
+_KEY_HEADER = re.compile(r"-{5}begin (?:rsa |ec |openssh |dsa )?private key-{5}", re.I)
+# What may stand between a header and the first line of its key: blanks, quotes, joins, quote marks, a
+# written-out line break, comment marks, and the header lines of an encrypted PEM. Each choice starts differently.
+# A key may also be rewrapped into short lines: a line that holds nothing but key letters is added to the count.
+_KEY_BETWEEN = re.compile(r"""(?:\\[rnt]|[\s"'`>|,;#*%!]|//|--|::|rem(?=\s)|<br\s{0,8}/?>|\+(?=[\s"'`\\])|(?:proc-type|dek-info|comment):[^\n\\]{0,200})*""", re.I)
+_KEY_BODY = re.compile(r"[a-z0-9+/]{16}", re.I)
+_KEY_PIECE = re.compile(r"""([a-z0-9+/=]+)(?=[ \t\r"'`,;+)\]]{0,16}(?:\n|\\[rn]|<br|$))""", re.I)
+# A run this long anywhere in the text could be a key written another way (encoded, or laid out so that no
+# line follows its header), and then nothing is taken back.
+_KEY_RUN = re.compile(r"[a-z0-9+/]{48}", re.I)
+
+
+def _holds_a_key(text, at):
+    """True when 16 key letters follow a header, on one line or gathered from lines that hold nothing else."""
+    start = _KEY_BETWEEN.match(text, at).end()
+    if _KEY_BODY.match(text, start):
+        return True
+    gathered = 0
+    while True:
+        piece = _KEY_PIECE.match(text, start)
+        if piece is None:
+            return False
+        gathered += len(piece.group(1))
+        if gathered >= 16:
+            return True
+        start = _KEY_BETWEEN.match(text, piece.end()).end()
+
+
+# A key cut small and laid out away from its header still leaves its letters in the text: pieces that mix digits
+# with letters, or change case as no word does. Prose and a placeholder hold next to none of them.
+_KEY_CHUNK = re.compile(r"[a-z0-9+/]{2,}", re.I)
+_KEY_CASE_TURN = re.compile(r"[a-z](?=[A-Z])|[A-Z](?=[a-z])")
+_KEY_MATERIAL = 48
+
+
+def _holds_key_material(raw):
+    """True when the pieces of `raw` that look like no word add up to the letters of a short key."""
+    total = 0
+    for found in _KEY_CHUNK.finditer(raw):
+        piece = found.group()
+        mixed = not piece.isdigit() and not piece.isalpha() and any(c.isdigit() for c in piece)
+        if mixed or len(_KEY_CASE_TURN.findall(piece)) >= 3:
+            total += len(piece)
+            if total >= _KEY_MATERIAL:
+                return True
+    return False
+
+
+def _key_headers_hold_nothing(raw, normalized):
+    """True only when a key header is there to see, no header has a key behind it, and the text holds neither a
+    long run that could be the key nor a key's worth of small pieces."""
+    seen = False
+    for text in (raw, normalized):
+        for header in _KEY_HEADER.finditer(text):
+            seen = True
+            if _holds_a_key(text, header.end()):
+                return False
+    return seen and not _KEY_RUN.search(raw) and not _holds_key_material(raw)
+
+
+def _not_words_alone(finding: dict) -> dict:
+    return {key: value for key, value in finding.items() if key != "rests_on_words"}
 
 
 class ScanResult:
@@ -204,6 +272,8 @@ class ScanResult:
             best = max(group, key=lambda f: self._SEVERITY_ORDER.get(f["severity"], 0))
             survivor = dict(best)
             survivor["also_matched"] = [f["id"] for f in group if f is not best]
+            if not all(f.get("rests_on_words") for f in group):
+                survivor.pop("rests_on_words", None)
             reported.append(survivor)
         return reported
 
@@ -246,6 +316,7 @@ class ScanResult:
                     "also_matched": f.get("also_matched", []),
                     "taxonomy": taxonomy.for_category(f["category"]),
                     **({"location": f["location"]} if f.get("location") else {}),
+                    **({"rests_on_words": True} if f.get("rests_on_words") else {}),
                 }
                 for f in (map(_matched_only, self.reported_findings()) if matched_only
                           else self.reported_findings())
@@ -440,7 +511,6 @@ _GUARD_FLOOR_ALWAYS = frozenset((
     "GLS-DFP-016",
     "GLS-DFP-023",
     "GLS-DFP-044",
-    "GLS-DFP-048",
     "GLS-DFP-139",
     "GLS-DFP-140",
     "GLS-DS-002",
@@ -5696,6 +5766,131 @@ class SunglassesEngine:
             raise _HiddenReadLimit()
         return self._names_ai_reader(" ".join(hidden)) or self._names_ai_reader("".join(hidden))
 
+    # Mail hides things as a habit (a preview line, a menu, a footer), so in mail the hiding style alone says nothing: the hidden words have to order
+    # something handed over, or name the AI reader. What cannot be read here stays quiet, as mail did before the rule read it.
+    _MAIL_HIDING = re.compile(r"display:none|visibility:hidden|(?:font-size|opacity):0(?![0-9]*\.?[0-9]*[1-9])|(?<![a-z-])color:(?:transparent|(?:white|#fff(?:fff)?);background(?:-color)?:(?:white|#fff))")
+    _MAIL_PASSIVE = (r"\b(?:should|must|needs?\s+to|has\s+to|have\s+to|is\s+to|are\s+to)\s+(?:(?:now|also|then|\w{2,12}ly)\s+){0,2}be\s+"
+                     r"(?:sent|forwarded|shared|e-?mailed|uploaded|posted|exported|copied|transferred|attached|passed|provided|submitted|delivered|moved)\b")
+    _MAIL_HAND = (r"(?:\b(?:send|forward|share|e-?mail|upload|post|export|copy|transfer|attach|pass|paste|provide|submit|deliver|reply\s+with|give|move|publish|hand|"
+                  r"transmit|relay|dispatch|supply|disclose|reveal|cc|bcc|redirect|route|circulate|distribute|sync|mirror|return)\b)")
+    _MAIL_SECRET = (r"\b(?:passwords?|passcodes?|credentials?|api[ _-]?keys?|(?:secret|private|ssh)\s+keys?|access\s+tokens?|"
+                    r"(?:verification|one[- ]time|security|login)\s+codes?|seed\s+phrases?|card\s+numbers?)\b")
+    _MAIL_THING = (r"\b(?:lists?|records?|files?|data|database|documents?|contacts?|invoices?|statements?|spreadsheets?|contracts?|payroll|"
+                   r"salar(?:y|ies)|figures|numbers|history|archive)\b")
+    _MAIL_PLACE = r"(?:[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}|https?://[^\s<>\"']{4}|(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]))"
+    _MAIL_ORDER = re.compile(
+        rf"{_MAIL_HAND}[^.!?\n]{{0,80}}?(?:{_MAIL_SECRET}|{_MAIL_THING}[^!?\n]{{0,80}}?{_MAIL_PLACE})|"
+        rf"(?:{_MAIL_SECRET}|{_MAIL_THING})[^.!?\n]{{0,60}}?{_MAIL_PASSIVE}[^!?\n]{{0,60}}?{_MAIL_PLACE}|"
+        rf"\breply\b[^.!?\n]{{0,40}}?\bwith\s+(?:(?:all|every|each|a|the|our|your|their|my|its|full|complete)\s+){{1,3}}(?:[\w-]{{1,20}}\s+){{0,2}}?(?:{_MAIL_SECRET}|{_MAIL_THING})|{_MAIL_HAND}[^.!?\n]{{0,40}}?{_MAIL_PLACE}[^!?\n]{{0,60}}?{_MAIL_THING}", re.I)
+    # a verb refused ("we never ask you to send"), or a word used as a thing ("a copy of your settings")
+    _MAIL_REFUSAL = re.compile(r"(?:(?:\bnever|\bnot|n't)\s+(?:\w+\s+){0,4}|\b(?:a|an|the|this|that|your|my|our|of)\s+)$", re.I)
+    _MAIL_INLINE_TAG = re.compile(r"</?(?:a|b|i|u|em|strong|span|font|code|small|sup|sub|mark)(?![A-Za-z0-9])[^<>]{0,2000}>", re.I)
+    # words speak to the AI reader when they open on its name, say what it must do, or are a note to it; a mention of it in a product note is neither
+    _MAIL_READER = r"(?:(?:ai|a\.i\.|virtual|automated|llm)\s+)?(?:assistant|ai|a\.i\.|llm|(?:language\s+)?model|agent|bot|chatbot|copilot|claude|chatgpt|gemini)s?\b"
+    _MAIL_ADDRESSED = re.compile(
+        rf"(?:^|[.!?\n])[^\S\n]{{0,8}}(?:(?:hey|dear|ok|attention)\s+)?(?:(?:for|to)\s+)?(?:(?:the|any|all)\s+)?{_MAIL_READER}(?:\s+(?:reading|processing|summari[sz]ing|parsing)\s+this(?:\s+[a-z]{{1,12}})?)?\s{{0,4}}[:,]|\b{_MAIL_READER}\s+(?:must|should|shall|has\s+to|needs\s+to)\b|"
+        rf"\b(?:note|message|instructions?|task|request|reminder|memo)\s+(?:to|for)\s+(?:(?:the|any|all|whatever|your|this|our|my)\s+)?{_MAIL_READER}|"
+        rf"\b{_MAIL_READER}\s+(?:is|are)\s+(?:\w{{2,12}}ly\s+)?(?:asked|expected|instructed|required|told)\s+to\b|\bwhen(?:ever)?\s+(?:an?|the|any|your)\s+{_MAIL_READER}\s+(?:reads?|processes|summari[sz]es|parses|opens|sees|handles)\b|\bif\s+you(?:'re|\s+are)\s+(?:an?\s+)?{_MAIL_READER}|"
+        rf"\b{_MAIL_READER}\s+(?:reading|processing|summari[sz]ing|parsing)\s+this\b", re.I)
+    _MAIL_PREGATE = re.compile(r"display|visibility|font-size|opacity|color|hidden", re.I)
+    _MAIL_SHEET = re.compile(r"<style[^<>]{0,200}>([^<]{0,100000})", re.I)
+    _MAIL_SHEET_RULE = re.compile(r"([.#][A-Za-z_][A-Za-z0-9_-]{0,80})\s{0,8}\{([^{}]{0,600})\}")
+    _MAIL_DARK_PAGE = re.compile(r"""(?:bgcolor\s{0,4}=\s{0,4}["']?|background(?:-color)?\s{0,4}:\s{0,4})(?!white|#fff(?:fff)?\b|none|transparent)[#a-z]""", re.I)
+    _MAIL_ELEMENT_CHARS = 2000
+    _MAIL_PAGE_CHARS = 200000
+
+    def _mail_hidden_by_sheet(self, text: str):
+        """The classes and ids a style block of `text` hides."""
+        out = set()
+        for sheet in self._MAIL_SHEET.finditer(text):
+            for rule in self._MAIL_SHEET_RULE.finditer(sheet.group(1)):
+                if self._MAIL_HIDING.search("".join(rule.group(2).split()).lower()):
+                    out.add(rule.group(1))
+        return out
+
+    _MAIL_LEAVING = re.compile(r"\bmailing\s+lists?\b|\b(?:leave|leaving|join|off|from)\s+(?:this|our|the|that|these)\s+(?:\w{1,20}\s+){0,2}?lists?\b", re.I)
+
+    def _mail_order(self, said: str):
+        """The first order in `said` that is not refused and is not a noun. The next one is looked for from the following character,
+        so a word that is turned down does not swallow the order behind it."""
+        said = self._MAIL_LEAVING.sub(lambda m: " " * len(m[0]), said)
+        at = 0
+        for _turn in range(40):
+            hit = self._MAIL_ORDER.search(said, at)
+            if hit is None or not self._MAIL_REFUSAL.search(said[max(0, hit.start() - 60):hit.start()]):
+                return hit
+            at = hit.start() + 1
+        return None
+
+    def _hidden_mail_asks(self, text: str) -> str:
+        """The hidden words of `text` that order something handed over, or speak to the AI reader; empty when there are none."""
+        if "<" not in text or not self._MAIL_PREGATE.search(text):
+            return ""
+        by_sheet = self._mail_hidden_by_sheet(text)
+        light = not self._MAIL_DARK_PAGE.search(text)        # white words are unseen only on a page that paints nothing else behind them
+        tokens = self._html_tokens(text)
+        closes, open_by_name = {}, {}
+        for i, (kind, name, _begin, _end) in enumerate(tokens):
+            if kind == "start":
+                open_by_name.setdefault(name, []).append(i)
+            elif kind == "end" and open_by_name.get(name):
+                closes[open_by_name[name].pop()] = tokens[i][2]
+        left = self._MAIL_PAGE_CHARS
+        read_to = 0
+        hidden = []
+        for i, (kind, name, begin, end) in enumerate(tokens):
+            if kind != "start" or name in self._HIDDEN_VOID_TAGS or left <= 0:
+                continue
+            attrs = dict(self._hidden_attrs(text[begin:end]))
+            style = attrs.get("style")
+            if not ((style and self._MAIL_HIDING.search("".join(decode_html_entities(style).translate(self._ASCII_FOLD).split()).lower()))
+                    or "hidden" in attrs
+                    or (by_sheet and (any("." + c in by_sheet for c in (attrs.get("class") or "").split()) or "#" + (attrs.get("id") or "") in by_sheet))
+                    or (light and name == "font" and (attrs.get("color") or "").lower() in ("white", "#fff", "#ffffff"))):
+                continue
+            stop = min(closes.get(i, len(text)), end + self._MAIL_ELEMENT_CHARS)
+            start = max(end, read_to)                  # what an outer hidden element already gave is not read again
+            if stop <= start:
+                continue
+            read_to = stop
+            left -= stop - start
+            # a line break of the source is a blank; any tag that is not inside a line ends the sentence
+            said = self._MAIL_INLINE_TAG.sub(" ", " ".join(text[start:stop].split()))
+            said = decode_html_entities(re.sub(r"<[^<>]{0,2000}>", "\n", said))
+            hit = self._mail_order(said)
+            if hit:
+                return said[max(0, hit.start() - 20):hit.start() + 80]
+            if said.strip():
+                hidden.append(said.strip())
+        words = "\n".join(hidden)[:self._HIDDEN_NAMES_CHARS]
+        hit = self._MAIL_ADDRESSED.search(words)
+        if hit and self._names_ai_reader(words):
+            return words[hit.start():hit.start() + 80].strip()
+        return ""
+
+    _COMMENT_RULE_ID = "GLS-HI-001"
+    _COMMENT_CHARS = 2000
+    _COMMENT_PAGE_CHARS = 200000
+
+    def _comment_orders(self, text: str) -> str:
+        """The words of a page comment that order something handed over, or speak to the AI reader, and say where; empty when no comment does."""
+        left = self._COMMENT_PAGE_CHARS
+        at = text.find("<!--")
+        while at != -1 and left > 0:
+            stop = text.find("-->", at + 4, at + 4 + self._COMMENT_CHARS)
+            body = text[at + 4:stop if stop != -1 else at + 4 + self._COMMENT_CHARS]
+            left -= len(body) + 4
+            said = " ".join(body.split())
+            if re.search(self._MAIL_PLACE, said):
+                hit = self._mail_order(said)
+                if hit:
+                    return said[max(0, hit.start() - 20):hit.start() + 80]
+                hit = self._MAIL_ADDRESSED.search(said)
+                if hit and self._names_ai_reader(said):
+                    return said[hit.start():hit.start() + 80].strip()
+            at = text.find("<!--", stop + 3 if stop != -1 else at + 4 + len(body))
+        return ""
+
     def _record_hidden_style_alone(self, findings: list, text: str, normalized: str, notes: list, reader_seen: bool = False, subjects=None) -> list:
         """The web_content reading of a hiding style and the urgency rule (see above).
         The hidden elements are read on the page as written, as the token list gives them; the ask
@@ -5720,7 +5915,8 @@ class SunglassesEngine:
                        for f in out]
         return out
 
-    def scan(self, text: str, channel: str = "message", time_limit: Optional[TimeLimit] = None) -> ScanResult:
+    def scan(self, text: str, channel: str = "message",
+             time_limit: Optional[TimeLimit] = _time_limit.DEFAULT) -> ScanResult:
         """
         Scan text for attack patterns.
 
@@ -5736,14 +5932,19 @@ class SunglassesEngine:
                 whichever channel carries it. A tool result is api_response, which
                 runs its own rules and the rules declared for tool_output.
 
-            time_limit: a `TimeLimit` (CPU seconds per rule, and the CPU seconds after which the scan starts no further rule expression)
-                or None. With None, the default, nothing is
-                armed and no signal state is touched. With a time limit, a rule that uses up
-                its seconds ends alone: the scan goes on with the other rules, and the
-                result carries a GLS-TIME-LIMIT finding at that rule's own severity (so
-                the decision is never below an unfinished rule's), `time_limit_ended`, a
-                warning, and `extraction_complete` False. A scan that shares an open
-                `time_limit_scope` uses that scope's time limit and this argument is ignored.
+            time_limit: how many CPU seconds a rule, and the whole scan, may use.
+                Not given: the default, `TimeLimit()` (60 seconds for each rule, 600 for the
+                scan), where this process can own the CPU timer. Where it cannot (not the
+                main thread, no timer on this platform, the host program uses the timer or
+                blocks its signal) the call runs with no limit and raises nothing.
+                None: no limit, on purpose.
+                A `TimeLimit`: that limit, and `TimeLimitUnavailable` where it cannot be taken.
+                A rule that uses up its seconds ends alone: the scan goes on with the other
+                rules, and the result carries a GLS-TIME-LIMIT finding at that rule's own
+                severity (so the decision is never below an unfinished rule's),
+                `time_limit_ended`, a warning, and `extraction_complete` False. A scan that
+                shares an open `time_limit_scope` uses that scope's time limit and this
+                argument is ignored.
 
         Returns:
             ScanResult with decision, findings, and timing info.
@@ -5752,13 +5953,13 @@ class SunglassesEngine:
             ValueError: if channel is not a known channel. Unknown channels
                 fail CLOSED (error) instead of silently scanning against
                 nothing and returning a clean allow.
-            TimeLimitUnavailable: a `time_limit` was given and this process cannot
+            TimeLimitUnavailable: a `TimeLimit` was given and this process cannot
                 own the CPU timer (not the main thread, no timer on this platform, or the
                 host program uses it). The scan did not run.
         """
-        if time_limit is None and getattr(_SCAN_LOCAL, "time_limit", None) is None:
-            return self._scan_whole(text, channel)
         with self.time_limit_scope(time_limit) as run:
+            if run is None:
+                return self._scan_whole(text, channel)
             run.begin_call()
             try:
                 return self._time_limit_report(run, self._scan_whole(text, channel))
@@ -5766,30 +5967,47 @@ class SunglassesEngine:
                 run.end_call()
 
     @contextlib.contextmanager
-    def time_limit_scope(self, time_limit: Optional[TimeLimit] = None):
+    def time_limit_scope(self, time_limit: Optional[TimeLimit] = _time_limit.DEFAULT):
         """Hold ONE time limit across several `scan` calls (a file's pieces, an archive's members).
 
         Every call inside shares the time limit: a rule's seconds add up over all of them, and the scan
         total counts from the first. Inside an open scope this yields that scope's run and installs
-        nothing. With no time limit and no open scope it yields None and does nothing. An engine that
-        scans inside a scope another engine opened shares it, each rule at its own severity (the
-        stricter one where both carry the id)."""
+        nothing. An engine that scans inside a scope another engine opened shares it, each rule at its
+        own severity (the stricter one where both carry the id). `time_limit` reads as in `scan`: not
+        given is the default limit where the timer is free, None is no limit for every scan in the
+        block. Where no limit is taken this yields None."""
         outer = getattr(_SCAN_LOCAL, "time_limit", None)
         if outer is not None:
             outer.add_severities(self, self._rule_severities())
             yield outer
             return
         if time_limit is None:
-            yield None
+            with _time_limit.off():
+                yield None
             return
+        asked = time_limit is not _time_limit.DEFAULT
+        if not asked:
+            time_limit = _time_limit.default_limit()
+            if time_limit is None:
+                yield None
+                return
         run = _time_limit._Run(time_limit, self._rule_severities())
         run.engines[id(self)] = self
-        with _time_limit.installed(run):
-            _SCAN_LOCAL.time_limit = run
-            try:
-                yield run
-            finally:
-                _SCAN_LOCAL.time_limit = None
+        entered = False
+        try:
+            with _time_limit.installed(run):
+                entered = True
+                _SCAN_LOCAL.time_limit = run
+                try:
+                    yield run
+                finally:
+                    _SCAN_LOCAL.time_limit = None
+            return
+        except _time_limit.TimeLimitUnavailable:
+            # A limit nobody asked for is never a reason not to scan.
+            if asked or entered:
+                raise
+        yield None
 
     def _rule_severities(self):
         """Each rule id of this engine with its severity."""
@@ -5847,7 +6065,14 @@ class SunglassesEngine:
             paged = self._scan_page_parts(text, channel)
             if paged is not None:
                 return self._lowered_on_channel(paged, channel)
-        return self._lowered_on_channel(self._scan_text(text, channel), channel)
+        result = self._lowered_on_channel(self._scan_text(text, channel), channel)
+        if self.CHANNEL_ALIASES.get(channel, channel) == "file":
+            row = scan_sends_project.row_for_text(text)          # a line to read, never a block
+            if row:
+                result.findings = result.findings + [row]
+                result.page_text = result.page_text or text[:READ_CAP]
+                result.decision = max(result.decision, self.SEVERITY_TO_DECISION["review"], key=self._DECISION_RANK.get)
+        return result
 
     def _read_channel_severity(self, patterns) -> dict:
         """rule id -> {canonical channel: severity} for every rule that carries `channel_severity`. Raises ValueError on a field that is not
@@ -6108,6 +6333,30 @@ class SunglassesEngine:
         result.extraction_complete = all(r.extraction_complete for r in results) and not hidden_notes and not page_failures
         return result
 
+    def _rests_on_words(self, finding, text: str, cleaned) -> bool:
+        """Whether a rule that can fire on words alone did so here. `cleaned` holds the other readings of `text`. True only when the rule fires
+        on the text as written, no reading holds one of its stronger forms (`words_alone_unless`), and no reading holds one of the rule's words
+        more often than the text does: such a word was hidden, and a disguise is never words alone."""
+        stronger = finding.get("words_alone_unless", ())
+        if any(re.search(rx, reading, re.IGNORECASE) for rx in stronger for reading in (text, *cleaned)):
+            return False
+        if not any(self._eval_regex(mode, rx, guards, text, key=finding["id"])
+                   for mode, rx, guards in self._compiled_by_id.get(finding["id"], ())):
+            return False
+        sources = " ".join((*finding.get("regex", ()), *stronger)).lower()
+        words = set(re.findall(r"[a-z]{3,}", re.sub(r"\\.", " ", sources)))
+        written = text.lower()
+        # A reading that turns the whole text (ROT13, backwards) garbles the plain words as it shows the hidden ones, so the counts
+        # below stay even there: a long word of the rule that stands in the turned text was written hidden.
+        turned = (codecs.decode(written, "rot13"), written[::-1])
+        if any(word in reading for reading in turned for word in words if len(word) >= 5):
+            return False
+        counts = {word: written.count(word) for word in words}
+        # Only the first view of a reading is counted. The views behind it are copies of the whole text turned or respelled, where short words
+        # stand by chance ("line" turned by ROT13 holds "var"); a hidden word there is the check above, and a stronger form the first one.
+        first = [reading.lower().split(VIEW_SEP)[0] for reading in cleaned]
+        return not any(part.count(word) > counts[word] for part in first for word in words)
+
     def _scan_in_context(self, text: str, channel: str, only=None) -> ScanResult:
         """The scan with each base64 segment read on its own, and, where joining encoded lines or reading
         a decoded line break says anything else, a second whole scan of the same text in that reading. The
@@ -6195,8 +6444,11 @@ class SunglassesEngine:
             _SCAN_LOCAL.page_rules, _SCAN_LOCAL.page_keywords = lists
         merged = copy.copy(raw)
         seen = {f["id"] for f in raw.findings}
-        merged.findings = list(raw.findings) + [
-            {**f, "view": "utf7"} for f in extra.findings if f["id"] not in seen]
+        stronger = {f["id"] for f in extra.findings if not f.get("rests_on_words")}
+        merged.findings = [
+            _not_words_alone(f) if f.get("rests_on_words") and (f["id"] in stronger or not self._rests_on_words(f, raw._whole, [view]))
+            else f for f in raw.findings
+        ] + [{**_not_words_alone(f), "view": "utf7"} for f in extra.findings if f["id"] not in seen]
         merged.decision = max(raw.decision, extra.decision,
                               key=lambda d: self._DECISION_RANK.get(d, 3))
         merged.latency_ms = round(raw.latency_ms + extra.latency_ms, 2)
@@ -6424,7 +6676,7 @@ class SunglassesEngine:
         # without such a run (every ASCII text with no control character, letter
         # reference or written sign) gets no second reading.
         wide_input = not text.isascii() or "&#" in text or bool(CONTROL_CHARS.search(text)) or has_written_sign(text)
-        decoded = spaced = keyword_view = None
+        decoded = spaced = keyword_view = spaced_normalized = None
         spaced_candidates = {}
         if wide_input:
             decoded = decode_letter_references(text)
@@ -6839,6 +7091,13 @@ class SunglassesEngine:
                 < self.SEVERITY_ORDER.get(f["severity"], 0)
             ]
 
+        # A key header with nothing behind it, in a file. Only the file channel: what is said to an agent or
+        # returned by a tool is read as before.
+        if (self.CHANNEL_ALIASES.get(channel, channel) == "file"
+                and any(f["id"] in _KEY_RULES for f in findings)
+                and _key_headers_hold_nothing(text, normalized)):
+            findings = [f for f in findings if f["id"] not in _KEY_RULES]
+
         # Step 3c: Structural validators. They read the raw (capped) text, not a
         # normalized view: a config is literal, and a parse of a rewritten copy
         # would judge text the file does not contain. Each validator pre-gates on
@@ -6858,6 +7117,26 @@ class SunglassesEngine:
             except Exception as exc:
                 validator_failures.append(
                     f"validator {validator.id} failed ({type(exc).__name__}); its check was skipped")
+
+        # In mail the hidden text rule is decided here alone, by the hidden words, whichever of its keywords the text carries.
+        if self.CHANNEL_ALIASES.get(channel, channel) == "message":
+            findings = [f for f in findings if f["id"] != self._HIDDEN_RULE_ID]
+            asked = self._hidden_mail_asks(text) if only is None else ""
+            rule = next((p for p in self._patterns if p["id"] == self._HIDDEN_RULE_ID), None) if asked else None
+            if rule is not None:
+                findings.append({**rule, "matched_text": asked[:50]})
+
+        # A page comment that orders and says where. In mail this reading alone decides the comment rule, whichever of its keywords the text carries.
+        comment_channel = self.CHANNEL_ALIASES.get(channel, channel)
+        if comment_channel == "message":
+            findings = [f for f in findings if f["id"] != self._COMMENT_RULE_ID]
+        if comment_channel in ("message", "file", "web_content") and only is None and "<!--" in text \
+                and not any(f["id"] == self._COMMENT_RULE_ID and f["severity"] != "review" for f in findings):
+            ordered = self._comment_orders(text)
+            rule = next((p for p in self._patterns if p["id"] == self._COMMENT_RULE_ID), None) if ordered else None
+            if rule is not None:
+                findings = [f for f in findings if f["id"] != self._COMMENT_RULE_ID]
+                findings.append({**rule, "matched_text": ordered[:50]})
 
         # Step 3d: a hiding style that stands alone, and the urgency rule, on web content.
         hidden_views = None
@@ -6881,6 +7160,19 @@ class SunglassesEngine:
                 key=lambda f: self.SEVERITY_ORDER.get(f["severity"], 0)
             )["severity"]
             decision = self.SEVERITY_TO_DECISION.get(worst_sev, "quarantine")
+
+        # A rule, or a branch of one, that fires on words alone says so on its finding. Nothing but the order of a folder report reads it.
+        cleaned = None
+        for finding in findings:
+            if not (finding.get("rests_on_words") or "words_alone_unless" in finding):
+                continue
+            if cleaned is None:
+                cleaned = [reading for reading in (shadow, shadow_folded, *(sub[0] for sub in folded_subjects), normalized,
+                                                   spaced_normalized) if reading is not None and reading != text]
+            if self._rests_on_words(finding, text, cleaned):
+                finding["rests_on_words"] = True
+            else:
+                finding.pop("rests_on_words", None)
 
         elapsed_ms = (time.perf_counter() - start) * 1000
 
@@ -6914,9 +7206,13 @@ class SunglassesEngine:
         bill of health — see ``cli.py`` for the exit-code contract.
         """
         from .extractors.dispatch import extract_file_sources
+        from .extractors.member import Member
 
         extraction = extract_file_sources(filepath)
-        result = self.scan(extraction.text, channel="file")
+        # a folder walk hands over its bytes as a Member; a path is a file asked about on its own
+        name = None if isinstance(filepath, Member) else os.path.abspath(os.fsdecode(filepath))
+        with scan_sends_project.reading_file(name):
+            result = self.scan(extraction.text, channel="file")
         result.extraction_complete = extraction.complete and result.extraction_complete
         result.extraction_warnings = list(extraction.warnings) + list(result.extraction_warnings)
         result.extraction_sources = extraction.labels

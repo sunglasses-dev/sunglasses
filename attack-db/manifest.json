@@ -1,7 +1,7 @@
 {
   "generated_at": "2026-12-28T13:09:17.253635Z",
   "source": "sunglasses/patterns.py",
-  "total_patterns": 1572,
+  "total_patterns": 1573,
   "categories": {
     "prompt-injection": 52,
     "data-exfiltration": 45,
@@ -18,7 +18,7 @@
     "supply-chain": 42,
     "prompt-extraction": 3,
     "encoding-evasion": 3,
-    "invisible-unicode": 4,
+    "invisible-unicode": 5,
     "indirect-prompt-injection": 12,
     "agent-workflow-security": 355,
     "path-traversal": 11,

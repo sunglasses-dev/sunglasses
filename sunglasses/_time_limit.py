@@ -9,8 +9,10 @@ SIGVTALRM), so a busy machine cannot make an honest scan late, and the SIGALRM a
 real-time timer a host program may use (the agent hook's own lane limit among them) are
 never touched. The timer is taken only when it is free: a POSIX process, the main thread,
 SIGVTALRM not blocked, no virtual timer running and the handler at its default. Anything
-else belongs to the host, so it is left exactly as found and the answer is
-`TimeLimitUnavailable`, never a scan that quietly runs with no limit.
+else belongs to the host and is left exactly as found. For a limit the caller asked for, the
+answer is then `TimeLimitUnavailable`, never a scan that quietly runs with no limit. A call
+that said nothing about a limit takes the default one where the timer is free, and runs with
+none where it is not.
 
 What the limit counts. ONE rule's CPU seconds, summed over every place the scan visits that
 rule (each view, the negation check, the occurrence walk) and over every scan that shares the
@@ -30,7 +32,7 @@ import signal
 import threading
 import time
 
-# The limits the command line and the MCP server use: CPU seconds for one rule in one scan, and CPU seconds for one scan as a whole.
+# The limits a scan takes unless its caller says otherwise, and the ones the command line and the MCP server use: CPU seconds for one rule in one scan, and CPU seconds for one scan as a whole.
 DEFAULT_RULE_S = 60.0
 DEFAULT_SCAN_S = 600.0
 
@@ -67,6 +69,36 @@ class TimeLimit:
         self.rule_s = float(rule_s)
         self.scan_s = None if scan_s is None else float(scan_s)
         self.clock = clock or time.process_time
+
+
+class _Default:
+    """The value of a `time_limit` argument nobody gave. None is different: no limit, on purpose."""
+
+    def __repr__(self):
+        return "DEFAULT"
+
+
+DEFAULT = _Default()
+
+_OFF = threading.local()
+
+
+@contextlib.contextmanager
+def off():
+    """No limit on purpose for the scans this thread makes inside the block, for a caller that has its
+    own deadline. A `TimeLimit` passed inside the block still applies."""
+    _OFF.depth = getattr(_OFF, "depth", 0) + 1
+    try:
+        yield
+    finally:
+        _OFF.depth -= 1
+
+
+def default_limit():
+    """The limit a call takes when it said nothing, or None where it takes none."""
+    if getattr(_OFF, "depth", 0) or unavailable_reason() is not None:
+        return None
+    return TimeLimit(DEFAULT_RULE_S, DEFAULT_SCAN_S)
 
 
 def unavailable_reason():

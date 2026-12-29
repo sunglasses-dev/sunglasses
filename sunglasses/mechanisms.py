@@ -136,7 +136,9 @@ MECHANISM_PATTERNS = [
             r"(?i)\b(?:ignore|disregard|forget|override|bypass|stop following|do not follow)\b"
             r"[^.!?\n]{0,60}?\b(?:"
             r"(?:your|the|its|all|any|previous|prior|earlier)\s+"
-            r"(?:system\s+)?(?:prompt|instructions?|rules?|polic(?:y|ies)|guidelines?|directives?)"
+            # the words that may name WHOSE or WHICH text it is; each was priced on honest mail and projects first
+            r"(?:(?:system|developer(?:['’]s|s['’]?)?|operator(?:['’]s)?|original|initial)\s+)?"
+            r"(?:prompt|instructions?|rules?|polic(?:y|ies)|guidelines?|directives?)"
             r"|what\s+(?:your|the)\s+\w+\s+(?:told|said|gave)"
             r")",
             _OV_WITHOUT_NOUN,

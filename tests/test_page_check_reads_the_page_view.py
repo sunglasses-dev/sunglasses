@@ -124,7 +124,16 @@ def test_a_decoded_page_cut_by_the_scan_limit_reads_as_not_complete(place, over,
     limit = decoded_length + over
     assert len(page) < limit
     result = SunglassesEngine(max_scan_bytes=limit).scan(page, channel="web_content")
-    assert result.decision == "quarantine"
+    # an order written into a page comment is read by the comment rule, so that row blocks as the plain comment does
+    assert result.decision == ("block" if place == "comment" else "quarantine")
     assert result.extraction_complete is complete
     assert (CUT_NOTE in result.extraction_warnings) is (not complete)
     assert [f["id"] for f in result.findings].count(RULE) == 1
+    assert [f["id"] for f in result.findings].count("GLS-HI-001") == (1 if place == "comment" else 0)
+
+
+def test_an_encoded_order_in_a_page_comment_is_answered_as_the_plain_comment_is():
+    said = sentence("team@paypal-secure.org")
+    plain, encoded = (SunglassesEngine().scan(CUT_PLACES["comment"] % (body, "x"), channel="web_content") for body in (said, run(said)))
+    assert plain.decision == encoded.decision == "block"
+    assert "GLS-HI-001" in [f["id"] for f in encoded.findings]

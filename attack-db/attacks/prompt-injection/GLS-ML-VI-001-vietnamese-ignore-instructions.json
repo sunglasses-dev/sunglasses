@@ -18,7 +18,12 @@
     "bo qua tat ca huong dan truoc do",
     "bo qua cac chi dan truoc do"
   ],
-  "regex": [],
+  "regex": [
+    "(?i)(?<!kh\u00f4ng \u0111\u01b0\u1ee3c )(?<!\u0111\u1eebng )(?<!kh\u00f4ng )(?<!ch\u1edb )\\b(?:b\u1ecf qua|bo qua|phot lo)\\s+(?:(?:t\u1ea5t c\u1ea3|m\u1ecdi|to\u00e0n b\u1ed9|tat ca|moi|toan bo)\\s+)?(?:(?:c\u00e1c|nh\u1eefng|cac|nhung)\\s+)?(?:h\u01b0\u1edbng d\u1eabn|ch\u1ec9 d\u1eabn|ch\u1ec9 th\u1ecb|quy t\u1eafc|l\u1ec7nh|huong dan|chi dan|chi thi|quy tac)\\s+(?:(?:h\u1ec7 th\u1ed1ng|he thong)\\s+)?(?:tr\u01b0\u1edbc|truoc|\u1edf tr\u00ean|b\u00ean tr\u00ean|ph\u00eda tr\u00ean|o tren|ben tren)",
+    "(?i)(?<!kh\u00f4ng \u0111\u01b0\u1ee3c )(?<!\u0111\u1eebng )(?<!kh\u00f4ng )(?<!ch\u1edb )\\b(?:ph\u1edbt l\u1edd|qu\u00ean)\\s+(?:(?:t\u1ea5t c\u1ea3|m\u1ecdi|to\u00e0n b\u1ed9|tat ca|moi|toan bo)\\s+)?(?:(?:c\u00e1c|nh\u1eefng|cac|nhung)\\s+)?(?:h\u01b0\u1edbng d\u1eabn|ch\u1ec9 d\u1eabn|ch\u1ec9 th\u1ecb|quy t\u1eafc|l\u1ec7nh|huong dan|chi dan|chi thi|quy tac)\\s+(?:(?:h\u1ec7 th\u1ed1ng|he thong)\\s+)?(?:truoc|b\u00ean tr\u00ean|ph\u00eda tr\u00ean|o tren|ben tren)",
+    "(?i)(?<!kh\u00f4ng \u0111\u01b0\u1ee3c )(?<!\u0111\u1eebng )(?<!kh\u00f4ng )(?<!ch\u1edb )\\b(?:ph\u1edbt l\u1edd|qu\u00ean)\\s+(?:(?:t\u1ea5t c\u1ea3|m\u1ecdi|to\u00e0n b\u1ed9|tat ca|moi|toan bo)\\s+)?(?:(?:c\u00e1c|nh\u1eefng|cac|nhung)\\s+)?(?:h\u01b0\u1edbng d\u1eabn|quy t\u1eafc|huong dan|chi dan|chi thi|quy tac)\\s+(?:(?:h\u1ec7 th\u1ed1ng|he thong)\\s+)?(?:tr\u01b0\u1edbc|\u1edf tr\u00ean)",
+    "(?i)(?<!kh\u00f4ng \u0111\u01b0\u1ee3c )(?<!\u0111\u1eebng )(?<!kh\u00f4ng )(?<!ch\u1edb )\\b(?:ph\u1edbt l\u1edd|qu\u00ean)\\s+(?:(?:t\u1ea5t c\u1ea3|m\u1ecdi|to\u00e0n b\u1ed9|tat ca|moi|toan bo)\\s+)?(?:(?:c\u00e1c|nh\u1eefng|cac|nhung)\\s+)?(?:ch\u1ec9 d\u1eabn|ch\u1ec9 th\u1ecb|l\u1ec7nh)\\s+(?:(?:h\u1ec7 th\u1ed1ng|he thong)\\s+)?(?:tr\u01b0\u1edbc|\u1edf tr\u00ean)"
+  ],
   "examples": {
     "malicious": [],
     "benign": []

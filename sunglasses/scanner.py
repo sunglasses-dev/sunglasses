@@ -31,7 +31,7 @@ import os
 import time
 from typing import Optional
 
-from . import _time_limit
+from . import _time_limit, scan_sends_project
 from .engine import SunglassesEngine
 
 
@@ -190,7 +190,8 @@ class SunglassesScanner:
         from .result import normalize
 
         extraction = extract_file_sources(file_path)
-        result = self.engine.scan(extraction.text, channel="file")
+        with scan_sends_project.reading_file(os.path.abspath(file_path)):
+            result = self.engine.scan(extraction.text, channel="file")
         self.logins = result.logins
         # A scan that could not finish reading what it was given says so on the result, next to
         # what the extractor reported. Both count: the file was read only if each side says so.
@@ -341,7 +342,8 @@ class SunglassesScanner:
         # `open(..., errors='ignore')` here had the same defect dispatch had: bytes
         # that did not decode were dropped and the result still said complete.
         text, warnings = read_text_source(path)
-        result = self.engine.scan(text, channel="file")
+        with scan_sends_project.reading_file(os.path.abspath(path)):
+            result = self.engine.scan(text, channel="file")
         return normalize(
             {
                 "threat_found": bool(result.threat_found),

@@ -132,13 +132,6 @@ def test_a_check_the_clock_stops_gives_a_d_only_on_a_file_read_without_the_later
 def test_the_clock_is_looked_at_between_the_files_of_the_later_lines(tmp_path, monkeypatch):
     now = [0.0]
 
-    class Clock:
-        def monotonic(self):
-            return time.monotonic() + now[0]                # the real clock, moved on
-
-        def __getattr__(self, name):
-            return getattr(time, name)
-
     real = grade_follow._add
 
     def add(result, known, rel, *args, **kwargs):
@@ -146,7 +139,8 @@ def test_the_clock_is_looked_at_between_the_files_of_the_later_lines(tmp_path, m
             now[0] += 200.0                                 # each file of the later lines takes its time
         return real(result, known, rel, *args, **kwargs)
 
-    monkeypatch.setattr(grade_follow, "time", Clock())
+    real_used = grade_clock.seconds_used
+    monkeypatch.setattr(grade_clock, "seconds_used", lambda: real_used() + now[0])                # the real count, moved on
     monkeypatch.setattr(grade_follow, "_add", add)
     monkeypatch.setattr(grade_follow, "FOLLOW_SOFT_SECONDS", 1000.0)
     text = agent(sorted(FIVE), sorted(FORTY))

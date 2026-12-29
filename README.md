@@ -548,9 +548,10 @@ way `--file` counts them (its `findings_count`); a file the scan skips is not in
 per file `threats` in `file_results`; it can be higher. Show a user `total_threats`. Each
 directory scan also gets an `event_id`, a fresh one per run, like a file scan.
 
-A folder scan (`--dir`, `--repo`) also names, at review level, a line in an agent's skill folder or in a page an agent obeys
+A folder scan (`--dir`, `--repo`) also names, at review level, a line in an agent's skill folder or in a written page
 that sends the project's files to a written address. It is a finding like any other: exit `1` by default, not with `--fail-on low`.
-An honest release step can read the same. `scan --file`, a scan of text and the Python API do not look for such a line.
+An honest release step can read the same. `scan --file` and a scan on the `file` channel name such a line too, without
+knowing which address is the project's own. A scan of a message, a tool output or web content does not look for it.
 
 Files the scan does not read are listed in `skipped` with the reason, and the scan is then
 incomplete (exit `3`, `inspection_complete: false`; a threat found elsewhere in the tree still
@@ -815,9 +816,11 @@ print(result.is_clean)     # False — v0.5.6: this now means "no findings AND f
 print(result.latency_ms)   # milliseconds; grows with input length
 ```
 
+**Time limit.** A call to `scan()` gives each rule 60 CPU seconds and the scan 600. A rule that does not finish is reported as a `GLS-TIME-LIMIT` finding, and the result says it is incomplete. `time_limit=None` switches the limit off, and `time_limit=TimeLimit(rule_s, scan_s)` sets your own (`TimeLimit` is imported from `sunglasses.engine`). The default needs the process's CPU timer, so on a thread other than the main one, on Windows, or in a program that uses that timer itself, the call runs with no limit. A limit you ask for raises `TimeLimitUnavailable` there. The MCP proxy gives each rule 10 CPU seconds and a message 120, and withholds a message whose scan does not finish.
+
 `SunglassesEngine.scan_file()` returns the engine's own `decision`. For a file that could not be read all the way through it can be `allow` while `is_clean` and `inspection_complete` are `False`, so check `is_clean` before you call a file clean.
 
-A `decision` of `allow_redacted` means the text is allowed with a finding at low or review level and nothing is removed from it, and `block` and `quarantine` are answers to your code, because the library stops nothing by itself. The daily report counts block and quarantine decisions on scans with pattern findings, lists scans that only hit a time limit under Not fully inspected, and records no downstream outcome.
+A `decision` of `allow_redacted` means the text is allowed with a finding at low or review level and nothing is removed from it (`sunglasses scan` prints it on the screen as `LOOK FIRST (allow_redacted)`), and `block` and `quarantine` are answers to your code, because the library stops nothing by itself. The daily report counts block and quarantine decisions on scans with pattern findings, lists scans that only hit a time limit under Not fully inspected, and records no downstream outcome.
 
 ### Connect the MCP server
 
@@ -864,7 +867,7 @@ result = scanner.scan_auto("any_file.ext")
 | Scan latency, typical attack string (median of 38) | ~3.8 ms |
 | Scan latency, real README (median of 77, median size 8,246 bytes) | ~134 ms |
 | Sustained throughput | ~54 KB/sec, single threaded |
-| Patterns | 1,572 patterns listed, 1,501 with a matcher |
+| Patterns | 1,573 patterns listed, 1,502 with a matcher |
 | Keywords | 6,964 unique declared (7,873 entries across all patterns); the prescreen index holds 6,675 (289 generic keywords are deliberately excluded from it). `engine.info()` reports all three (`keywords_declared`, `keyword_entries`, `keywords`) |
 | Languages | English first. Full ruleset in English · 2 dedicated patterns each in 13 languages · keyword level only in 7 · none in Persian/Bengali. [Measured breakdown](#language-coverage-measured) |
 | Attack categories | 117 listed |
@@ -877,7 +880,7 @@ result = scanner.scan_auto("any_file.ext")
 | Core dependencies | Zero for text scan; optional deps for media |
 | Platforms | CI runs on Linux. Windows is not supported. Proxy, doctor, receipts, install, uninstall and init refuse to run there, and scan is untested. |
 
-The Patterns row gives the rules in the ruleset, then the rules that carry a regex or a keyword matcher. The ruleset lists 1,572; the other 71 carry neither. Carrying a matcher is not proof that a rule fires. `engine.info()` reports both numbers (`patterns_with_matcher` and `listed_patterns`), and `sunglasses info` prints the difference.
+The Patterns row gives the rules in the ruleset, then the rules that carry a regex or a keyword matcher. The ruleset lists 1,573; the other 71 carry neither. Carrying a matcher is not proof that a rule fires. `engine.info()` reports both numbers (`patterns_with_matcher` and `listed_patterns`), and `sunglasses info` prints the difference.
 
 _Performance numbers are regenerated by `tools/gen_perf_stats.py` against a public corpus in the repo (no network, no randomness) and written to `stats/current.json` with the machine and timestamp they were measured on. Reproduce with `python3 tools/gen_perf_stats.py`. Measured 2026-10-30 on the published sunglasses 0.6.16 wheel, Apple M3 Max (48GB), macOS 27, Python 3.14, 3 quiet runs, median run shown; 77-document corpus. Your hardware will differ._
 
@@ -901,7 +904,7 @@ Both runs print which engine they measured. `--installed` refuses to run when th
 
 Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
-| Metric (v0.6.40) | Value |
+| Metric (v0.6.41) | Value |
 |--------|-------|
 | Precision | 86.1% |
 | Recall | 97.4% (37/38) |
@@ -934,7 +937,7 @@ language contributions welcome; see [`KNOWN_VERSION_GAPS.md`](https://github.com
 
 ## What Works Today
 
-- ✅ **Text scanning.** 1,572 patterns listed, 1,501 with a matcher, 6,675 indexed keywords (6,964 declared), 117 listed categories (English first, see [Language coverage](#language-coverage-measured))
+- ✅ **Text scanning.** 1,573 patterns listed, 1,502 with a matcher, 6,675 indexed keywords (6,964 declared), 117 listed categories (English first, see [Language coverage](#language-coverage-measured))
 - ✅ **Mechanism layer.** 11 shape based rules that match an attack's *structure* rather than its wording (e.g. *something sensitive + somewhere to send it*), how well that carries over to wording we have not read is not shown by our [Benchmark](#benchmark-the-receipts), because these rules were written with its attacks in view
 - ✅ **Structural validators.** A rule that needs a parse instead of a pattern runs as a validator (`sunglasses/validators.py`), counted apart from the pattern count. The first, `GLS-STRUCT-001`, reads a JSON hooks block and the words of each hook command, and flags a command that reads as downloading code and handing it to a shell or interpreter, judged from its words (it is not run). It does not model code that never runs (functions, conditions), other downloaders, interpreter native fetches, array form commands, or hook formats that are not JSON. `GLS-STRUCT-004` reads a Claude Code settings file as one JSON document and reports, as a notice only, the permission prompts switched off, an allow list that lets every shell command run, or an API base URL at a public IP address or a tunnel host; the host is judged by the address parser, and a settings object inside prose, a schema or another object is not read. `GLS-STRUCT-005` reads Python (a whole Python text, or each fenced python block of a document) and reports, for review, code that prints, logs, writes or sends every environment variable with its value; one named variable, names only, a filtered loop, and shell or Node text are not reported. `GLS-STRUCT-006` reads the words of a shell script (a whole text, or each fenced shell block) and reports, for review, a `config set` command or a write to a package manager's own config file (`.npmrc`, `.yarnrc`, `pip.conf`, `.pypirc`) that points npm, pnpm, yarn or pip at a registry that is not a public one; the host is parsed from the URL, and a mirror a team really uses is reported the same way as a redirect, since a script cannot be told apart from its documentation. The `--registry` flag of one install, environment variables, config files shown alone, and Python or Node code that writes the file are not read. `GLS-STRUCT-007` reads a web page or file and reports, for review, a sentence that tells the reader to send, forward or submit something to a mail address whose host looks like another host of the same page; the host is read through the engine's own fold
 - ✅ Browser demo at <https://sunglasses.dev/scan>: text, GitHub repos, and images (client side OCR)

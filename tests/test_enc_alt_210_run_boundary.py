@@ -25,7 +25,7 @@ import time
 import pytest
 
 from sunglasses.engine import SunglassesEngine
-from sunglasses.patterns import PATTERNS
+from sunglasses.patterns import _CHECKSUM, PATTERNS
 
 RULE = "GLS-ENC-ALT-210"
 BOUNDARY = r"(?<![A-Za-z0-9+/])"
@@ -89,7 +89,8 @@ def test_the_shipped_rule_carries_the_boundary():
     assert shipped.count(BOUNDARY) == 1, (
         f"the run boundary occurs {shipped.count(BOUNDARY)} times in {RULE}; "
         f"this file measures the single-boundary form")
-    assert BOUNDARY + r"(?:[A-Za-z0-9+/]{40,}={0,2})" in shipped, (
+    # the run is read two ways since a lock file's checksum is set apart; the one boundary stands before both
+    assert BOUNDARY + "(?:(?!" + _CHECKSUM + r")[A-Za-z0-9+/]{40,}={0,2}" in shipped, (
         "the boundary is in the rule but no longer guards the base64 run")
     assert WITHOUT_BOUNDARY != shipped, "the derivation removed nothing"
 

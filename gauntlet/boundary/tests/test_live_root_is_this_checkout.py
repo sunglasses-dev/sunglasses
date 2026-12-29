@@ -144,3 +144,58 @@ def test_the_exam_cannot_re_point_a_module_once_it_is_bound():
             "an import after a path change re-pointed a bound module")
     finally:
         sys.path.remove(intruder)
+
+
+# ── the delivery the root is built from ─────────────────────────────────────
+def test_a_review_root_that_cannot_be_listed_says_so(tmp_path, monkeypatch):
+    """`Path.glob` answered [] for such a folder, and the oldest delivery was then taken without a word."""
+    import pytest
+
+    conftest = _conftest_or_skip()
+
+    def refused(_path):
+        raise PermissionError("refused")
+
+    monkeypatch.setattr(conftest.os, "listdir", refused)
+    monkeypatch.setattr(conftest.time, "sleep", lambda _seconds: None)
+    with pytest.raises(PermissionError):
+        conftest._exams(tmp_path)
+
+
+def test_a_listing_that_fails_once_is_asked_again(tmp_path, monkeypatch):
+    conftest = _conftest_or_skip()
+    (tmp_path / "GATE2_FIT_b").mkdir()
+    (tmp_path / "GATE2_FIT_a").mkdir()
+    (tmp_path / "OTHER").mkdir()
+    real, asked = conftest.os.listdir, []
+
+    def once(path):
+        asked.append(path)
+        if len(asked) == 1:
+            raise OSError("not yet")
+        return real(path)
+
+    monkeypatch.setattr(conftest.os, "listdir", once)
+    monkeypatch.setattr(conftest.time, "sleep", lambda _seconds: None)
+    assert [p.name for p in conftest._exams(tmp_path)] == ["GATE2_FIT_a", "GATE2_FIT_b"]
+    assert conftest._exams(tmp_path / "not-there") == []
+
+
+def test_a_link_from_an_earlier_delivery_does_not_stay(tmp_path, monkeypatch):
+    """Weeks of such links under /private/tmp hid that a delivery had been picked wrong."""
+    conftest = _conftest_or_skip()
+    old, new, live = tmp_path / "old", tmp_path / "new", tmp_path / "live"
+    for exam in (old, new):
+        (exam / "evidence").mkdir(parents=True)
+        (exam / "adapter_entry.py").write_text("# %s\n" % exam.name)
+    (old / "only_the_old_one.py").write_text("pass\n")
+    live.mkdir()
+    for name in ("adapter_entry.py", "only_the_old_one.py"):
+        (live / name).symlink_to(old / name)
+    monkeypatch.setattr(conftest, "EXAM", new)
+    monkeypatch.setattr(conftest, "LIVE", live)
+
+    assert conftest._build_live_root() == live
+    assert (live / "adapter_entry.py").readlink() == new / "adapter_entry.py"
+    assert not (live / "only_the_old_one.py").is_symlink()
+    assert (live / "source").readlink() == conftest.REPO

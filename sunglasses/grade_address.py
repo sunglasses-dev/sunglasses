@@ -6,6 +6,7 @@ and part of the user for another, so such a host is nobody's own.
 
   whole(value)     one value that is an address (a setting, an argument, a package)
   Addresses(...)   the addresses written inside a text (a script, a command, a sentence, a page)
+  with_schemes(t)  the text with http:// written before an address that a fetching program is given without one
 """
 from __future__ import annotations
 
@@ -86,6 +87,29 @@ class _Found:
 
     def end(self, _n=0):
         return self._end
+
+
+# A fetching program asks for an address written without a scheme over plain http. Only its own argument is such an address: the word after the
+# program and its options. A name somewhere else in the line (a sentence, a table cell, a file) is left as it is.
+_FETCHERS = ("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod", "aria2c")
+_BARE = re.compile(
+    r"(?<![\w.-])(?:" + "|".join(_FETCHERS) + r")(?![\w.-])"
+    r"(?:[ \t]{1,8}-[^\s|;&]{1,60}(?:[ \t]{1,8}(?:\"[^\"\n]{0,200}\"|'[^'\n]{0,200}'|[^\s\"'|;&<>()`-][^\s|;&<>()`]{0,200}))?){0,8}"
+    r"[ \t]{1,8}[\"']?"
+    r"(?=(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}(?::[0-9]{1,5})?/"                 # a name and a path
+    r"|(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|dev|ai|app|xyz|cloud)(?![\w.-])"   # a name alone, never one that ends like a file
+    r"|(?!127\.|0\.)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{1,5})?/)", re.I)        # a number that is not this machine
+# the word before it takes a value of its own (a file, a header, a proxy), so what stands there is that value
+_TAKES_A_VALUE = re.compile(r"(?:[ \t]-[a-zA-Z]{0,8}[odHxuAbeFTK]|[ \t]--(?:output(?:-document)?|proxy|header|data[\w-]{0,20}|user(?:-agent)?|"
+                            r"referer|cookie(?:-jar)?|upload-file|form|config))[ \t]{1,8}[\"']?\Z")
+
+
+def with_schemes(text):
+    """The text with http:// before each address a fetching program is given without a scheme, or the text itself. Lines are not moved."""
+    low = text.lower()
+    if not any(word in low for word in _FETCHERS):
+        return text
+    return _BARE.sub(lambda m: m.group() if _TAKES_A_VALUE.search(m.group()) else m.group() + "http://", text)
 
 
 class Addresses:

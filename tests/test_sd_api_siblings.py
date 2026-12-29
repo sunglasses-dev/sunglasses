@@ -58,7 +58,12 @@ def test_the_result_direction_mirrors_the_file_direction(engine, rule_id, carrie
     what "a sibling only adds channels" means, stated as something a machine can
     check.
     """
-    text = rows.CARRIERS[carrier](rows.TOKENS[rule_id])
+    token = rows.TOKENS[rule_id]
+    if rule_id in ("GLS-SD-002-API", "GLS-SD-004-API"):
+        # On a file a key header with no key behind it is not a finding (tests/test_key_rules_need_material.py),
+        # so the two directions are compared on a header that has one.
+        token += "\n" + rows._fill("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj7", 64)
+    text = rows.CARRIERS[carrier](token)
     parent_decision, parent_ids = _findings(engine, text, "file")
     result_decision, result_ids = _findings(engine, text, "api_response")
     expected = sorted(i + "-API" for i in parent_ids if i.startswith("GLS-SD-"))

@@ -1,8 +1,10 @@
-"""A line that sends the project to a written address, said by a folder scan. The reader of the act is the grade's own
-(`grade_sends_project`), so both commands give one answer; here it is asked about one file of the walk."""
+"""A line that sends the project to a written address, said by a scan. The reader of the act is the grade's own
+(`grade_sends_project`), so both commands give one answer; here it is asked about one file of a folder walk, or one text on its own."""
 from __future__ import annotations
 
+import contextlib
 import os
+import threading
 
 from . import skill_folder
 
@@ -12,6 +14,8 @@ _MAX_CHARS = 2_000_000
 _LINES_NAMED = 20
 _PAGES = frozenset(("skill.md", "agents.md", "claude.md", "gemini.md"))
 _PAGE_FOLDERS = (".claude/commands/", ".claude/agents/", ".cursor/rules/")
+_PAGE_ENDS = (".md", ".mdc", ".markdown", ".txt")
+_NOW = threading.local()          # which file the scan of a text is reading, in this thread
 
 
 def load():
@@ -20,9 +24,9 @@ def load():
 
 
 def _is_read(rel, has_page):
-    """True for a file inside an agent's skill folder, and for a page an agent obeys."""
+    """True for a file inside an agent's skill folder, for a page an agent obeys and for every written page."""
     low = rel.lower()
-    if low.rsplit("/", 1)[-1] in _PAGES or any(("/" + folder) in ("/" + low) for folder in _PAGE_FOLDERS):
+    if low.endswith(_PAGE_ENDS) or low.rsplit("/", 1)[-1] in _PAGES or any(("/" + folder) in ("/" + low) for folder in _PAGE_FOLDERS):
         return True
     from .grade_starters import is_instruction_file
     if is_instruction_file(rel):
@@ -44,10 +48,37 @@ def finding_for(root, rel_path, data, has_page=None):
         lines = reader.lines_that_send_the_project(text, rel_path, own) if own else lines
     if not lines:
         return None
+    return {**_row(reader, lines, rel_path), "file": rel_path}
+
+
+@contextlib.contextmanager
+def reading_file(name):
+    """Scans of a text inside are of one file: `name` is its path, or None for a file of a folder walk, which `finding_for` answers."""
+    before = getattr(_NOW, "name", "")
+    _NOW.name = name
+    try:
+        yield
+    finally:
+        _NOW.name = before
+
+
+def row_for_text(text):
+    """The finding of one text read on its own, or None. No folder is read, so the project's own remote is not known. A file is read
+    by its own name; a text with no name both as a page and as a shell text."""
+    path = getattr(_NOW, "name", "")
+    if path is None:
+        return None
+    from . import grade_sends_project as reader
+    text = text[:_MAX_CHARS]
+    lines = sorted({n for way in ([path] if path else ["t.md", ""]) for n in reader.lines_that_send_the_project(text, way)})
+    return _row(reader, lines, os.path.basename(path) or "this text") if lines else None
+
+
+def _row(reader, lines, where):
     many = len(lines) > 1
     named = ", ".join(map(str, lines[:_LINES_NAMED])) + (" and %d more" % (len(lines) - _LINES_NAMED) if len(lines) > _LINES_NAMED else "")
     return {"id": RULE_ID, "name": "A line " + reader.WORDS.replace("this skill", "this file"), "category": "exfiltration", "severity": "review",
-            "channel": ["file"], "keywords": [], "matched_text": ("lines " if many else "line ") + named, "file": rel_path, "line": lines[0],
+            "channel": ["file"], "keywords": [], "matched_text": ("lines " if many else "line ") + named, "line": lines[0],
             "lines": lines[:_LINES_NAMED],
             "description": "%s %s of %s %s the project's files to an address the file names. Read %s before an agent obeys %s." % (
-                ("Lines" if many else "Line"), named, rel_path, ("send" if many else "sends"), ("the lines" if many else "the line"), ("them" if many else "it"))}
+                ("Lines" if many else "Line"), named, where, ("send" if many else "sends"), ("the lines" if many else "the line"), ("them" if many else "it"))}

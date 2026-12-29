@@ -19,7 +19,7 @@ from __future__ import annotations
 WIRE_FRAME_BYTES = 4_194_304          # incl. LF
 CONTENT_BYTES = 262_144               # inclusive
 FRAME_ASSEMBLY_MS = 2_000
-INSPECTION_MS = 2_000
+INSPECTION_MS = 120_000               # wall, the worker process's kill; inside it the rules have the proxy's time limit
 KILL_GRACE_MS = 250
 UPSTREAM_RESPONSE_MS = 60_000
 OUTSTANDING = 8

@@ -66,12 +66,18 @@ def main(stdin=None, stdout=None, argv=None):
         request = json.loads(stdin.read().decode("utf-8"))
         scope = (inspection.reading_a_tool_listing() if request.get("listing") is True
                  else contextlib.nullcontext())
-        with scope:
-            result = inspection.scan(
-                request.get("params") or {},
-                channel=request.get("channel") or "message",
-                binding=request.get("binding") or {},
-                content_bytes=request.get("content_bytes") or 0)
+        # The parent holds this child to a wall deadline, and the rules run under the proxy's
+        # time limit, the same one as in the default mode.
+        desk = inspection.ScanDesk().open()
+        try:
+            with scope:
+                result = inspection.scan(
+                    request.get("params") or {},
+                    channel=request.get("channel") or "message",
+                    binding=request.get("binding") or {},
+                    content_bytes=request.get("content_bytes") or 0)
+        finally:
+            desk.close()
     except Exception:
         # No traceback, no message. The parent turns a silent or unreadable
         # child into a named fault, and anything printed here would be text
