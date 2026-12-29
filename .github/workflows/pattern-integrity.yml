@@ -30,7 +30,7 @@ name: pattern-integrity
 #               the matrix (byte-identical run: lines), then the suite minus the
 #               two v0.5.6 acceptance modules. Minutes, not hours.
 #   integrity — the full matrix, unchanged, ONLY when classify says full=true
-#               (and always on push to main, tags, nightly, manual dispatch).
+#               (and always on push to main, nightly, manual dispatch).
 #   coverage  — always runs last and is the ONE check merge automation reads:
 #               it fails unless classify and fast succeeded AND, when full was
 #               required, all six matrix jobs succeeded. A skipped matrix only
@@ -44,7 +44,7 @@ name: pattern-integrity
 # code and nothing that decides how the package installs, runs or is checked runs the full suite on 3.12
 # only, 52 minutes for the slowest of its four parts in that run. A pull request that touches this
 # workflow, the scripts, the packaging files, pytest.ini, the shard helper, the gate test or the
-# package's __init__ keeps all six, and so does every push to main, tag, schedule and manual run. The
+# package's __init__ keeps all six, and so does every push to main, schedule and manual run. The
 # six therefore still run on main after every merge, and the release gate counts them on the release
 # commit's own run (twenty-four matrix legs), so a one-interpreter run can never certify a release.
 # Documentation and the two generated stats files keep the existing docs lane (fast parts only).
@@ -54,7 +54,7 @@ name: pattern-integrity
 # (no path filters, no disabling `if` on classify/fast/coverage, the exact
 # fast-suite ignore list, the gate commands, the coverage rule) and unit-tests
 # the classifier, including ASTRA's four negative controls from round 1.
-# Superseded PR runs are cancelled; runs on main and on tags are NOT. The release
+# Superseded PR runs are cancelled; runs on main are NOT. The release
 # ship waits on the main-branch run and `certify` must exist for the exact release
 # sha, so cancelling those would turn a gate into an absence — the one failure mode
 # this workflow was rebuilt to remove.
@@ -83,7 +83,6 @@ concurrency:
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
     branches: [main]
   schedule:
@@ -139,7 +138,7 @@ jobs:
       # sarif legs of every cell re-run what the json leg already runs through
       # another renderer (tests/test_v056_matrix.py, marker full_matrix), so a PR
       # that cannot have changed a renderer runs the json legs only. Every push to
-      # main, every tag, the schedule and a manual run get quick=false and run all
+      # main, the schedule and a manual run get quick=false and run all
       # of it, and a PR that touches the CLI, the sarif writer, the shared result
       # shape, the matrix itself, the marker registration, the gate test or this workflow gets
       # quick=false too. Fail closed: anything but a clean "no match" is quick=false.
@@ -163,7 +162,7 @@ jobs:
       # Which interpreters a pull request must run itself (2026-12-12). A pull request
       # that changes code and nothing that decides how the package installs, runs or is checked runs the
       # full suite on 3.12 only, the interpreter that already carries the fast lane; the other five wait
-      # for main. Every push to main, every tag, the schedule and a manual run get all six, and so does
+      # for main. Every push to main, the schedule and a manual run get all six, and so does
       # a pull request that touches this workflow, the scripts, the packaging files (setup.py, setup.cfg,
       # tox.ini, pyproject.toml, MANIFEST.in), the shard helper, the gate test, pytest.ini, a conftest.py at
       # any depth, a requirements file or folder at any depth, or the package's __init__. The change list is
@@ -420,7 +419,7 @@ jobs:
       # tests/test_repair_v056.py — 114 cases spanning media, consent, CLI output
       # and result semantics) and tests/proxy. Those run in the `integrity`
       # matrix whenever `classify` says the change is not documentation-only,
-      # and on every push to main, on tags, nightly and on demand.
+      # and on every push to main, nightly and on demand.
       #
       # tests/proxy joined the list when its review fixtures were vendored into
       # the repository: before that the real-pipe controls could not find their

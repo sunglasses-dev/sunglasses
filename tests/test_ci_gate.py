@@ -199,8 +199,11 @@ def check_workflow(doc) -> list[str]:
     push = on.get("push") or {}
     if push.get("branches") != ["main"]:
         p.append("push: main missing (ship binding)")
-    if push.get("tags") != ["v*"]:
-        p.append("push: tags v* missing")
+    # Until 0.6.40 a version tag started a second full run of the commit main was already
+    # testing. The release gate looks runs up by commit, so that copy added no evidence; it
+    # held the machines main's run needed. A tag on a commit without a run is refused.
+    if set(push) != {"branches"}:
+        p.append("push: only main starts a run; a tag must not start a second copy of main's")
     if "workflow_dispatch" not in on:
         p.append("workflow_dispatch missing")
     if "schedule" not in on:
@@ -271,6 +274,10 @@ def check_workflow(doc) -> list[str]:
     else:
         if "${{ github.ref }}" not in str(conc.get("group", "")):
             p.append("concurrency.group is not per-ref, so unrelated branches cancel each other")
+        # GitHub keeps one waiting run per group. With one group for main, a second merge threw out the
+        # first one's waiting run; since a tag no longer brings a spare, each commit needs its own group.
+        if "${{ github.event_name == 'pull_request' && 'pr' || github.sha }}" not in str(conc.get("group", "")):
+            p.append("concurrency.group is not per commit on a push: the next merge would evict a release commit's run")
         cip = str(conc.get("cancel-in-progress", ""))
         if cip in ("True", "true"):
             p.append("cancel-in-progress is unconditional: it would cancel main and tag runs "
@@ -431,6 +438,16 @@ def test_control_cancel_in_progress_made_unconditional():
 def test_control_concurrency_group_not_per_ref():
     def m(d): d["concurrency"]["group"] = "${{ github.workflow }}"
     assert check_workflow(_mutate(m))
+
+
+def test_control_concurrency_group_not_per_commit_on_a_push():
+    def m(d): d["concurrency"]["group"] = "${{ github.workflow }}-${{ github.ref }}"
+    assert any("evict" in w for w in check_workflow(_mutate(m)))
+
+
+def test_control_a_tag_starts_a_second_copy_of_the_run():
+    def m(d): _on(d)["push"]["tags"] = ["v*"]
+    assert any("second copy" in w for w in check_workflow(_mutate(m)))
 
 
 def test_control_path_filter_reintroduced():

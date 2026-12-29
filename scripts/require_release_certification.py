@@ -16,6 +16,13 @@ skipped leg, a cancelled leg, an API error, an unparseable reply -- none of
 those are evidence that the work was done, and the absence of evidence is
 exactly what this exists to catch.
 
+Several runs can stand on one commit. A run that was cancelled is no verdict,
+neither good nor bad, unless one of its test jobs failed before that. A failed
+test job in ANY run of the commit refuses, also beside a green run: a red run is
+answered by running its own failed jobs again, never by a fresh run beside it.
+A pull request's run tests the merge GitHub makes, not the commit it is listed
+under, so it can refuse a release and never certify one.
+
     python3 scripts/require_release_certification.py <sha> [--repo owner/name]
 
 Exit 0 only when the tree is release certified. Anything else exits non-zero
@@ -28,6 +35,7 @@ import json
 import re
 import subprocess
 import sys
+from datetime import datetime
 
 WORKFLOW = "pattern-integrity"
 
@@ -41,6 +49,15 @@ REQUIRED_MATRIX_LEGS = 24         # 3.9 through 3.14, four shards each
 # with all four parts, and a missing part is a quarter of the suite not run.
 REQUIRED_FAST_PREFIX = "fast ("
 REQUIRED_FAST_LEGS = 4
+
+# When a run is cancelled these two still run and fail, because the legs they
+# sum up did not end. Their failure there says "cancelled", not "a test failed".
+SUMMARY_JOBS = {"coverage", "certify"}
+JOB_FAILED = {"failure", "timed_out", "startup_failure"}
+# GitHub also writes "cancelled" on a job it stopped at the job's own time limit.
+# That is a test that hung, not a person who stopped a run. Minutes, as in
+# pattern-integrity.yml; tests/test_release_certification_gate.py compares them.
+JOB_LIMITS = {"classify": 10, "fast": 180, "integrity": 360}
 
 
 def refuse(reason: str) -> None:
@@ -64,6 +81,28 @@ def gh_json(args: list[str]):
         refuse("the GitHub API reply was not JSON; refusing to guess")
 
 
+def _minutes(job) -> float:
+    try:
+        start, end = (datetime.fromisoformat(str(job[k]).replace("Z", "+00:00"))
+                      for k in ("startedAt", "completedAt"))
+        return (end - start).total_seconds() / 60
+    except (KeyError, ValueError, TypeError):
+        return 0.0
+
+
+def failed_jobs(run, jobs) -> list[str]:
+    """The names of a run's jobs that failed; a cancelled job counts only when it had reached its own time limit."""
+    out = []
+    for j in jobs:
+        name, end = str(j.get("name", "?")), j.get("conclusion")
+        if run.get("conclusion") == "cancelled" and name in SUMMARY_JOBS:
+            continue
+        limit = JOB_LIMITS.get(name.split(" (")[0])
+        if end in JOB_FAILED or (end == "cancelled" and limit and _minutes(j) >= limit):
+            out.append(name)
+    return sorted(out)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("sha", help="the exact commit being released")
@@ -82,7 +121,7 @@ def main() -> int:
                "resolve it first (git rev-parse) and pass the whole thing")
 
     runs = gh_json(["run", "list", "--repo", args.repo,
-                    "--workflow", f"{WORKFLOW}.yml", "--limit", "60",
+                    "--workflow", f"{WORKFLOW}.yml", "--commit", sha, "--limit", "60",
                     "--json", "databaseId,headSha,status,conclusion,event"])
 
     mine = [r for r in runs if str(r.get("headSha", "")).lower() == sha]
@@ -90,16 +129,36 @@ def main() -> int:
         refuse(f"no {WORKFLOW} run exists for {sha} ({sha[:12]}) — "
                "an unverified tree is not publishable")
 
-    # Prefer a completed run; a later in-progress rerun must not mask an
-    # earlier verdict, and an in-progress-only result is not certification.
+    # Every run of this commit is asked, not only the newest: a failure must not
+    # be hidden by a green run that ended later, or by cancelling the red one.
     completed = [r for r in mine if r.get("status") == "completed"]
-    if not completed:
-        refuse(f"the {WORKFLOW} run for {sha} ({sha[:12]}) has not finished "
-               f"(status={mine[0].get('status')}) — running is not passing")
+    for r in completed:
+        if r.get("conclusion") not in ("success", "cancelled"):
+            refuse(f"run {r['databaseId']} concluded {r.get('conclusion')!r}; "
+                   "run its failed jobs again, a second run does not replace it")
+    for r in mine:
+        if r.get("conclusion") == "success":
+            continue
+        view = gh_json(["run", "view", str(r["databaseId"]), "--repo", args.repo,
+                        "--json", "jobs,headSha"])
+        bad = failed_jobs(r, view.get("jobs") or [])
+        if bad:
+            refuse(f"run {r['databaseId']} ({r.get('conclusion') or r.get('status')}) "
+                   f"has failed jobs: {', '.join(bad)}")
 
-    run = completed[0]
-    if run.get("conclusion") != "success":
-        refuse(f"run {run['databaseId']} concluded {run.get('conclusion')!r}")
+    # An in-progress-only result is not certification.
+    green = [r for r in completed if r.get("conclusion") == "success"
+             and r.get("event") != "pull_request"]
+    if not green:
+        going = [r for r in mine if r.get("status") != "completed"]
+        if going:
+            refuse(f"the {WORKFLOW} run for {sha} ({sha[:12]}) has not finished "
+                   f"(status={going[0].get('status')}) — running is not passing")
+        refuse(f"no {WORKFLOW} run of {sha} ({sha[:12]}) gives a verdict: "
+               + ", ".join(f"{r['databaseId']} {r.get('event')} {r.get('conclusion')}" for r in completed)
+               + " (cancelled is no verdict, and a pull request's run tests another tree)")
+
+    run = green[0]
 
     detail = gh_json(["run", "view", str(run["databaseId"]), "--repo",
                       args.repo, "--json", "jobs,headSha"])

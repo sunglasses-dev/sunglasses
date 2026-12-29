@@ -42,7 +42,7 @@ jobs:
   gate:
     name: release certified on this exact commit
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 260
     permissions:
       actions: read
       contents: read
@@ -72,6 +72,14 @@ jobs:
           DECLARED="$(python3 -c 'import sunglasses; print(sunglasses.__version__)')"
           echo "tag=$TAG declared=$DECLARED"
           [ "$TAG" = "$DECLARED" ] || { echo "REFUSED: tag v$TAG but sunglasses.__version__ is $DECLARED"; exit 2; }
+      # A tag pushed right after the merge meets a full run that still needs about
+      # three hours. This step waits for that run to END and says nothing about
+      # its result; the next step, unchanged, reads the result and decides. No run
+      # at all, a job that already failed, or the limit: refused here.
+      - name: Wait for the full matrix on this commit to end
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_for_release_certification.py "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --minutes 240
       - name: The full matrix ran and succeeded on this commit
         env:
           GH_TOKEN: ${{ github.token }}
