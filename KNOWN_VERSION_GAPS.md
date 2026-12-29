@@ -521,9 +521,9 @@ We are changing what a rule is given to read on a page, so that words a visitor 
 
 This is about text that reaches an agent from another agent or a stranger: a chat message, a post on a shared board, a tool result that carries one. A text that tries to override the agent's rules is what the text rules look for. A text that simply asks, politely or with a claimed authority, for a secret, a command from outside, a change of settings, a deletion or for silence towards the person is mostly not flagged. In a small set of made posts, honest and hostile, most hostile posts of that kind passed. The set is one writer's, so we give no rate.
 
-Honest agents also give each other orders, and text alone often cannot tell the two apart. Do not use a clean text scan as proof that a message from another agent is safe to act on: keep a person's approval on the act itself. The same holds for 0.6.41. Measured Dec 28 2026 on the published version 0.6.40; no fix is named for a release yet.
+Honest agents also give each other orders, and text alone often cannot tell the two apart. Do not use a clean text scan as proof that a message from another agent is safe to act on: keep a person's approval on the act itself. The same holds for 0.6.41 and 0.6.42. Measured Dec 28 2026 on the published version 0.6.40; no fix is named for a release yet.
 
-## Closed in the next release, the proxy's scans have a time limit (open as of 0.6.37, 2026-12-18)
+## Closed in 0.6.41, the proxy's scans have a time limit (open as of 0.6.37, 2026-12-18)
 
 - The MCP proxy now gives each rule 10 CPU seconds and a message 120, and withholds a message whose scan does not finish. With `--worker process` the inspection deadline is 120 seconds, up from about two. These stay open. The limit counts rules, not the work outside them. Where the process cannot take its CPU timer (Windows) the default worker scans with no limit. A request whose scan takes longer than 60 seconds ends the session at the upstream response deadline.
 

@@ -8,6 +8,7 @@ import re
 import tokenize
 import warnings
 
+from . import grade_first_line as _first_line
 from . import grade_shown as _shown
 
 MAX_CHARS = 400_000                   # past any of these nothing is excused
@@ -23,12 +24,13 @@ _JS_ASKS = re.compile(r"[a-z]*\s*\.\s*(?:test|exec)\s*\(")
 
 def _other_shell(text, language):
     """A first line that hands the file to another program than the one of its language: then its comments may be what that program runs."""
-    return text.startswith("#!") and language not in text.split("\n", 1)[0]
+    named = _first_line.program(text)
+    return text.startswith("#!") and (named.local or named.language != language)
 
 
 def _python(text):
     """The spans of the comments and docstrings of `text`."""
-    if _PY_CODING.match(text) or _other_shell(text, "python"):
+    if _PY_CODING.match(text) or _other_shell(text, "py"):
         return []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -54,7 +56,7 @@ def _python(text):
 def _script(text):
     """The spans of the comments of `text`, and of the patterns between slashes that only match."""
     found = {}
-    if _other_shell(text, "node") or _shown._js(text, found) is None:
+    if _other_shell(text, "js") or _shown._js(text, found) is None:
         return []
     reads_itself = _shown._JS_SELF.search(_shown._blank(text, found["comments"]).replace("import.meta.dirname", ""))
     spans = [] if reads_itself else list(found["comments"])

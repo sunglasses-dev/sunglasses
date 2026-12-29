@@ -41,6 +41,7 @@ from collections import ChainMap
 from . import grade_decoded as _decoded
 from . import grade_address as _addr
 from . import grade_cuts as _cuts
+from . import grade_first_line as _first_line
 from . import grade_names as _names
 from . import grade_shown as _shown
 from . import grade_unrun as _unrun
@@ -55,7 +56,6 @@ CODE_SUFFIXES = {
     ".py": "py", ".pyw": "py", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".mts": "js", ".cts": "js", ".tsx": "js",
     ".sh": "sh", ".bash": "sh", ".zsh": "sh", ".ksh": "sh", ".ipynb": "ipynb",
 }
-_SHEBANG = re.compile(r"^#!\s*\S*?(?:/env\s+(?:(?:-\S+|\w+=\S*)\s+)*)?(python[0-9.]*|node|deno|bun|bash|sh|zsh|ksh|dash)\b")
 MAX_BYTES = 400_000          # a longer file is read by its first part and the caller names the cut
 _PRIVATE_HOST = re.compile(r"^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[?::1\]?|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|"
                            r"172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|[\w-]+\.local|[\w-]+\.localhost|host\.docker\.internal)$", re.I)
@@ -67,14 +67,13 @@ _NOT_A_SCRIPT = frozenset(("license", "licence", "readme", "notice", "authors", 
 
 _OTHER_LANGUAGE = (".rb", ".pl", ".pm", ".php", ".lua", ".ps1", ".psm1", ".go", ".rs", ".swift", ".java", ".kt", ".kts", ".scala", ".r", ".jl", ".applescript",
                    ".scpt", ".bat", ".cmd", ".exs", ".dart", ".groovy", ".fish", ".tcl", ".awk", ".nu", ".cs")
-_OTHER_SHEBANG = re.compile(r"^#!\s*\S*?(?:/env\s+(?:-\S+\s+){0,4})?(?:\b|/)(?:ruby|perl|php|lua|pwsh|osascript|Rscript|swift|tclsh|awk|fish)\b")
 
 
 def is_other_language(path, text=""):
     """True for a script whose language is outside the ones the code check knows."""
     if language_of(path, text) in ("py", "js", "ipynb"):
         return False
-    return (path or "").lower().endswith(_OTHER_LANGUAGE) or bool(_OTHER_SHEBANG.match(text or ""))
+    return (path or "").lower().endswith(_OTHER_LANGUAGE) or _first_line.program(text).language in ("ps", "other")
 
 
 def language_of(path, text=""):
@@ -82,10 +81,9 @@ def language_of(path, text=""):
     for suffix, lang in CODE_SUFFIXES.items():
         if p.endswith(suffix):
             return lang
-    m = _SHEBANG.match(text or "")
-    if m:
-        w = m.group(1)
-        return "py" if w.startswith("python") else "js" if w in ("node", "deno", "bun") else "sh"
+    named = _first_line.program(text)
+    if named.language:
+        return named.language if named.language in ("sh", "py", "js") else None
     parts = p.split("/")
     if len(parts) > 1 and parts[-2] in ("scripts", "hooks") and "." not in parts[-1] and parts[-1] not in _NOT_A_SCRIPT and not (text or "").startswith("#!"):
         return "sh"                     # no ending and no first line, in a folder of scripts: a shell runs it as one of its own

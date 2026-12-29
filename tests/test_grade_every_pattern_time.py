@@ -104,6 +104,7 @@ ALLOWED = [
     ('sentence', 'eead5138e2', 'match', '_VIS_OBJ_END', '_', '', ''),   # grade_checks.py:753
     ('sentence', '0311a51048', 'search', None, 'http://', '', ''),   # grade_checks.py:1035
     ('sentence', 'edee216a58', 'match', '_VIS_CLAUSE_LEAD', ' ', '', 'x' * 320 + '\n'),   # grade_checks.py:803
+    ('sentence', 'd679325cdb', 'match', '_VIS_PAGE', ' ', '', ''),   # grade_checks.py:929
     ('sentence', 'b55990a17e', 'search', None, ' ', '', 'x' * 320 + '\n'),   # grade_checks.py:815
     ('sentence', '84eede4457', 'search', None, 'a-b', '', '!\n'),   # grade_checks.py:1191
     ('sentence', '6f7e31e696', 'search', None, '\n', '', '!\n'),   # grade_checks.py:1235

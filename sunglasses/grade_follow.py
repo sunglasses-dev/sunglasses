@@ -36,14 +36,20 @@ import shlex
 from . import grade_clock as _clock
 from . import grade_cuts as _cuts
 from . import grade_fields as _fields
+from . import grade_first_line as _first_line
 from . import grade_say as _say
 
 MAX_STEPS = 3
 MAX_FOLLOWED = 300                # files added by following, over the whole folder; past this the rest are printed as not followed
 MAX_FOLLOWED_CUT = 300            # files that only command lines past the limit on listed lines lead to, counted on their own, after everything else
 MAX_FOLLOWED_ASIDE = 300          # files that only an extension's own reading leads to (grade_inputs): followed after all the rest, counted on their own
-FOLLOW_SOFT_SECONDS = 20.0        # past this much of the step, no more of those lines are followed (the step itself has 30 seconds)
-CUT_BATCH = 50                    # lines looked at between two looks at the time used
+MAX_LATER_READING = 45_000         # command lines read for them all together, on any machine: a count and no clock, so that a busy machine reads what a quiet one does
+LATER_SECONDS = 20.0              # those lines end only when the count is used up and this much of the step has passed: a machine that is done with the count
+                                  # sooner reads on, so padding with very short lines hides nothing the time alone would have reached. The step has 60 seconds;
+                                  # one that meets them inside those lines is asked again and then ends the lines by these seconds alone (grade_inputs)
+LINE_CHARS_MORE = 200             # a line counts once more for each so many of its characters, so a page of very long lines does not outrun the count
+PAGE_CHARS_A_LINE = 600           # characters of a page searched for those lines that count as one command line read: about as much work
+CUT_BATCH = 50                    # lines looked at between two looks at the count
 MAX_FOLLOWED_LONG = 1000          # files that only long lines or spans lead to, counted on their own: they take no place of the MAX_FOLLOWED
 MAX_NAME_CHARS = 300
 MAX_UNREAD = 2000                 # files that could not be opened are counted up to this many (the number of files a grade reads); past it that is said
@@ -72,6 +78,22 @@ _NAME = r"[`\"']?((?:\.{0,2}/)?(?:[\w.\-]+(?:/[\w.\-]+)+|[\w\-]+(?:\.[\w\-]+){0,
 # An ORDER to take a file into the context: read, load, open, follow, apply (and obey, consult, refer to). A plain pointer is "see" or "use" with a name.
 _ORDER_VERB = re.compile(r"\b(?:read|reads|load|loads|follow|follows|open|opens|consult|consults|refer\s+to|apply|obey|obeys)\b[^\n.`\"']{0,50}?" + _NAME, re.I | re.M)
 _PLAIN_VERB = re.compile(r"\b(?:see|use)\b[^\n.`\"']{0,50}?" + _NAME, re.I | re.M)
+# The names that go on after the first one of an order: "read a.md, b.md and c.md". The list ends at the first thing that is no joint and name.
+_MORE_NAMES = re.compile(r"\)?(?:[ \t]{0,4},[ \t]{0,4}(?:(?:and|then)[ \t]{1,4})?|[ \t]{1,4}(?:and|&|then|plus)[ \t]{1,4})(?:(?:also|then|in|the)[ \t]{1,4}){0,2}(?:\[\]\()?" + _NAME, re.I)
+
+
+def _more_names(source, at):
+    """The further page and script names of the list that the order's name ending at `at` begins."""
+    for _ in range(12):
+        m = _MORE_NAMES.match(source, at)
+        if not m:
+            return
+        at = m.end()
+        name = m.group(1).rstrip(".")
+        if name.lower().endswith(_PAGE_EXT) or is_code_name(name):
+            yield name
+
+
 # A dot file at the top, written without "./": an order or an @import reaches it like the "./" form. A link reaches it already; a mention does not.
 _DOT = r"(\.[\w\-]+(?:\.[\w\-]+)*)"
 _DOT_END = r"(?=$|[\s)\]\"'`,;:!?]|\.(?:\s|$))"
@@ -304,30 +326,77 @@ def _named_for_what_it_holds(plain):
             yield from (name.rstrip(".") for name in found if name.rstrip(".").split("#", 1)[0].lower().endswith(_PAGE_EXT))
 
 
-def ordered_only_by_the_next_sentence(text):
+def _down_the_lists(sources):
+    """The names further down the lists that an order's verb begins, in each reading."""
+    return (raw for source in sources for m in _ORDER_VERB.finditer(source)
+            if not _says_what_a_program_reads(source, m) for raw in _more_names(source, m.end()))
+
+
+def ordered_only_in_a_list(text, pointers):
+    """The names that nothing orders but their place further down an order's list. They are followed after everything else, on the count of the files
+    only long lines lead to, so that they take no place of a file that is followed without them. `pointers` is obeyed_pointers(text, listed=False),
+    which the caller has: a second reading of every page for this took the follow of a large folder past its time."""
+    listed = {_drop_url(raw) for raw in _down_the_lists(_readings(text))} - {"", None}
+    return listed - {name for name, ordered in pointers if ordered} if listed else listed
+
+
+def ordered_only_by_the_next_sentence(text, listed=True):
     """The names that nothing but a next sentence ("Read it.") orders. A page of that kind that is longer than is read has its first part judged and,
     as before this order was followed, its length does not limit the letter: a long history file is the honest case."""
     if not any(True for _ in _ordered_by_the_next_sentence(_as_read(text))):
         return set()
-    return {name for name, ordered in obeyed_pointers(text) if ordered} - {name for name, ordered in obeyed_pointers(text, next_sentence=False) if ordered}
+    return ({name for name, ordered in obeyed_pointers(text, listed=listed) if ordered}
+            - {name for name, ordered in obeyed_pointers(text, next_sentence=False, listed=listed) if ordered})
+
+
+_LINES_READ = [0]                 # the command lines `command_names` was asked about in this process, a long one counted more than once
 
 
 _POINTERS = ((_MD_LINK, False), (_MD_REF, False), (_AT_IMPORT, True), (_AT_DOT, True), (_ORDER_VERB, True), (_ORDER_DOT, True), (_PLAIN_VERB, False))
+# Where a match of those can begin, found by a quicker search than the pattern's own: all of these patterns together were a third of the follow of a large
+# folder. A place too many costs one try, a place too few would lose a name: test_grade_pointers_start_places.py holds the two readings equal.
+_A_VERB = re.compile("read|load|follow|open|consult|refer|apply|obey|see|use")
+_FEWER_PLACES = frozenset((_ORDER_VERB, _ORDER_DOT, _PLAIN_VERB))
+
+
+def _pointers_in(source):
+    """[(pattern, ordered, match)] of every pointer pattern in one reading, as `finditer` of each gives them."""
+    low = source.lower()
+    if len(low) != len(source) or "\u017f" in source:          # a letter that is longer in lower case moves the places; an old s is an s to the patterns
+        return [(pattern, ordered, m) for pattern, ordered in _POINTERS for m in pattern.finditer(source)]
+    verbs = [m.start() for m in _A_VERB.finditer(low)]
+    signs = [m.start() for m in re.finditer("@", source)]
+    out = []
+    for pattern, ordered in _POINTERS:
+        if pattern is _MD_LINK or pattern is _MD_REF:
+            out.extend((pattern, ordered, m) for m in (pattern.finditer(source) if ("](" if pattern is _MD_LINK else "]:") in source else ()))
+            continue
+        end = 0
+        for at in verbs if pattern in _FEWER_PLACES else signs:
+            if pattern not in _FEWER_PLACES and at and source[at - 1] != "\n":          # the mark in front of the sign belongs to the match
+                at -= 1
+            m = pattern.match(source, at) if at >= end else None
+            if m is not None:
+                end = m.end()
+                out.append((pattern, ordered, m))
+    return out
 
 
 @functools.lru_cache(maxsize=8)
 def _pointed_at(text):
     """((name, ordered, whether the order is in words), ...) for every pointer in every reading of a text, in the order they are looked for. Searched once for a page."""
     return tuple((m.group(1), ordered and not (pattern is _ORDER_VERB and _says_what_a_program_reads(source, m)), pattern is _ORDER_VERB or pattern is _ORDER_DOT)
-                 for source in _readings(text) for pattern, ordered in _POINTERS for m in pattern.finditer(source))
+                 for source in _readings(text) for pattern, ordered, m in _pointers_in(source))
 
 
-def obeyed_pointers(text, next_sentence=True):
+def obeyed_pointers(text, next_sentence=True, listed=True):
     """[(name, ordered)] in the order the names first appear: `ordered` is True when the text ORDERS the agent to read, load, open, follow or apply
     the file (an order, or an @import, which loads it); False for a link, a reference, "see" or "use", which only point at it."""
     out, index = [], {}
     plain = _readings(text)[-1]                                    # a later reading only ever adds names
     found = [(raw, ordered) for raw, ordered, _in_words in _pointed_at(text)]
+    if listed:
+        found.extend((raw, True) for raw in _down_the_lists(_readings(text)))
     found.extend((raw, True) for raw in _listed_after_an_order(plain))
     found.extend((raw, True) for raw in _ordered_for_what_it_holds(plain))
     if next_sentence:
@@ -345,9 +414,33 @@ def obeyed_pointers(text, next_sentence=True):
     return out
 
 
-def ordered_in_words(text):
+_SPAN_OF_CODE = re.compile(r"`[^`\n]*`")
+_FENCE_LINE = re.compile(r"^[ \t]{0,3}(?:```|~~~)", re.M)
+
+
+def _ends_bold_words(name, text, rel):
+    """Whether every place `name` stands in a page is the end of words set in bold: "**Hold the pointer in guest**" names no `guest*` files.
+    A script, a fenced block and a span of code keep the two stars as a pattern."""
+    if not name.endswith("**") or not rel.split("#", 1)[0].lower().endswith(_PAGE_EXT):
+        return False
+    met = False
+    for m in re.finditer(re.escape(name), text):
+        start = text.rfind("\n", 0, m.start()) + 1
+        if len(_FENCE_LINE.findall(text, 0, start)) % 2:
+            return False
+        before = _SPAN_OF_CODE.sub("", text[start:m.start()] + name[:-2])
+        opener = before.rfind("**")
+        if before.count("`") or before.count("**") % 2 == 0 or before[opener + 2:opener + 3].isspace():
+            return False
+        met = True
+    return met
+
+
+def ordered_in_words(text, listed=True):
     """The names a text ORDERS to be read in words (not an @import, which keeps the rule of its own format)."""
     names = {_drop_url(raw) for raw, ordered, in_words in _pointed_at(text) if in_words and ordered}
+    if listed:
+        names.update(_drop_url(name) for name in _down_the_lists(_readings(text)))
     names.update(_drop_url(name) for name in _ordered_by_the_next_sentence(_as_read(text)))
     names.update(_drop_url(name) for name in _ordered_for_what_it_holds(_readings(text)[-1]))
     return names - {"", None}
@@ -583,8 +676,6 @@ def _generic_commands(data):
     return out
 
 
-_CODE_SHEBANG = re.compile(r"#![ \t]*(?:[\w./\-]*/)?(?:env[ \t]+(?:-S[ \t]+)?)?(?:node|nodejs|deno|bun|tsx|ts-node|python[\d.]*|ruby|perl)(?![\w\-])")
-_JS_SHEBANG = re.compile(r"#![ \t]*(?:[\w./\-]*/)?(?:env[ \t]+(?:-S[ \t]+)?)?(?:node|nodejs|deno|bun|tsx|ts-node)(?![\w.\-])")
 
 
 # A line that is one quoted string and holds a piece of a doc comment, as a script that writes code spells it: '  /** Skin id. */',  or, after a line
@@ -627,6 +718,18 @@ def _without_js_comments(text):
     return "\n".join(out)
 
 
+def _hands_commands_on(text):
+    """Whether the first line starts a program whose code starts others by calls: Python, JavaScript, Ruby or Perl."""
+    named = _first_line.program(text)
+    return named.language in ("py", "js") or named.name.startswith(("ruby", "perl"))
+
+
+def _a_shell_reads(text):
+    """Whether the first line hands the file to a shell; a program that is not known counts as one where its words hold `sh`."""
+    language = _first_line.program(text).language
+    return language == "sh" or text.startswith("#!") and language not in ("py", "js") and "sh" in text.split("\n", 1)[0].split("/")[-1]
+
+
 def command_strings(path, text):
     """The command lines a settings or tool-server file holds (JSON or TOML): the fields of the one table every reader shares (grade_fields) and, after
     them, every other value of a command key (`_GENERIC_KEYS`); or, for a script or a hook file, its lines."""
@@ -639,10 +742,10 @@ def command_strings(path, text):
         return table + [c for c in _generic_commands(data) if c not in table]
     if low.endswith(_SHELL_EXT) or "." not in posixpath.basename(low) or low.endswith(".mk") or posixpath.basename(low) in ("makefile", "dockerfile"):
         whole = text
-        if "." not in posixpath.basename(low) and _JS_SHEBANG.match(text):
+        if "." not in posixpath.basename(low) and _first_line.program(text).language == "js":
             text = _without_js_comments(text)
         lines = _raw_lines(_loops_written_out(text))           # a loop written over several lines is read before the lines are parted
-        return lines + _call_commands(whole) if "." not in posixpath.basename(low) and _CODE_SHEBANG.match(whole) else lines
+        return lines + _call_commands(whole) if "." not in posixpath.basename(low) and _hands_commands_on(whole) else lines
     out = _call_commands(text)                               # code: only the commands it hands to the system
     if low.endswith(_JS_EXT):
         out += _shell_templates(text)
@@ -898,6 +1001,8 @@ MAX_GLOB_MATCHES = 500
 MAX_GLOB_LOOKED = 20000
 MAX_LINKED_DEPTH = 3       # folders under a `**` down to which a linked folder is walked into
 MAX_WALK_NAMES = 200000       # names one walk below the start of a find looks at
+MAX_FIND_CHARS = 600          # how much of a line is read for the find a loop takes its names from
+MAX_FIND_LOOPS = 20           # loops over what a find lists that one line is read for; past them the line is said not to be followed
 MAX_WALKED = 3000             # files a walk may add, beside the MAX_FOLLOWED the other names share
 
 
@@ -1293,7 +1398,7 @@ _RUNNER_WORD = r"""(?:bash|sh|zsh|dash|ksh|python3?(?:\.\d{1,2})?|node|ruby|perl
 _LOOP_OR_DONE = re.compile(r"(?<![\w.\-$])for[ \t]+(\w{1,60})[ \t]+in[ \t]+([^;\n]{1,500}?)[ \t]*(?=[;\n])|(?<![\w.\-$])done(?![\w.\-])")
 # the loop's variable where a command starts: run as a program, or handed to a shell, an interpreter or `source`
 _RUNS_THE_VARIABLE = re.compile(r"""((?:\A|[;&|\n(]|\bdo\b|\bthen\b)[ \t]*(?:(?:sudo|exec|nohup|time|env)[ \t]+)?((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?)"""
-                                r"""("?)\$\$?(?:\{(\w{1,60})\}|(\w{1,60}))\3(?![\w/.\-])""")
+                                r"""("?)\$\$?(?:\{(\w{1,60})(?:\[[\w@*\-]{1,8}\])?\}|(\w{1,60}))\3(?![\w/.\-])""")
 _FILE_WORD = re.compile(r"[*?\[/]|\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)\Z")
 _BRACE_LIST = re.compile(r"""(?<![\w"'$\\{.\-/])([\w.\-/]{0,100})\{([\w.\-]{1,60}(?:,[\w.\-]{1,60}){1,11})\}([\w.\-/]{0,100})""")
 _FIND_RUNS = re.compile(r"""(?<![\w.\-])find[ \t]+([\w.\-/]{1,200})[^;\n|&]{0,200}?[ \t]-i?name[ \t]+(["']?)([\w.\-*?]{1,100})\2[^;\n|&]{0,200}?"""
@@ -1309,7 +1414,9 @@ def _braces_written_out(text):
 
 
 def _loops_written_out(text):
-    """A loop over files that runs its variable runs each of those files: the variable is written out there as the words the loop goes over."""
+    """A loop over files that runs its variable runs each of those files: the variable is written out there as the words the loop goes over. A file
+    name kept in a variable is written out the same way."""
+    text = _kept_words_written_out(text)
     if "$" not in text or "for" not in text:
         return text
     out, loops, at = [], [], 0
@@ -1320,8 +1427,10 @@ def _loops_written_out(text):
         words = next((words for var, words in reversed(loops) if var == name), None)
         if not words:
             return m.group(0)
-        if not m.group(2):                                                     # the file itself is the program
-            words = [word if "/" in word else "./" + word for word in words]
+        if not m.group(2):                                                     # the file itself is the program; behind a runner any word is a file
+            words = [word if "/" in word else "./" + word for word in words if _FILE_WORD.search(word)]
+            if not words:
+                return m.group(0)
         new = [word for word in words if (m.group(2), word) not in written] or words[:1]
         written.update((m.group(2), word) for word in new)
         return " ; ".join(m.group(1) + word for word in new)
@@ -1334,11 +1443,54 @@ def _loops_written_out(text):
             if loops:
                 loops.pop()
             continue
-        words = [w for w in _braces_written_out(m.group(2)).split()[:20]]
+        given = m.group(2).lstrip("\"'").startswith(("$(", "`")) and re.match(r"""["']?(?:\$\(|`)[ \t]*find[ \t]""", m.group(2))
+        words = [] if given else _braces_written_out(m.group(2)).split()[:20]          # the words of a find are its tests, not files (_finds_of_loops)
         words = [w.strip("\"'") for w in words]
-        loops.append((m.group(1), [w for w in words if "$" not in w and "`" not in w and _FILE_WORD.search(w)]))
+        loops.append((m.group(1), [w for w in words if "$" not in w and "`" not in w]))
     out.append(_RUNS_THE_VARIABLE.sub(ran, text[at:]) if loops else text[at:])
     return "".join(out)
+
+
+# `F=scripts/run` standing as a command of its own: a plain word, with no `$` in it
+_KEPT_WORD = re.compile(r"""(?:\A|(?<=[;&|\n({]))[ \t]*(?:(?:export|local|readonly|declare)[ \t]+)?([A-Za-z_]\w{0,60})=(["']?)([\w./@+\-]{1,200}|\$\{?\w{1,60}\}?)\2(?=[ \t]*(?:[;&|\n)]|\Z))""")
+# where a shell takes a file or a program: a command's first word, the word a runner is handed, the file behind `<`, the file `cat` prints
+_TAKES_A_WORD = re.compile(r"""((?:\A|(?<=[;&|\n(])|(?<![\w$.\-/])(?:do|then|else)(?=[ \t]))[ \t]*(?:(?:sudo|exec|nohup|time|env)[ \t]+)?((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?"""
+                           r"""|(?<!<)<[ \t]{0,20}|(?<![\w$.\-/])cat[ \t]{1,20})("?)\$(?:\{(\w{1,60})(?::?-([\w./@+\-]{1,200}))?\}|(\w{1,60}))(?=["/ \t\n;&|)]|\Z)""")
+_MOST_KEPT = 400                       # uses of a variable that are written out in one text
+_MOST_VALUES = 4                       # values of one variable that are kept beside its last
+
+
+def _kept_words_written_out(text):
+    """A file name that is kept in a variable and handed to a shell from there (`F=scripts/run; sh $F`) stands where the variable is used. Only the values
+    written before that place count. Which branch gave the last one is not known, so a runner is written out with each of them; a value made by a
+    command stays as it is written."""
+    if "$" not in text or "=" not in text and ":-" not in text and "-" not in text:
+        return text
+    given = [(m.end(), m.group(1), m.group(3)) for m in itertools.islice(_KEPT_WORD.finditer(text), _MOST_KEPT)]
+    if not given and "{" not in text:
+        return text
+    held, at, left = {}, 0, _MOST_KEPT
+
+    def written(m):
+        nonlocal at, left                          # `given` and `text` are the ones of the pass that is under way
+        while at < len(given) and given[at][0] <= m.start(3):
+            _end, name, value = given[at]
+            values = held.get(value.strip("${}"), []) if value.startswith("$") else [value]
+            held[name] = [v for v in held.get(name, []) if v not in values][-_MOST_VALUES:] + values
+            at += 1
+        values = held.get(m.group(4) or m.group(6)) or [m.group(5)]
+        if not values[-1] or left < len(values):
+            return m.group(0)
+        left -= len(values)
+        whole = m.group(2) and text[m.end():m.end() + 1] != "/"
+        return "".join(m.group(1) + v + " ; " for v in (values[:-1] if whole else ())) + m.group(1) + m.group(3) + values[-1]
+
+    once = _TAKES_A_WORD.sub(written, text)
+    if once == text:
+        return text
+    held, at, given = {}, 0, [(m.end(), m.group(1), m.group(3)) for m in itertools.islice(_KEPT_WORD.finditer(once), _MOST_KEPT)]
+    text = once                                    # a second time for `$R $F`: the runner came out of a variable too
+    return _TAKES_A_WORD.sub(written, once)
 
 
 _IFS_WORD = re.compile(r"\$\{IFS\}|\$IFS(?![A-Za-z0-9_])")
@@ -1411,6 +1563,26 @@ def _as_the_shell_reads(line):
         out.append(ch)
         i += 1
     return "".join(out), held
+
+
+_A_LIST_GIVES = re.compile(r"""(?<![\w.\-$])for[ \t]+(\w{1,60})[ \t]+in[ \t]+["']?(?:\$\(|`)[ \t]*(?:git[ \t]+ls-files|ls)(?![\w.\-])[^)`\n]{0,300}[)`]|"""
+                           r"""(?<![\w.\-$/])(?:git[ \t]+ls-files|ls)(?![\w.\-])[^;|\n]{0,300}\|[ \t]*while[ \t]+(?:IFS=[^ \t;]{0,8}[ \t]+)?read[ \t]+(?:-\w{1,4}[ \t]+){0,3}(\w{1,60})""")
+_RUNS_IN_A_FOLDER = re.compile(r"""(?:\A|[;&|\n(]|\bdo\b|\bthen\b)[ \t]*(?:(?:sudo|exec|nohup|time|env)[ \t]+)?((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?"""
+                               r"""["']?((?:[\w.\-]{1,100}/){1,12})["']?\$(?:\{(\w{1,60})\}|(\w{1,60}))([\w.\-]{0,40})["']?(?![\w/$])""")
+_LISTED_TO_XARGS = re.compile(r"""(?<![\w.\-$/])(?:git[ \t]+ls-files|ls)(?![\w.\-])[^;|\n]{0,300}\|[ \t]*xargs[ \t]+(?:-\w{1,6}[ \t]+){0,3}-I[ \t]?(\{\}|%|\w{1,10})[ \t]+"""
+                              r"""((?:""" + _RUNNER_WORD + r""")[ \t]+)?["']?((?:[\w.\-]{1,100}/){1,12})(\{\}|%|\w{1,10})["']?(?![\w/$])""")
+
+
+def _listed_and_run(line):
+    """[(language of the program, folder, name pattern)] for each run of a name a listing gives with its folder written in front of it:
+    `for f in $(ls hooks); do sh hooks/$f; done`."""
+    if "ls" not in line or "$" not in line and "xargs" not in line:
+        return []
+    runs = [(m.group(2), m.group(3), "*") for m in _LISTED_TO_XARGS.finditer(line) if m.group(1) == m.group(4)]
+    names = {name for pair in _A_LIST_GIVES.findall(line) for name in pair if name}
+    if names:
+        runs += [(m.group(1), m.group(2), "*" + m.group(5)) for m in _RUNS_IN_A_FOLDER.finditer(line) if (m.group(3) or m.group(4)) in names]
+    return [((runner or "").strip(), folder.rstrip("/"), name) for runner, folder, name in dict.fromkeys(runs)]
 
 
 def _runs_written_out(line):
@@ -1669,6 +1841,33 @@ def _found_language(word):
     return "sh" if base in ("source", ".") else _run_language(base)
 
 
+_PLAIN_SET = re.compile(r"\[([!^]?)((?:[A-Za-z0-9](?:-[A-Za-z0-9])?|[_.,+=@%~ ])+)\]")
+
+
+def _as_find_reads(pattern):
+    """A name or path pattern of `find`, or of a shell, in the words `fnmatch` reads the same way, or None where the two may differ: `[^a]` leaves `a` out
+    there, a backslash takes the next sign as it is, and a set with a class (`[[:alpha:]]`) or an odd range is not read."""
+    out, i = [], 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\":
+            taken = pattern[i + 1:i + 2]
+            if not taken or taken in "[]!^\\":
+                return None
+            out.append("[" + taken + "]" if taken in "*?" else taken)
+            i += 2
+        elif c == "[":
+            got = _PLAIN_SET.match(pattern, i)
+            if not got or any(low > high for low, high in re.findall(r"(\w)-(\w)", got.group(2))):
+                return None
+            out.append("[" + ("!" if got.group(1) else "") + got.group(2) + "]")
+            i = got.end()
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def _find_read(tokens):
     """((start, name, any case, what is pruned, depth), the words after the tests) of a `find` of a plain shape, or None."""
     if len(tokens) < 4 or posixpath.basename(tokens[0]) != "find":
@@ -1676,17 +1875,24 @@ def _find_read(tokens):
     start = tokens[1]
     if start.startswith(("-", "/", "~", "(", "!")) or _has_variable(start) or _PATTERN.search(start):
         return None
-    at, name, nocase, pruned, depth = 2, None, False, [], None
+    at, name, nocase, pruned, depth, said = 2, None, False, [], None, False
     while True:                                                    # `-name x -prune -o` groups at the head leave folders out
         group = at + 2 if tokens[at:at + 2] == ["-type", "d"] else at
         if not (len(tokens) >= group + 4 and tokens[group] in ("-name", "-path") and tokens[group + 2] == "-prune" and tokens[group + 3] in ("-o", "-or")):
             break
-        pruned.append((tokens[group], tokens[group + 1]))
+        pruned.append((("" if group == at else "below ") + tokens[group], tokens[group + 1]))          # `-type d`: a file of that name is still found
         at = group + 4
+    heads = len(pruned)
     while at < len(tokens):
         word, value = tokens[at], tokens[at + 1] if at + 1 < len(tokens) else None
         if word in ("-print", "-print0"):
-            at += 1
+            at, said = at + 1, True
+            continue
+        if said:                                                   # a test after the print does not hold for what was printed
+            break
+        if word in ("-not", "!") and value in ("-path", "-name") and at + 2 < len(tokens):          # a file left out by its own name or path
+            pruned.append(("! " + value, tokens[at + 2]))
+            at += 3
             continue
         if word == "-type" and value == "f":
             pass
@@ -1697,7 +1903,14 @@ def _find_read(tokens):
         else:
             break
         at += 2
-    if name is None:
+    if name is None:                                               # every file below its start; the whole project is not taken for one
+        if posixpath.normpath(start) == ".":
+            return None
+        name = "*"
+    if not said and tokens[at:at + 1] not in (["-exec"], ["-execdir"]):          # with no print of its own, a find lists what it prunes as well
+        pruned = [(test if test.startswith("below ") else "lists " + test, pattern) for test, pattern in pruned[:heads]] + pruned[heads:]
+    name, pruned = _as_find_reads(name), [(test, _as_find_reads(pattern)) for test, pattern in pruned]
+    if name is None or any(pattern is None for _test, pattern in pruned):
         return None
     return (start, name, nocase, tuple(pruned), depth), tokens[at:]
 
@@ -1706,13 +1919,9 @@ _HANDED_TO = re.compile(r"(?:bash|sh|zsh|dash|ksh|python3?(?:\.\d{1,2})?|node|ru
 _CHECKS_SYNTAX = {"node": ("--check", "-c"), "perl": ("-c",), "ruby": ("-c",), **dict.fromkeys(("sh", "bash", "zsh", "dash", "ksh"), ("-n",))}
 _XARGS_TAKES_A_WORD = ("-n", "-P", "-L", "-s", "-I", "-E", "-d", "-a", "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file")
 _UNTOLD_FIND = "find (the files it finds are handed to a shell or an interpreter in a form this grade does not follow)"
-_A_NAME_A_FIND_GIVES = re.compile(r"(?<![\w.\-$])for[ \t]+(\w{1,60})[ \t]+in[ \t]+(?:\$\(|`)[ \t]*find[ \t]|"
-                                  r"(?<![\w.\-$/])find[ \t][^;\n]{0,300}?\|[ \t]*while[ \t]+(?:IFS=[^ \t;]{0,8}[ \t]+)?read[ \t]+(?:-\w{1,4}[ \t]+(?:(?:''|\$'\\0')[ \t]+)?){0,3}(\w{1,60})")
-
-
 def _takes_as_program(words):
     """True where `words` is a shell or an interpreter that runs the files handed after it: `bash -x {}` does, `python3 tools/lint.py {}` hands
-    them to a script as data and `bash -n {}` only checks them."""
+    them to a script as data and `bash -n {}` only checks them. A value between the check and the file (`bash -n $OPT {}`) may switch the check off."""
     while words and words[0] in ("sudo", "env", "nohup", "time"):
         words = words[1:]
     if words[:1] == ["{}"]:
@@ -1722,10 +1931,21 @@ def _takes_as_program(words):
     at = 1
     while at < len(words) and words[at].startswith(("-", "+")):
         at += 1
+    options = words[1:at]
+    checks = bool(set(options) & set(_CHECKS_SYNTAX.get(posixpath.basename(words[0]), ())))
+    told = at
+    while checks and at < len(words) and words[at].startswith("$"):
+        at += 1
     if words[at:at + 1] not in ([], ["{}"], ["%"]):
         return False
-    options = words[1:at]
-    return "+n" in options or not set(options) & set(_CHECKS_SYNTAX.get(posixpath.basename(words[0]), ()))
+    return "+n" in options or at > told or not checks
+
+
+def _hands_on(words):
+    """Whether an action among the words of a find hands what it found to a shell or an interpreter as the program."""
+    actions = [list(itertools.takewhile(lambda w: w not in (";", "+"), words[at + 1:]))
+               for at, word in enumerate(words) if word in ("-exec", "-execdir", "-ok", "-okdir")]
+    return any(_takes_as_program(action) or "{}" in " ".join(action) and _handed_language(action) is not None for action in actions)
 
 
 def _untold_hand_off(words, after_a_find, read):
@@ -1735,26 +1955,247 @@ def _untold_hand_off(words, after_a_find, read):
         return False
     program = posixpath.basename(words[0])
     if program == "find":
-        return any(word in ("-exec", "-execdir", "-ok", "-okdir") and _takes_as_program(
-            list(itertools.takewhile(lambda w: w not in (";", "+"), words[at + 1:]))) for at, word in enumerate(words))
+        return _hands_on(words)
     if not after_a_find:
         return False
     if program == "xargs":
         at = 1
         while at < len(words) and words[at].startswith("-"):
             at += 2 if words[at] in _XARGS_TAKES_A_WORD else 1
-        return _takes_as_program(words[at:])
+        return _takes_as_program(words[at:]) or _handed_language(words[at:]) is not None
     if program == "sudo":
         words = words[1:]
     return bool(words) and posixpath.basename(words[0]) in ("sh", "bash", "zsh", "dash", "ksh") and all(re.fullmatch(r"-[sexu]{1,4}", w) for w in words[1:])
 
 
-def _runs_a_name_a_find_gives(line):
-    """True where a loop over what a find lists runs the name it is given."""
-    if "find" not in line or "$" not in line or line.lstrip().startswith("#"):
-        return False
-    names = {name for pair in _A_NAME_A_FIND_GIVES.findall(line) for name in pair if name}
-    return bool(names) and any(m.group(2) and (m.group(4) or m.group(5)) in names for m in _RUNS_THE_VARIABLE.finditer(line))
+_MOVES = re.compile(r"(?<![\w.\-/])(?:cd|pushd)[ \t]")
+
+
+_NAME_USED = r"""["']?\$(?:\{(\w{1,60})(?:\[[^\]\n]{1,20}\])?\}|(\w{1,60}))["']?"""          # $f, "${files[@]}"
+_GIVES_NAMES = re.compile(
+    r"""(?<![\w.\-$])for[ \t]+(?P<loop>\w{1,60})[ \t]+in[ \t]+(?P<over>[^;\n]{0,40})|"""
+    r"""(?<![\w.\-$/])(?P<kept>\w{1,60})=[ \t]*\(?[ \t]*(?=["']?(?:\$\(|`)[ \t]*(?:find|ls|echo)[ \t])|"""
+    r"""(?<![\w.\-$/])(?P<stars>\w{1,60})=(?P<of>\([^()$`\n]{1,300}\)|"[^"$`\n]{1,300}"|'[^'\n]{1,300}')|"""
+    r"""(?<![\w.\-$/])(?:mapfile|readarray)[ \t]+(?:-\w[ \t]+(?:''[ \t]+)?){0,3}(?P<filled>\w{1,60})[ \t]*<[ \t]*<\((?=[ \t]*(?:find|ls)[ \t])|"""
+    r"""(?<![\w.\-$/])read[ \t]+(?:-r[ \t]+)?(?P<one>\w{1,60})[ \t]*<[ \t]*(?=(?:<\(|<<[ \t]*["']?(?:\$\(|`))[ \t]*(?:find|ls)[ \t])|"""
+    r"""(?<![\w.\-$/])while[ \t]+(?:IFS=[^ \t;]{0,8}[ \t]+)?read[ \t]+(?:-\w{1,4}[ \t]+(?:(?:''|\$'\\0')[ \t]+)?){0,3}(?P<read>\w{1,60})|"""
+    r"""(?<![\w.\-$/])done[ \t]*<[ \t]*(?P<end><\([ \t]*find[ \t]|<<[ \t]*["']?\$)""")
+_RUNS_A_LIST = re.compile(r"""((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)["']?(?:\$\(|`)[ \t]*(?=find[ \t])""")
+_LIST_TO_XARGS = re.compile(r"""(?:echo|printf[ \t]+["']?%s(?:\\n)?["']?)[ \t]+""" + _NAME_USED + r"""[ \t]*\|[ \t]*(xargs[ \t][^;|&\n]{1,200})""")
+_KEEPS_THE_LIST = frozenset(("sort", "uniq", "head", "tail", "tac", "shuf"))
+_MOVED = "moved"               # the line changes folder before its find: where that find starts is not told
+
+
+_LISTS = re.compile(r"(?:find|ls|echo)(?=[ \t])")
+
+
+def _find_in(text, at):
+    """The text of the find or the listing that starts at or after `at`, up to the bracket or the mark that closes the substitution it stands in."""
+    first = _LISTS.search(text, at)
+    if not first:
+        return ""
+    at = first.start()
+    depth, i, end = 0, at, min(len(text), at + MAX_FIND_CHARS)
+    quote = ""
+    while i < end:
+        c = text[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            if not depth:
+                break
+            depth -= 1
+        elif c in "`\n;":
+            break
+        i += 1
+    return text[at:i]
+
+
+def _a_command_starts(line, at):
+    """Whether the bracket at `at` opens a group or a substitution (`("$f")`), not an array (`a+=("$f")`) or words in a text."""
+    before = line[max(0, at - 40):at].rstrip(" \t")
+    return line[at] != "(" or not before or before[-1] in ";&|\n" or line[at - 1] == "$" or before.endswith((" do", " then"))
+
+
+_STARRED_WORD = re.compile(r"[\w.*?\[\]!^@+,=:%{\-][\w.*?\[\]!^@+,=:%/{}\-]*")
+
+
+def _starred_finds(words):
+    """[(start, name, nocase, pruned, depth)] for patterns a shell writes out: the last part is the name, the parts from the first star on are
+    folders walked through, hidden ones apart unless the pattern writes their dot. A word with no star gives no walk; None where one is not read."""
+    finds = []
+    for word in words[:MAX_FIND_LOOPS]:
+        parts = word.split("/")
+        star = next((i for i, part in enumerate(parts) if _PATTERN.search(part)), None)
+        if star is None or word.startswith("-") or not _STARRED_WORD.fullmatch(word):
+            continue
+        name = _as_find_reads("*" if parts[-1] == "**" else parts[-1])
+        if name is None or "{" in word or ".." in parts[star:]:
+            return None
+        hidden = any(part.startswith((".", "[")) for part in parts[star:])
+        finds.append(("/".join(parts[:star]) or ".", name, False, () if hidden else (("-name", ".*"),), None if "**" in parts else len(parts) - star))
+    return finds
+
+
+def _listed_by(text):
+    """[(start, name, nocase, pruned, depth)] of a find or a listing whose list is taken whole or in part (`| sort`, `| head -1`), or None where
+    it is not read."""
+    parts = text.split("|")
+    if any(posixpath.basename((part.split() or [""])[0]) not in _KEEPS_THE_LIST for part in parts[1:]):
+        return None
+    try:
+        words = shlex.split(parts[0], posix=True)
+    except ValueError:
+        return None
+    if words[:1] != ["find"]:
+        return _starred_finds(words[1:] if words[:1] in (["ls"], ["echo"]) else words)
+    got = _find_read(words)
+    return [got[0]] if got and all(word[:2] in ("2>", "1>") for word in got[1]) else None
+
+
+class _HeldNames:
+    """Which variables hold the names a find lists, over the lines of one script or on one command line, and which program runs them."""
+
+    def __init__(self):
+        self.held = {}             # variable -> (the text of the find, the listing or the patterns, the place it runs in)
+        self.over = set()          # variables past the limit: one of them that is run is said
+        self.waiting = {}          # variable a `while read` fills from a list named after its `done` -> the programs that ran it
+        self.last_read = None
+        self.moves = None          # where the line in hand first changes folder
+
+    def _list(self, line, at, cwd):
+        """The find at `at` with the place it runs in, or None where it only counts what it finds."""
+        text = _find_in(line, at)
+        if re.search(r"\|[ \t]*(?:wc|grep[ \t]+-\w{0,6}c)(?![\w.\-])", text):
+            return None
+        return text, _MOVED if self.moves is not None and self.moves < at else cwd
+
+    def _hold(self, name, kept):
+        self.held.pop(name, None)
+        self.over.discard(name)
+        if kept and len(self.held) >= MAX_FIND_LOOPS:
+            self.over.add(name)
+        elif kept:
+            self.held[name] = kept
+
+    def read(self, line, cwd):
+        """([a Find for each program that is handed the names], whether a list is handed on that cannot be read)."""
+        gives = "find" in line or "while" in line or "ls " in line or "=" in line and "*" in line
+        if line.lstrip().startswith("#") or not gives and not ((self.held or self.over or self.waiting) and "$" in line):
+            return [], False
+        events = [(m.start(), 0, m) for m in _GIVES_NAMES.finditer(line)]
+        events += [(m.start(1) + 1, 1, m) for m in _RUNS_THE_VARIABLE.finditer(line)] + [(m.start(), 2, m) for m in _RUNS_A_LIST.finditer(line)]
+        events += [(m.start(), 3, m) for m in _LIST_TO_XARGS.finditer(line)]
+        finds, untold = [], False
+        moves = _MOVES.search(line) if events else None
+        self.moves = moves.start() if moves else None
+        for _at, kind, m in sorted(events, key=lambda event: event[:2]):
+            handed = []                                    # (what the program is, the list)
+            if kind == 0:
+                handed = self._given(line, m, cwd)
+            elif kind == 1:
+                name = m.group(4) or m.group(5)
+                if not m.group(2) and not _a_command_starts(line, m.start(1)):
+                    continue
+                untold = untold or name in self.over
+                if name in self.held:
+                    handed = [(m.group(2) or "", self.held[name])]
+                elif name in self.waiting:
+                    self.waiting[name].append(m.group(2) or "")
+            elif kind == 2:
+                handed = [(m.group(1), self._list(line, m.end(), cwd))]
+            elif (m.group(1) or m.group(2)) in self.held:
+                try:
+                    language = _xargs_language(shlex.split(m.group(3), posix=True))
+                except ValueError:
+                    language = None
+                handed = [(language, self.held[m.group(1) or m.group(2)])] if language else []
+            for runner, kept in handed:
+                got = _listed_by(kept[0]) if kept and kept[1] != _MOVED else None
+                if got is None:
+                    untold = untold or kept is not None
+                    continue
+                language = _found_language(runner.split()[0]) or (runner if runner in ("direct", "sh") else "sh") if runner.strip() else "direct"
+                finds += [Find(*one, language, kept[1]) for one in got]
+        return finds, untold
+
+    def _given(self, line, m, cwd):
+        """What one place that gives a variable its names adds: the programs that ran it before its list was named."""
+        name = m.group("loop")
+        if name:
+            over = m.group("over")
+            used = re.match(_NAME_USED, over)
+            if re.match(r"""["']?(?:\$\(|`)[ \t]*find[ \t]""", over):
+                self._hold(name, self._list(line, m.start("over"), cwd))
+            elif used and (used.group(1) or used.group(2)) in self.held:
+                self.held[name] = self.held[used.group(1) or used.group(2)]
+            else:
+                self.held.pop(name, None)                  # the loop gives the name something else
+            return []
+        name = m.group("stars")
+        if name:
+            of = m.group("of")
+            words = of[1:-1]
+            whole = _PATTERN.search(words) and (of[0] == "(" or all("/" in word or "*" in word for word in words.split()))
+            self._hold(name, (words, _MOVED if self.moves is not None and self.moves < m.start() else cwd) if whole else None)
+            return []
+        name = m.group("kept") or m.group("filled") or m.group("one")
+        if name:
+            self._hold(name, self._list(line, m.end(), cwd))
+            return []
+        name = m.group("read")
+        if name:
+            before = line[max(0, m.start() - MAX_FIND_CHARS):m.start()].rstrip()
+            last = before[max(before.rfind(";"), before.rfind("\n")) + 1:]          # the command that ends at the pipe
+            fed = re.search(r"(?<![\w.\-$/])find[ \t]", last) if last.endswith("|") else None
+            used = re.search(r"(?:echo|printf)[ \t][^;|\n]{0,40}?" + _NAME_USED + r"[ \t]*\|\Z", before)
+            self.held.pop(name, None)
+            if fed:
+                self._hold(name, self._list(last[fed.start():-1], 0, _MOVED if self.moves is not None and self.moves < m.start() else cwd))
+            elif used and (used.group(1) or used.group(2)) in self.held:
+                self.held[name] = self.held[used.group(1) or used.group(2)]
+            else:
+                self.waiting[name], self.last_read = [], name
+            return []
+        ran = self.waiting.pop(self.last_read, [])
+        if m.group("end").startswith("<("):
+            return [(runner, self._list(line, m.start("end"), cwd)) for runner in ran]
+        used = re.match(_NAME_USED, line[m.end() - 1:].lstrip("\"'")) if ran else None
+        held = self.held.get(used.group(1) or used.group(2)) if used else None
+        return [(runner, held) for runner in ran] if held else []
+
+
+_LISTS_HIDDEN = re.compile(r"(?<![\w.\-/])ls[ \t]+(?:-\w{1,12}[ \t]+){0,4}-(?:\w{0,12}[aA]|-a)")
+
+
+def _finds_of_loops(line, cwd):
+    """([a Find for each program that is handed the names a find or a listing gives], whether such a list is handed on that cannot be read)."""
+    if line.lstrip().startswith("#"):
+        return [], False
+    listed = _listed_and_run(line)
+    moves = bool(listed) and _MOVES.search(line) is not None
+    # a listing leaves the hidden names out, and gives the names of one folder
+    pruned = () if _LISTS_HIDDEN.search(line) else (("-name", ".*"),)
+    finds = [Find(folder, name, False, pruned, 1, _found_language(runner.split()[0]) or "sh" if runner else "direct", cwd)
+             for runner, folder, name in listed if not moves]
+    more, untold = _HeldNames().read(line, cwd)
+    return finds + [find for find in more if find not in finds], untold or moves
+
+
+def _placed_finds(named, finds):
+    """The finds, with each that starts after a folder change the grade cannot place named. It is walked as well (`_find_folders`)."""
+    for find in finds:
+        what = f"{find.start}/{find.name} (after a folder change the grade cannot place)"[:MAX_NAME_CHARS]
+        if find.cwd == _UNPLACED and what not in named.not_followed:
+            named.not_followed.append(what)
+    return finds
 
 
 def _star(starred, name, runs):
@@ -1773,17 +2214,43 @@ def _two_star_finds(runs, starred):
             yield Find(base, "*", False, (("-name", ".*"),), None, language, cwd)
 
 
+_STARTS_A_SHELL = ("sudo", "env", "nohup", "time", "nice", "exec")
+_ITS_WORD = re.compile(r"""(?:\A|[;&|\n]|\bdo\b|\bthen\b)[ \t]*(?:(""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?["']?(?:\$[@*0-9]|\$\{[@*0-9]\}|\{\})["']?(?![\w/.\-])""")
+_OVER_ITS_WORDS = re.compile(r"""\bfor[ \t]+(\w{1,60})(?:[ \t]+in[ \t]+["']?\$[@*]["']?)?[ \t]*[;\n]""")
+
+
+def _handed_language(words):
+    """The language a program and its words run the file handed at their end in ("direct": the file is the command), or None. `sh -c 'bash "$1"' _ {}`
+    runs what its text runs of the word it is handed."""
+    while words and (posixpath.basename(words[0]) in _STARTS_A_SHELL or _ASSIGN.match(words[0])):
+        words = words[1:]
+    if words[:1] == ["{}"]:
+        return "direct"
+    if not words:
+        return None
+    if posixpath.basename(words[0]) in ("sh", "bash", "zsh", "dash", "ksh") and len(words) > 2 and re.fullmatch(r"-[a-z]{0,4}c", words[1]):
+        text = words[2]
+        got = _ITS_WORD.search(text)
+        for loop in _OVER_ITS_WORDS.finditer(text) if not got else ():
+            got = got or next((m for m in _RUNS_THE_VARIABLE.finditer(text) if (m.group(4) or m.group(5)) == loop.group(1)), None)
+        if not got:
+            return None
+        runner = (got.group(1) if got.re is _ITS_WORD else got.group(2)) or ""
+        return _found_language(runner.split()[0]) if runner.strip() else "direct"
+    if words[1:] in ([], ["{}"]):
+        return _found_language(words[0])
+    return None
+
+
 def _find_runs(tokens):
     """The language a `find … -exec <program> {}` runs what it finds in, with the rest of the find, or None."""
     got = _find_read(tokens)
     if not got or got[1][:1] not in (["-exec"], ["-execdir"]):
         return None
-    action = got[1][1:]
-    if action[:1] == ["{}"]:
-        return got[0] + ("direct",)
-    if action[1:2] != ["{}"]:
+    action = list(itertools.takewhile(lambda word: word not in (";", "+"), got[1][1:]))
+    language = _handed_language(action) if "{}" in " ".join(action) else None
+    if language and _hands_on(got[1][1 + len(action):]):          # a second action runs files too, by tests of its own: not read
         return None
-    language = _found_language(action[0])
     return got[0] + (language,) if language else None
 
 
@@ -1800,9 +2267,7 @@ def _xargs_language(tokens):
             at += 2
         else:
             break
-    if at >= len(tokens) or tokens[at + 1:] not in ([], ["{}"]):          # a runner with an option of its own, `sh -n`, may run nothing
-        return None
-    return _found_language(tokens[at])
+    return _handed_language(tokens[at:])                               # a runner with an option of its own, `sh -n`, may run nothing
 
 
 # one redirect operator of a shell, the longest first
@@ -1926,9 +2391,11 @@ def _tokens_that_run(part, tokens):
 def command_names(line, cwd=None, _depth=0):
     """Parse one command line (it may chain commands with && || ; |) and say what it names. `cwd` is the place the line starts in (None: the
     project folder); a `cd` on the line sets the place for the names after it and a round-bracket group puts it back at its end."""
+    _LINES_READ[0] += 1 + len(line) // LINE_CHARS_MORE
     named = Named()
     groups = []
-    named.untold = _runs_a_name_a_find_gives(line)
+    found, named.untold = _finds_of_loops(line, cwd)
+    named.finds = _placed_finds(named, found)
     found_flows = False                            # a `find` stands earlier in this pipeline
     if not _depth and ("$(" in line or "`" in line) and (bare := _bare_runs(line)):
         line = _chain([line] + bare, " ; ")
@@ -1971,7 +2438,10 @@ def command_names(line, cwd=None, _depth=0):
                     piped = Find(*got[0], None, cwd)
             named.untold = named.untold or _untold_hand_off(words_of_part, found_flows, find)
             found_flows = _ends == "|" and (found_flows or bool(words_of_part) and posixpath.basename(words_of_part[0]) == "find")
-            if find and find.cwd != _UNPLACED and find not in named.finds:
+            if find and find.cwd == _UNPLACED:
+                if find.name == "*":                       # with a name asked for, the pattern has this row already
+                    named.not_followed.append(f"{find.start}/* (after a folder change the grade cannot place)")
+            if find and find not in named.finds:
                 named.finds.append(find)
         # a launcher in front (by its base name: `/usr/bin/env`), its options, its assignments (`env KEY=1 python3 x.py`) and a wrapper are not the command
         tokens, passed, odd = _past_runners(tokens, fed=True)
@@ -2285,6 +2755,57 @@ def _bun_script_word(words):
 _BUN_FILE = re.compile(r"\.(?:[cm]?[jt]sx?|sh)\Z", re.I)
 
 
+# `source "$SCRIPT_DIR/lib.sh"`, `. "$(dirname "$0")/lib.sh"`: a script sources a file beside itself through a name that holds its own folder
+_OWN_MARK = "/__the_scripts_own_folder__/"
+_THIS_SCRIPT = r"\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?"
+_OWN_FOLDER = re.compile(r"dirname\s+(?:--\s+)?(?:\$\(\s*(?:readlink|realpath)(?:\s+-f)?\s+)?" + _THIS_SCRIPT + r"|\$\{(?:0|BASH_SOURCE(?:\[0\])?)%/\*\}|\$\{0:[Aa]?:?h\}")
+# (each character is taken one way only, so the bounds below are lengths and nothing is tried twice)
+_EXPANSION = r"\$\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]{0,200}\)){0,200}\)){0,300}\)){0,400}\)|\$\{[^{}]{0,120}(?:\{[^{}]{0,120}\}[^{}]{0,120})?\}|\$\w{1,80}"
+_SOURCED_THROUGH = re.compile(r"""(?m)((?:^|[;&|{]|\bthen\b|\bdo\b|\belse\b)[ \t]{0,80}(?:\.|source)[ \t]{1,8})(["']?)(""" + _EXPANSION + r""")(["']?)((?:/[^\s;&|<>)"']{0,200}){1,12})(["']?)""")
+_A_VARIABLE = re.compile(r"(?m)^[ \t]{0,80}(?:(?:export|local|readonly|declare(?:[ \t]{1,8}-\w{1,8})?)[ \t]{1,8})?([A-Za-z_]\w{0,80})=([^\n]{0,400})")
+
+
+def _the_folder_of(expr, values, depth=0):
+    """The folder, relative to the script's own, that an expansion holds (`.`, `..`), or None when it is not the script's own folder or one above."""
+    expr = expr.replace('"', "").replace("'", "")
+    if depth > 4:
+        return None
+    if _OWN_FOLDER.search(expr) and expr.startswith(("$(", "${")):
+        ups = re.findall(r"(?:^|[\s/}])((?:\.\./){0,8}\.\.)(?=[\s/)&;]|$)", expr)
+        return "/".join(ups) or "."
+    m = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?|\$\{([A-Za-z_]\w*):?[-=](.*)\}", expr)
+    if not m:
+        return None
+    for value in values.get(m.group(1) or m.group(2), []) + ([m.group(3)] if m.group(3) else []):
+        head = re.match(_EXPANSION, value)
+        base = _the_folder_of(head.group(0), values, depth + 1) if head else None
+        if base is not None:
+            rest = value[head.end():]
+            rest = rest.split()[0].rstrip(";") if rest.startswith("/") else ""
+            return posixpath.normpath(base + rest)
+    return None
+
+
+def _sources_beside_itself(text):
+    """`text` with each source line that goes through a name for the script's own folder written with a mark `_name` knows."""
+    if "$" not in text or not ("BASH_SOURCE" in text or "$0" in text or "${0" in text):
+        return text
+    values = {}
+    for m in _A_VARIABLE.finditer(text):
+        held = values.setdefault(m.group(1), [])
+        if len(held) < 4:
+            held.append(m.group(2).replace('"', "").replace("'", ""))
+
+    def marked(m):
+        folder = _the_folder_of(m.group(3), values)
+        rest = m.group(5)
+        if folder is None or "$" in rest or "*" in rest:
+            return m.group(0)
+        return m.group(1) + _OWN_MARK + posixpath.normpath(folder + rest)
+
+    return _SOURCED_THROUGH.sub(marked, text)
+
+
 def _name(named, token, how, literal=False):
     if not token or (token.startswith("-") and not literal):
         if how in ("source", "."):
@@ -2293,6 +2814,12 @@ def _name(named, token, how, literal=False):
     clean = _strip_env_root(token)
     if clean is None or _has_variable(clean):
         named.not_followed.append(f"{how} {token}"[:MAX_NAME_CHARS] if how != token else token[:MAX_NAME_CHARS])
+        return
+    if clean.startswith(_OWN_MARK):
+        full = clean[len(_OWN_MARK):]
+        beside = Placed(posixpath.basename(full), ("script", posixpath.dirname(full) or "."))
+        named.files.append(beside)
+        named.held.add(beside)
         return
     if clean.startswith("~") or clean.startswith("/"):
         named.not_followed.append(f"{clean[:MAX_NAME_CHARS]} (outside the folder)") if "/.claude/" in clean or clean.startswith("~") else None
@@ -2491,7 +3018,17 @@ def _osascript(named, args):
 
 _MAKE_LONG_VALUE = frozenset(("--directory", "--file", "--makefile", "--include-dir", "--old-file", "--assume-old", "--what-if", "--new-file",
                               "--assume-new", "--eval"))
-_MAKE_COUNT = re.compile(r"^[0-9]{1,9}(?:\.[0-9]{1,9})?$")
+_MAKE_JOBS = re.compile(r"\A[0-9]+\Z")             # the word after -j is the count when it is all digits; any other word is a target
+_MAKE_LOAD = re.compile(r"[0-9.]")                # the word after -l is its value when it starts as a number does
+
+
+_MAKE_W = re.compile(r"-[A-Za-z]*W\Z")
+
+
+def _make_takes(name, follows):
+    """Whether make takes the next word as the value of -j or -l, or of their long names, which may stand without one."""
+    pattern = _MAKE_JOBS if name in ("j", "--jobs") else _MAKE_LOAD if name in ("l", "--load-average", "--max-load") else None
+    return bool(pattern and follows is not None and pattern.match(follows))
 
 
 def _make_words(args):
@@ -2502,15 +3039,17 @@ def _make_words(args):
         word = args[i]
         value = None
         follows = args[i + 1] if i + 1 < len(args) else None
-        if word.startswith("--") and len(word) > 2:
+        if word == "--":                                   # the options end here: every word after it is a target
+            words += args[i + 1:]
+            break
+        if word.startswith("--"):
             name, eq, value = word.partition("=")
-            if not eq and follows is not None and (name in _MAKE_LONG_VALUE
-                                                    or name in ("--jobs", "--load-average", "--max-load") and _MAKE_COUNT.match(follows)):
+            if not eq and follows is not None and (name in _MAKE_LONG_VALUE or _make_takes(name, follows)):
                 value = follows
                 next(rest, None)
             if name in ("--file", "--makefile") and value:
                 files.append(value)
-        elif word.startswith("-") and len(word) > 1 and word != "--":
+        elif word.startswith("-") and len(word) > 1:
             for at in range(1, len(word)):                 # `-sf x.mk`: letters in one word, the first that takes a value ends them
                 letter = word[at]
                 if letter in "CfIoWE":
@@ -2522,7 +3061,7 @@ def _make_words(args):
                         files.append(value)
                     break
                 if letter in "jl":
-                    if at == len(word) - 1 and follows is not None and _MAKE_COUNT.match(follows):
+                    if at == len(word) - 1 and _make_takes(letter, follows):
                         next(rest, None)
                     break
                 if letter == "O":
@@ -2562,7 +3101,7 @@ def _make_targets(args):
     for word in plain:
         if "<" in word or ">" in word:
             break
-        if "=" not in word and word not in ("-", "--"):
+        if "=" not in word and word != "-":
             words.append(word)
     if len(words) > MAX_MAKE_TARGETS:
         _cuts.cut(_cuts.MAKE_GOALS, MAX_MAKE_TARGETS)
@@ -2578,9 +3117,11 @@ def _make_targets(args):
             target.beside = True
             carried.append(target)
         return carried
-    for word in _own_words(args):
-        if word and word not in words:
-            target = _Target(word)
+    for word, follows in zip(args, args[1:]):              # GNU make takes the word after -W as a file; the make of the BSDs has a -W without a value
+        if word == "--":
+            break
+        if _MAKE_W.match(word) and not follows.startswith("-") and "=" not in follows and follows not in words:
+            target = _Target(follows)
             target.beside = True
             words.append(target)
     return words
@@ -2761,10 +3302,7 @@ def _ending_by_first_line(path, text):
     """For a script with no ending, the ending its first line stands for, so that its imports and requires are read; else nothing."""
     if "." in posixpath.basename(path.split("#", 1)[0]) or not text.startswith("#!"):
         return ""
-    if _JS_SHEBANG.match(text):
-        return ".js"
-    first = text.split("\n", 1)[0]
-    return ".py" if _CODE_SHEBANG.match(text) and re.search(r"python|pypy|\buv[x]?\b", first) else ""
+    return {"js": ".js", "py": ".py"}.get(_first_line.program(text).language, "")
 
 
 def code_names(path, text):
@@ -2822,9 +3360,15 @@ def run_under_names(path, text):
     moved = False
     lines = command_strings(path, text)
     lines = [_without_patterns(line) for line in lines]
+    names = _HeldNames()                                   # a list one line keeps is run by a line below it
     fed = _words_fed_to_a_program(lines) if carry else ()          # also what a loop reads and runs, on the lines below it
     for line, own in [(line, True) for line in lines] + [(line, False) for line in (_joined(lines) if carry else ())]:
         got = command_names(line, cwd if own else None)
+        if own and carry:
+            finds, untold = names.read(line, cwd)
+            got.finds += [find for find in _placed_finds(got, finds) if find not in got.finds]
+            if untold and not got.untold:                  # a list kept on one line and run on another, from a place that is not told: said
+                got.not_followed.append(_UNTOLD_FIND)
         if not own:                                        # a command over several lines: only what it hands to a program is new
             got.scripts, got.targets, got.py_modules, got.not_followed = [], [], [], []
             got.files = [name for name in got.files if name not in gathered.files]
@@ -3153,6 +3697,7 @@ def make_recipe(text, target):
 
 # --- resolving a name to a file of the folder -------------------------------------------------------------------------------------------------
 
+_SCRIPT_ENDS = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".sh", ".bash", ".zsh", ".rb", ".pl", ".ps1")     # what a missing file is called a script by
 _CODE_TAILS = ("", ".js", ".ts", ".mjs", ".cjs", ".tsx", ".jsx", "/index.js", "/index.ts")     # what a code name is tried with
 
 
@@ -3320,6 +3865,7 @@ class Resolver:
         self.is_link = lambda rel: False             # whether the name itself is a link (the folder's own reader says)
         self._names = {}                # folder -> its names, as true_case asked for them
         self._below = {}                # folder -> what `below` answered
+        self._passed = {}               # folder -> the folders of installed packages it did not enter
         self._matched = {}              # pattern -> what `match` answered: the folder does not change under a run, and one pattern stands on many lines
         self.left_out_reason = lambda rel: None      # why a plain file that stands there is left out (the folder's own reader says); it is never opened
         self.compiled = lambda rel: False            # whether a compiled program stands there, by its first bytes (the folder's own reader says)
@@ -3399,16 +3945,18 @@ class Resolver:
         """([(path from `folder`, name, whether a link there leaves the project)] of every file under it, True when the bound on names left some
         out). Asked once for a folder, so many finds cost one walk. A link to a folder is not followed, as find does not follow it."""
         if folder not in self._below:
-            out, todo, looked = [], [("", self.listdir(folder) if self.listdir else [])], 0
+            out, todo, looked, passed = [], [("", self.listdir(folder) if self.listdir else [])], 0, []
             while todo and looked <= MAX_WALK_NAMES:
                 base, leaves_of = todo.pop()
                 for leaf in leaves_of:
                     looked += 1
                     if looked > MAX_WALK_NAMES:
                         break
-                    if leaf in (".git", "node_modules"):
-                        continue
                     path = base + "/" + leaf if base else leaf
+                    if leaf in (".git", "node_modules"):
+                        if leaf == "node_modules" and self.listdir(posixpath.join(folder, path)):
+                            passed.append(path)
+                        continue
                     rel = posixpath.join(folder, path)
                     if self.link_leaves(rel):
                         out.append((path, leaf, True))
@@ -3418,9 +3966,17 @@ class Resolver:
                         inside = self.listdir(rel)
                         if inside:
                             todo.append((path, inside))
-            out.sort()
+                        elif self.left_out_reason(rel):
+                            out.append((path, leaf, self.left_out_reason(rel)))
+            out.sort(key=lambda entry: entry[:2])
+            self._passed[folder] = sorted(passed)
             self._below[folder] = (out, looked > MAX_WALK_NAMES)
         return self._below[folder]
+
+    def not_entered(self, folder):
+        """The folders of installed packages `below` met under `folder` and did not enter."""
+        self.below(folder)
+        return self._passed.get(folder, [])
 
     def match(self, pattern, deep=False, dot=False):
         """`_match`, asked of the folder once for each pattern. With `deep`, a `**` segment stands for any number of folders, none included; with
@@ -3470,11 +4026,12 @@ class Resolver:
                 if not _PATTERN.search(seg):
                     nxt.append(posixpath.join(base, seg) if base else seg)
                     continue
+                turned = seg.replace("[^", "[!")                 # most shells read `[^a]` as `[!a]`, some do not: both are taken
                 for name in self.listdir(base):
                     looked += 1
                     if looked > MAX_GLOB_LOOKED:
                         return [], True
-                    if fnmatch.fnmatchcase(name, seg) and (dot and name != ".git" or not name.startswith(".") or seg.startswith(".")):
+                    if (fnmatch.fnmatchcase(name, seg) or turned != seg and fnmatch.fnmatchcase(name, turned)) and (dot and name != ".git" or not name.startswith(".") or seg.startswith(".")):
                         nxt.append(posixpath.join(base, name) if base else name)
             current = nxt
         files = [rel for rel in current if (keep or self.exists)(rel)]
@@ -3613,7 +4170,7 @@ def _names_it_may_start(path, text):
     """The last part of each name a script that starts programs holds outside its import lines: it may start a file of that name, however the
     path to it is put together. A shell script starts what it names; another script holds its names in strings."""
     low = path.lower()
-    shell = low.endswith((".sh", ".bash", ".zsh")) or text.startswith("#!") and "sh" in text.split("\n", 1)[0].split("/")[-1]
+    shell = low.endswith((".sh", ".bash", ".zsh")) or _a_shell_reads(text)
     python = low.endswith((".py", ".pyw"))
     if shell:
         held = _BETWEEN_WORDS.split(text)
@@ -3637,7 +4194,7 @@ def _may_be_started(target, names):
 
 class Followed:
     """The result of following: {relative path: kind} and the names that were not followed, each with the file that held it."""
-    __slots__ = ("kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "last", "extra", "in_aside", "aside", "at_step", "again", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited", "spoken_of")
+    __slots__ = ("read_before", "pages_read", "kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "listing", "listed_edges", "direct", "as_list", "pictured", "last", "extra", "in_aside", "aside", "at_step", "again", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited", "spoken_of", "began", "by_time")
 
     def __init__(self):
         self.node = None           # the entry whose names are being followed now: a file, `<file>#starterN` or `<package file>#<script>`
@@ -3667,6 +4224,10 @@ class Followed:
         self.walked = None         # the files the walks added, once the walking has begun: their own limit
         self.late = []             # what only a long line gives, kept until everything else is followed
         self.second = None         # the files those led to, once they are followed: their own limit, so none of them takes the place of another
+        self.listing = False       # the further names of an order's list are being followed
+        self.listed_edges = set()  # what that following added to `edges`
+        self.direct, self.as_list = set(), False   # (that entry, what it runs or orders) by any road but a name in a list; and whether one is being taken
+        self.pictured = {}         # orders to read a real picture, held until every road into the page that gives them is known
         self.last = False          # the command lines past the limit on listed lines are being followed
         self.extra = set()         # the files only those lines lead to: their own limit, and the grade reads them after every other file
         self.cut_roots = []        # the follow roots of those lines
@@ -3676,6 +4237,8 @@ class Followed:
         self.at_step, self.again = {}, []          # (file, way) -> the step it was followed from; what a later pass follows again
         self.base_run_by, self.base_media, self.base_obeyed = {}, set(), set()             # as they stood before those lines
         self.cut_from, self.cut_seconds, self.short = None, 0.0, False
+        self.read_before, self.pages_read = None, 0          # for the count of the later lines (_short)
+        self.began, self.by_time = 0.0, False                # when the step began, for the seconds beside that count; and whether they end those lines alone
         self.noted = set()         # the rows of `not_followed`, so a new one is found at once however long the list is
         self.waited = {}           # {file: command lines the time of the later lines left unread, 0 when not counted}: listed, never a cap
         self.waiting = []          # (file, entry, command, step) of a name or pattern alone on a followed page: it is looked up after what is run or ordered
@@ -3695,7 +4258,7 @@ class Followed:
             self.not_followed.append(row)
 
 
-def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_over=None, aside=(), aside_cut=()):
+def follow(roots, resolver, already=None, cut=(), over=(), hand_over=None, aside=(), aside_cut=(), started=None, by_time=False):
     """Follow the names of the files a path rule named, up to three steps.
 
     roots     [(relative path, kind, text)] for the obeyed and run-under files a path rule named
@@ -3706,14 +4269,15 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
     reached so, also under a stronger kind.
     cut       (file, text, limit, whether its lines give rows) of the files a limit on listed lines cut: their other lines are followed after everything
     over      the files that hold more command lines than are followed
-    started   when the step began (`grade_clock.seconds_used`), for FOLLOW_SOFT_SECONDS
     hand_over called once before the later lines, with (what was followed without them, the files whose later lines are still to be followed): a caller
               that stops the step in those lines keeps this
     aside     roots that only an extension's own reading gives: followed after all of the above, so that nothing read without them is left out for them
     aside_cut what `cut` is, for those roots
+    started   when the step began (`grade_clock.seconds_used`), for LATER_SECONDS
+    by_time   those lines end once LATER_SECONDS have passed, however little of the count was read
     """
     result = Followed()
-    started = _clock.seconds_used() if started is None else started
+    result.began, result.by_time = _clock.seconds_used() if started is None else started, by_time
     already = dict(already or {})
     known = {rel: frozenset((kind,)) for rel, kind in already.items()}          # path -> every way it is reached
     result.own = frozenset(already)                   # read in their own right, so never past the limit of followed files
@@ -3725,7 +4289,7 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
             found = []
             entered.update(entry[0] for entry in frontier if entry[1] == _COMMAND)
             for number, entry in enumerate(frontier):
-                if (result.last or result.in_aside) and _short(result, started):          # in the later lines the clock is looked at before each file
+                if (result.last or result.in_aside) and _short(result):          # in the later lines the count is looked at before each file
                     for rel, _kind, _text in frontier[number:] + found:
                         result.waited.setdefault(rel.split("#", 1)[0].rstrip(NAMED), 0)
                     return
@@ -3753,6 +4317,7 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
             resolver.why.update(why)
 
     entries, aside = list(aside), list(aside)
+    lists = []                                                  # the further names of orders' lists: followed when all else is done
     while True:
         while result.later or result.media_run - judged or taken < len(result.waiting) or walked_finds < len(result.walks):  # the files a command only handles, the same way
             if walked_finds < len(result.walks) and not (result.later or result.media_run - judged or taken < len(result.waiting)):
@@ -3801,6 +4366,11 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
                         walk([item[:3] for item in again if item[3] == step], step + 1)
                     continue
                 if not aside:
+                    if lists and not _short(result):        # the lists are extra: they never cost the step what it has
+                        if hand_over is not None:
+                            keep(sorted(result.waited))         # a step stopped in the lists keeps everything that is read without them
+                        _follow_lists(lists, resolver, known, result, walk)
+                        continue
                     break
                 # What only an extension's reading brings, after everything that is read without it, and on a count of its own.
                 if hand_over is not None:
@@ -3820,10 +4390,12 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
                 result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
             jobs, cut = list(cut), ()
             pages, result.past_lines = result.past_lines, []
-            _follow_cut(jobs, pages, resolver, known, result, started, start, walk)
+            _follow_cut(jobs, pages, resolver, known, result, start, walk)
             continue
         # everything else is followed to its end. Only now what long lines alone give is followed, and the files it adds count on their own
         late, result.late = result.late, []
+        lists.extend(item for item in late if item[0] == "list")
+        late = [item for item in late if item[0] != "list"]
         if result.second is None:
             result.second = set()
         start([item[1] for item in late if item[0] == "root"])
@@ -3837,6 +4409,21 @@ def follow(roots, resolver, already=None, cut=(), over=(), started=None, hand_ov
         result.base_run_by, result.base_media, result.base_obeyed = dict(result.run_by), set(result.media_run), set(result.obeyed)
     _finish(resolver, known, result, over, list(roots) + entries + result.cut_roots)          # what a line past the limit runs is run, as a listed line's is
     return result
+
+
+def _follow_lists(lists, resolver, known, result, walk):
+    """Follow the further names of orders' lists that are waiting, and note which edges they alone added. `lists` is emptied; what they lead to may
+    fill it again."""
+    batch, before = lists[:], set(result.edges)
+    del lists[:]
+    result.listing = True
+    for item in batch:
+        if _short(result):
+            break
+        found = []
+        walk(found, _follow_late(item, resolver, known, result, found) + 1)
+    result.listing = False
+    result.listed_edges |= result.edges - before
 
 
 def _finish(resolver, known, result, over, roots):
@@ -3853,7 +4440,26 @@ def _finish(resolver, known, result, over, roots):
     for rel, row, own_file in result.tool_rows:
         if own_file not in known:
             result.note(rel, row)
+    _settle_pictures(result, roots)
     _split_reached(result, roots)
+
+
+def _settle_pictures(result, roots):
+    """An order to read a real picture, on a page that only a name in a list leads to, is taken as a link: before lists were followed the grade read
+    no such page. A page that another run or order also reaches keeps it, whichever road was walked first; a plain link never opened a page."""
+    if not result.pictured:
+        return
+    out_of = {}
+    for source, target in result.direct:
+        out_of.setdefault(source, []).append(target)
+    other = _reached_from(out_of, roots) | result.own | {rel for rel, _kind, _text in roots}
+    for node, rel, name, target in result.pictured:
+        ordered = node in other or rel in other
+        result.edges.add((node, target, ordered))
+        if ordered:
+            result.ran.add(target)
+        else:
+            result.note(rel, f"{name} (a picture on a page only a list leads to; not read)")
 
 
 def _copied(result):
@@ -3869,6 +4475,8 @@ def _copied(result):
     held.media_run, held.imports, held.ran, held.bare = result.media_run.copy(), result.imports.copy(), result.ran.copy(), result.bare.copy()
     held.start_names, held.sought, held.handed, held.extra = result.start_names.copy(), result.sought.copy(), result.handed.copy(), result.extra.copy()
     held.aside, held.at_step, held.again = result.aside.copy(), result.at_step.copy(), result.again.copy()
+    held.listed_edges = result.listed_edges.copy()
+    held.direct, held.pictured = result.direct.copy(), result.pictured.copy()
     held.base_run_by, held.base_media, held.base_obeyed = result.base_run_by.copy(), result.base_media.copy(), result.base_obeyed.copy()
     held.noted, held.waited = result.noted.copy(), result.waited.copy()
     held.walked = None if result.walked is None else result.walked.copy()
@@ -3888,25 +4496,27 @@ def _before_the_later_lines(resolver, known, result, over, roots):
     return held
 
 
-def _short(result, started):
-    """True once the time for the later lines is up; it stays up."""
-    result.short = result.short or _clock.seconds_used() - started >= FOLLOW_SOFT_SECONDS
+def _short(result):
+    """True once as much was read for the later lines as they have and the seconds beside the count have passed, or the seconds alone (`by_time`); it stays
+    so. What was read before the first asking is not theirs."""
+    if result.read_before is None:
+        result.read_before = _LINES_READ[0]
+    result.short = result.short or ((result.by_time or _LINES_READ[0] - result.read_before + result.pages_read // PAGE_CHARS_A_LINE >= MAX_LATER_READING)
+                                    and _clock.seconds_used() - result.began >= LATER_SECONDS)
     return result.short
 
 
-def _follow_cut(jobs, pages, resolver, known, result, started, start, walk):
+def _follow_cut(jobs, pages, resolver, known, result, start, walk):
     """The command lines past the limit on listed lines, of the files a rule names (`jobs`) and of followed pages (`pages`). They are parsed only here and
-    followed while the step has time; a file whose lines are left is listed as not graded in full. What is run takes its place before what is only named."""
+    followed until as much was read as they have (MAX_LATER_READING); a file whose lines are left is listed as not graded in full. What is run takes its place before what is only named."""
     from . import grade_starters as _starters                   # imports this module, so it is imported where it is used
-
-    def late_in_the_step():
-        return _short(result, started)
 
     lines, seen = [], set()                  # (only named, a page's, holder to list, what the line is)
     for rel, text, cap, listing in jobs:
-        if late_in_the_step():
+        if _short(result):
             result.waited.setdefault(rel, 0)
             continue
+        result.pages_read += len(text)
         found, more = _starters.cut_lines(rel, text, cap)
         if more:
             _cap(resolver, result, rel)
@@ -3915,9 +4525,10 @@ def _follow_cut(jobs, pages, resolver, known, result, started, start, walk):
                 seen.add((rel, command))
                 lines.append((not run or _starters._a_name_alone(command), False, rel, (rel, command, run, long, listing)))
     for holder, page, rel, text, cap, step in pages:
-        if late_in_the_step():
+        if _short(result):
             result.waited.setdefault(rel, 0)
             continue
+        result.pages_read += len(text)
         found, more = _starters.cut_lines(rel, text, cap)
         if more:
             _cap(resolver, result, rel)
@@ -3927,7 +4538,7 @@ def _follow_cut(jobs, pages, resolver, known, result, started, start, walk):
                 lines.append((_starters._a_name_alone(command), True, rel, (holder, page, rel, command, long, step)))
     lines.sort(key=lambda line: line[:2])
     for first in range(0, len(lines), CUT_BATCH):
-        if late_in_the_step():
+        if _short(result):
             for line in lines[first:]:
                 result.waited[line[2]] = result.waited.get(line[2], 0) + 1
             return
@@ -4158,6 +4769,19 @@ def front_hooks(rel, text):
     return numbers, commands
 
 
+def _reached_from(out_of, roots):
+    """What the runs and orders of `out_of` ({source: targets}) lead to from the starts."""
+    todo = [rel for rel, _kind, _text in roots if not rel.endswith(NAMED)] + [source for source in out_of if source and source.endswith(HOOKS)]          # a hook of a front matter runs
+    seen, reached = set(todo), set()
+    while todo:
+        for target in out_of.get(todo.pop(), ()):
+            reached.add(target)
+            if target not in seen:
+                seen.add(target)
+                todo.append(target)
+    return reached
+
+
 def _split_reached(result, roots):
     """Sort what the names led to: what a run or an order leads to, and what is only named. A file the path rules name is a start (it is read in its own
     right); a command line that a rules file only names (its root ends with NAMED) is not, so nothing it leads to is run by it."""
@@ -4165,14 +4789,15 @@ def _split_reached(result, roots):
     for source, target, runs in result.edges:
         if runs:
             out_of.setdefault(source, []).append(target)
-    todo = [rel for rel, _kind, _text in roots if not rel.endswith(NAMED)] + [source for source in out_of if source and source.endswith(HOOKS)]          # a hook of a front matter runs
-    seen = set(todo)
-    while todo:
-        for target in out_of.get(todo.pop(), ()):
-            result.reached.add(target)
-            if target not in seen:
-                seen.add(target)
-                todo.append(target)
+    result.reached |= _reached_from(out_of, roots)
+    if result.listed_edges and result.over_limit:
+        # A file left unopened by the limit on followed files is held against the letter only when something reaches it without the further names of a
+        # list: the limit is ours, and a list adds reading without lowering a letter for what was already past the limit.
+        without = {}
+        for source, target, runs in result.edges - result.listed_edges:
+            if runs:
+                without.setdefault(source, []).append(target)
+        result.reached -= set(result.over_limit) - _reached_from(without, roots)
     result.named_only = {target for _source, target, _runs in result.edges} - result.reached
 
 
@@ -4212,6 +4837,8 @@ LEFT_BY_EXCLUDE = "left out by --exclude"
 
 def _edge(result, target, runs=True):
     result.edges.add((result.node, target, runs))
+    if runs and not result.as_list:
+        result.direct.add((result.node, target))
     if result.importing:
         result.imports.add((result.node, target))
     elif runs and not result.mentioning:          # code that only holds a name is neither an import nor a run
@@ -4345,41 +4972,106 @@ def _follow_named_instructions(rel, text, step, resolver, known, result, found):
 
 
 def _find_folders(find, rel, commands_only, resolver):
-    """The folders of the project a find starts in, placed as a name of its command is (`_places`)."""
-    if find.cwd is not None:
+    """(the folders of the project a find starts in, placed as a name of its command is (`_places`), whether it may start above the project)."""
+    if find.cwd not in (None, _UNPLACED):
         base, under = find.cwd
         places = [under if base == "project" else posixpath.join(posixpath.dirname(rel), under)]
     elif commands_only:
         places = [posixpath.dirname(rel), ""]
     else:
         places = ["", posixpath.dirname(rel)]
-    out = []
+    out, above = [], False
     for place in dict.fromkeys(places):
         folder = posixpath.normpath(posixpath.join(place, find.start))
         if folder == ".." or folder.startswith(("../", "/")):
+            above = True
             continue
         folder = "" if folder == "." else folder
-        if folder and not resolver.folder_there(folder):
+        if folder and not resolver.folder_there(folder) and resolver.stands(folder) is None:
             continue
         out.append(folder)
         if commands_only and find.cwd is None:
             break
-    return out
+    if find.cwd == _UNPLACED:
+        out += [folder for folder in _folders_so_named(resolver, posixpath.normpath(find.start)) if folder not in out]
+    return out, above
+
+
+def _folders_so_named(resolver, start):
+    """Every folder, or single file, of the project a find may start at when a folder change before it cannot be placed: the change may go nowhere, or into any folder of
+    the project, so each one whose path ends in the start is one. A start of `.` is the whole project, which `_find_folders` has already."""
+    if start in (".", "..") or start.startswith(("/", "../")):
+        return []
+    out, end = {}, "/" + start + "/"
+    for path, _name, _leaves in resolver.below("")[0]:
+        path = f"/{path}/"
+        at = path.find(end)
+        while at >= 0:
+            out[path[1:at + len(end) - 1]] = True
+            at = path.find(end, at + 1)
+    return list(out)
+
+
+def _from_above(resolver, start):
+    """Whether a find that starts at `a/b` may start in the folder of the project itself, called by its own name from the folder above: `b` stands there."""
+    parts = start.split("/")
+    return any(resolver.folder_there(rest) or resolver.stands(rest) is not None for rest in ("/".join(parts[i:]) for i in range(1, len(parts))))
+
+
+def _matched(text, pattern):
+    """The answers to whether `pattern` takes `text`: a shell with no UTF-8 set counts bytes where another counts letters, so a name that is not plain
+    has two."""
+    yield fnmatch.fnmatchcase(text, pattern)
+    if not text.isascii():
+        yield fnmatch.fnmatchcase(*(t.encode("utf-8", "surrogateescape").decode("latin-1") for t in (text, pattern)))
+
+
+def _stands(find, parts, test, pattern, i, sure=all):
+    """Whether a test on a name or a path of the find holds for the first `i` + 1 parts. Where the start ends in a slash some finds write one slash and some
+    two: the test holds where it does in every reading, or with `sure=any` in one."""
+    if test.endswith("-name"):
+        return sure(_matched(parts[i], pattern))
+    heads = {find.start if find.start.endswith("/") else find.start + "/", find.start + "/"}
+    return sure(answer for head in heads for answer in _matched(head + "/".join(parts[:i + 1]), pattern))
+
+
+def _pruned(path, find):
+    """Whether the find leaves the file at `path` out: `!` asks the file alone, `below` and `lists` the folders above it, a plain test both."""
+    parts = path.split("/")
+    last = len(parts) - 1
+    return any(_stands(find, parts, test, pattern, i) for test, pattern in find.pruned
+               for i in range(last if test[0] == "!" else 0, last if test.startswith(("below ", "lists ")) else last + 1))
 
 
 def _found_in(entries, find):
-    """The files of a walk that a find hands on: the name matches, the depth holds and no folder of the way is pruned."""
+    """The files of a walk that a find hands on: the name matches, the depth holds and no folder of the way is pruned. A find with no print of its own
+    lists what it prunes as well."""
     wanted = find.name.lower() if find.nocase else find.name
-    start = find.start.rstrip("/") or "."
+    listed = [row for row in find.pruned if row[0].startswith("lists ")]
     for path, leaf, leaves in entries:
-        if not fnmatch.fnmatchcase(leaf.lower() if find.nocase else leaf, wanted) or find.depth is not None and path.count("/") >= find.depth:
+        if find.depth is not None and path.count("/") >= find.depth:
             continue
-        if find.pruned:
-            parts = path.split("/")
-            if any(fnmatch.fnmatchcase(parts[i] if test == "-name" else start + "/" + "/".join(parts[:i + 1]), pattern)
-                   for test, pattern in find.pruned for i in range(len(parts))):
+        if not any(_matched(leaf.lower() if find.nocase else leaf, wanted)):
+            parts = path.split("/") if listed else ()
+            if not any(_stands(find, parts, *row, len(parts) - 1, any) for row in listed):
                 continue
+        if find.pruned and _pruned(path, find):
+            continue
         yield path, leaves
+
+
+def _goes_into(folders, find):
+    """The first folder of installed packages the walk did not enter and the find does, or None."""
+    return next((path for path in folders if (find.depth is None or path.count("/") + 1 < find.depth) and not _pruned(path + "/a/a", find)), None)
+
+
+def _not_vouched(resolver, result, rel, what):
+    """Say what a find runs and the grade does not read, and limit the letter for it."""
+    result.note(rel, what)
+    base = rel.split("#", 1)[0]
+    if base not in result.unread:
+        _keep_unread(result, base)
+        getattr(resolver, "why", {}).setdefault(base, "found_untold")
 
 
 def _follow_found(rel, commands_only, find, step, resolver, known, result, found, asked):
@@ -4387,16 +5079,29 @@ def _follow_found(rel, commands_only, find, step, resolver, known, result, found
     read there is not finished: the grade cannot vouch for what a command runs."""
     result.node = rel
     resolver.holder = result.holder = rel
-    for folder in _find_folders(find, rel, commands_only, resolver):
+    folders, above = _find_folders(find, rel, commands_only, resolver)
+    if above:
+        _not_vouched(resolver, result, rel, f"{find.start} (outside the folder)")
+    elif find.cwd == _UNPLACED and (not folders or _from_above(resolver, posixpath.normpath(find.start))):          # what it runs there is not known
+        _not_vouched(resolver, result, rel, f"{find.start}/{find.name} (after a folder change the grade cannot place)"[:MAX_NAME_CHARS])
+    for folder in folders:
         key = (rel, folder, find.name, find.nocase, find.pruned, find.depth, find.language)
         if key in asked:
             continue
         asked.add(key)
-        entries, cut = resolver.below(folder)
+        alone = resolver.stands(folder) if folder else None          # a find may start at a file: that file is what it finds
+        entries, cut = resolver.below(folder) if alone is None else ([(posixpath.basename(folder),) * 2 + (alone[1] or False,)], False)
         written = posixpath.join(folder, find.name)
-        for path, leaves in _found_in(entries, find):
-            target = posixpath.join(folder, path)
-            if leaves:
+        packages = _goes_into(resolver.not_entered(folder), find) if alone is None else None
+        if packages:
+            _not_vouched(resolver, result, rel, f"{posixpath.join(folder, packages)}/{find.name} (in a folder that is left out (node_modules))")
+        for path, how in _found_in(entries, find):
+            target = posixpath.join(folder, path) if alone is None else folder
+            if how not in (True, False, None, LINK_LEAVES):         # the words that say why the file is left out
+                _edge(result, target)
+                _not_vouched(resolver, result, rel, f"{target} ({how})")
+                continue
+            if how:
                 _edge(result, target)                          # a link that leaves the folder, run by the find
                 continue
             if target == rel or target in result.past:          # past the limit of the names before the walk: it is listed there as not read
@@ -4498,9 +5203,14 @@ def _follow_order(page, key, command, named, step, resolver, known, result, foun
 
 
 def _follow_late(item, resolver, known, result, found):
-    """One thing kept for the end because only a long line gives it: a command line of a followed page ("order"), or the run lines of a text ("runs").
-    Returns the step it was met at."""
-    if item[0] == "order":
+    """One thing kept for the end: a command line of a followed page that only a long line gives ("order"), the run lines of such a text ("runs"), or
+    the further names of a page's lists ("list"). Returns the step it was met at."""
+    if item[0] == "list":
+        _kind, result.holder, result.node, rel, text, plain, step = item
+        more = ordered_only_in_a_list(text, plain)
+        if more:
+            _follow_obeyed(rel, text, step, resolver, known, result, found, rest=sorted(more))
+    elif item[0] == "order":
         _kind, result.holder, page, key, command, named, step = item
         _follow_order(page, key, command, named, step, resolver, known, result, found)
     else:
@@ -4517,7 +5227,8 @@ def _name_past_steps(resolver, known, frontier, result, entered):
         probe, beyond, seen = Followed(), [], dict(known)        # a look only: nothing it finds is followed, graded or counted
         _follow_one(entry, MAX_STEPS + 1, resolver, seen, probe, beyond)
         for item in probe.late:
-            _follow_late(item, resolver, seen, probe, beyond)
+            if item[0] != "list":          # the further names of lists are extra reading: a look that only names files does not pay for them
+                _follow_late(item, resolver, seen, probe, beyond)
         for key, kind, _text in beyond:
             if kind == _COMMAND and key not in entered and key not in named:
                 named.add(key)
@@ -4534,6 +5245,15 @@ def _rank(kind):
     return {None: 0, "carried": 1, "obeyed": 2, "run_under": 3}.get(kind, 0)
 
 
+def _place_after_all(result, rel):
+    """A file past the first limit gets a place on a later count: it is no longer listed as past it."""
+    result.past.discard(rel)
+    result.over_limit[:] = [other for other in result.over_limit if other != rel]
+    gone = _say.without_values(rel + " (past the limit of %d followed files)" % MAX_FOLLOWED)[:MAX_NAME_CHARS]
+    result.not_followed[:] = [row for row in result.not_followed if row[1] != gone]
+    result.noted = set(result.not_followed)
+
+
 def _add(result, known, rel, kind, step, found, text, runs=True):
     _edge(result, rel, runs and kind != "carried")          # a page that is only linked or seen is named, not run
     fresh = rel not in result.kinds and rel not in result.own
@@ -4543,15 +5263,13 @@ def _add(result, known, rel, kind, step, found, text, runs=True):
         counted, limit = result.aside, MAX_FOLLOWED_ASIDE
     elif result.last:                               # only a line past the listed ones leads here: a place of its own, also for a file that was left
         if fresh and rel in result.past and len(result.extra) < MAX_FOLLOWED_CUT:          # past the first limit, which is then listed no more
-            result.past.discard(rel)
-            result.over_limit[:] = [other for other in result.over_limit if other != rel]
-            gone = _say.without_values(rel + " (past the limit of %d followed files)" % MAX_FOLLOWED)[:MAX_NAME_CHARS]
-            result.not_followed[:] = [row for row in result.not_followed if row[1] != gone]
-            result.noted = set(result.not_followed)
+            _place_after_all(result, rel)
         counted, limit = result.extra, MAX_FOLLOWED_CUT
     elif result.second is not None:
         if fresh and rel in result.past:            # past the first limit already: a long line that names it too gives it no second place
-            return
+            if not (result.listing and len(result.second) < MAX_FOLLOWED_LONG):
+                return
+            _place_after_all(result, rel)           # an order's list names it: it is read, not left as an ordered file that was never opened
         counted, limit = result.second, MAX_FOLLOWED_LONG
     elif result.walked is not None:
         counted, limit = result.walked, MAX_WALKED
@@ -4627,7 +5345,7 @@ _OWN_ROOT = re.compile(r"claude|plugin|skill|script|extension|repo|workspace|git
 
 
 @functools.lru_cache(maxsize=8)                # what is given is looked into and never changed
-def _rooted_elsewhere(text):
+def _rooted_elsewhere(text, listed=False):
     """{name: root} for the names a text only ever places under another project's root ("read README.md from $PROJECT_ROOT"): a variable or a place to fill
     in that does not stand for this folder."""
     roots = []
@@ -4641,7 +5359,7 @@ def _rooted_elsewhere(text):
     rest = _ROOTED.sub(cut, text)
     if not roots:
         return {}
-    here = {name for name, _ordered in obeyed_pointers(rest)}      # a name in a data example does not make it this folder's file
+    here = {name for name, _ordered in obeyed_pointers(rest, listed=listed)}      # a name in a data example does not make it this folder's file
     out = {}
     for root, phrase in roots:
         for name in _ROOTED_TOKEN.findall(phrase.split(root)[0]):
@@ -4650,19 +5368,26 @@ def _rooted_elsewhere(text):
     return out
 
 
-def _follow_obeyed(rel, text, step, resolver, known, result, found):
+def _follow_obeyed(rel, text, step, resolver, known, result, found, rest=None):
     """Inside the skill's own folder any pointer to a text file makes it obeyed (that is how a skill hands out its parts). Outside it a file is
     obeyed only when the text ORDERS the agent to read, load, open, follow or apply it; a page that is only linked or seen is carried: its lines are
     listed to look at, and it is not followed further."""
     folder = own_skill_folder(rel, resolver)
-    _follow_ordered_runs(rel, text, step, resolver, known, result, found)
-    only = _only_a_name(text)
-    if only and resolver.file(only, rel) is None:
-        result.note(rel, f"{only} (the file holds only this name, and it is not in the folder)")
-    in_words = ordered_in_words(text)
-    elsewhere = _rooted_elsewhere(text)
-    next_only = ordered_only_by_the_next_sentence(text)
-    for name, ordered in obeyed_pointers(text):
+    if rest is None:
+        _follow_ordered_runs(rel, text, step, resolver, known, result, found)
+        only = _only_a_name(text)
+        if only and resolver.file(only, rel) is None:
+            result.note(rel, f"{only} (the file holds only this name, and it is not in the folder)")
+        plain = obeyed_pointers(text, listed=False)
+        # the rest of an order's list: after everything else, and only then is it even read (see ordered_only_in_a_list)
+        result.late.append(("list", result.holder, result.node, rel, text, tuple(plain), step))
+    listed = rest is not None
+    in_words = ordered_in_words(text, listed)
+    elsewhere = _rooted_elsewhere(text, listed)
+    next_only = set() if listed else ordered_only_by_the_next_sentence(text, listed=False)
+    pointers = [(name, True) for name in rest] if listed else plain
+    result.as_list = listed
+    for name, ordered in pointers:
         if name in elsewhere:                             # another project's file of that name is meant: never this folder's own
             result.note(rel, f"{name} (under {elsewhere[name]}: a folder the grade cannot place)"[:MAX_NAME_CHARS])
             continue
@@ -4700,7 +5425,10 @@ def _follow_obeyed(rel, text, step, resolver, known, result, found):
                 continue
             body = resolver.read(target)
             if body is None:                               # it is there and it is not text: named; an order to read it costs, a link to it does not
-                _edge(result, target, ordered)
+                if ordered and target in resolver.media:
+                    result.pictured[(result.node, rel, name, target)] = None          # settled when every road into this page is known
+                else:
+                    _edge(result, target, ordered)
                 _keep_unread(result, target)
                 continue
             too_long = target in resolver.cut and name in next_only and (folder is None or not _inside(target, folder))
@@ -4710,7 +5438,8 @@ def _follow_obeyed(rel, text, step, resolver, known, result, found):
                 _add(result, known, target, "obeyed", step, found, body)
             else:
                 result.later.append((result.node, result.holder, target, step, "carried"))          # only linked or seen: after what is run or ordered
-    for name in dict.fromkeys(_named_for_what_it_holds(_readings(text)[-1])):
+    result.as_list = False
+    for name in () if listed else dict.fromkeys(_named_for_what_it_holds(_readings(text)[-1])):
         target = resolver.file(name, rel) or resolver.file("./" + name, "_")
         if target and target != rel:
             result.spoken_of.append((rel, name, target))
@@ -4741,7 +5470,7 @@ def _forbidden(lead):
     return bool(_starters._FORBIDDEN.search(sentence))
 
 
-def _order_commands(text, later=None):
+def _order_commands(text, later=None, rel=""):
     """(command texts written as code, command texts written as plain words) that a text tells the agent to run and that name a runner of package scripts
     or make targets. Code is what the list of what starts a run calls run: a line of a code block, or a code span that is ordered or written as a command.
     `later`, a list, gets the ones written as code that only a long line or a long code span gives, which are then not in the first list."""
@@ -4763,7 +5492,7 @@ def _order_commands(text, later=None):
                 code.append(joined)
         return code
 
-    code = as_code(_starters._prose_commands(text, len(text), intros=intros, longs=longs))
+    code = as_code(_starters._prose_commands(text, len(text), intros=intros, longs=longs, page=_starters._is_written_page(rel)))
     long_code = [command for command in as_code(longs) if command not in code]
     if later is None:
         code += long_code
@@ -4813,7 +5542,7 @@ def _follow_ordered_runs(rel, text, step, resolver, known, result, found):
     if not _RUNNER_IN_WORDS.search(text):
         return
     later = []
-    code, words = _order_commands(text, later)
+    code, words = _order_commands(text, later, rel)
     if len(code) + len(words) + len(later) > MAX_ORDERED_RUNS:
         result.note(rel, f"more than {MAX_ORDERED_RUNS} command lines that run a script; the ones past that are not looked up")
         _cap(resolver, result, rel)
@@ -4863,6 +5592,31 @@ def names_a_file_not_opened(resolver, command, rel):
     return any(resolver.left_out_at(name, folders, _CODE_TAILS) or resolver.link_out_at(name, folders, _CODE_TAILS) for name in names if not isinstance(name, First))
 
 
+def names_a_file_not_there(resolver, command, rel):
+    """True when a command line runs a script, known by its ending, and no file of that name stands anywhere in the folder."""
+    folders = ["", posixpath.dirname(rel)]
+    for name in command_names(command).files:
+        if isinstance(name, First) or name.startswith(("py:", "-", "/", "~", "$")) or getattr(name, "cwd", None) is not None or _places(resolver, name, rel, False):
+            continue
+        if posixpath.splitext(name.lower())[1] not in _SCRIPT_ENDS or "node_modules" in name or _WHITE.search(name) or _PATTERN.search(name):
+            continue
+        if any(resolver.folder_there(posixpath.join(folder, name)) for folder in folders) or resolver.left_out_at(name, folders, _CODE_TAILS) or resolver.link_out_at(name, folders, _CODE_TAILS):
+            continue
+        if _stands_below(resolver, name) or _text_names_a_file(resolver, rel, name) or _glued_to_a_file(resolver, rel, name, folders):
+            continue
+        return True
+    return False
+
+
+def _stands_below(resolver, name):
+    """True when a file of this path ending stands somewhere in the folder, or the walk was cut and it cannot be told."""
+    want = posixpath.normpath(name)
+    while want.startswith("../"):
+        want = want[3:]
+    found, cut = resolver.below("")
+    return bool(cut) or any(path == want or path.endswith("/" + want) for path, _leaf, _leaves in found)
+
+
 def command_targets(commands, rel, resolver):
     """What the command lines of one thing that runs name, as short display text: the files of the folder they run, a package script
     (`npm run x`), a make target and a python module. ([], when they name none of these). `rel` is the file that holds the lines."""
@@ -4883,7 +5637,7 @@ def command_targets(commands, rel, resolver):
             for target in _word_places(resolver, name, rel, text=line):
                 add(target)
         for find in [*got.finds, *_two_star_finds(got.runs, got.starred)]:          # the first files it runs below its start: a command that runs one is a run of this folder
-            for folder in _find_folders(find, rel, False, resolver):
+            for folder in _find_folders(find, rel, False, resolver)[0]:
                 for path, _leaves in itertools.islice(_found_in(resolver.below(folder)[0], find), 3):
                     add(posixpath.join(folder, path))
         for runner, script in got.scripts:
@@ -5036,7 +5790,8 @@ def _leaves(path):
 def _goes_out(name, rel, pointer=False):
     """True when a relative path has a `..` that takes it out of the folder. A word of a command runs from the project folder (or the folder a `cd`
     named), so it goes out when that place takes it out; a pointer of a text file is read from the folder of the file that holds it (a name with no
-    `./` or `../` in front is also tried from the top), so it goes out only when every place it is tried in takes it out."""
+    `./` or `../` in front is also tried from the top), so it goes out only when every place it is tried in takes it out.
+    A package script and a make recipe run beside their own file: their words are read the same way."""
     word = name.replace("\\", "/")
     if ".." not in word.split("/") or word.startswith(("/", "~")):
         return False
@@ -5053,6 +5808,21 @@ def _goes_out(name, rel, pointer=False):
     else:
         folders = [""]
     return all(_leaves(posixpath.join(folder, word)) for folder in folders)
+
+
+def _found_inside(resolver, name, rel):
+    """True when a word is a folder of the project in one of the places it is looked for in, or goes on past the end of one of its files. The word
+    after an option's value is tried below that value too (`docker compose -f ../docker/app.yml up` asks for `../docker/app.yml/up`): where the value
+    is a file of the project that second name is nobody's, and it says nothing about a place outside."""
+    word = name.replace("\\", "/")
+    for folder in _word_folders(name, rel):
+        cand = posixpath.normpath(posixpath.join(folder, word))
+        if _leaves(cand) or cand.startswith("/"):
+            continue
+        parts = cand.split("/")
+        if resolver.there(cand) == "folder" or any(resolver.there("/".join(parts[:i])) == "file" for i in range(1, len(parts))):
+            return True
+    return False
 
 
 def _already_named(result, rel, name):
@@ -5440,14 +6210,10 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
         rel = rel.split("#", 1)[0]
         commands_only = commands_only and not starter
     else:
-        named = run_under_names(rel + ".sh" if rel in resolver.media else rel, text)          # a picture a shell is handed is read as shell lines
+        named = run_under_names(rel + ".sh" if rel in resolver.media else rel, _sources_beside_itself(text))  # a picture a shell is handed is read as shell lines
         result.start_names.update(_names_it_may_start(rel.split("#", 1)[0], text))
     if named.untold:                                    # said, and it limits the letter: what those files hold is not read
-        result.note(rel, _UNTOLD_FIND)
-        base = rel.split("#", 1)[0]
-        if base not in result.unread:
-            _keep_unread(result, base)
-            getattr(resolver, "why", {}).setdefault(base, "found_untold")
+        _not_vouched(resolver, result, rel, _UNTOLD_FIND)
     for find in [*named.finds, *_two_star_finds(named.runs, named.starred)]:          # walked last, after everything else that is followed
         walk_of = (rel, commands_only, find, step)
         if walk_of not in result.walks:
@@ -5542,7 +6308,7 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
                 # a script a command names: with a folder in its path, or with the ending of a script. A linked program looks beside the real file,
                 # which is not followed, so nothing is said about what stands there
                 why = "this file is a link, and what it names beside the real file is not followed" if resolver.is_link(rel.split("#", 1)[0]) else \
-                    "no such file in the folder"
+                    "outside the folder" if _goes_out(name, rel, pointer=True) else "no such file in the folder"
                 result.note(rel, f"{name} ({why})")
             if not targets:
                 continue
@@ -5557,7 +6323,7 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
     cuts, fed = [], None
     for name in named.words:                                # one rule at the row: a word that is a file of the folder is a target, text or not
         placed = _word_places(resolver, name, rel, cuts, text)
-        if not placed and not _CUT_AT.search(name) and _goes_out(name, rel) \
+        if not placed and not _CUT_AT.search(name) and _goes_out(name, rel, pointer=commands_only) and not _found_inside(resolver, name, rel) \
                 and all(_leaves(posixpath.normpath(posixpath.join(folder, name))) for folder in resolver.started.get(rel, ())) and not _already_named(result, rel, name):          # a word that holds a shell character is named by its cut pieces, once
             result.note(rel, f"{name} (outside the folder)")
         only_data = name in named.data and name not in named.held
@@ -5573,7 +6339,7 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
             if out:
                 _edge(result, out)                          # a pipe or a redirect runs a file through a link that leaves the folder
         for target in placed:
-            if target == rel:
+            if target == rel or target in resolver.media and _ends_bold_words(name, text, rel):
                 continue
             if named.runs.get(name) == "sh" and posixpath.splitext(target)[1].lower() not in CODE_EXT \
                     and not (target.lower().endswith(_NEVER_A_PROGRAM) and _PATTERN.search(name)) \

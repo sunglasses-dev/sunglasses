@@ -58,6 +58,7 @@ STOPS = [
     ("the_program_itself", "find tasks -name '*.sh' -exec {} \\;", "tasks/a/x.sh"),
     ("interpreter", "find tasks -name '*.sh' -exec python3 {} \\;", "tasks/a/x.sh"),
     ("cd_dot", "cd tasks && find . -name '*.sh' -exec sh {} \\;", "tasks/a/x.sh"),
+    ("a_folder_not_told", "cd \"$D\" && find . -name '*.sh' -exec sh {} \\;", "docs/x/install.sh"),
     ("cd_xargs", "cd tasks && find . -name '*.sh' | xargs sh", "tasks/a/x.sh"),
     ("cd_two_up", "cd a/b && find ../../tasks -name '*.sh' -exec sh {} \\;", "tasks/a/x.sh"),
     ("pushd", "pushd web && find ../tasks -name '*.sh' -exec sh {} \\;", "tasks/a/x.sh"),
@@ -66,6 +67,8 @@ STOPS = [
     ("after_a_prune", "find . -path ./vendored -prune -o -name '*.sh' -exec sh {} \\;", "tasks/a/x.sh"),
     ("a_name_with_a_space", "find tasks -name 'my run*.sh' -exec sh {} \\;", "tasks/a/my run1.sh"),
     ("any_case", "find tasks -iname '*.SH' -exec sh {} \\;", "tasks/a/x.sh"),
+    ("a_loop_over_the_list", "for f in $(find tasks -name '*.sh'); do bash \"$f\"; done", "tasks/a/x.sh"),
+    ("lines_read_by_a_loop", "find tasks -name '*.sh' | while read -r f; do sh \"$f\"; done", "tasks/a/x.sh"),
 ]
 
 
@@ -91,7 +94,6 @@ HONEST = [
     ("cd_tests", "cd tests && find . -name '*.sh' -exec sh {} \\;", "scripts/install.sh"),
     ("group", "(cd tests && find . -name '*.sh' -exec sh {} \\;)", "scripts/install.sh"),
     ("cd_name", "cd tests && find . -name 'test_*.sh' | xargs -n1 sh", "docs/test_install.sh"),
-    ("a_folder_not_told", "cd \"$D\" && find . -name '*.sh' -exec sh {} \\;", "docs/x/install.sh"),
     ("max_depth", "find tests -maxdepth 2 -name '*.sh' -exec sh {} \\;", "tests/a/b/x.sh"),
     ("pruned_name", "find tests -name vendored -prune -o -name '*.sh' -exec sh {} \\;", "tests/a/vendored/x.sh"),
     ("pruned_path", "find . -path ./vendored -prune -o -name '*.sh' -exec sh {} \\;", "vendored/a/x.sh"),
@@ -171,12 +173,10 @@ def test_forty_finds_list_no_more_folders_than_twice_ten(forget):
 
 UNTOLD = {
     "a_pipe_into_a_shell": "find tasks -name '*.sh' | sh",
-    "a_loop_over_the_list": "for f in $(find tasks -name '*.sh'); do bash \"$f\"; done",
     "a_long_option_of_xargs": "find tasks -name '*.sh' | xargs --verbose -n1 bash",
     "a_replacement_of_xargs": "find tasks -name '*.sh' | xargs -I% bash %",
     "two_names": "find tasks \\( -name '*.bash' -o -name '*.sh' \\) -exec bash {} \\;",
     "a_folder_behind_a_variable": "find \"$CLAUDE_PROJECT_DIR/tasks\" -name '*.sh' -exec bash {} \\;",
-    "lines_read_by_a_loop": "find tasks -name '*.sh' | while read -r f; do sh \"$f\"; done",
     "a_check_switched_off_again": "find tasks -name '*.sh' | xargs -n1 bash -n +n",
     "in_a_string": "sh -c \"find tasks -name '*.sh' | sh\"",
     "through_a_sort": "find tasks -name '*.sh' | sort | xargs bash",
