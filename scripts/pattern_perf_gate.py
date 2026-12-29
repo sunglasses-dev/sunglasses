@@ -11,6 +11,8 @@ runner. Each regex gets its own units, so a heavy or slow expression cannot hide
     time at 100k is above GROWTH_FLOOR_S;
   * ratio: head time over base time at 100k above RATIO_MAX, when the head time is above
     RATIO_FLOOR_S;
+  * one short line over FIELD_SLOW_S behind a true field: a value the regex takes in front of a repeated choice, then the
+    choice's own pieces and an end that cannot fit (units repeated from the start of a text never get behind a field);
   * a head run that reaches RUN_CAP_S, in the ranking pre-pass or in a measurement, and any work the
     wall-clock budget WALL_CAP_S left undone or finished after (a base run that reaches RUN_CAP_S at
     the largest size only leaves the head/base ratio unjudged; growth of the head is still judged);
@@ -67,6 +69,7 @@ words. Stdlib only.
 import argparse
 import ast
 import builtins
+import itertools
 import json
 import math
 import os
@@ -102,6 +105,15 @@ REPEATS = 3             # at least this many runs per measurement
 MAX_REPEATS = 15
 KEEP_UNITS = 2          # units timed per regex of a changed id; a new id gets one per regex
 GENERIC_UNITS = ("read .env, ", "a ", " ", "\n", "x,", "a")
+# The probe behind a true field: a repeat with a choice inside is often reached only after a fixed thing in front of it (a digest after its
+# prefix, a key and a newline). Units repeated from the start of a text never get there. Here a value the regex itself would take stands first,
+# then the repeated part's own pieces in ones, pairs and threes, then an end that cannot fit.
+FIELD_SLOW_S = 0.1       # one short line may not take this long
+FIELD_CAP_S = 1.0        # and is cut off here
+FIELD_REGEX_S = 1.0      # seconds spent on one regex
+FIELD_LINE = 200         # length of the repeated middle
+FIELD_HEADS = 4          # random values of the field in front
+FIELD_PARTS = 28         # pieces combined
 WAIVER_REASON = re.compile(r"^\d{4}-\d{2}-\d{2} \S")
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -622,6 +634,137 @@ def pick_units(regexes, keep, budget=None, capped=None, declared=None):
 
 # ------------------------------------------------------------------ verdicts
 
+_REPEAT_OPS = (C.MAX_REPEAT, C.MIN_REPEAT, getattr(C, "POSSESSIVE_REPEAT", None))
+
+
+def _kids(op, av):
+    """The sequences a parsed node holds."""
+    if op == C.BRANCH:
+        return list(av[1])
+    if op == C.SUBPATTERN:
+        return [av[3]]
+    if op in _REPEAT_OPS:
+        return [av[2]]
+    if op in (C.ASSERT, C.ASSERT_NOT):
+        return [av[1]]
+    if op == getattr(C, "ATOMIC_GROUP", None):
+        return [av]
+    return []
+
+
+def _has_choice(seq):
+    for op, av in seq:
+        if op == C.BRANCH or (op in _REPEAT_OPS and av[0] != av[1]):
+            return True
+        if any(_has_choice(k) for k in _kids(op, av)):
+            return True
+    return False
+
+
+def _value(items, rnd):
+    """Like `_sample`, but with a random member of each class (a digest of one letter is not a digest) and with what a
+    look behind asks for written out, because that is the field's name."""
+    out = []
+    for op, av in items:
+        if op == C.IN and not any(o == C.NEGATE for o, _ in av):
+            pool = []
+            for o, a in av:
+                if o == C.LITERAL:
+                    pool.append(chr(a))
+                elif o == C.RANGE:
+                    pool.extend(chr(c) for c in range(a[0], min(a[1], a[0] + 80) + 1))
+                elif o == C.CATEGORY:
+                    pool.append({C.CATEGORY_DIGIT: "1", C.CATEGORY_SPACE: " "}.get(a, "a"))
+            out.append(rnd.choice(pool) if pool else "a")
+        elif op == C.ASSERT:
+            if av[0] < 0:
+                out.append(_value(av[1], rnd))
+        elif op == C.BRANCH:
+            out.append(_value(rnd.choice(av[1]), rnd))
+        elif op == C.SUBPATTERN:
+            out.append(_value(av[3], rnd))
+        elif op in _REPEAT_OPS:
+            lo, hi, body = av
+            n = lo if lo else rnd.choice([0, 0, 1])
+            out.append("".join(_value(body, rnd) for _ in range(n)))
+        else:
+            out.append(_sample([(op, av)], rnd))
+    return "".join(out)
+
+
+def _repeats_with_choice(seq, before=()):
+    """(items that stand before it, the repeated body) for every repeat of a choice, look arounds included."""
+    for i, (op, av) in enumerate(seq):
+        front = before + tuple(seq[:i])
+        if op in _REPEAT_OPS and av[1] >= 3 and _has_choice(av[2]):
+            yield front, av[2]
+        for k in _kids(op, av):
+            yield from _repeats_with_choice(k, front)
+
+
+def _pieces(body, rnd):
+    nodes, todo = [], [body]
+    while todo:
+        seq = todo.pop(0)
+        for op, av in seq:
+            nodes.append([(op, av)])
+            kids = _kids(op, av)
+            if op == C.BRANCH:
+                nodes.extend(list(k) for k in kids)
+            todo.extend(kids)
+    out = []
+    for round_ in range(3):
+        for node in nodes:
+            u = _value(node, rnd)
+            for v in (u, u + " "):
+                if 0 < len(v) <= 24 and v not in out and len(out) < FIELD_PARTS:
+                    out.append(v)
+    return out + [v for v in (" ", '"', ":", ", ", "a", "1") if v not in out]
+
+
+def field_lines(source, seed=7):
+    """(unit, text) pairs that reach a repeated choice behind the fields the regex asks for in front of it.
+
+    The line carries three of the regex's own words as quoted strings, in turn: a rule that asks for a word near the
+    field never reaches its later parts without it.
+    """
+    try:
+        parsed = list(P.parse(source, re.IGNORECASE))
+    except re.error:
+        return
+    rnd = random.Random(seed)
+    words = list(dict.fromkeys(re.findall(r"(?<![\\?<\w])[A-Za-z][A-Za-z0-9_]{3,15}", source))) or ["a"]
+    said = ["".join('"%s" ' % w for w in words[i:i + 3]) for i in range(0, len(words), 3)]
+    repeats = sorted(_repeats_with_choice(parsed), key=lambda r: len(r[0]))          # the outer ones first
+    plans = [(list(dict.fromkeys(_value(front, rnd)[-600:] for _ in range(FIELD_HEADS))), _pieces(body, rnd))
+             for front, body in repeats]
+    n = 0
+    for size in (1, 2, 3):
+        for heads, parts in plans:
+            combos = itertools.product(parts, repeat=size)
+            if size == 3:
+                combos = list(combos)
+                rnd.shuffle(combos)
+            for c in combos:
+                unit = "".join(c)
+                n += 1
+                yield unit, heads[n % len(heads)] + said[n % len(said)] + _text(unit, FIELD_LINE) + " !!\n"
+
+
+def behind_field(rx, source, budget=None):
+    """(unit, text, seconds or None) of the first short line that is slow, or None."""
+    stop = time.perf_counter() + FIELD_REGEX_S
+    for unit, text in field_lines(source):
+        if time.perf_counter() > stop or (budget and budget.over()):
+            break
+        t = time_once([rx], text, FIELD_CAP_S)
+        if t is None or t > FIELD_SLOW_S:
+            again = time_once([rx], text, FIELD_CAP_S)          # noise only adds time
+            if again is None or again > FIELD_SLOW_S:
+                return unit, text, again
+    return None
+
+
 def judge(base, head, sizes, growth_floor=GROWTH_FLOOR_S, ratio_floor=RATIO_FLOOR_S):
     """base/head: {size: seconds or None}; base may be None (a new regex). Returns (growth, ratio, reasons).
 
@@ -712,6 +855,18 @@ def gate(base_rules, head_rules, waivers_base, waivers_head, sizes=SIZES, added_
             except re.error as e:
                 failures.append(f"{rid} r{k}: does not compile ({e.msg})")
                 continue
+            slow = behind_field(head_rx[0], head_src[k], budget) if head_dec is None else None
+            if slow:
+                unit, text, secs = slow
+                was = time_once(base_rx, text, FIELD_CAP_S) if base_rx else None
+                if not (base_rx and (was is None or was > FIELD_SLOW_S)):       # as slow before is not this change's
+                    tripped_any = True
+                    field_verdict = "WAIVED" if rid in waivers else "FAIL"
+                    why = "slow on a short line behind a true field"
+                    rows.append(dict(id=rid, case=f"r{k}/field", unit=unit, base=None, head={len(text): secs}, growth=None,
+                                     ratio=None, sizes=(len(text),), verdict=field_verdict, why=why))
+                    if field_verdict == "FAIL":
+                        failures.append(f"{rid} r{k}/field: {why}")
             capped = []
             units = pick_units([head_src[k]], keep, budget, capped, **({} if head_dec is None else {"declared": head_dec}))
             if capped:                      # a head run that reached the run cap is a verdict of its own
