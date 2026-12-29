@@ -4,6 +4,14 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.40] — 2026-12-28
+
+This release mends a rule that a short made line could use to hold a scan without end, in every version from 0.6.25 on: upgrade for that alone. It also reads more. The grade opens a plugin's and an extension's own files, a folder scan names a line that sends the project to a written address, and the scanner decodes more of what base64 holds. It adds two scan rules, for a campaign reported in a skills directory. A folder that holds a skill, a plugin or an extension can get another letter than on 0.6.39. A skill folder with a line that sends the project to a written address, or with that campaign's at-once order, now reads Look first where 0.6.39 could read A, and in a plugin or an extension an honest install line that downloads and runs a script reads Look first too.
+
+### Security
+
+- **A short made line could hold a scan without end.** A library call without a time limit and the proxy in its default mode waited with it, and the proxy did nothing else while it waited. `scan` on the command line stopped the rule at its time limit and reported the scan as incomplete, after about a minute. The rule is mended and matches what it matched before. Upgrade to this version.
+
 ### Added
 
 - **A folder scan names a line that sends the project to a written address.** In an agent's skill folder and in a page an agent obeys, `scan --dir` and `--repo` show such a line at review level, with its file and line number. Like every finding it ends the scan with exit `1` by default; with `--fail-on low` it is shown and does not. An honest release or backup step can read the same, so read the line before you judge it. It does not name every such line. `scan --file`, a scan of text and the Python API do not look for it.
@@ -22,11 +30,9 @@ All notable changes to Sunglasses are documented here.
 
 - **`sunglasses grade` reads more written forms of decode-then-run.** A line that decodes text and hands it to a shell or an interpreter is now found when it is written with `base32`, `gunzip`, a `tr` letter rotation, an encrypted `openssl enc -d` form, `base64` with other options, a full path or `env` before the shell, `node` or `ruby` at the end of the pipe, a decode inside `<( )` or `$( )`, or a few more Python and JavaScript names. These are readings of written forms: the same thing arranged another way may not be read.
 
+- **A page linked between two code spans is not taken for a run of it.** In a long stretch between two code spans of a line, a plain Markdown link to a page is no longer followed as if the line ran it, which stopped honest guides. A folder that read Look first for that reason alone can now read A.
+
 - A folder scan of an agent's skill folder that ships installed packages (`node_modules`, `.venv`, `venv`, `.env`, `.tox`) holding files, the scanned folder itself included when it is a skill, ends not finished (exit `3`, or `1` when a finding that still counts as new also reaches your `--fail-on` level: one that is not in your baseline, or a critical one in it that you have not accepted with `--accept-critical`) and names the folder. A project's own installed packages stay left out and named.
-
-### Fixed
-
-- The rule for invisible characters no longer reports a run of blank characters written as codes that repeats one unit, the padding a mail puts after its inbox preview.
 
 ## [0.6.39] — 2026-12-27
 

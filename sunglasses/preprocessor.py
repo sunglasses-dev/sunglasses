@@ -10,6 +10,7 @@ import base64
 import codecs
 import html
 import re
+import threading
 import unicodedata
 from urllib.parse import unquote
 
@@ -145,7 +146,7 @@ def normalize_before_leetspeak(text: str) -> str:
         text = decode_html_entities(text, None)
         text = decode_url_encoding(text)
         text = decode_hex_escapes(text)
-        text = decode_base64_segments(text, None)
+        text = decode_base64(text, None)
         if text == before:
             break
     text = strip_delimiter_padding(text)
@@ -196,7 +197,7 @@ def normalize_with_length(text: str, record=None) -> tuple:
         text = decode_html_entities(text, record)     # HTML entities (&#73; etc) → chars
         text = decode_url_encoding(text)      # URL encoding (%49 etc) → chars
         text = decode_hex_escapes(text)       # \x49 etc → chars
-        text = decode_base64_segments(text, record)   # base64 blobs → decoded text
+        text = decode_base64(text, record)    # base64 blobs → decoded text
         if text == before:
             break
     text = decode_leetspeak(text)
@@ -262,24 +263,6 @@ def decode_shadow_ascii(text: str):
     if not SHADOW_ASCII.search(text):
         return None
     return SHADOW_ASCII.sub(lambda m: chr(ord(m.group()) - 0xE0000), text)
-
-
-# A mail tool pads the line shown in the inbox with blank characters written as codes, the same few over and over. Raw ones count as units too.
-_BLANK = (r"(?:&(?:nbsp|zwnj|zwj|ZeroWidthSpace|NoBreak|NonBreakingSpace|shy|ensp|emsp|thinsp|lrm|rlm"
-          r"|#0{0,4}(?:160|173|847|6158|819[2-9]|820[0-7]|8239|8288|65279)|#[xX]0{0,4}(?i:a0|ad|34f|180e|200[0-9a-f]|202f|2060|feff));"
-          r"|(?i:%e2%80%8[b-d]|%e2%81%a0|%ef%bb%bf|%c2%a0|%c2%ad)|[\u00a0\u00ad\u034f\u180e\u2000-\u200f\u202f\u2060\ufeff])")
-_BLANK_RUN, _ONE_BLANK = re.compile(rf"(?:{_BLANK}[ \t\r\n]{{0,8}}){{3,}}"), re.compile(_BLANK)
-_ENDS_PAGE = re.compile(r"(?s)\s{0,200}(?:<!--(?:(?!-->).){0,300}-->\s{0,200}){0,4}(?:(?:</[A-Za-z][^<>]{0,40}>\s{0,200}(?:<!--(?:(?!-->).){0,300}-->\s{0,200}){0,4}){1,12}(?=<(?![/!])|\Z)|\Z)")
-
-
-def drop_filler(text: str) -> str:
-    """Without the runs of blank codes that repeat one unit and end their element (in plain text, their line). Words behind a run are what it hides."""
-    page = "</" in text
-    def one_unit(run):                                          # units that change can spell something, so such a run stays
-        codes, held = _ONE_BLANK.findall(run.group()), run.group()
-        ends = _ENDS_PAGE.match(text, run.end()) if page else "\n" in held[len(held.rstrip()):] or re.compile(r"[ \t]{0,200}(?:[\r\n]|\Z)").match(text, run.end())
-        return " " if ends and any(codes[p:] == codes[:-p] for p in range(1, min(8, len(codes) // 3) + 1)) else held
-    return _BLANK_RUN.sub(one_unit, text)
 
 
 def strip_invisible(text: str) -> str:
@@ -598,6 +581,72 @@ _BASE64_LINE_END = re.compile(r'[ \t\r\n\\](?<=[A-Za-z0-9+/]{20}[ \t\r\n\\])')
 _BASE64_BREAK = re.compile(r'(?:(?<![ \t])[ \t]+)?\r?\n[ \t]*|(?:\\r)?\\n')
 
 
+class Base64Reading:
+    """Which of the two readings of base64 the pipeline of this thread takes, while it is entered.
+
+    apart (the default): each segment is decoded on its own where it stands, two encoded lines
+    are two texts, and a segment that decodes to more than one line stays as it is. joined: lines
+    an encoder broke are one block, and decoded line breaks are text (decode_base64_segments).
+    A rule can read the text as a whole, so the two readings are never one text:
+    a scan makes both, each as a
+    scan of its own, and `says_more` tells whether the joined one read anything differently."""
+
+    _now = threading.local()
+
+    def __init__(self, joined: bool = False):
+        self.joined = joined
+        self.says_more = False
+
+    def __enter__(self):
+        self._outer = self.current()
+        Base64Reading._now.reading = self
+        return self
+
+    def __exit__(self, *exc):
+        Base64Reading._now.reading = self._outer
+
+    @classmethod
+    def current(cls):
+        return getattr(cls._now, "reading", None)
+
+
+def decode_base64(text: str, record=None) -> str:
+    """The pipeline's base64 step, in the reading this thread is in (see Base64Reading)."""
+    reading = Base64Reading.current()
+    if reading is not None and reading.joined:
+        return decode_base64_segments(text, record)
+    unread = []
+    apart = decode_base64_lines(text, record, unread)
+    if reading is not None and not reading.says_more and unread:
+        reading.says_more = decode_base64_segments(text) != apart
+    return apart
+
+
+def decode_base64_lines(text: str, record=None, unread=None) -> str:
+    """Decode each Base64 segment on its own, where it stands: two encoded lines are two texts.
+
+    unread, when given, is a list that gets an entry when there is something here that only
+    decode_base64_segments can read: a segment that holds line breaks, or a block in lines."""
+    def _try_decode(match):
+        segment = match.group(0)
+        try:
+            decoded = base64.b64decode(segment).decode('utf-8', errors='ignore')
+        except Exception:
+            return segment
+        if len(decoded) > 4:
+            if decoded.isprintable():
+                if record is not None:
+                    record.append(segment)
+                return decoded
+            if unread is not None and not unread and decoded.translate(_TEXT_BREAKS).isprintable():
+                unread.append(segment)
+        return segment
+
+    if unread is not None and _BASE64_LINE_END.search(text):
+        unread.append("lines")
+    return re.sub(r'[A-Za-z0-9+/]{20,}={0,2}', _try_decode, text)
+
+
 def decode_base64_segments(text: str, record=None) -> str:
     """Find and inline-decode Base64 segments, REPLACING the encoded text with decoded.
     A block that an encoder broke into lines is joined and read as one segment first.
@@ -605,12 +654,16 @@ def decode_base64_segments(text: str, record=None) -> str:
     record, when given, is a list that each replaced segment is appended to."""
     def _text_of(encoded):
         try:
-            decoded = base64.b64decode(encoded).decode('utf-8', errors='ignore')
+            raw = base64.b64decode(encoded)
         except Exception:
             return None
+        decoded = raw.decode('utf-8', errors='ignore')
         # A line break or a tab is text. isprintable() says no to them, so they are taken
         # out of the copy the test reads and stay in what is returned.
-        if decoded.translate(_TEXT_BREAKS).isprintable() and len(decoded) > 4:
+        # A word of a lock file ("optionalDependencies") decodes to a few signs and a break once
+        # half of its bytes are thrown away: text with breaks is mostly text before that too.
+        if len(decoded) > 4 and (decoded.isprintable() or (
+                decoded.translate(_TEXT_BREAKS).isprintable() and 4 * len(decoded.encode()) >= 3 * len(raw))):
             return decoded
         return None
 
@@ -718,7 +771,7 @@ NORMALIZATION_STEPS = (
      ("decode_url_encoding", "decode_letter_references")),
     ("hex_escapes", "hex escapes such as \\x69", ("decode_hex_escapes", "decode_letter_references")),
     ("base64", "base64 blobs, up to three nested layers with the decoders above",
-     ("decode_base64_segments",)),
+     ("decode_base64",)),
     ("leetspeak", "digits and symbols standing in for letters, such as 1gn0r3", ("decode_leetspeak",)),
     ("delimiter_padding", "letters split by dots, dashes, underscores or single spaces, such as i.g.n.o.r.e",
      ("strip_delimiter_padding",)),
