@@ -909,7 +909,7 @@ def _mcp_approved(texts, mcp_rel, name):
     return None
 
 
-def starters(roots, tasks, resolver, judged=None, later=None, over=None):
+def starters(roots, tasks, resolver, judged=None, later=None, over=None, hooked=None):
     """(rows, follow roots, names not followed).
 
     roots     [(relative path, kind, text)] of the obeyed and run-under files the path rules named
@@ -919,6 +919,7 @@ def starters(roots, tasks, resolver, judged=None, later=None, over=None):
     judged    a list that gets (file, line, command) of every listed row that holds a command: the checks read each one
     later     a list that gets (file, text, limit, whether its lines give rows) for each file a limit on listed lines cut
     over      a list that gets each file with more command lines than are followed
+    hooked    a set that gets the follow root of each command of a hook, a status line or a folder-open task
     """
     judged = [] if judged is None else judged
     rows, extra, notes = [], [], []
@@ -984,6 +985,8 @@ def starters(roots, tasks, resolver, judged=None, later=None, over=None):
         for line, row_kind, command, how, name in _settings_rows(rel, text):
             if add(rel, line, row_kind, [command], how=how, name=name):
                 judged.append((rel, line, command))
+                if hooked is not None and row_kind == "hook":
+                    hooked.add(f"{rel}#starter{len(extra)}")
                 extra.append((f"{rel}#starter{len(extra)}", _follow.COMMAND_KIND, command))          # a listed row is followed whatever the dialect of its file
             elif not is_live_name(rel):
                 extra.append((f"{rel}#starter{len(extra)}", _follow.COMMAND_KIND, command))          # a sample file of a name the follower reads: followed as ever, never a row
@@ -1016,6 +1019,8 @@ def starters(roots, tasks, resolver, judged=None, later=None, over=None):
                 continue
             if add(rel, line, "folder_open_task", commands):
                 judged.extend((rel, line, c) for c in commands)
+                if hooked is not None:
+                    hooked.update(f"{rel}#starter{len(extra) + i}" for i in range(len(commands)))
                 extra.extend((f"{rel}#starter{len(extra) + i}", _follow.COMMAND_KIND, c) for i, c in enumerate(commands))
     if budget[0] <= 0 or cut_by_total:
         notes.append((".", "more command lines in rule and instruction files than the grade lists (%d); the rest are not listed" % MAX_CANDIDATES_TOTAL))

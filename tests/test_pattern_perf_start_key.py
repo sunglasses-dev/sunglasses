@@ -18,6 +18,8 @@ import sys
 
 import pytest
 
+from _host_factor import lowest  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("pattern_perf_gate_keys", ROOT / "scripts" / "pattern_perf_gate.py")
 g = importlib.util.module_from_spec(spec)
@@ -259,9 +261,8 @@ def test_a_real_engine_walk_is_cheaper_than_the_plain_search_on_a_text_with_many
     text = "keep " * 4000
     plain = re.compile(RULE, re.IGNORECASE)
     walk = g.MemoSearch(RULE, START)
-    import time
-    t0 = time.perf_counter(); plain.search(text); t_plain = time.perf_counter() - t0
-    t0 = time.perf_counter(); walk.search(text); t_walk = time.perf_counter() - t0
+    t_plain = lowest(lambda: plain.search(text))
+    t_walk = lowest(lambda: walk.search(text))
     assert t_walk * 20 < t_plain
 
 

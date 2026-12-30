@@ -18,23 +18,27 @@ def _nothing_kept():
 
 
 def test_the_searches_of_one_page_run_once_for_every_question(monkeypatch):
-    ran = []
-    was = gf._pointers_in
+    ran, read = [], []
+    was, pointers_in = gf._MD_LINK, gf._pointers_in
 
-    def counted(source):
-        ran.append(source)
-        return was(source)
+    class Counted:
+        @staticmethod
+        def finditer(text):
+            ran.append(text)
+            return was.finditer(text)
 
-    monkeypatch.setattr(gf, "_pointers_in", counted)
+    monkeypatch.setattr(gf, "_MD_LINK", Counted)               # the link pattern is known by its name, and is the one searched with `finditer`
+    monkeypatch.setattr(gf, "_POINTERS", ((Counted, False),) + gf._POINTERS[1:])
+    monkeypatch.setattr(gf, "_pointers_in", lambda source: read.append(source) or pointers_in(source))          # all the other patterns are tried in here
     first = gf.obeyed_pointers(PAGE)
     once = len(ran)
-    assert once == len(gf._readings(PAGE))
+    assert once == len(read) == len(gf._readings(PAGE))
     for _ in range(20):
         assert gf.obeyed_pointers(PAGE) == first
         gf.obeyed_pointers(PAGE, next_sentence=False)
         gf.ordered_in_words(PAGE)
         gf.ordered_only_by_the_next_sentence(PAGE)
-    assert len(ran) == once
+    assert len(ran) == len(read) == once
 
 
 def test_an_answer_that_is_changed_by_its_reader_does_not_change_the_next():

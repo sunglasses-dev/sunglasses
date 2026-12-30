@@ -19,6 +19,10 @@ RUN_LINES = 22
 MAKE_GOALS = 23
 COMMANDS = 24
 ROOT_WORDS = 25
+HANDED_LINE = 26
+HANDED_FILES = 27
+HANDED_BYTES = 28
+RUN_OTHERS = 29
 
 _HELD = set()             # (file or "", form, number)
 _READING = [""]
