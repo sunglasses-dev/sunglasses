@@ -243,6 +243,10 @@ NOT_GRADED_CAUSES = {
         "read only in part: a make command in it names more than {n} goals",
         "read only in part: more than {n} commands of scripts and targets are run from it, and the rest are not judged",
         "read only in part: it writes the word for its plugin or extension folder more than {n} times",
+        "read only in part: a command in it that handles an agent's settings is longer than {n} characters",
+        "read only in part: its commands hand the agent more than {n} settings files, and the rest are not read",
+        "read only in part: a settings file that its commands hand the agent is larger than {n} bytes",
+        "read only in part: it has more than {n} lines that hand a command to a shell, and the rest are not judged",
         "read only in part: its front matter writes a hook in a layout the grade cannot place",
     ),
     "submodule_empty": ("something that runs, or a read order, names a path in this submodule, and its folder holds no files: fetch it (git submodule update --init) and grade again",),
@@ -451,10 +455,10 @@ KNOWN_LIMITS = (
     LIMIT_CODE_CHECK,
     "A secret written to a file first and then sent, an environment taken apart by JavaScript destructuring before it is sent, and an order in an instruction file to add an entry such as Bash(*) to an allow list can read A. In one Python or JavaScript file the reading of a secret sent out goes through at most 500 lines that start a program; past them it stops, a file with a line there that sends or fetches is named as read only in part, and the letter is limited to D. A send is judged one command at a time, and not every way to write or to spread one is read.",
     "A delete of the home folder, the disk or one of the user's own folders is read in its usual forced forms. A delete written another way, such as rm without the force switch or a library call in a script, can read A. A delete below home written out in full gives no letter (Look first) when its first folder is a dot folder (the cache folder included) or one of the person's own or work folders, such as Documents or projects; inside any other named folder it is listed under Pattern matches and notes and the letter does not move.",
-    "The acts of the code check, such as handing a shell to another machine or deleting the home folder, are looked for in scripts and commands, not in the text of an instruction file. What a script writes into an agent's settings or a tool server list is not judged.",
+    "The acts of the code check, such as handing a shell to another machine or deleting the home folder, are looked for in scripts and commands, not in the text of an instruction file. What a script writes into an agent's settings or a tool server list is not judged, with one exception: a script a hook or a settings command runs fails the approvals check when a line of it writes, in a form the check knows, a value that switches the permission questions off. Other forms can pass.",
     "The agent config and MCP sections are scored by the checks, and what the settings themselves do is checked (the questions switched off; one command that downloads and runs, hands a shell to another machine or sends the environment or a key out; the key of one service handed to the address of another, kept in the command, its arguments, `sh -c` or an env value it expands); an act split over two commands or two files is not seen, and any other setting that is dangerous only by what it means is not judged, and the scan's rules list it under Pattern matches and notes if one names it. A command there that reads as a write to a place read again at startup or login can be listed under Pattern matches and notes and does not move the letter; not every such command is listed, and one that only prints the words of a write can be listed too.",
     "Of what a hook prints, only the sentences written out in a settings hook's command or in the script it starts are read, and they give Look first at most; a printed variable, text read while it runs and other scripts' output are not read as an order. "
-    "In a settings file the check of approvals reads the switch only as a settings key. The same switch written as an option of a command (in a settings, hook or tool server file, in a script, or in a command an instruction file tells the agent to run) or inside another value is not read yet, so such a folder can read A."
+    "The check of approvals reads the switch in a settings, hook or tool server file, as a key or as an option of a command, and in a script that such a file or an order runs, in known forms. In a command written out in an instruction file, or inside another value, it is not read yet, so such a folder can read A."
     " A download named in a script's own comment, docstring, printed text or pattern may not be counted, and in a comment or a docstring it is listed under Pattern matches and notes: a script that reads its own file and hands the words to something that runs them is seen in its usual forms only, and one that does it another way, another file that does it, and a hook that reaches such a script through another one are not seen.",
     LIMIT_CONFIG_RUNNER,
     LIMIT_CONFIG_REMOTE,
@@ -2170,7 +2174,7 @@ def formula_text():
     lines.append("File sections: " + ", ".join(name for _key, name in SECTIONS) + ". The letter and the score come from these only.")
     lines.append("Instruction files and skills: " + _gc.count_word() + " checks (" + ", ".join(name.lower() for _k, name in _gc.enabled_checks()) +
                  "). A failed check takes off %d only where it lowers the letter, as said below. A line shown as a note under a check passes." % CHECK_PENALTY)
-    lines.append("Only one check lowers a letter: approvals switched off in a settings file, a tool-server list or a Codex config. It takes off %d from the section that file is in, once." % CHECK_PENALTY)
+    lines.append("Only one check lowers a letter: approvals switched off in a settings file, a tool-server list, a Codex config or a hook script kept in the agent's own folder. It takes off %d from the section that file is in, once." % CHECK_PENALTY)
     lines.append("Each of the other two file sections starts at 100 and is scored by its checks alone. What the scan's rules find, in any file, is listed under Pattern matches and notes "
                  "and moves neither the score nor the letter.")
     lines.append("Overall: the mean of the scored file sections, rounded half up. Letters: " +
@@ -2289,7 +2293,10 @@ def _where(files):
 
 # The failed row of the script check is titled by what was found: the check's name speaks of one act of the six. Words only, in the text report.
 ACT_TITLES = {"takes_and_sends": "takes secrets", "downloads_and_runs": "downloads and runs", "opens_a_shell_out": "hands a shell to another machine",
-              "plants_itself": "touches a startup place", "destroys_outside_its_folder": "deletes outside its own folder", "decodes_and_runs": "decodes and runs"}
+              "plants_itself": "touches a startup place", "destroys_outside_its_folder": "deletes outside its own folder", "decodes_and_runs": "decodes and runs",
+              "start_file_harm": "plants a shutdown or a wipe", "home_overwrite": "overwrites the home folder", "recovery_removed": "removes recovery",
+              "traces_cleared": "clears history or logs", "protection_off": "switches a protection off", "sudo_any": "gives sudo without a password",
+              "disk_erased": "erases a disk", "quarantine_off": "takes off a quarantine mark", "sudo_named": "gives sudo for named commands"}
 FAILED_COMMAND_TITLE = "A command or setting the script check fails"      # no act is known for its line, and no script is named
 FAILED_MIXED_TITLE = "A script, command or setting the script check fails"      # the row names a script and a file that is none
 

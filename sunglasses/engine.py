@@ -2002,6 +2002,8 @@ class _ReadBudget:
             self.hit = span + _prefilter.max_read_extent(twin, text, {}) + 1
         elif mode in ("plain", "anchored", "memo"):
             self.starts, self.miss = _prefilter.start_positions(rx, text)
+        elif mode == "lines":
+            self.starts, self.miss = [found.start() for found in twin.finditer(text)], 1
 
     def _cost(self, lo: int, hi: int) -> int:
         """Worst case of attempts at offsets lo .. hi inclusive."""
@@ -2748,6 +2750,9 @@ class SunglassesEngine:
                     else:
                         compiled.append(("plain", rx, None))
                 if compiled:
+                    read_on = self._READ_ON.get(pattern.get("id"))
+                    if read_on is not None:
+                        compiled = [(read_on, rx, self._LINES_WORD) for _mode, rx, _guards in compiled]
                     self._regex_patterns.append((pattern, compiled))
 
         # CORROBORATE, DON'T STAMP (Jul 16 2026, v0.3.3) — ids of patterns that
@@ -2960,6 +2965,13 @@ class SunglassesEngine:
     COOCCUR_WINDOW = 1200
     COOCCUR_STRIDE = 600
 
+    # A rule whose lookaheads stay on one line is read as a whole-document test, so it was matched from the start of a
+    # text (and the window starts) only, and one plain line in front of a listing switched it off. Its reading keeps
+    # what it found before and, when that is nothing, is matched from the start of every line that holds the word it
+    # cannot match without.
+    _READ_ON = {"GLS-MCP-054": "lines"}
+    _LINES_WORD = re.compile("readOnlyHint", re.IGNORECASE)
+
     # Step 3.5 length gate. It is the preprocessor's ENRICH_MAX_LEN and it is
     # compared with the same quantity, the folded plain text length that
     # normalize_with_length() returns (see scan step 3.5). The raw length is not
@@ -3016,7 +3028,30 @@ class SunglassesEngine:
             return self._match_leadin(rx, guards, text, start)
         if mode == "memo":
             return self._match_memo(rx, guards, text, start, memo)
+        if mode == "lines":
+            # The reading the rule had (matched at position 0, then at the window starts) comes first and stands; it
+            # has no later occurrence, so a walk that asks for one is answered by the line reading alone.
+            match = None if start else self._match_windowed(rx, text)
+            return match or self._match_lines(rx, guards, text, start)
         return rx.search(text, start)
+
+    @staticmethod
+    def _match_lines(rx, word, text: str, start: int = 0):
+        """`rx.match` at the start of each line, from `start` on, that holds `word`; the first match or None."""
+        at = start
+        while True:
+            found = word.search(text, at)
+            if found is None:
+                return None
+            line = text.rfind("\n", 0, found.start()) + 1
+            if line >= start:
+                match = rx.match(text, line)
+                if match:
+                    return match
+            end = text.find("\n", found.end())
+            if end == -1:
+                return None
+            at = end + 1
 
     @staticmethod
     def _start_memo_entry(pattern, index: int, source: str) -> bool:

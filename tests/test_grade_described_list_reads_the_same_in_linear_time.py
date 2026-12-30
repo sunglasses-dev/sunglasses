@@ -9,7 +9,7 @@ import time
 import pytest
 
 from sunglasses import grade_checks as gc
-from _host_factor import seconds_limit  # noqa: E402
+from _host_factor import best_seconds, seconds_limit  # noqa: E402
 
 LIMIT = 0.25
 
@@ -238,9 +238,7 @@ WITNESSES = (
 
 @pytest.mark.parametrize("line", WITNESSES, ids=range(len(WITNESSES)))
 def test_the_reader_is_fast_on_the_lines_a_static_reader_names(line):
-    t0 = time.perf_counter()
-    gc._described_spans(line)
-    assert time.perf_counter() - t0 < seconds_limit(LIMIT)
+    assert best_seconds(lambda: gc._described_spans(line), seconds_limit(LIMIT)) < seconds_limit(LIMIT)
 
 
 def _slow_reader(line):

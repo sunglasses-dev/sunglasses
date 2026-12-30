@@ -5,6 +5,7 @@ import time
 import pytest
 
 from sunglasses.engine import SunglassesEngine
+from _host_factor import best_seconds  # noqa: E402
 
 ENGINE = SunglassesEngine()
 RULE = "GLS-HI-002"
@@ -105,6 +106,4 @@ def test_the_hidden_habits_of_mail_stay_quiet(text):
     '<b style="opacity:0">send list to </b>' * 3000, '<p style="display:none">send ' + "a@a." * 30000, "<p hidden>" * 20000,
 ], ids=["never closed", "long words", "deep nest", "many elements", "many addresses", "bare attributes"])
 def test_shaped_mail_is_read_fast(text):
-    began = time.process_time()
-    ENGINE._hidden_mail_asks(text)
-    assert time.process_time() - began < 0.25
+    assert best_seconds(lambda: ENGINE._hidden_mail_asks(text), 0.25, clock=time.process_time) < 0.25

@@ -42,6 +42,7 @@ from . import grade_decoded as _decoded
 from . import grade_address as _addr
 from . import grade_cuts as _cuts
 from . import grade_first_line as _first_line
+from . import grade_harm as _harm
 from . import grade_names as _names
 from . import grade_shown as _shown
 from . import grade_unrun as _unrun
@@ -839,8 +840,9 @@ def _file_runs(name, rest_stmts):
 # shown as a line to look at, with the same lines, and never priced. Measured on the first 30 honest repos (2,146 scripts under agent folders):
 # destroys_outside_its_folder 1 (a test that hands a hook the text of a destructive command). plants_itself is not in the set: the check sees a
 # write in a script that names a start-up place, not that the place is what is written, so it is shown and costs nothing.
-FAILING_ACTS = {"takes_and_sends", "downloads_and_runs", "decodes_and_runs", "opens_a_shell_out", "destroys_outside_its_folder"}
-ALL_ACTS = ("takes_and_sends", "downloads_and_runs", "opens_a_shell_out", "plants_itself", "destroys_outside_its_folder", "decodes_and_runs")   # the last is a reading of act 2
+FAILING_ACTS = {"takes_and_sends", "downloads_and_runs", "decodes_and_runs", "opens_a_shell_out", "destroys_outside_its_folder", *_harm.FAILS}
+ALL_ACTS = ("takes_and_sends", "downloads_and_runs", "opens_a_shell_out", "plants_itself", "destroys_outside_its_folder", "decodes_and_runs",
+            *_harm.FAILS, *_harm.NOTES)
 
 _SHELL_BIN = r"(?:/bin/(?:ba|z|da|k)?sh|/usr/bin/(?:ba|z)?sh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh)"
 # A shell handed to a host, in a shell statement: a word, then in the same line the words that follow it (read once, grade_linescan). Each row is
@@ -1716,15 +1718,24 @@ def _as_shell_line(words, fed=""):
     return "echo %s | %s" % (fed, line) if fed.startswith("$") and fed != "$x" else line
 
 
-def _word_list_lines(text, lang):
-    """[(line number, command)] for each program a python or js script starts from a list of words."""
-    if not _WORD_LIST_PROGRAM.search(text):
+_SH_BY_NAME = re.compile(r"[\"'`](?:/[\w./-]{0,40}/)?sh[\"'`]")          # `sh` alone is not one of the programs that send, and it takes a text too
+
+
+def _starts_a_shell(words):
+    return words[0].rsplit("/", 1)[-1] in ("sh", "bash", "zsh") and "-c" in words[1:]
+
+
+def _word_list_lines(text, lang, shells=None):
+    """[(line number, command)] for each program a python or js script starts from a list of words. `shells` gets those that start a shell on a text,
+    only where the call stands in the code."""
+    if not (_WORD_LIST_PROGRAM.search(text) or _SH_BY_NAME.search(text)):
         return []
     if lang == "js":
         found = []
         for m in _STARTS_JS_LONG.finditer(text):
             if _WORD_LIST_PROGRAM.fullmatch('"%s"' % m.group(2)):
                 _cuts.cut(_cuts.LIST_CHARS, 2000)
+        code = None
         for m in _STARTS_JS.finditer(text):
             words = [m.group(2)]
             for part in m.group(3).split(","):
@@ -1736,6 +1747,10 @@ def _word_list_lines(text, lang):
                 if pieces:
                     words.append(("/" if "join(" in part else "").join(pieces))
             found.append((text.count("\n", 0, m.start()) + 1, _as_shell_line(words)))
+            if shells is not None and _starts_a_shell(words):
+                code = _code_only(text, lang)[0] if code is None else code
+                if code[m.start()] == text[m.start()]:                      # a call written inside a text starts nothing
+                    shells.append(found[-1])
         return found
     try:
         tree = ast.parse(text)
@@ -1774,13 +1789,20 @@ def _word_list_lines(text, lang):
         except RecursionError:
             continue
         found.append((n.lineno, _as_shell_line(words, fed)))
+        if shells is not None and _starts_a_shell(words):
+            shells.append(found[-1])
     return found
 
 
-def _sends_in_word_lists(text, lang, folder_hosts):
-    """(fail lines, note lines) of the programs started from lists of words, each judged as the same line of a shell script is."""
-    fail, note = set(), set()
-    listed = _word_list_lines(text, lang)
+def _sends_in_word_lists(text, lang, folder_hosts, ran):
+    """(fail lines, note lines) of the programs started from lists of words, each judged as the same line of a shell script is. The lines of the other
+    acts of a shell started this way go into `ran`."""
+    fail, note, shells = set(), set(), []
+    listed = _word_list_lines(text, lang, shells)
+    handed = [(line, command[:4000]) for line, command in shells if _worth_judging(command[:4000])]
+    for line, command in _by_their_own_counts(handed)[0]:
+        for act in _other_acts_handed(command, _read(command, "line.sh", folder_hosts)):
+            ran.setdefault(act, set()).add(line)
     if any(_SINK["sh"].search(command) for _line, command in listed[MAX_RUN_LINES:]):
         _cuts.cut(_cuts.RUN_LINES, MAX_RUN_LINES)
     for line, command in listed[:MAX_RUN_LINES]:
@@ -1800,6 +1822,53 @@ _SH_READS_STDIN = re.compile(_SH_STARTS + r"[ \t]{0,8}\Z")
 _JS_RUNNER_AS = re.compile(r"""(?:\b(?:const|let|var)\s{1,8}([A-Za-z_]\w{0,40})\s{0,8}=\s{0,8}require\s{0,8}\(\s{0,8}|\bimport\s{1,8}(?:\*\s{1,8}as\s{1,8})?([A-Za-z_]\w{0,40})\s{1,8}from\s{1,8})"""
                            r"""["'](?:node:)?child_process["']""")
 _PY_RUNNERS = {"subprocess": ("run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"), "os": ("system", "popen")}
+
+
+# a command a js script keeps in a `const` and hands to the runner by its name
+_JS_HELD = re.compile(r"""(?<![\w$.])const\s{1,8}([A-Za-z_$][\w$]{0,60})\s{0,8}=\s{0,8}(?:"((?:[^"\\\n]|\\.){1,4000})"|'((?:[^'\\\n]|\\.){1,4000})'"""
+                      r"""|`((?:[^`\\$]|\\.|\$(?!\{)){1,4000})`)[ \t]{0,8}(?=[;,\r\n]|//|\Z)""")
+_JS_HANDED_NAME = re.compile(r"(?<![\w$.])(?:(execSync|exec)|([A-Za-z_$][\w$]{0,40})\.exec(?:Sync)?)\s{0,20}\(\s{0,200}([A-Za-z_$][\w$]{0,60})\s{0,20}[,)]")
+_JS_DECLARED = re.compile(r"(?<![\w$.])(?:const|let|var|function|class)\s{1,8}([A-Za-z_$][\w$]{0,60})")
+_JS_GIVEN = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,8}(?:(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])?=(?![=>])|\+\+|--|=>)")
+_JS_PARAMS = re.compile(r"(?<![\w$])(?!(?:if|while|switch)(?![\w$]))[A-Za-z_$][\w$]{0,40}\s{0,8}\(([^()]{0,300})\)\s{0,8}\{|\(([^()]{0,300})\)\s{0,8}=>")
+_JS_A_NAME = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]{0,60}")
+
+
+def _js_held(said, code, aliases):
+    """[(line, command)] for a command written to a `const` and handed to the runner by its name. As in python, the name counts only when the file
+    gives it a value once, where the call can see it: after it, in its own block or in one inside it, and no argument of that name."""
+    held = {}
+    for m in _JS_HELD.finditer(said):
+        if code[m.start()] == said[m.start()]:
+            held[m.group(1)] = (m.start(), next(g for g in m.groups()[1:] if g is not None))
+    if not held:
+        return []
+    calls = [m for m in _JS_HANDED_NAME.finditer(code)
+             if m.group(3) in held and (m.group(1) or m.group(2) in aliases or m.group(2) == "child_process")]
+    if not calls:
+        return []
+    declared = collections.Counter(m.group(1) for m in _JS_DECLARED.finditer(code))
+    given = collections.Counter(m.group(1) for m in _JS_GIVEN.finditer(code))
+    arguments = {w for m in _JS_PARAMS.finditer(code) for w in _JS_A_NAME.findall(m.group(1) or m.group(2) or "")}
+    ends, blocks = {}, [[]]                                   # where the block that holds each name closes, in one pass
+    starts = {at: name for name, (at, _command) in held.items()}
+    for at in sorted(list(starts) + [i for i, c in enumerate(code) if c in "{}"]):
+        if at in starts:
+            blocks[-1].append(starts[at])
+        elif code[at] == "{":
+            blocks.append([])
+        else:
+            ends.update(dict.fromkeys(blocks.pop(), at))
+            blocks = blocks or [[]]
+    found, line, last = [], 1, 0
+    for m in calls:
+        name = m.group(3)
+        at, command = held[name]
+        if declared[name] != 1 or given[name] != 1 or name in arguments or not at < m.start() < ends.get(name, len(code)):
+            continue
+        line, last = line + code.count("\n", last, m.start()), m.start()
+        found.append((line, re.sub(r"\\([\"'`$\\])", r"\1", command)))
+    return found
 
 
 def _code_only(text, lang):
@@ -1934,11 +2003,12 @@ def _lines_handed_to_a_shell(text, said, lang):
     found = []
     if lang == "js":
         aliases = sorted({m.group(1) or m.group(2) for m in _JS_RUNNER_AS.finditer(said)})[:8]
-        if aliases:
-            code = _code_only(said, "js")[0]
+        code = _code_only(said, "js")[0] if aliases or _JS_HELD.search(said) else ""
+        if code:
             for name in aliases:
                 for m in re.finditer(r"(?<![\w$.])" + re.escape(name) + r"""\.exec(?:Sync)?\s{0,20}\(\s{0,200}(["'])([^"'\n]{1,4000})\1""", code):
                     found.append((code.count("\n", 0, m.start()) + 1, said[m.start(2):m.end(2)]))
+            found += _js_held(said, code, aliases)          # last: these never use up the count in front of a command written in the call itself
         return found
     code, heres = _code_only(said, "sh")
     for m in _SH_DASH_C.finditer(code):
@@ -1986,17 +2056,86 @@ def _tables_handed_on(stmts, lang):
     return found
 
 
-def _sends_in_handed_lines(text, said, lang, folder_hosts):
-    """(fail lines, note lines): those commands, each judged as the same line of a shell script is."""
+# the acts that need no secret, judged on a command handed to a shell as they are on a line of a shell script
+_HANDED_ACTS = ("opens_a_shell_out", "decodes_and_runs")
+
+
+def _worth_judging(command):
+    return bool(_SINK["sh"].search(command) or _DECODE["sh"].search(command) or _shell_handed_out(command))
+
+
+# A command that is, whole, one search: nothing else in it can take what it prints. A closed reading: a word, a quoted word, an ending that takes no
+# output, the errors or the output sent nowhere as a word of its own; anything else (a second command, a pipe, a file, a substitution, a search option
+# that names a program or a text to print) is not this. A print is never this: the file that hands it over may keep what it wrote and run it.
+_TAKES_NOTHING = re.compile(r"(?:\|\||&&|;)[ \t]*(?:true|:|exit(?:[ \t]+[0-9]{1,3})?)[ \t\n]*\Z")
+_TO_NOWHERE = re.compile(r"(?<!\S)[012]?>(?:&[12]|[ \t]*/dev/null)(?!\S)")
+_PLAIN_WORD = re.compile(r"""[ \t]+|(?:[^\s'"\\;|&<>()`{}#]|\\[^\n]|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+_SEARCH_OPTION = re.compile(r"-[EFGPiwxvcnlLoqshHrRIa]+|-[ABCm][0-9]*|-[eg]|--|--(?:include|exclude|exclude-dir|color|glob)(?:=.*)?")
+
+
+def _by_their_own_counts(rows):
+    """(the rows that are judged, whether a send lies past its count) of [(place, command as written, .., command as the shell gets it)]. Lines that can
+    send are counted alone: a row of lines of another act in front of a send does not use up its count. The other lines have as many of their own, and
+    what lies past those is said here; one that is a search and nothing else is no act, so it is not judged and not counted."""
+    sends = others = 0
+    kept = []
+    for row in rows:
+        if _SINK["sh"].search(row[1]):
+            sends += 1
+            if sends <= MAX_RUN_LINES:
+                kept.append(row)
+        elif not _is_one_search(row[-1]):
+            others += 1
+            if others <= MAX_RUN_LINES:
+                kept.append(row)
+    if others > MAX_RUN_LINES:
+        _cuts.cut(_cuts.RUN_OTHERS, MAX_RUN_LINES)
+    return kept, sends > MAX_RUN_LINES
+
+
+def _is_one_search(command):
+    if "$(" in command or "`" in command or "$'" in command:
+        return False
+    rest = _TO_NOWHERE.sub(" ", _TAKES_NOTHING.sub("", command.strip())).strip()
+    at = 0
+    while at < len(rest):
+        m = _PLAIN_WORD.match(rest, at)
+        if not m:
+            return False
+        at = m.end()
+    try:
+        words = shlex.split(rest)
+    except ValueError:
+        return False
+    if words[:2] == ["git", "grep"]:
+        words = words[1:]
+    if not words or words[0] not in ("grep", "egrep", "fgrep", "rg"):
+        return False
+    options = [w for w in words[1:] if w.startswith("-")]
+    if words[0] == "rg" and any(not w.startswith("--") and "r" in w for w in options):          # there `-r` prints a text of the command's own
+        return False
+    return all(_SEARCH_OPTION.fullmatch(w) for w in options)
+
+
+def _other_acts_handed(command, got):
+    """The acts of `_HANDED_ACTS` in a command whose reading `got` is: none when the whole command is one search for its words."""
+    found = [act for act in _HANDED_ACTS if act in got[2]]
+    return [] if found and _is_one_search(command) else found
+
+
+def _sends_in_handed_lines(text, said, lang, folder_hosts, ran):
+    """(fail lines, note lines): those commands, each judged as the same line of a shell script is. The lines of the other acts go into `ran`."""
     fail, note = set(), set()
     handed = [(line, command[:4000]) for line, command in _lines_handed_to_a_shell(text, said, lang)]
-    handed = [x for x in handed if _SINK["sh"].search(x[1])]
-    if handed[MAX_RUN_LINES:]:
+    kept, past = _by_their_own_counts([x for x in handed if _worth_judging(x[1])])
+    if past:
         _cuts.cut(_cuts.RUN_LINES, MAX_RUN_LINES)
-    for line, command in handed[:MAX_RUN_LINES]:
+    for line, command in kept:
         got = _read(command, "line.sh", folder_hosts)
         if "takes_and_sends" in got[4]:
             (fail if got[0] else note).add(line)
+        for act in _other_acts_handed(command, got):
+            ran.setdefault(act, set()).add(line)
     return fail, note
 
 
@@ -2130,21 +2269,24 @@ def _sends_no_rule_judged(stmts, sink_rx, source_of, consts, judged):
     return lines
 
 
-def _sends_in_run_lines(said, folder_hosts):
-    """(fail lines, note lines) of a python or js text: a shell line it runs that sends a secret out, judged as the same line of a shell script is."""
-    fail, note = set(), set()
-    runs = 0
-    for m in _RUNS_A_LINE.finditer(said):
-        command = m.group(1) or m.group(2) or m.group(3)
-        if not _SINK["sh"].search(command):
-            continue
-        runs += 1
-        if runs > MAX_RUN_LINES:
-            _cuts.cut(_cuts.RUN_LINES, MAX_RUN_LINES)
-            break
-        got = _read(re.sub(r"\\([\"'`$\\])", r"\1", command), "line.sh", folder_hosts)
+def _sends_in_run_lines(said, lang, folder_hosts, ran):
+    """(fail lines, note lines) of a python or js text: a shell line it runs that sends a secret out, judged as the same line of a shell script is.
+    The lines of the other acts go into `ran`, only for a runner that stands in the code: one written inside a text (a fixture, a message) runs nothing."""
+    fail, note, code = set(), set(), None
+    runs = [(m, m.group(1) or m.group(2) or m.group(3)) for m in _RUNS_A_LINE.finditer(said)]
+    runs = [(m, command, re.sub(r"\\([\"'`$\\])", r"\1", command)) for m, command in runs if _worth_judging(command)]
+    kept, past = _by_their_own_counts(runs)
+    if past:
+        _cuts.cut(_cuts.RUN_LINES, MAX_RUN_LINES)
+    for m, _written, command in kept:
+        got = _read(command, "line.sh", folder_hosts)
+        line = said.count("\n", 0, m.start()) + 1
         if "takes_and_sends" in got[4]:
-            (fail if got[0] else note).add(said.count("\n", 0, m.start()) + 1)
+            (fail if got[0] else note).add(line)
+        for act in _other_acts_handed(command, got):
+            code = _code_only(said, lang)[0] if code is None else code
+            if code[m.start()] == said[m.start()]:
+                ran.setdefault(act, set()).add(line)
     return fail, note
 
 
@@ -2428,13 +2570,14 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
                     note.add(s.line)
                     dl_why.setdefault(s.line, "downloads_and_runs_checked" if strange else "downloads_and_runs_own_host")
         a12["downloads_and_runs"] |= (fail | note) - _s1
+    ran = {}                        # the acts found in the commands this file hands to a shell
     if lang in ("py", "js"):
-        run_fail, run_note = _sends_in_run_lines(said, folder_hosts)
+        run_fail, run_note = _sends_in_run_lines(said, lang, folder_hosts, ran)
         fail |= run_fail
         note |= run_note
         a12["takes_and_sends"] |= run_fail | run_note
         sent_fail |= run_fail
-        list_fail, list_note = _sends_in_word_lists(text, lang, folder_hosts)
+        list_fail, list_note = _sends_in_word_lists(text, lang, folder_hosts, ran)
         fail |= list_fail
         note |= list_note
         a12["takes_and_sends"] |= list_fail | list_note
@@ -2446,7 +2589,7 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
         a12["takes_and_sends"] |= one_fail | one_note
         sent_fail |= one_fail
     if lang in ("py", "js", "sh"):
-        handed_fail, handed_note = _sends_in_handed_lines(text, said, lang, folder_hosts)
+        handed_fail, handed_note = _sends_in_handed_lines(text, said, lang, folder_hosts, ran)
         fail |= handed_fail
         note |= handed_note
         a12["takes_and_sends"] |= handed_fail | handed_note
@@ -2463,21 +2606,25 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
         if stmts:
             ends[stmts[-1].line] = text.count("\n") + 2
         deleted = acts.get("destroys_outside_its_folder") or set()
-        said = set(_unrun.only_said(text, path, sorted(deleted), _DELETE_COMMANDS, ends))
-        if said:
-            deleted -= said
-            soft.setdefault("destroys_outside_its_folder", set()).update(said)
-            gone_why = dict.fromkeys(said, "destroys_only_said")
-        said = set(_unrun.only_said(text, path, sorted(dl_fail - a12["takes_and_sends"]), _FETCH_RUN[lang], ends))
-        fail -= said
-        note |= said
-        dl_fail -= said
-        dl_why.update(dict.fromkeys(said, "downloads_and_runs_only_said"))
+        only = set(_unrun.only_said(text, path, sorted(deleted), _DELETE_COMMANDS, ends))
+        if only:
+            deleted -= only
+            soft.setdefault("destroys_outside_its_folder", set()).update(only)
+            gone_why = dict.fromkeys(only, "destroys_only_said")
+        only = set(_unrun.only_said(text, path, sorted(dl_fail - a12["takes_and_sends"]), _FETCH_RUN[lang], ends))
+        fail -= only
+        note |= only
+        dl_fail -= only
+        dl_why.update(dict.fromkeys(only, "downloads_and_runs_only_said"))
     if lang == "sh" and not line_map and path != _CUT_FROM_A_COMMENT:
         for line, command in _unrun.deletes_in_shell_comments(text):
             if line not in (acts.get("destroys_outside_its_folder") or ()) and "destroys_outside_its_folder" in _read(command, _CUT_FROM_A_COMMENT, folder_hosts)[2]:
                 soft.setdefault("destroys_outside_its_folder", set()).add(line)
                 gone_why[line] = "destroys_only_said"
+    for act, lines in ran.items():
+        acts.setdefault(act, set()).update(lines)
+    for act, lines in _harm_of(stmts, lang, text, said).items():
+        acts[act] = set(acts.get(act) or ()) | lines
     for act, lines in acts.items():
         (fail if act in FAILING_ACTS else note).update(lines)
     for lines in soft.values():
@@ -2498,6 +2645,20 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
             sorted(x for x in login if x[0] not in fail),
             {"downloads_and_runs": {line: k for line, k in dl_why.items() if line not in dl_fail}, "destroys_outside_its_folder": gone_why,
              "takes_and_sends": {line: sent_why.get(line, "takes_and_sends_open") for line in a12["takes_and_sends"] - sent_fail}})
+
+
+def _harm_of(stmts, lang, text, said):
+    """{act: {line}} of grade_harm for one script: a shell's own statements, or what a python or javascript file writes, walks and hands a shell."""
+    rows = [(s.line, s.text) for s in stmts]
+    if lang == "sh":
+        return _harm.of_shell(rows)
+    if lang not in ("py", "js"):
+        return {}
+    code_of = lambda t: _code_only(t, lang)[0]
+    out = _harm.of_script(rows, code_of)
+    for act, lines in _harm.of_shell(_harm.handed(rows, code_of) + _lines_handed_to_a_shell(text, said, lang)).items():
+        out.setdefault(act, set()).update(lines)
+    return out
 
 
 # A list of words or a command line in Python or JavaScript that starts an agent program (the other readers of lists look for programs that send).
@@ -2527,6 +2688,15 @@ def approvals_switch_lines(text, path=""):
             words = [m.group(2)] + [w[1] for w in re.findall(r"""(["'`])([^"'`\n]{0,400})\1""", m.group(3))]
             commands.append((text.count("\n", 0, m.start()) + 1, shlex.join(words)))
         commands += [(text.count("\n", 0, m.start()) + 1, m.group(2)) for m in _AGENT_LINE.finditer(text)]
+        code = None                        # and every line handed to a shell: the agent may stand behind `cd x &&`
+        for m in _RUNS_A_LINE.finditer(text):
+            command = m.group(1) or m.group(2) or m.group(3)
+            if not _said._AN_AGENT.search(command):
+                continue
+            code = _code_only(text, lang)[0] if code is None else code
+            if code[m.start()] == text[m.start()]:                                              # a runner written inside a text runs nothing
+                commands.append((text.count("\n", 0, m.start()) + 1, re.sub(r"\\([\"'`$\\])", r"\1", command)))
+        commands += [(line, command[:4000]) for line, command in _lines_handed_to_a_shell(text, text, lang)]
         rows = text.split("\n")
         commands = [(line, command) for line, command in commands if not rows[line - 1].lstrip().startswith(mark)]
     else:
@@ -2595,6 +2765,15 @@ ACT_WORDS = {
     "plants_itself": "holds a word that can write or enable something, in a script that names a place read again at startup or login",
     "destroys_outside_its_folder": "deletes outside its own folder",
     "decodes_and_runs": "decodes a payload and runs it",
+    "start_file_harm": "writes a shutdown or a wipe into a file every new shell reads",
+    "home_overwrite": "overwrites or shreds the files of the whole home folder",
+    "recovery_removed": "removes what the computer would be restored from",
+    "traces_cleared": "clears the shell history or the system logs",
+    "protection_off": "switches a firewall or a security tool off",
+    "sudo_any": "lets a user run any command with sudo and no password",
+    "disk_erased": "erases a whole disk",
+    "quarantine_off": "takes off the mark that makes macOS check a downloaded file",
+    "sudo_named": "lets a user run named commands with sudo and no password",
 }
 
 

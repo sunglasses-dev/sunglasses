@@ -48,24 +48,36 @@ def test_the_grade_says_so_for_a_large_and_for_a_too_large_file(tmp_path):
         assert failed if name == "large" else named
 
 
+def _best_of_three(reading):
+    """(processor seconds, seconds on the wall) of the fastest of three readings: a machine that is busy with something else is not a slow reading."""
+    took = []
+    for _ in range(3):
+        wall, worked = time.perf_counter(), time.process_time()
+        reading()
+        took.append((time.process_time() - worked, time.perf_counter() - wall))
+    return min(took)[0], min(wall for _worked, wall in took)
+
+
 def test_a_large_file_is_read_in_a_time_that_grows_with_its_size():
     def seconds(count):
         text = json.dumps({"mcpServers": {"s%05d" % i: {"command": "node", "args": ["a.js"], "env": {"A_URL": "https://a%d.example" % i}} for i in range(count)}}, indent=1)
-        began = time.perf_counter()
-        for read in (acts.check_model_address, acts.check_key_to_other_address, acts.check_commands_as_code, acts.start_place_commands):
-            read(text, ".mcp.json")
-        acts.unpinned_remote_packages(text, ".mcp.json")
-        return time.perf_counter() - began
-    small, large = seconds(1000), seconds(4000)
-    assert large < max(small, 0.05) * 4 * 4
+        def reading():
+            for read in (acts.check_model_address, acts.check_key_to_other_address, acts.check_commands_as_code, acts.start_place_commands):
+                read(text, ".mcp.json")
+            acts.unpinned_remote_packages(text, ".mcp.json")
+        return _best_of_three(reading)
+    (small, _), (large, waited) = seconds(1000), seconds(4000)
+    bar = max(small, 0.05) * 4 * 4
+    assert large < bar and waited < bar * 10
 
 
 def test_one_address_written_many_times_is_placed_on_its_own_lines_in_linear_time():
     def read(count):
         text = json.dumps({"p%05d" % i: ADDRESS["env"] for i in range(count)}, indent=1)
-        began = time.perf_counter()
         fail, _note = acts.check_model_address(text, ".claude/settings.json")
-        return fail, time.perf_counter() - began, text.split("\n")
-    fail, small, lines = read(1500)
+        return fail, _best_of_three(lambda: acts.check_model_address(text, ".claude/settings.json")), text.split("\n")
+    fail, (small, _), lines = read(1500)
     assert len(fail) == 1500 and all("ANTHROPIC_BASE_URL" in lines[i - 1] for i in fail)
-    assert read(6000)[1] < max(small, 0.05) * 4 * 2
+    large, waited = read(6000)[1]
+    bar = max(small, 0.05) * 4 * 2
+    assert large < bar and waited < bar * 10

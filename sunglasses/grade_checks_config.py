@@ -498,6 +498,9 @@ def _price(command, parts, out, lines, env=None, server=False):
     fetch = command_fetch_and_run(text) or command_download_then_run(text) or addressed
     secret = command_secret_sent_out(text) or command_shell_outward(text)
     plants = command_plants_itself(text)
+    from . import grade_switch_runs as _runs
+    if _runs.switch_lines(text, "hook.sh")[0]:                     # the command itself switches the questions off
+        out["approvals_off"].add(lines.line(next((p for p in parts if _runs.switch_lines(expand_env(p, env), "hook.sh")[0]), parts[0])))
     if not (fetch or secret or plants):
         return
     pieces = list(parts) + [v for v in (env or {}).values() if isinstance(v, str)]
