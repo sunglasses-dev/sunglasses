@@ -212,12 +212,13 @@ class _GiveUp(Exception):
 class _Python:
     """The functions of a Python file: which one each line is in, which names are its own, who calls whom, what comes back."""
 
-    def __init__(self, text):
-        tree = ast.parse(text)
+    def __init__(self, text, tree=None):
+        tree = ast.parse(text) if tree is None else tree
+        self.tree = tree
         self.lines = [ln.encode("utf-8", "replace") for ln in text.split("\n")]
         self.parent, self.local, self.glob, self.line_scope, self.defs = {}, {}, {}, {}, {}
         self.binds, self.calls, self.returns = [], [], []     # ((kind, name), value, scope); (call, scope); (function, value)
-        self.methods, self.passed_on, self.called_names = set(), set(), set()
+        self.methods, self.passed_on, self.called_names, self.loops = set(), set(), set(), set()     # loops: the values that are gone through one by one
         called, nonlocals = set(), []
         stack = [(tree, None, None)]                          # (node, function it is in, class it is in)
         while stack:
@@ -263,6 +264,7 @@ class _Python:
                 self._bind(node.target, node.value, fn)
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
                 self._bind(node.target, node.iter, fn)
+                self.loops.add(id(node.iter))
             elif isinstance(node, ast.withitem) and node.optional_vars is not None:
                 self._bind(node.optional_vars, node.context_expr, fn)
             elif isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom)) and fn is not None and node.value is not None:

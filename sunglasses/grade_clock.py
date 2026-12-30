@@ -255,6 +255,12 @@ def _code(args, emit):
             "below_home": [list(x) for x in gc.code_deletes_below_home(text, path)]}
 
 
+def _linked(args, emit):
+    from . import grade_code as gc
+    found = gc.code_linked(args["files"], tuple(args["hosts"]))
+    return {"files": [[rel, list(fails), list(notes), [list(x) for x in named]] for rel, (fails, notes, named) in found.items()]}
+
+
 def _follow(args, emit):
     """The list of what starts a run and the follow of the names it holds, for one folder: the same work the grade did in its own process before."""
     from . import grade_inputs as gi
@@ -317,7 +323,7 @@ def _crash(args, emit):
     os._exit(3)
 
 
-OPS = {"pause": _pause, "crash": _crash, "checks": _checks, "notes": _notes, "orders": _orders, "script": _script, "config": _config, "code": _code, "acts": _acts, "follow": _follow, "switch": _switch}
+OPS = {"pause": _pause, "crash": _crash, "checks": _checks, "notes": _notes, "orders": _orders, "script": _script, "config": _config, "code": _code, "linked": _linked, "acts": _acts, "follow": _follow, "switch": _switch}
 
 
 def _alarm(seconds):

@@ -303,6 +303,48 @@ def _inside(real, root_real):
 MAX_RECORDED_LINES = 1_000_000          # failing lines kept for the whole run; past it a file's lines are cut and the file is named as read in part
 
 
+def _run_linked_check(st_out, code_files, root):
+    """The value reading once more over the Python files that import each other, as one program: what one file hands another is followed there."""
+    if st_out.checks.get(CODE_CHECK) is None:
+        return
+    files = {}
+    for rel, data in sorted(code_files):
+        text = data.decode("utf-8", errors="replace")
+        lang = _gcode.language_of(_code_name(st_out, rel, text), text)
+        if lang == "py":
+            files[rel] = _without_fed(st_out, text, rel)
+    if len(files) < 2:
+        return
+    hosts, first = sorted(_folder_hosts(root)), min(files, key=lambda rel: (rel in st_out.later, rel))          # a stop is told on a file read without the later lines
+    reply = _clocked(st_out, "linked", {"files": files, "hosts": hosts, "rel": first})
+    try:
+        if reply is None:
+            found = [[rel, fails, notes, named] for rel, (fails, notes, named) in _gcode.code_linked(files, hosts).items()]
+        elif reply.status == "timeout":
+            if first in st_out.later:          # only what the later command lines lead to: listed as waiting, and a clock gives no D
+                st_out.waited[first] = -1
+            else:
+                st_out.not_finished[CODE_CHECK].add(first)
+                st_out.not_graded.append((first, "checks_timed_out"))
+            return
+        else:
+            if reply.status != "ok" or "files" not in reply.result:
+                raise ValueError("the child did not answer")
+            found = reply.result["files"]
+    except Exception:
+        st_out.not_finished[CODE_CHECK].add(first)
+        st_out.not_graded.append((first, "check_not_finished"))
+        return
+    for rel, fails, notes, named in found:
+        for line, act in named:
+            if act in _gcode.ALL_WORDS:
+                _say_also(st_out, rel, line, _gcode.ALL_WORDS[act])
+        if fails:
+            _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)))
+        if notes and CODE_CHECK in st_out.notes:
+            _record_lines(st_out, CODE_CHECK, rel, sorted(set(notes)), notes=True)
+
+
 def _say_also(st_out, rel, line, words):
     """`words` beside a line of the script check, after the fixed sentences already there. A line that names a key's host keeps that one sentence."""
     from . import grade_code as _gcode
@@ -1802,6 +1844,7 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
         _run_code_check(st_out, code_files[codes:], root, scripted)
         _name_unread_modules(st_out, root_real, parts, refused)
     _run_printed_of_starters(st_out, root_real, scripted, printed_read)      # scripts read only since, a plugin's hooks and their scripts among them
+    _run_linked_check(st_out, code_files, root)
     st_out.excluded = len(used)                      # after the follow: a flag may leave out a file that only a run or an order leads to
     if not observe_only:
         _record_command_acts(st_out, *st_out.listed_acts)
