@@ -68,18 +68,32 @@ def seconds_limit(limit):
     return limit * host_factor()
 
 
-def best_seconds(run, limit, tries=3):
+def lowest(run, tries=RUNS, clock=None):
+    """The smallest of `tries` readings of `run`. For a row that holds one short reading against another: each side is read `tries` times,
+    so one stall of the process (a full memory collection took 0.51 s on one Mac) does not decide the ratio."""
+    clock = clock or time.perf_counter
+    readings = []
+    for _ in range(tries):
+        start = clock()
+        run()
+        readings.append(clock() - start)
+    return min(readings)
+
+
+def best_seconds(run, limit, tries=3, clock=None):
     """Run `run` up to `tries` times and return the smallest reading, stopping at the first reading under `limit`.
 
     A row passes when at least one executed shot is under the limit: a slow first shot is discarded when a later shot is fast, however long
     the slow one was, and nothing interrupts a shot or adds up the shots. A row that checks a result puts the check inside `run`, so every
-    shot is checked. A first shot at or over the limit is kept with its row and printed at the end of the run.
+    shot is checked. A first shot at or over the limit is kept with its row and printed at the end of the run. A row that counts processor
+    time gives `clock=time.process_time`.
     """
+    clock = clock or time.perf_counter
     best = None
     for shot in range(tries):
-        start = time.perf_counter()
+        start = clock()
         run()
-        seconds = time.perf_counter() - start
+        seconds = clock() - start
         if shot == 0 and seconds >= limit:
             _first_over.append((ROW[0] if ROW else "?", seconds, limit))
         best = seconds if best is None else min(best, seconds)

@@ -4194,7 +4194,7 @@ def _may_be_started(target, names):
 
 class Followed:
     """The result of following: {relative path: kind} and the names that were not followed, each with the file that held it."""
-    __slots__ = ("read_before", "pages_read", "kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "listing", "listed_edges", "direct", "as_list", "pictured", "last", "extra", "in_aside", "aside", "at_step", "again", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited", "spoken_of", "began", "by_time")
+    __slots__ = ("read_before", "pages_read", "kinds", "not_followed", "steps", "unread", "over_limit", "obeyed", "carried", "holder", "past", "run_by", "commands", "judged", "acts", "node", "edges", "reached", "named_only", "long_pages", "page_lines", "past_lines", "own", "later", "tool_rows", "media_run", "imports", "ran", "importing", "mentioning", "waiting", "start_names", "bare", "told", "sought", "handed", "walks", "walked", "late", "second", "listing", "listed_edges", "direct", "as_list", "pictured", "last", "extra", "in_aside", "aside", "at_step", "again", "cut_roots", "base_run_by", "base_media", "base_obeyed", "cut_from", "cut_seconds", "short", "noted", "waited", "spoken_of", "began", "by_time", "hook_run")
 
     def __init__(self):
         self.node = None           # the entry whose names are being followed now: a file, `<file>#starterN` or `<package file>#<script>`
@@ -4249,6 +4249,7 @@ class Followed:
         self.bare = set()          # command lines that are one path of a page and nothing else: a name a page holds, not a command
         self.importing = self.mentioning = False
         self.start_names = set()   # names a script that starts programs holds outside its import lines
+        self.hook_run = set()      # the files a hook's command runs, and what those run in turn (filled by the grade)
         self.sought = set()        # places a run or a read order looked at and found no file: held against the folders a submodule list names
 
     def note(self, from_rel, what):
@@ -4256,6 +4257,21 @@ class Followed:
         if row not in self.noted:
             self.noted.add(row)
             self.not_followed.append(row)
+
+
+def run_from(edges, seeds):
+    """The files that the commands of `seeds` run, and what those run in turn. The hooks a page declares in its front matter are seeds too."""
+    runs = {}
+    for source, target, run in edges:
+        if run:
+            runs.setdefault(source, []).append(target)
+    todo, seen = [source for source in runs if source in seeds or source.endswith(HOOKS)], set()
+    while todo:
+        for target in runs.get(todo.pop(), ()):
+            if target not in seen:
+                seen.add(target)
+                todo.append(target)
+    return {target for target in seen if "#starter" not in target and not target.endswith(HOOKS)}
 
 
 def follow(roots, resolver, already=None, cut=(), over=(), hand_over=None, aside=(), aside_cut=(), started=None, by_time=False):
@@ -4478,7 +4494,7 @@ def _copied(result):
     held.listed_edges = result.listed_edges.copy()
     held.direct, held.pictured = result.direct.copy(), result.pictured.copy()
     held.base_run_by, held.base_media, held.base_obeyed = result.base_run_by.copy(), result.base_media.copy(), result.base_obeyed.copy()
-    held.noted, held.waited = result.noted.copy(), result.waited.copy()
+    held.noted, held.waited, held.hook_run = result.noted.copy(), result.waited.copy(), result.hook_run.copy()
     held.walked = None if result.walked is None else result.walked.copy()
     held.second = None if result.second is None else result.second.copy()
     return held

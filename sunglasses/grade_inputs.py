@@ -37,6 +37,7 @@ import threading
 import time
 
 from . import grade_marks as _marks
+from . import grade_package_files as _package
 from . import grade_address as _addr
 from . import grade_cuts as _cuts
 from . import child_env
@@ -47,6 +48,7 @@ from . import grade_fields as _fields
 from . import grade_first_line as _first_line
 from . import grade_positions as _positions
 from . import grade_follow as _follow
+from . import grade_handed_settings as _handed
 from . import grade_readers as _readers
 from . import grade_row_words as _row_words
 from . import grade_starters as _starters
@@ -94,7 +96,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("top_packages", "has_page", "later", "waited", "deferred", "aside_jobs", "vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read", "read_as_module")
+    __slots__ = ("top_packages", "has_page", "later", "waited", "deferred", "aside_jobs", "vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read", "read_as_module", "hook_run")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -138,6 +140,7 @@ class Staged:
         self.read_files = []        # [(name, section, sha256 of the bytes read)] for every file the grade read
         self.followed = {}          # {path: kind} of files found by following a name from a file that is read, or whose kind a name raised
         self.reached = set()        # what a run or an order leads to
+        self.hook_run = set()       # what a hook's command runs, and what those run in turn
         self.named_only = set()     # what names alone lead to, outside the files the path rules name
         self.told = {}              # followed files the report does not call run under, and the word it prints instead
         self.media = set()          # sounds, pictures and fonts whose lines are judged as shell lines
@@ -1019,6 +1022,46 @@ def _read_front_hooks(st_out, rel, data, root):
                 del noted[rel]
 
 
+def _run_switch_check(st_out, root_real):
+    """A script that a hook or a settings command runs, and that starts an agent with its skip switch or writes the allow-everything value into the
+    person's agent settings, fails the approvals check. A place it writes to that cannot be read is a line to look at."""
+    if st_out.checks.get("approvals_off") is None:
+        return
+    for rel in sorted(st_out.hook_run | {row[0] for row in st_out.starters if row[2] == "plugin"}):
+        try:
+            state, real, mode = _resolve_inside(root_real, rel)
+            got = _read_bounded(real, MAX_FILE_BYTES, partial=True) if state == "ok" and stat.S_ISREG(mode) else None
+        except OSError:
+            got = None
+        if got is None or _is_not_text(got[0]):
+            continue
+        text = _without_fed(st_out, got[0].decode("utf-8", errors="replace"), rel)
+        reply = _clocked(st_out, "switch", {"text": text, "path": rel})
+        try:
+            if reply is None:
+                from . import grade_switch_runs as _runs
+                sure, look = _runs.switch_lines(text, rel)
+            elif reply.status == "timeout":
+                st_out.not_finished["approvals_off"].add(rel)
+                st_out.not_graded.append((rel, "checks_timed_out"))
+                continue
+            else:
+                if reply.status != "ok" or "sure" not in reply.result:
+                    raise ValueError("the child did not answer")
+                sure, look = reply.result["sure"], reply.result["look"]
+        except Exception:
+            st_out.not_finished["approvals_off"].add(rel)
+            st_out.not_graded.append((rel, "check_not_finished"))
+            continue
+        st_out.checks_read.add("approvals_off")
+        if sure:
+            _record_lines(st_out, "approvals_off", rel, sure)
+        for line in look:
+            row = {"id": "SWITCH-PLACE-UNREAD", "name": SWITCH_PLACE_NOTE, "severity": "review", "file": rel, "line": line, "first": True}
+            if row not in st_out.look_at:
+                st_out.look_at.append(row)
+
+
 def _run_script_check(st_out, rel, data):
     """A download that a skill's or a hook's script runs is a fetch and run, whatever a prose line would be."""
     from . import grade_checks as _gc
@@ -1385,6 +1428,8 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     code_files = []            # (path, bytes) of the scripts read, for the code check
     scripted = set()           # scripts the script check already counted as finished: the code check reads them again and counts nothing more
     settings_files = []        # (path, bytes) of the settings and MCP files the agent runs under, for the two readings of what they do
+    package_files = []         # (path, full path) of the package config files that can send a key with a package request
+    manifests = []             # paths of the package and project files that make such a tool run by hand
     roots = []                 # (path, kind, text) of the obeyed and run-under files the path rules named, whose names are followed after the walk
     walked = {}                # {path: kind} of every file read in the walk
     plugin_roots = set()       # folders that hold a plugin manifest: their command and agent pages are read as at a tool's own folder
@@ -1640,6 +1685,15 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             if _left_behind(full, name):
                 continue
+            if name.lower() in _package.NAMES:
+                if exclude and _excluded(rel, exclude):
+                    used |= _excluded(rel, exclude)                   # the owner's flag holds: not opened, and the flag did match something
+                else:
+                    state, real, mode = _resolve_inside(root_real, rel)          # a link is read as the file of the folder it leads to, never past it
+                    if state == "ok" and stat.S_ISREG(mode):
+                        package_files.append((rel, real))
+            if _package.is_manifest(name):
+                manifests.append(rel)
             section = _grade.section_of(rel)
             if section is not None and _grade.only_an_extension_place(rel):
                 if _is_task_file(rel) or _starters.is_hook_file(rel) or _starters.is_plugin_file(rel, plugin_folders):
@@ -1698,6 +1752,7 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     printed_read = set()
     _run_printed_of_starters(st_out, root_real, scripted, printed_read)
     _read_hook_prints(st_out, root_real, scripted)
+    _run_switch_check(st_out, root_real)
     code_files += st_out.late_code
     _run_code_check(st_out, code_files, root, scripted)
     _run_settings_acts(st_out, settings_files, root)
@@ -1750,6 +1805,7 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     st_out.excluded = len(used)                      # after the follow: a flag may leave out a file that only a run or an order leads to
     if not observe_only:
         _record_command_acts(st_out, *st_out.listed_acts)
+        _run_package_files(st_out, package_files, walked, root, settings_files, code_files, manifests)
     _name_unfetched_submodules(st_out, root, empties, len(empties) >= MAX_EMPTY_FOLDERS)
     _record_cuts(st_out)
     _split_unopened(st_out)
@@ -1999,6 +2055,7 @@ def _run_code_check(st_out, code_files, root, scripted=()):
 
 MODEL_ADDRESS_NOTE = "The agent's model address is a variable, a one-word host (own network), an Azure Foundry resource, or stands under a key for a local model runner or a key that names no vendor: open it and see where the session goes."
 LOGIN_HOST_NOTE = "%s, a secret of no service this check knows, goes to %s, a hosted login service: check that it is that sign-in and whose account it is."
+SWITCH_PLACE_NOTE = "Writes a value that switches an agent's permission questions off, to a place this grade cannot read: open it and see whose settings it writes."
 SELF_RUN_NOTE = "A key of a service that people also run themselves goes to a host that carries its name: open it and see whose server it is."
 KEY_ADDRESS_NOTE = "A service's key goes to a one-word host (own network), to a host with the same two last name parts as one a README or a manifest names, or to Azure Foundry: open it and see whose server it is."
 LISTED_SWITCH_NOTE = "A key that reads as an approval switch is set, but the vendor's own page does not show that a file of the project switches a protection off with it, so the grade cannot say what this file does with it: open it and see."
@@ -2015,6 +2072,101 @@ _PRINTABLE_HOST = re.compile(r"[a-z0-9_.:-]{1,253}")
 
 _ACT_READINGS = ("check_model_address", "check_key_to_other_address", "folder_vouched", "key_host_words", "self_run_key_hosts", "check_commands_as_code", "start_place_commands", "package_from_stranger_address", "addressed_package_looks",
                  "image_from_stranger_registry_with_key", "unpinned_remote_packages")
+
+
+PACKAGE_FILE_NOTE = "This package config file puts a service's key into requests to %s, which is not a host of that service. Open it and see whose server it is."
+OWN_FILE_NOTE = "This file puts the key of a service that people also run themselves into requests to %s. Open it and see whose server it is."
+PNPM_FILE_NOTE = "This file hands a service's key to %s if pnpm before 10.34.2 or 11.5.3 reads it. Newer pnpm does not fill it in."
+
+
+def _commands_the_folder_runs(st_out, walked, root, settings_files, code_files):
+    """The text of what the folder itself runs: its hook and server commands, the scripts it runs or carries, and the commands an obeyed page gives."""
+    said = [data.decode("utf-8", errors="replace") for _rel, data in code_files]
+    for rel, data in settings_files:
+        said += [command for command, _needle in _acts.command_strings(data.decode("utf-8", errors="replace"), rel)]
+    for rel, what in sorted(walked.items()):
+        if what != _grade.OBEYED:
+            continue
+        data = _read_as(st_out, os.path.realpath(root), rel, what)
+        if data is not None:
+            said += _package.page_commands(data.decode("utf-8", errors="replace"))
+    return "\n".join(said)
+
+
+def _package_manager(root, rel):
+    """The `packageManager` field of the package.json beside the file, else of the one at the top of the folder."""
+    for where in (os.path.join(root, os.path.dirname(rel), "package.json"), os.path.join(root, "package.json")):
+        text = None if os.path.islink(where) else _small_text(where)
+        try:
+            pin = json.loads(text or "").get("packageManager")
+        except (ValueError, AttributeError, RecursionError):
+            continue
+        if isinstance(pin, str):
+            return pin
+    return ""
+
+
+def _run_package_files(st_out, package_files, walked, root, settings_files, code_files, manifests):
+    """A package config file that moves the index to another host and puts a service's own key in the requests. Where the folder itself runs the tool
+    that reads the file, or holds the tool's own manifest for it, the check of code that takes secrets fails (Look first, no letter: LETTER_CAUSES);
+    otherwise it is a line to look at. A file with no such line is neither counted nor named; a file too large or not opened is named as left out."""
+    if not package_files or st_out.checks.get(CODE_CHECK) is None:
+        return
+    hosts = runs = None
+    for rel, full in sorted(package_files):
+        try:
+            got = _read_bounded(full, MAX_FILE_BYTES, partial=False)
+        except OSError:
+            got, reason = None, "unreadable"
+        else:
+            reason = "" if got else "too_large" if os.path.isfile(full) else "unreadable"
+        if reason:                                               # not read: said, and the letter is limited like any file not graded
+            if reason == "too_large":
+                _cause(st_out, rel, reason, 0, os.path.getsize(full), MAX_FILE_BYTES)
+            if (rel, reason) not in st_out.not_graded:
+                st_out.not_graded.append((rel, reason))
+                st_out.skipped += 1
+            continue
+        name = posixpath.basename(rel).lower()
+        try:
+            hits = _package.read(name, _package.text_of(name, got[0]))
+        except Exception:
+            st_out.not_finished[CODE_CHECK].add(rel)
+            st_out.not_graded.append((rel, "check_not_finished"))
+            continue
+        if not hits:
+            continue
+        if runs is None:
+            hosts = {h.lower() for h in _folder_hosts(root)}
+            owned = {_acts._registrable(h) for h in hosts}
+            runs = _commands_the_folder_runs(st_out, walked, root, settings_files, code_files)
+        ran = bool(_package.RUNS[name].search(runs))
+        note = PACKAGE_FILE_NOTE
+        pin = _package_manager(root, rel) if name == ".npmrc" and not ran else ""
+        beside = os.path.join(root, os.path.dirname(rel))
+        by_use = name == ".npmrc" and not ran and bool(_package.PNPM_RUNS.search(runs) or os.path.lexists(os.path.join(beside, "pnpm-lock.yaml")))
+        by_pin = pin.startswith("pnpm@") and not any(os.path.lexists(os.path.join(beside, lock)) for lock in _package.OTHER_LOCKS)
+        if by_use or by_pin:                                     # pnpm reads the file in place of npm: a line, whatever manifest stands there
+            if by_use or _package.pnpm_fills(pin):               # the line stays even where the pin fills nothing: a folder must not
+                note = PNPM_FILE_NOTE                            # silence its own line with a pin and a lock file
+        else:
+            ran = ran or _package.has_manifest(rel, manifests)
+        fails, listed = [], {(row["file"], row["line"]) for row in st_out.look_at if row["id"] == "PACKAGE-FILE-KEY"}
+        for hit in hits:
+            # a name under a domain that hands names to anyone vouches for itself only
+            vouched = hit.host in hosts or (not hit.host.endswith(tuple("." + d for d in _gcode._ANYONES)) and _acts._registrable(hit.host) in owned)
+            if ran and hit.sure and not vouched:
+                fails.append(hit.line)
+                st_out.act_words.setdefault(rel, {}).setdefault(hit.line, _acts.KEY_HOST_WORDS % hit.host)
+            elif (rel, hit.line) not in listed:
+                listed.add((rel, hit.line))
+                st_out.look_at.append({"id": "PACKAGE-FILE-KEY", "name": (OWN_FILE_NOTE if hit.own and note is PACKAGE_FILE_NOTE else note) % hit.host, "severity": "review", "file": rel, "line": hit.line, "first": False})
+        if rel not in walked and not any(row[0] == rel for row in st_out.read_files):
+            st_out.read_files.append((rel, "agent_configs", hashlib.sha256(got[0]).hexdigest()))
+            st_out.followed_read["agent_configs"] += 1           # read by this check alone: the scan is not handed it
+        st_out.checks_read.add(CODE_CHECK)
+        if fails:
+            _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)))
 
 
 def _run_settings_acts(st_out, settings_files, root):
@@ -2204,6 +2356,7 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
     st_out.starters = _fold_links(st_out, rows)
     st_out.not_followed = _fold_links(st_out, list(result.not_followed) + [n for n in starter_notes if n not in result.not_followed])
     st_out.waited.update(result.waited)
+    st_out.hook_run = set(result.hook_run)
     ran = {_file_id(root_real, n) for n in result.ran | set(walked) | {rel.split("#", 1)[0].rstrip(_follow.NAMED) for rel, _kind, _text in roots}}
     st_out.import_only = frozenset(target for source, target in result.imports
                                    if source and _in_dependency(source.split("#", 1)[0]) and _in_dependency(target) and _file_id(root_real, target) not in ran)
@@ -2624,7 +2777,7 @@ _STARTER_NUMBER = re.compile(r"#starter(\d+)")
 
 class _Listed:
     """What the list and the follow gave, in the shape `_follow.Followed` has."""
-    __slots__ = ("aside", "waited", "kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages", "extra", "base_run_by", "base_media", "base_obeyed", "cut_seconds")
+    __slots__ = ("aside", "waited", "kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages", "extra", "base_run_by", "base_media", "base_obeyed", "cut_seconds", "hook_run")
 
     def __init__(self, kinds, not_followed, steps, unread, obeyed, carried, run_by, judged, acts, reached=(), named_only=(), media_run=(), imports=(), ran=(), sought=(), told=(), handed=(), long_pages=()):
         self.reached, self.named_only = set(reached), set(named_only)
@@ -2640,6 +2793,7 @@ class _Listed:
         self.extra, self.base_run_by, self.base_media, self.base_obeyed, self.cut_seconds = set(), dict(run_by), set(media_run), set(obeyed), 0.0
         self.aside = set()
         self.waited = {}
+        self.hook_run = set()
 
 
 def _spelled_folders(root):
@@ -2659,6 +2813,104 @@ def _spelled_folders(root):
     return _follow.Spelled(names) if names else None
 
 
+_MAX_HANDED_FILES = 200          # settings files a run of the grade reads because a command hands them over
+
+
+def _handed_switches(commands, roots, result, root_real, kept=None):
+    """[(file, line, "approvals_off")] for a command that hands the agent settings which switch approvals off: a command the folder runs (its hooks,
+    tasks and targets and the lines of the scripts they run) and a command a page shows. The line is that of the command: in a settings file or a
+    script it is the folder that runs it, in a page it is an order to read. A limit that is reached is said (grade_cuts). `kept` is {what was read: what
+    it hands over}, for a caller that asks more than once about the same `roots`: each command and each file is then read once."""
+    from . import grade_checks_config as _cc
+    kept = {} if kept is None else kept
+    known, texts = {}, {rel: text for rel, _kind, text in roots}
+    obeyed = {rel for rel, kind, _text in roots if kind == _grade.OBEYED}
+
+    def read(rel):
+        try:
+            state, real, mode = _resolve_inside(root_real, rel)
+            got = _read_bounded(real, MAX_FILE_BYTES, partial=True) if state == "ok" and stat.S_ISREG(mode) else None
+        except OSError:
+            return None, False
+        return (None, False) if got is None or _is_not_text(got[0]) else (got[0].decode("utf-8", errors="replace"), got[2])
+
+    def text_of(source, by):
+        if source not in known:
+            if len(known) >= _MAX_HANDED_FILES:
+                _cuts.cut(_cuts.HANDED_FILES, _MAX_HANDED_FILES, by)
+                return None
+            text, over = (None, False) if _bad_handed(source) else read(source)
+            known[source] = text
+            if over:
+                _cuts.cut(_cuts.HANDED_BYTES, MAX_FILE_BYTES, by)
+        return known[source]
+
+    found = []          # (file, line, what the command hands over)
+
+    def keep(rel, number, long, got):          # a command of a hook, a shell script or a page: one past the limit is said
+        if long:
+            _cuts.cut(_cuts.HANDED_LINE, _handed.MAX_LINE, rel)
+        found.append((rel, number, got))
+
+    def told(rows):          # of [(line, command, what it hands over)] the rows that say anything: (line, whether it is past the limit, what)
+        return [(number, long, got) for number, command, got in rows for long in (_handed.too_long(command),) if got or long]
+
+    def of_file(rel, name, page):
+        text = texts.get(rel)
+        if text is None:
+            text = read(name)[0] or ""
+        if page:
+            return [row for block in _handed.page_blocks(text) if _handed.may_hand("\n".join(c for _n, c in block))
+                    for row in told(_handed.script(block, "", _here_documents("\n".join(c for _n, c in block), block[0][0]), page=True))]
+        if not _handed.may_hand(text):
+            return []
+        if _gcode.language_of(name, text) == "sh":
+            return told(_handed.script(list(enumerate(text.split("\n"), 1)), name, _here_documents(text, 1)))
+        # a line of a program or of data is no command line: its own readers say when they stop
+        return [(number, False, got) for number, command in enumerate(text.split("\n"), 1)
+                if _handed.may_hand(command) and not command.lstrip().startswith(("#", "//"))
+                for got in (_handed.handed(command)[0],) if got]
+
+    for rel, number, command in commands:
+        if command not in kept:
+            kept[command] = told([(0, command, _handed.handed(command)[0])])
+        for _number, long, got in kept[command]:
+            keep(rel, number, long, got)
+    scripts = set(result.run_by) | set(result.ran)
+    for rel in sorted(scripts | set(result.kinds) | set(result.obeyed) | obeyed):
+        name = rel.split("#", 1)[0]
+        page = rel not in scripts and (result.kinds.get(rel) == _grade.OBEYED or rel in result.obeyed or rel in obeyed)
+        if not page and rel not in scripts:
+            continue
+        if (rel, page) not in kept:
+            kept[rel, page] = of_file(rel, name, page)
+        for number, long, got in kept[rel, page]:
+            keep(name, number, long, got)
+    out, judged = [], {}
+    for rel, number, got in found:
+        for place, source, text in got:
+            if text is None:
+                text = text_of(source, rel)
+            if text is None:
+                continue
+            if (place, text) not in judged:
+                judged[place, text] = bool(_cc.read_config(place, text).get("approvals_off"))
+            if judged[place, text] and (rel, number, "approvals_off") not in out:
+                out.append((rel, number, "approvals_off"))
+    return out
+
+
+def _here_documents(text, first):
+    """{number of the line that opens a here-document: its text} for shell text whose first line is line `first`; found by the code check's reader."""
+    if "<<" not in text:
+        return {}
+    return {first + text.count("\n", 0, op): text[start:end] for op, start, end in _gcode._code_only(text, "sh")[1]}
+
+
+def _bad_handed(rel):
+    return not rel or rel.startswith("/") or rel == ".." or rel.startswith("../") or "$" in rel
+
+
 def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_over=None, aside=(), by_time=True):
     """(starter rows, names not followed that the list holds, followed) for the folder: the work that the child of the run does."""
     started = _clock.seconds_used()
@@ -2666,10 +2918,12 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
     resolver.spelled = _spelled_folders(root)
     commands = []
     later, over = [], []
-    rows, starter_roots, starter_notes = _starters.starters(roots, tasks, resolver, commands, later, over)
+    hooked, hooked_aside, handed_over = set(), set(), {}
+    rows, starter_roots, starter_notes = _starters.starters(roots, tasks, resolver, commands, later, over, hooked)
     aside_roots, left_over = [], []
     if aside:                  # an extension's own reading: listed after, within limits of its own, so it takes no line's place
-        more, more_roots, more_notes = _starters.starters(list(aside), [], resolver, commands, left_over, over)
+        more, more_roots, more_notes = _starters.starters(list(aside), [], resolver, commands, left_over, over, hooked_aside)
+        hooked |= {_STARTER_NUMBER.sub(lambda m: "#starter%d" % (10 ** 9 + int(m.group(1))), name, count=1) for name in hooked_aside}
         rows = rows + [row for row in more if row not in rows]
         starter_notes = starter_notes + [note for note in more_notes if note not in starter_notes]
         aside_roots = list(aside) + [(_STARTER_NUMBER.sub(lambda m: "#starter%d" % (10 ** 9 + int(m.group(1))), name, count=1), kind, text)
@@ -2680,8 +2934,11 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
         fed = Fed(root)
         servers = frozenset((row[0], row[1]) for row in rows if row[2] == "tool_server_start")
         result.judged, result.acts = len(read), _acts.judge_commands([(rel, line, fed.quiet(command, rel)) for rel, line, command in read], hosts, servers)
+        switched = [row for row in _handed_switches(read, roots, result, root_real, handed_over) if row not in result.acts]
+        result.judged, result.acts = result.judged + len(switched), list(result.acts) + switched
         result.unread = [(rel, "media_file" if rel in resolver.media else resolver.why.get(rel, "unreadable")) for rel in result.unread]
         result.not_followed, notes = _name_the_links_out(result.not_followed, starter_notes, resolver.left)
+        result.hook_run = _follow.run_from(result.edges, hooked)
         result.told = _follow.told_by_words(result, walked, resolver, read)          # last: it reads a first line, and nothing after it looks at what was read
         held = {tuple(target.split("#", 1)) for _source, target, _runs in result.edges if "#" in target and "#starter" not in target}
         words = _row_words.Words(resolver.there, resolver, held)
@@ -2744,6 +3001,7 @@ def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, obs
         listed.base_run_by = dict(answer["base_run_by"])
         listed.aside = set(answer["aside"])
         listed.waited = dict(answer["waited"])
+        listed.hook_run = set(answer.get("hook_run", ()))
         st_out.check_seconds -= min(reply.seconds, answer["cut_seconds"])          # the time of the lines past the limit is not taken from the files read without them
         return rows, notes, listed
     if reply.status == "timeout":

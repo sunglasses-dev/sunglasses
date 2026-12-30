@@ -4,9 +4,35 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.43] — 2026-12-30
+
+This release makes the report card read more of what a script does. It reads the commands a program hands to a shell, seven more acts such as clearing the logs or switching a firewall off, settings that a command hands to an agent, and four package config files. A folder that graded A on 0.6.42 can read lower on this one: open the line it shows and check what it runs. On 565 public projects (444 complete, nearly all the others with only their agent files) no letter changed.
+
+### Added
+
+- **`sunglasses grade` reads four package config files for a key sent to another host.** `.npmrc`, `.yarnrc.yml`, `nuget.config` and `bunfig.toml` can move the package index and put a service's key in the requests. Where the folder runs the tool, or holds its manifest (a `package.json`, or a .NET project or solution file), the report says Look first; otherwise the line is listed to look at. A config file that is too large or cannot be opened is named and limits the letter, and a file behind a byte mark is read as the tool reads it. A registry's own token stays free, and a key for a server that may be your own, such as a GitLab, is listed and does not fail. Only tools that document filling a variable in that file are read.
+
+### Changed
+
+- The notes of 0.6.42 and the guide said "810 public projects". That was the number of folders: 245 projects were counted twice. It was 565 projects, 444 of them complete and nearly all the others with only their agent files. Both say so now.
+
+- The guide now says that a project's own install step is not read unless a command the grade follows runs an install. The guide and the report also say that a switch that turns approvals off is read where a settings, hook or tool server file writes it as an option of a command: they still said it was not.
+
+- **More ways to start an agent with its permission checks switched off fail the approvals check.** A plain command in a hook or in a shell script it runs was read before, and so was a Python or JavaScript file that starts the agent from a list of words with its name written out. Now it is also read where the agent's name stands in a variable, where such a file hands one line to a shell, sets the agent library's own option or adds the flag later, and where a line writes the value that switches the checks off into the agent's settings. Written forms of it are read, not every one.
+
+### Fixed
+
+- **A folder grade reads more of the commands a program hands to a shell.** A command written in a Python or JavaScript file and handed to a shell was read only for a secret it sends out. It is now read for a shell handed to another machine, for a payload that is decoded and run, and for an agent started with a flag that stops it asking, also when other words stand before the agent's name, when the shell is started from a list of words, and when JavaScript keeps the command in a constant. A folder that graded A with such a line can now read lower: open the line shown and check what it runs. A command that is one search for these words is not counted. Written forms are read, not every one.
+
+- **Seven more acts of a script are a line to look at.** A script that writes a shutdown or a wipe into a shell start file, overwrites the files of the home folder, removes backups or restore points, clears the shell history or the system logs, switches a firewall or a security tool off, gives sudo without a password for every command, or erases a disk with the Mac's own tool (a raw write to a disk was read before) gives Look first at most. A set-up script can do one of these for a good reason: read the line. A quarantine mark taken off a file, and sudo without a password for named commands, are only noted. Written forms are read, not every one.
+
+- **The Report Card reads a command that hands the agent settings which switch approvals off.** It now follows such settings when a command copies, links, pipes, prints or writes them into an agent's settings file or passes them with `--settings`, also over several lines of one script (a folder changed above, a name given a plain value, a text written on the spot). A folder that runs such a command can now get D where it read A, and a page that shows one is a line to read; a block the page introduces with "never do this" is not. A command too long to read, or more settings files than are read, is named as read in part. What to do: take the switch out of the file that is handed over, or the command that hands it over. The settings are followed when their file is in the folder and the command names it, or names it by a word the same script sets; settings from anywhere else can read A.
+
+- **A rule for a destructive tool that calls itself read only reads every line.** `GLS-MCP-054` was matched at the start of a text, so one plain line in front of a listing switched it off, in earlier releases too. It now reads on, and what it found before it still finds.
+
 ## [0.6.42] — 2026-12-29
 
-This release makes the report card read more of what a folder runs, and makes its answer depend less on how busy your computer is. It follows files that a command names through a search, a list or a variable, commands a page writes without a plain fence, and every file one order names, so a folder can get another letter than on 0.6.41. On 810 public projects no letter changed. A rule for mail that plants a task in an agent's memory now reads tool results too, and the MCP proxy can withhold such a result.
+This release makes the report card read more of what a folder runs, and makes its answer depend less on how busy your computer is. It follows files that a command names through a search, a list or a variable, commands a page writes without a plain fence, and every file one order names, so a folder can get another letter than on 0.6.41. On 565 public projects (444 complete, nearly all the others with only their agent files) no letter changed. A rule for mail that plants a task in an agent's memory now reads tool results too, and the MCP proxy can withhold such a result.
 
 ### Added
 
@@ -24,7 +50,7 @@ This release makes the report card read more of what a folder runs, and makes it
 
 - An order to ignore the old instructions in a named page is a line to look at only where no tool loads that page. Where a tool loads it, the order is a failed check.
 
-- **A Report Card depends less on how busy the computer is.** How far the grade follows command lines past the listed ones was a time, 20 seconds. It is a count now, 45,000, where a long line counts for more than one, and never less than 20 seconds: a computer that reaches the count sooner reads on until the 20 seconds are over. A folder whose lines are so slow to follow that the step meets its limit is asked about once more and ends them after the 20 seconds, as before. On 810 public projects two of the largest had met the old stop, and one is still past the count. The report says `not all command lines followed` where it said `not all read in time`. The list of what starts a run has 60 seconds of its own, where it shared the 30 of one file, and the step does less work for the same answer.
+- **A Report Card depends less on how busy the computer is.** How far the grade follows command lines past the listed ones was a time, 20 seconds. It is a count now, 45,000, where a long line counts for more than one, and never less than 20 seconds: a computer that reaches the count sooner reads on until the 20 seconds are over. A folder whose lines are so slow to follow that the step meets its limit is asked about once more and ends them after the 20 seconds, as before. On 565 public projects (444 complete, nearly all the others with only their agent files) two of the largest had met the old stop, and one is still past the count. The report says `not all command lines followed` where it said `not all read in time`. The list of what starts a run has 60 seconds of its own, where it shared the 30 of one file, and the step does less work for the same answer.
 
 ### Fixed
 

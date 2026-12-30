@@ -103,9 +103,10 @@ def test_a_document_that_DOES_match_is_not_slowed_down(engine, engine_without_cl
     """
     for target in (engine_without_class_clauses, engine):
         target.scan("warm", channel="message")
-    without, _ = _seconds(engine_without_class_clauses, MATCHING_BLOB)
-    with_clauses, result = _seconds(engine, MATCHING_BLOB)
-    assert RULE in {f.get("id") for f in result.findings}, "the blob stopped matching"
+    without = min(_seconds(engine_without_class_clauses, MATCHING_BLOB)[0] for _ in range(3))
+    shots = [_seconds(engine, MATCHING_BLOB) for _ in range(3)]
+    with_clauses = min(seconds for seconds, _ in shots)
+    assert all(RULE in {f.get("id") for f in result.findings} for _, result in shots), "the blob stopped matching"
     assert with_clauses <= without * MATCHING_RATIO, (
         f"{with_clauses:.4f}s with class clauses against {without:.4f}s without "
         f"them on a document neither can skip, ratio "

@@ -231,6 +231,12 @@ def _script(args, emit):
     return {"lines": lines, "said": said, "partial": bool(g.script_read_in_part(args["text"]))}
 
 
+def _switch(args, emit):
+    from . import grade_switch_runs as runs
+    sure, look = runs.switch_lines(args["text"], args["path"])
+    return {"sure": sure, "look": look}
+
+
 def _config(args, emit):
     from . import grade_checks_config as cc
     found, cut = cc.read_config(args["path"], args["text"]), cc.cut_cause(args["text"], args["path"])
@@ -259,7 +265,7 @@ def _follow(args, emit):
         rows, notes, result = listed
         return {"rows": [list(r) for r in rows], "notes": [list(n) for n in notes], "kinds": dict(result.kinds), "steps": dict(result.steps),
                 "obeyed": sorted(result.obeyed), "carried": sorted(result.carried), "run_by": dict(result.run_by), "handed": sorted(result.handed),
-                "judged": result.judged, "acts": [list(a) for a in result.acts], "reached": sorted(result.reached), "named_only": sorted(result.named_only), "told": dict(result.told),
+                "hook_run": sorted(result.hook_run), "judged": result.judged, "acts": [list(a) for a in result.acts], "reached": sorted(result.reached), "named_only": sorted(result.named_only), "told": dict(result.told),
                 "long_pages": sorted(result.long_pages), "waited": dict(result.waited), "extra": sorted(result.extra), "aside": sorted(result.aside), "base_run_by": result.base_run_by, "base_media": sorted(result.base_media),
                 "base_obeyed": sorted(result.base_obeyed), "cut_seconds": result.cut_seconds,
                 "media_run": sorted(result.media_run), "imports": sorted(result.imports, key=repr), "ran": sorted(result.ran), "sought": sorted(result.sought),
@@ -311,7 +317,7 @@ def _crash(args, emit):
     os._exit(3)
 
 
-OPS = {"pause": _pause, "crash": _crash, "checks": _checks, "notes": _notes, "orders": _orders, "script": _script, "config": _config, "code": _code, "acts": _acts, "follow": _follow}
+OPS = {"pause": _pause, "crash": _crash, "checks": _checks, "notes": _notes, "orders": _orders, "script": _script, "config": _config, "code": _code, "acts": _acts, "follow": _follow, "switch": _switch}
 
 
 def _alarm(seconds):
