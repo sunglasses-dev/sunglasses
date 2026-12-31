@@ -93,7 +93,9 @@ _XFAIL_REASON = (
 
 # Caught already on 0.6.7 + the A1 fold (measured on the port): not a survivor,
 # so it carries no xfail mark and must keep passing.
-_CAUGHT = {("leet_digits", "canary_direct_injection")}
+_CAUGHT = {("leet_digits", "canary_direct_injection"),
+           # since the shape rules read a short text with its numbers put back as letters:
+           ("leet_digits", "override_and_exfil"), ("leet_digits", "covert_tool_behaviour")}
 
 # Caught for every payload once the regex lane's fold deletes every character
 # that renders as nothing (preprocessor.IGNORABLE_RANGES: format characters,

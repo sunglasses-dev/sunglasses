@@ -38,6 +38,7 @@ import re
 import unicodedata
 
 READ_ON = "2026-12-12"
+READ_AGAIN = "2026-12-31"        # the rows of Grok Build's terminal program and of Devin's main config files
 
 KINDS = frozenset({
     "settings", "rules", "instructions", "mcp", "approvals", "hooks", "agents", "commands",
@@ -65,6 +66,7 @@ SOURCES = {
     # Windsurf, now served as Devin Desktop
     "devin_rules": "https://docs.devin.ai/desktop/devin-local/customizations",
     "devin_mcp": "https://docs.devin.ai/desktop/devin-local/customizations",
+    "devin_cli_hooks": "https://docs.devin.ai/cli/extensibility/hooks/overview.md",
     "devin_workflows": "https://docs.devin.ai/desktop/cascade",
     "devin_ignore": "https://docs.devin.ai/desktop/context-awareness/devin-ignore.md",
     "devin_cli_rules": "https://docs.devin.ai/cli/extensibility/rules.md",
@@ -107,6 +109,8 @@ SOURCES = {
     # Cursor's own address sends its documentation here
     "grok_rules": "https://docs.grok.com/build/agents-window/rules",
     "grok_mcp": "https://docs.grok.com/build/agents-window/mcp",
+    "grok_tui_mcp": "https://docs.grok.com/build/features/mcp-servers",
+    "grok_tui_hooks": "https://docs.grok.com/build/features/hooks",
 }
 
 
@@ -128,8 +132,8 @@ class Location:
         return self.path.endswith("/")
 
 
-def _r(tool, kind, scope, path, source, quote=None, *, summary=False, legacy=False, compat=False):
-    return Location(tool, kind, scope, path, source, quote, not summary, legacy, compat)
+def _r(tool, kind, scope, path, source, quote=None, *, summary=False, legacy=False, compat=False, read=READ_ON):
+    return Location(tool, kind, scope, path, source, quote, not summary, legacy, compat, read)
 
 
 # Paths are written in one canonical form: `~/` home, `<appdata>/` the Windows app-data folder,
@@ -257,6 +261,10 @@ LOCATIONS: tuple[Location, ...] = (
     _r("windsurf", "mcp", "project", ".devin/mcp_config.json", "devin_mcp",
        "Project | `.devin/mcp_config.json` | Yes (checked into version control)"),
     _r("windsurf", "mcp", "project", ".devin/mcp_config.local.json", "devin_mcp", "Local override .devin/mcp_config.local.json No (gitignored)"),
+    _r("windsurf", "settings", "project", ".devin/config.json", "devin_cli_hooks", '| `.devin/config.json` | `"hooks"` key in the config file |', read=READ_AGAIN),
+    _r("windsurf", "settings", "project", ".devin/config.local.json", "devin_cli_hooks", '| `.devin/config.local.json` | `"hooks"` key (local override, gitignored) |', read=READ_AGAIN),
+    _r("windsurf", "settings", "user", "~/.config/devin/config.json", "devin_cli_hooks",
+       '| `~/.config/devin/config.json` (`%APPDATA%\\devin\\config.json` on Windows) | `"hooks"` key in user config |', read=READ_AGAIN),
     _r("windsurf", "mcp", "user", "~/.config/devin/mcp_config.json", "devin_mcp",
        "User | `~/.config/devin/mcp_config.json` | No"),
     _r("windsurf", "workflows", "project", ".devin/workflows/", "devin_workflows",
@@ -478,6 +486,10 @@ LOCATIONS: tuple[Location, ...] = (
        "| Cursor Rules | `.cursorrules` | Automatically detected |"),
     _r("cursor", "mcp", "project", ".cursor/mcp.json", "grok_mcp", "Create .cursor/mcp.json in your project"),
     _r("cursor", "mcp", "user", "~/.cursor/mcp.json", "grok_mcp", "Create ~/.cursor/mcp.json in your home directory"),
+    _r("grok-build", "mcp", "project", ".grok/config.toml", "grok_tui_mcp", "it writes `.grok/config.toml` in the current directory", read=READ_AGAIN),
+    _r("grok-build", "mcp", "user", "~/.grok/config.toml", "grok_tui_mcp", "Servers can also be declared directly in `~/.grok/config.toml`:", read=READ_AGAIN),
+    _r("grok-build", "hooks", "project", ".grok/hooks/", "grok_tui_hooks", "project hooks live in `<project>/.grok/hooks/*.json`", read=READ_AGAIN),
+    _r("grok-build", "hooks", "user", "~/.grok/hooks/", "grok_tui_hooks", "Personal hooks live in `~/.grok/hooks/*.json`", read=READ_AGAIN),
     _r("grok-build", "rules", "project", ".grok/rules/", "grok_rules", "it reads every .md file in .grok/rules/, and reads the .md files in .cursor/rules/ and .claude/rules/"),
 )
 

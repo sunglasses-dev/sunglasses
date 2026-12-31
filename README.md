@@ -142,7 +142,7 @@ fields; report a mismatch against your installed version.*
 `sunglasses grade .` reads the folder's agent files and gives an A, a D, or no letter with the words Look first. Nothing leaves your machine and no key is needed.
 When a check finds a line that may be dangerous, the report names it for you to read. There is then no letter, and the report says Look first. If the folder already has a D, the D stays and the line is listed under it.
 On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.
-[This page](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/report-card.md) lists what the grade reads and what it does not read.
+[This page](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/report-card.md) lists what the grade reads and what it does not read. For a build job, see [the grade in CI](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/grade-in-ci.md).
 
 ## What the proxy enforces
 
@@ -907,7 +907,7 @@ Both runs print which engine they measured. `--installed` refuses to run when th
 
 Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
-| Metric (v0.6.45) | Value |
+| Metric (v0.6.46) | Value |
 |--------|-------|
 | Precision | 86.1% |
 | Recall | 97.4% (37/38) |

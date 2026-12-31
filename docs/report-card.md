@@ -334,8 +334,12 @@ What starts a run. Sunglasses lists the things that start a run when a folder is
 | Codex | .codex/config.toml | [hooks] written in the config, in any spelling of the table | after a second approval | each hook is reviewed and trusted by the person, after the folder is trusted | learn.chatgpt.com/docs/hooks |
 | Codex | .codex/config.toml | mcp_servers.<name>.command, with its cwd, in any spelling of the table | by itself | once the folder is trusted | learn.chatgpt.com/docs/extend/mcp |
 | Cursor | .cursor/hooks.json | hooks, by event | by itself | (none) | docs.grok.com/build/agents-window/hooks |
+| Grok Build | .grok/config.toml | mcp_servers.<name>.command | by itself | once the folder is trusted | docs.grok.com/build/features/mcp-servers |
+| Grok Build | .grok/hooks/*.json | hooks, by event | by itself | once the folder is trusted | docs.grok.com/build/features/hooks |
 | Windsurf (Devin Local) | .devin/mcp_config.json, .devin/mcp_config.local.json | mcpServers.<name>.command | by itself | (none) | docs.devin.ai/desktop/devin-local/customizations |
 | Windsurf (Devin Local) | .devin/hooks.v1.json | events at the top of the file, or hooks, by event | by itself | (none) | docs.devin.ai/desktop/devin-local/customizations |
+| Windsurf (Devin Local) | .devin/config.json, .devin/config.local.json | hooks, by event | by itself | (none) | docs.devin.ai/cli/extensibility/hooks/overview |
+| Windsurf (Devin Local) | .devin/config.json, .devin/config.local.json | mcpServers.<name>.command (the older place; a newer version moves it to mcp_config.json when it starts) | by itself | (none) | docs.devin.ai/cli/extensibility/mcp/configuration |
 | VS Code | .vscode/tasks.json | a task with runOptions.runOn folderOpen (with options.cwd and the tasks it waits for) | by itself | once the folder is trusted | code.visualstudio.com/docs/debugtest/tasks |
 | VS Code | *.code-workspace | tasks[] with runOptions.runOn folderOpen | by itself | once the folder is trusted | code.visualstudio.com/docs/editing/workspaces/workspaces |
 | Copilot, VS Code | .github/hooks/*.json | command, bash and powershell, with cwd | by itself | once the folder is trusted | code.visualstudio.com/docs/agent-customization/hooks |

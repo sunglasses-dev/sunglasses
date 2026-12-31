@@ -14,7 +14,8 @@ DOCS = pathlib.Path(__file__).resolve().parent.parent / "docs" / "report-card.md
 WORDS = {grade_starters.BY_ITSELF: sources.BY_ITSELF, grade_starters.AFTER_APPROVAL: sources.AFTER_APPROVAL, grade_starters.TOLD_TO_AGENT: sources.TOLD}
 PLACE_TEXT = {                      # a place of the gates -> the words that name it in the list
     "claude_settings": ".claude/settings.json", ".mcp.json": ".mcp.json", ".gemini/settings.json": ".gemini/settings.json", ".codex/hooks.json": ".codex/hooks.json",
-    ".codex/config.toml": ".codex/config.toml", ".cursor/hooks.json": ".cursor/hooks.json", "github_hooks": ".github/hooks", "devin_hooks": ".devin/hooks.v1.json",
+    ".codex/config.toml": ".codex/config.toml", ".cursor/hooks.json": ".cursor/hooks.json", ".grok/config.toml": ".grok/config.toml", "grok_hooks": ".grok/hooks/*.json",
+    ".devin/config.json": ".devin/config.json", ".devin/config.local.json": ".devin/config.local.json", "github_hooks": ".github/hooks", "devin_hooks": ".devin/hooks.v1.json",
     "kiro_hooks": ".kiro/hooks", "opencode_config": "opencode.json", ".roo/mcp.json": ".roo/mcp.json", ".devin/mcp_config.json": ".devin/mcp_config.json",
     ".devin/mcp_config.local.json": ".devin/mcp_config.local.json", ".junie/mcp/mcp.json": ".junie/mcp/mcp.json", ".kiro/settings/mcp.json": ".kiro/settings/mcp.json", ".zed/settings.json": ".zed/settings.json",
 }
