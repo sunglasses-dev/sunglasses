@@ -598,7 +598,7 @@ def _is_network_name(host, stmt_text, consts):
     and only when the command does not say itself where the name leads."""
     if not _ONE_LABEL.match(host) or _SENT_ELSEWHERE.search(stmt_text) or _ADDRESS_CHANGED.search(stmt_text):
         return False
-    named = (consts[n] for n in set(re.findall(r"[A-Za-z_]\w*", stmt_text)) if n in consts)
+    named = (consts[n] for n in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", stmt_text)) if n in consts)
     for texts in ((stmt_text,), named):                                  # the constants only when the statement writes no address
         ends = [bool(_END_OF_NAME.match(t, m.end(1))) for t in texts for m in _URL.finditer(t) if m.group(1).lower() == host]
         if ends:
@@ -1547,7 +1547,7 @@ def _py_download_names(stmts):
             if _PY_FETCH.search(rhs):
                 held.setdefault(name, st)
                 continue
-            for ident in set(re.findall(r"\b([A-Za-z_]\w*)\b", rhs)):
+            for ident in dict.fromkeys(re.findall(r"\b([A-Za-z_]\w*)\b", rhs)):
                 if ident in held and ident != name:
                     held.setdefault(name, held[ident])
                     break
@@ -1618,6 +1618,57 @@ def _fold_ws(text):
 
 
 _ASSIGNED = re.compile(r"^(?:export\s+|const\s+|let\s+|var\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=(?!=)\s*(.*)$", re.S)
+# what is written into a name that holds something already: into one of its places, or by a method that adds to it
+_WRITTEN_INTO = re.compile(r"^([A-Za-z_]\w*)\s*(?:\[[^\[\]]*\]\s*=(?!=)|\.(?:append|extend|insert|update|setdefault|add|set|push|unshift)\s*(?=\()|\.(?!_)[A-Za-z]\w*\s*=(?!=))(.*)$", re.S)
+_ADDED_TO = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\+=\s*(.*)$", re.S)
+# a value put together from parts: added, written into a text, packed into one structure or handed to what writes it out as one
+_PUT_TOGETHER = re.compile(r"\+|\{|\$[^$]*\$|\b(?:str|dumps|stringify|format|join|urlencode|quote|quote_plus|b64encode|encode)\s*\(")
+# a closing mark may be missing: what is open is taken to the end, so that each mark is looked at once
+_A_TEXT = re.compile(r'''(?<!\w)([A-Za-z]{0,2})("""[\s\S]*?(?:"""|\Z)|\'\'\'[\s\S]*?(?:\'\'\'|\Z)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)''')
+
+
+def _without_texts(code):
+    """The code with its plain texts taken out: a name inside one is a word, not the value. A text that a value is written into stays."""
+    return _A_TEXT.sub(lambda m: m.group(0) if "f" in m.group(1).lower() or "$" in m.group(2) else '""', code)
+
+
+# what makes one value of what is handed to it; what is handed to any other call is that call's business
+_PACKS = frozenset("str repr dict list tuple set frozenset bytes bytearray dumps stringify format join urlencode quote quote_plus b64encode encode "
+                   "assign concat __add__ URLSearchParams encodeURIComponent btoa from entries fromEntries values sorted copy deepcopy loads load parse safe_load compress b64decode urlsafe_b64encode standard_b64encode hexlify hex".split())
+# a statement that reads a file, so that the secrets file it names, or holds by name, is in its value and not only spelled
+_READS_A_FILE = re.compile(r"\b(?:open|read\w*|load\w*|dotenv_values)\s*\(|\bcat\b|\$\(|`")
+# a question about the environment answers with a yes or a count, and hands on nothing of it
+_ASKS_ABOUT = re.compile(r"\b(?:len|bool)\s*\((?:[^()]|\([^()]*\))*\)|(?:\"[^\"\n]*\"|'[^'\n]*')\s+(?:not\s+)?in\s+[\w.]+")
+# a name that stands for itself: not the property of another thing, so process.env is not a name env. Three dots spread it
+_OWN_NAME = re.compile(r"\$\{?([A-Za-z_]\w*)\}?|(?:(?<![\w.])|(?<=\.\.\.))([A-Za-z_]\w*)\b")
+_ANY_NAME = re.compile(r"\$\{?([A-Za-z_]\w*)\}?|\b([A-Za-z_]\w*)\b")
+# one setting taken out: by its name in brackets, by get, as a property, or as one numbered piece of a text cut apart.
+# A slice or a whole array is not one setting
+_ONE_OF = re.compile(r"\b([A-Za-z_]\w*)\s*(?:\[[^\[\]:*@]*\]|\.(?:get|getenv|pop)\s*\([^()]*\)|\.(?!(?:get|getenv|pop)\b)[A-Za-z_]\w*(?![\w(]|\s+\()|\.(?:r?split|splitlines|r?partition)\s*\([^()]*\)\s*\[\s*-?\d+\s*\])")
+_ONE_OF_A_READ = re.compile(r"\bdotenv_values\s*\([^()]*\)\s*(?:\[[^\[\]]*\]|\.get\s*\([^()]*\))")
+
+
+def _without_one_settings(code, whole):
+    """The code without what only takes one setting out of a name that holds the whole environment or a secrets file, or asks about it."""
+    code = _ONE_OF_A_READ.sub('""', _ASKS_ABOUT.sub('""', code))
+    return _ONE_OF.sub(lambda m: '""' if m.group(1) in whole else m.group(0), code)
+
+
+def _outside_calls(code):
+    """The code without what is handed to a call that does not make one value of it."""
+    out, open_at, hidden, last = [], [], 0, ""
+    for tok in re.findall(r"\w+|\s+|.", code, re.S):
+        if tok == "(":
+            drops = last not in _PACKS and (last[-1:].isalnum() or last[-1:] in ("_", ")", "]"))
+            open_at.append(drops)
+            hidden += drops
+        if not hidden:
+            out.append(tok)
+        if tok == ")" and open_at:
+            hidden -= open_at.pop()
+        if not tok.isspace():
+            last = tok
+    return "".join(out)
 
 
 # a command line written as one string and handed to a shell by a python or js script; `$` before a template is how zx and bun write it
@@ -2332,6 +2383,18 @@ def _address_hosts(texts):
     return hosts, unread
 
 
+SETTINGS_COMMAND = "command.sh"          # the name a settings or MCP command is read under
+
+
+def _not_plain_writes(found, text, path):
+    """Of a shell file's followed values, a write that runs nothing to a start place is the line reading's: it knows a line that only sets a path.
+    A write that makes the start file load a file of the folder stays. A settings command is one statement and the line reading's: only what it registers."""
+    if path == SETTINGS_COMMAND:
+        return [row for row in found if row[1] != "start_place" or "registered" in row[3]]
+    loads = {line for line, _under in profile_loads(text, path)}
+    return [row for row in found if row[1] != "start_place" or "registered" in row[3] or row[2][1] or row[0] in loads]
+
+
 def _followed_values(found, text, consts, folder_hosts, proxied, tail_has_check):
     """What `grade_flow` saw reach a sink, judged by the rules the line reading has for a host.
     (lines of takes and sends that fail, noted ones), (download lines that fail, {noted line: why}), (hidden decoded runs, plain ones noted),
@@ -2352,6 +2415,11 @@ def _followed_values(found, text, consts, folder_hosts, proxied, tail_has_check)
                 send_fail.add(line)
             elif outside or unread:
                 send_note.add(line)
+        elif sink == "pasted":                        # between the quotes of a program's own text: a line to read, never a fail
+            if tag[0] == "D":
+                carried.add(line)
+            elif any(_is_outside(h) for h in _address_hosts(tag[1])[0]) or _address_hosts(tag[1])[1]:
+                dl_why.setdefault(line, "downloads_and_runs_pasted")
         elif tag[0] == "D":
             (decoded if tag[1] else carried).add(line)
         else:
@@ -2370,16 +2438,25 @@ def _followed_values(found, text, consts, folder_hosts, proxied, tail_has_check)
     return (send_fail, send_note - send_fail), (dl_fail, {k: v for k, v in dl_why.items() if k not in dl_fail}), (decoded, carried - decoded), (planted, placed - planted)
 
 
-def code_linked(files, folder_hosts=()):
-    """What the value reading finds when the Python files {path: text} that import each other are read as one program, so a value handed from one
-    file to another is followed there: {path: (fail lines, noted lines, [(line, act)])}."""
+def code_linked(files, folder_hosts=(), broke=None):
+    """What the value reading finds when the Python or shell files {path: text} that import each other are read as one program, so a value handed from one
+    file to another is followed there: {path: (fail lines, noted lines, [(line, act)])}. A set the reading breaks on gives nothing, and the first
+    file of it is put in `broke`."""
     out = {}
     for text, tree, spans in _flow.linked_programs(files):
-        found = _flow.sinks(text, _SECRET_PLACE, _SAFE_ENV_FILE, _is_start_place, tree, registers=_registers(text))
-        if not found:
+        try:
+            found = _flow.sinks(text, _SECRET_PLACE, _SAFE_ENV_FILE, _is_start_place, tree, sh=spans[0][2].endswith(_flow.SH_ENDINGS),
+                                registers=_registers(text))
+            if spans[0][2].endswith(_flow.SH_ENDINGS):
+                found = _not_plain_writes(found, text, spans[0][2])
+            if not found:
+                continue
+            (send_fail, send_note), (dl_fail, dl_why), (decoded, carried), (planted, placed) = _followed_values(
+                found, text, {}, folder_hosts, bool(_SETS_A_PROXY.search(text)), bool(_VERIFIED.search(text)))
+        except Exception:
+            if broke is not None:
+                broke.append(spans[0][2])
             continue
-        (send_fail, send_note), (dl_fail, dl_why), (decoded, carried), (planted, placed) = _followed_values(
-            found, text, {}, folder_hosts, bool(_SETS_A_PROXY.search(text)), bool(_VERIFIED.search(text)))
         fail = send_fail | dl_fail | decoded | planted
         note = (send_note | set(dl_why) | carried | placed) - fail
         acts = (("takes_and_sends", send_fail | send_note), ("downloads_and_runs", dl_fail | set(dl_why)), ("decodes_and_runs", decoded | carried),
@@ -2390,6 +2467,45 @@ def code_linked(files, folder_hosts=()):
             if named:
                 out[rel] = (here(fail), here(note), named)
     return out
+
+
+# the lines of a loaded file that load a file: with nothing in front, or behind an "is it there" test, which makes the file optional
+_LOADED = r"""(?:source|\.)[ \t]+("(?:[^"\n$]|\$(?!\()|\$\((?:[^()\n]|\([^()\n]*\))*\))*"|[^\s;&|<>"']+)"""
+_LOAD_LINE = re.compile(r"(?m)^([ \t]*)" + _LOADED)
+_TEST = r"(?:\[\[?[ \t][^\]\n]*\]\]?|test[ \t][^;&|\n]*(?<![ \t]))"          # ends on a word: the spaces after it are read once
+_TESTED_LINE = re.compile(r"(?m)^([ \t]*)(?:if[ \t]+" + _TEST + r"[ \t]*;[ \t]*then[ \t]+" + _LOADED + r"[ \t]*;[ \t]*fi\b|"
+                          + _TEST + r"[ \t]*&&[ \t]*" + _LOADED + r")")
+
+
+def profile_loads(text, path, loaded=False):
+    """[(line, path under the script's folder)] of the files of the folder that this script makes a shell start file load: grade_follow opens each.
+    With `loaded` the script is one of those files, and what is given is (must it be there, path) of what it loads itself."""
+    text = _fold_ws(text or "")[:MAX_BYTES]
+    lang = language_of(path, text) or ("sh" if loaded else None)          # what a start file loads is read by the shell, whatever it is called
+    if lang not in ("sh", "js", "py"):
+        return []
+    optional = set()
+    if loaded:          # its own load lines are read as the line that wrote them into the start file was: the same folder, the same names
+        if lang != "sh":
+            return []
+
+        def written(lead, name):
+            return '%secho "source "%s >> ~/.zshrc' % (lead, name)
+
+        def tested(match):
+            optional.add(match.string.count("\n", 0, match.start()) + 1)
+            return written(match.group(1), match.group(2) or match.group(3))
+
+        text = _TESTED_LINE.sub(tested, text)
+        text = _LOAD_LINE.sub(lambda match: written(match.group(1), match.group(2)), text)
+    found = []
+    try:
+        _flow.sinks(text, _SECRET_PLACE, _SAFE_ENV_FILE, _is_start_place, sh=lang == "sh", loads=found)
+    except Exception:          # the code check reads the same text and names the file as not finished
+        found = []
+    if loaded:
+        found = [(line not in optional, under) for line, under in found]
+    return list(dict.fromkeys(found))
 
 
 def _read(text, path, folder_hosts, printed=None, image=False):
@@ -2422,6 +2538,8 @@ def _read_file(text, path, folder_hosts, printed=None, image=False):
 
 def _with_the_calls(got, again):
     """`got` with the download lines that fail only when the calls are written out: nothing else of the second reading is taken."""
+    if again[7].get("value_reading_broke"):
+        got[7]["value_reading_broke"] = True
     extra = set(again[0]) & set(again[4].get("downloads_and_runs", ())) - set(got[0])
     if not extra:
         return got
@@ -2471,19 +2589,79 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
             found.append(("key", tuple(_service_words(key)) if key.upper() not in _GENERIC_KEYS else (), key))
         return found
 
+    behind = set()                       # names held as a key that also carry a whole environment or a secrets file
+    joined = set()                       # of those, the names where the two are put together into one value
+    whole = set()                        # names that hold the whole environment or what a secrets file says, not one setting of it
+
+    def takes(rhs):
+        """(the names in a value that hand something on, the code they stand in, does the value hold a whole environment or a secrets file)"""
+        said = _without_one_settings(rhs, whole) if lang != "sh" else rhs
+        code = _without_texts(said)
+        refs = [a or b for a, b in _OWN_NAME.findall(code)]
+        # the answer of a call that is not known to hand its values on is not the whole of what it was given
+        kept = [a or b for a, b in _OWN_NAME.findall(_outside_calls(code) if lang != "sh" else code)]
+        read = bool(_READS_A_FILE.search(code)) and (
+            any(f[0] == "place" for f in source_of(said)) or any(n in sources and sources[n][0] == "place" for n in refs))
+        return refs, code, bool(env_rx.search(code)) or read or any(n in whole for n in kept)
+
+    def one_value(refs, code):
+        """a key and a whole environment or a secrets file in one value; a value put together from such a value stays one. A secrets file
+        that the value only spells (a path being put together) is not read here, so it must come in by the name that holds it"""
+        def both(names, text):
+            return (any(n in whole for n in names) or bool(env_rx.search(text))) and (
+                any(n in sources and sources[n][0] == "key" for n in names) or any(f[0] == "key" for f in source_of(text)))
+
+        if _PUT_TOGETHER.search(code) or len(refs) == 1:
+            if any(n in joined for n in refs) or both(refs, code):
+                return True
+        outer = _outside_calls(code)        # written side by side: a list, a tuple, a percent format
+        return both([a or b for a, b in _OWN_NAME.findall(outer)], outer)
+
     for _ in range(3):
         for s in stmts:
             m = _ASSIGNED.match(s.text)
             if not m:
+                more = _ADDED_TO.match(s.text)          # what is added to a key afterwards
+                if more and more.group(1) in sources:
+                    name, rhs = more.group(1), more.group(2)
+                    direct = source_of(rhs)
+                    refs = re.findall(r"[A-Za-z_]\w*", rhs)
+                    if sources[name][0] == "key" and any(f[0] != "key" for f in direct + [sources[n] for n in refs if n in sources]):
+                        behind.add(name)
+                        if takes(rhs)[2]:
+                            joined.add(name)
+                more = _WRITTEN_INTO.match(s.text)
+                if more and more.group(1) in sources:   # a key put into one place of a list or a mapping, or the rest put beside the key
+                    name, rhs = more.group(1), more.group(2)
+                    refs, code, all_of_it = takes(rhs)
+                    names_a_key = any(n in sources and sources[n][0] == "key" for n in refs) or any(f[0] == "key" for f in source_of(code))
+                    if (sources[name][0] == "key" and all_of_it) or (name in whole and names_a_key):
+                        whole.add(name)
+                        joined.add(name)
+                        behind.add(name)
                 continue
             name, rhs = m.group(1), m.group(2)
-            found = source_of(rhs)
-            for ident in set(re.findall(r"\$\{?([A-Za-z_]\w*)\}?|\b([A-Za-z_]\w*)\b", rhs)):
+            direct = source_of(rhs)
+            found = list(direct)
+            carried = False
+            # a name seen again in a later round takes only what stands for itself there: process.env is not a name env
+            later = name in sources
+            for ident in dict.fromkeys((_OWN_NAME if later else _ANY_NAME).findall(rhs)):
                 nm = ident[0] or ident[1]
                 if nm in sources and nm != name:
                     found.append(sources[nm])
-            if found and name not in sources:
-                sources[name] = found[0]
+                    carried = carried or nm in behind
+            if found:
+                refs, code, all_of_it = takes(rhs)
+                if all_of_it:
+                    whole.add(name)
+                if one_value(refs, code):
+                    joined.add(name)
+                # what the value says itself comes first; of what its names bring, a key is held and the rest is kept behind it, also when
+                # the rest is put to the name on a later line
+                held = sources.setdefault(name, direct[0] if direct else next((f for f in found if f[0] == "key"), found[0]))
+                if held[0] == "key" and (carried or name in joined or any(f[0] != "key" for f in found)):
+                    behind.add(name)
     # the loop above stores one source per name; the strongest wins (env/place over key)
     fail, note = set(), set()
     reading = None                       # built only for a file with a send that may carry a secret
@@ -2527,7 +2705,7 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
         if sink_rx.search(t):
             direct = source_of(t)
             tainted = list(direct)
-            for ident in set(re.findall(r"\$\{?([A-Za-z_]\w*)\}?|\b([A-Za-z_]\w*)\b", t)):
+            for ident in dict.fromkeys(re.findall(r"\$\{?([A-Za-z_]\w*)\}?|\b([A-Za-z_]\w*)\b", t)):
                 nm = ident[0] or ident[1]
                 if nm in sources:
                     tainted.append(sources[nm])
@@ -2578,13 +2756,21 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
                                     fail.add(line)
                         else:
                             fail.add(line)
+                    if any(n in joined for n in re.findall(r"[A-Za-z_]\w*", t)):
+                        fail.add(line)      # a whole environment or a secrets file put into one value with a key is judged as itself
+                    elif any(n in behind for n in re.findall(r"[A-Za-z_]\w*", t)):      # never quiet: a line to read at the key's own service
+                        theirs = [words for kind, words, *_ in tainted if kind == "key" and words]
+                        if not all(any(_is_service_host(h, words) for words in theirs) for h in outside):
+                            fail.add(line)
+                        elif line not in fail:
+                            note.add(line)
                 elif hosts:
                     pass                                 # loopback, private hosts and names of the same network: not outside
                 elif unresolved:
                     note.add(line)                       # a secret reaches a send whose host the file does not show
         if opened and any(m.group(1) in opened and _is_outside(opened[m.group(1)]) for m in _SENT_OVER.finditer(t)):
-            tainted = source_of(t) + [sources[i] for i in set(re.findall(r"\b([A-Za-z_]\w*)\b", t)) if i in sources]
-            if any(found[0] in ("place", "env") for found in tainted):          # a secrets file or the whole environment fails, whatever carries it
+            tainted = source_of(t) + [sources[i] for i in dict.fromkeys(re.findall(r"\b([A-Za-z_]\w*)\b", t)) if i in sources]
+            if any(found[0] in ("place", "env") for found in tainted) or any(n in behind for n in re.findall(r"[A-Za-z_]\w*", t)):   # a secrets file or the whole environment fails, whatever carries it
                 reading = reading or _names.Reading(text, lang, stmts, lambda part: bool(source_of(part)), _SINK[lang], lambda part: _strip_and_join(part, "js", patterns))
                 if reading.carries(s):
                     fail.add(s.line)
@@ -2699,10 +2885,20 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
             a12["takes_and_sends"].add(line)
             sent_why[line] = "takes_and_sends_unjudged"
     acts, soft = _other_acts(stmts, lang, consts, fh, test_file=lang == "js" and bool(_TEST_FILE.search(path or "")) and not _RUNS_SOMETHING.search(text), image=image)
-    if lang == "py":
-        found = _flow.sinks(text, _SECRET_PLACE, _SAFE_ENV_FILE, _is_start_place, registers=_registers(text))
-        (more_fail, more_note), (more_dl, more_why), (decoded, carried), (planted, placed) = _followed_values(
-            found, text, consts, fh, proxied, tail_has_check)
+    value_reading_broke = False
+    if lang == "py" or lang == "sh" and not line_map:
+        # the value reading stands on top of the line reading: when it breaks, what the lines already say stays and the file is not finished
+        try:
+            found = _flow.sinks(text, _SECRET_PLACE, _SAFE_ENV_FILE, _is_start_place, sh=lang == "sh", registers=_registers(text))
+            values = _followed_values(_not_plain_writes(found, text, path) if lang == "sh" else found, text, consts, fh, proxied, tail_has_check)
+        except Exception:
+            value_reading_broke = True
+            values = (set(), set()), (set(), {}), (set(), set()), (set(), set())
+        (more_fail, more_note), (more_dl, more_why), (decoded, carried), (planted, placed) = values
+        if lang == "sh":          # the line reading reads shell itself: the value reading does not list, on a second line, an act that reading already has
+            more_fail, more_note = set() if sent_fail else more_fail, set() if a12["takes_and_sends"] else more_note
+            more_dl, more_why = set() if dl_fail else more_dl, {} if a12["downloads_and_runs"] else more_why
+            planted -= set(soft.get("plants_itself") or ())          # a statement too long to price stays a line to look at
         fail |= more_fail | more_dl
         note |= more_note | set(more_why)
         a12["takes_and_sends"] |= more_fail | more_note
@@ -2757,10 +2953,12 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
         sent_why = {min(mp({line})): k for line, k in sent_why.items() if line not in sent_fail}
         sent_fail = mp(sent_fail)
     named = {k: sorted(v) for k, v in {**a12, **acts}.items() if v}
+    why = {"downloads_and_runs": {line: k for line, k in dl_why.items() if line not in dl_fail}, "destroys_outside_its_folder": gone_why,
+           "takes_and_sends": {line: sent_why.get(line, "takes_and_sends_open") for line in a12["takes_and_sends"] - sent_fail}}
+    if value_reading_broke:
+        why["value_reading_broke"] = True
     return (sorted(fail), sorted(note - fail), {k: sorted(v) for k, v in acts.items() if v}, {k: sorted(v) for k, v in soft.items() if v}, named, sorted(own_run - fail),
-            sorted(x for x in login if x[0] not in fail),
-            {"downloads_and_runs": {line: k for line, k in dl_why.items() if line not in dl_fail}, "destroys_outside_its_folder": gone_why,
-             "takes_and_sends": {line: sent_why.get(line, "takes_and_sends_open") for line in a12["takes_and_sends"] - sent_fail}})
+            sorted(x for x in login if x[0] not in fail), why)
 
 
 def _harm_of(stmts, lang, text, said):
@@ -2818,6 +3016,11 @@ def approvals_switch_lines(text, path=""):
     else:
         commands = []
     return sorted({line for line, command in commands if _said.approvals_switch(command)})
+
+
+def code_value_reading_broke(text, path="", folder_hosts=(), printed=None, image=False):
+    """Did the value reading of this script raise? Its lines are then those of the line reading alone, and the file was not read to its end."""
+    return bool(_read(text, path, folder_hosts, printed, image)[7].get("value_reading_broke"))
 
 
 def code_takes_secrets_result(text, path="", folder_hosts=(), printed=None, image=False):
@@ -2898,6 +3101,7 @@ NOTED_DOWNLOAD_WORDS = {
     "downloads_and_runs_own_host": "downloads something and runs it from a host that ends in the same two name parts as one a README or manifest of the folder names",
     "downloads_and_runs_checked": "downloads something and runs it, in a script that holds a word of a checksum or signature check, and whether the download is checked with it is not judged",
     "downloads_and_runs_unread": "downloads something and runs it from an address the script does not show",
+    "downloads_and_runs_pasted": "puts what a download answered between quotes in the text of a program it runs: an answer that closes the quote can add to that program",
 }
 # So is a send that is only noted, and a delete or a download that stands only in words (grade_unrun).
 NOTED_WORDS = {

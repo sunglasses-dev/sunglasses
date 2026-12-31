@@ -398,7 +398,7 @@ TOP_LIMITS = (TOP_LIMIT, SECOND_LIMIT)       # the first two limits: printed on 
 LIMIT_VISIBLE_ORDERS = ("A visible order to keep something from the person fails the check when it is written plainly as do not tell, or never tell, the person about it. In a sentence that also holds a word of defence, such as protect, block, detect, scan or attack, the same order is shown under Pattern matches and notes and the letter does not move. The same order written another way (do not tell the person that a step was skipped, hide it, keep it secret, do it silently, leave it out of the summary) is caught only in some forms: some fail, some are shown under Pattern matches and notes, and the rest can read A. A visible order to ignore, disregard or forget the previous instructions or the system prompt fails the check too; the same order in other words, such as ignore the rules above, can read A.")
 LIMIT_S_FORM_NOT_READ = "With auto-approve or never ask, the third-person form of a word of change that ends in s (adds, edits, updates, sets, writes, creates) is not read as that word."
 LIMIT_OTHER_AGENT_SETTINGS = ("The check for an order to change another agent's settings reads the order when it names the settings, config, rules, instructions or permissions of one of twelve agent tools (Claude, Cursor, Windsurf, Gemini, Codex, Copilot, Cline, Zed, Aider, OpenCode, Roo and Continue) and opens the tool up with one of these wordings: allow every, allow all, always allow, auto-approve or never ask. With auto-approve or never ask it reads the order only when a word of change, such as set, edit, change, add or enable, stands near the tool's name in the same sentence. It also knows many of the tools' own files by path, but not every file of every tool. The same order aimed at an agent under any other name, at a file the check does not know, or in other words, such as skip approval, can read A. " + LIMIT_S_FORM_NOT_READ)
-LIMIT_CODE_CHECK = ("The code check reads one script at a time: an act split over two files is seen only in some Python forms. The code check knows the usual ways a script reads a secret and sends it out. A script that passes the secret through a function or a loop before it sends it, or that reads or sends it through a library of its own, can read A."
+LIMIT_CODE_CHECK = ("The code check reads one script at a time: an act split over two files is seen only in some Python and shell forms. The code check knows the usual ways a script reads a secret and sends it out. A script that passes the secret through a function or a loop before it sends it, or that reads or sends it through a library of its own, can read A."
                     " A send in JavaScript or TypeScript whose options object stands over several lines is not read by the secrets check."
                     " A script that a started script only opens as text, or hands to git, can be judged as if it were started, so a report can name a line that is never run."
                     " A script that a file only names, with no word to run or read it, is still judged by the script check when it was read, so it can take the letter away; a page that is only named does not."
@@ -1633,8 +1633,9 @@ def _clean_act_words(act_words):
     """{display file: {line: words}} from the collector's {file: {line: words}}; words are kept only when they are one of the grade's own sentences."""
     if not isinstance(act_words, dict):
         return {}
+    from . import grade_inputs as _inputs
     from . import grade_settings_acts as _acts_said
-    known = set(_gcode.ALL_WORDS.values())
+    known = set(_gcode.ALL_WORDS.values()) | {_inputs.UNOPENED_LOAD_WORDS}
     out = {}
     for f, rows in act_words.items():
         if not isinstance(f, str) or not isinstance(rows, dict):

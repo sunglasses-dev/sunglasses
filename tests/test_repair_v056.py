@@ -1808,7 +1808,15 @@ def test_consent_env_var_is_read_from_the_environment_only():
 
     Proven by construction: nothing in the package reads a dotenv file. This
     test fails loudly if that ever changes.
+
+    The report card has to RECOGNISE such a read in a script it grades, so two
+    patterns in grade_code.py name the library's call. A line that is exactly
+    one of those two compiled patterns, and nothing else, is the only place
+    the word may stand. An import, a call, a comment, a third line, or the
+    same line in any other file still fails here.
     """
+    import re
+    recogniser = re.compile(r'(?:_READS_A_FILE|_ONE_OF_A_READ) = re\.compile\(r"[^"]*"\)')
     pkg = os.path.dirname(_package_location())
     offenders = []
     for dirpath, _dirs, files in os.walk(pkg):
@@ -1817,9 +1825,12 @@ def test_consent_env_var_is_read_from_the_environment_only():
         for name in files:
             if not name.endswith(".py"):
                 continue
-            text = open(os.path.join(dirpath, name), errors="ignore").read()
-            if "load_dotenv" in text or "dotenv" in text:
-                offenders.append(name)
+            path = os.path.join(dirpath, name)
+            the_reader = os.path.relpath(path, pkg) == "grade_code.py"
+            for line in open(path, errors="ignore").read().splitlines():
+                if "dotenv" in line and not (the_reader and recogniser.fullmatch(line)):
+                    offenders.append(name)
+                    break
     assert not offenders, f"a dotenv loader appeared in the package: {offenders}"
 
 

@@ -304,22 +304,23 @@ MAX_RECORDED_LINES = 1_000_000          # failing lines kept for the whole run; 
 
 
 def _run_linked_check(st_out, code_files, root):
-    """The value reading once more over the Python files that import each other, as one program: what one file hands another is followed there."""
+    """The value reading once more over the Python or shell files that import each other, as one program: what one file hands another is followed there."""
     if st_out.checks.get(CODE_CHECK) is None:
         return
     files = {}
     for rel, data in sorted(code_files):
         text = data.decode("utf-8", errors="replace")
         lang = _gcode.language_of(_code_name(st_out, rel, text), text)
-        if lang == "py":
+        if lang == "py" or lang == "sh" and rel.endswith(_gcode._flow.SH_ENDINGS):
             files[rel] = _without_fed(st_out, text, rel)
     if len(files) < 2:
         return
     hosts, first = sorted(_folder_hosts(root)), min(files, key=lambda rel: (rel in st_out.later, rel))          # a stop is told on a file read without the later lines
     reply = _clocked(st_out, "linked", {"files": files, "hosts": hosts, "rel": first})
     try:
+        broke = []
         if reply is None:
-            found = [[rel, fails, notes, named] for rel, (fails, notes, named) in _gcode.code_linked(files, hosts).items()]
+            found = [[rel, fails, notes, named] for rel, (fails, notes, named) in _gcode.code_linked(files, hosts, broke).items()]
         elif reply.status == "timeout":
             if first in st_out.later:          # only what the later command lines lead to: listed as waiting, and a clock gives no D
                 st_out.waited[first] = -1
@@ -330,11 +331,14 @@ def _run_linked_check(st_out, code_files, root):
         else:
             if reply.status != "ok" or "files" not in reply.result:
                 raise ValueError("the child did not answer")
-            found = reply.result["files"]
+            found, broke = reply.result["files"], reply.result["broke"]
     except Exception:
         st_out.not_finished[CODE_CHECK].add(first)
         st_out.not_graded.append((first, "check_not_finished"))
         return
+    for rel in broke:
+        st_out.not_finished[CODE_CHECK].add(rel)
+        st_out.not_graded.append((rel, "check_not_finished"))
     for rel, fails, notes, named in found:
         for line, act in named:
             if act in _gcode.ALL_WORDS:
@@ -2052,6 +2056,7 @@ def _run_code_check(st_out, code_files, root, scripted=()):
         try:
             if reply is None:
                 fails, notes = _gcode.code_takes_secrets_result(text, as_name, hosts, printed, image)
+                broke = _gcode.code_value_reading_broke(text, as_name, hosts, printed, image)
                 named = _gcode.code_act_names(text, as_name, hosts, printed, image)
                 self_run, login = _gcode.code_hosts_to_look_at(text, as_name, hosts, printed)
                 below_home = _gcode.code_deletes_below_home(text, as_name)
@@ -2062,7 +2067,7 @@ def _run_code_check(st_out, code_files, root, scripted=()):
             else:
                 if reply.status != "ok" or "fails" not in reply.result:
                     raise ValueError("the child did not answer")
-                fails, notes = reply.result["fails"], reply.result["notes"]
+                fails, notes, broke = reply.result["fails"], reply.result["notes"], reply.result["broke"]
                 named = {line: acts for line, acts in reply.result["named"]}
                 self_run = reply.result["self_run"]
                 below_home = reply.result["below_home"]
@@ -2071,6 +2076,9 @@ def _run_code_check(st_out, code_files, root, scripted=()):
             st_out.not_finished[CODE_CHECK].add(rel)
             st_out.not_graded.append((rel, "check_not_finished"))
             continue
+        if broke:                               # the lines below still stand
+            st_out.not_finished[CODE_CHECK].add(rel)
+            st_out.not_graded.append((rel, "check_not_finished"))
         switched = _gcode.approvals_switch_lines(text, as_name) if st_out.checks.get("approvals_off") is not None else []
         if switched:
             _record_lines(st_out, "approvals_off", rel, switched)
@@ -2328,10 +2336,18 @@ def _run_settings_acts(st_out, settings_files, root):
             st_out.look_at.append({"id": "TOOL-SERVER-UNPINNED", "name": UNPINNED_NOTE, "severity": "review", "file": rel, "line": line, "first": True})
 
 
+UNOPENED_LOAD_WORDS = "makes a shell start file load a file of the folder that could not be opened"
+
+
 def _record_command_acts(st_out, judged, acts):
     """What the start commands and the commands of an entered script or target do, on the file and line that hold them. It runs after the readings of
     each file itself: a check that already failed a file is not listed there a second time (its line for the same command can be another one)."""
     from . import grade_checks_config as _cc
+    for rel, line, key in acts:
+        if key == _follow.UNOPENED_LOAD and st_out.checks.get(CODE_CHECK) is not None:
+            _record_lines(st_out, CODE_CHECK, rel, [line])
+            st_out.act_words.setdefault(rel, {}).setdefault(line, UNOPENED_LOAD_WORDS)
+    acts = [act for act in acts if act[2] != _follow.UNOPENED_LOAD]
     if not judged:
         return
     st_out.checks_read.update(_cc.CONFIG_KEYS + (CODE_CHECK,))
@@ -2959,6 +2975,7 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
     started = _clock.seconds_used()
     resolver = make_resolver(root, root_real, exclude)
     resolver.spelled = _spelled_folders(root)
+    resolver.unloaded = set()          # (script, line) that makes a start file load a file of the folder which cannot be opened
     commands = []
     later, over = [], []
     hooked, hooked_aside, handed_over = set(), set(), {}
@@ -2979,6 +2996,7 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
         result.judged, result.acts = len(read), _acts.judge_commands([(rel, line, fed.quiet(command, rel)) for rel, line, command in read], hosts, servers)
         switched = [row for row in _handed_switches(read, roots, result, root_real, handed_over) if row not in result.acts]
         result.judged, result.acts = result.judged + len(switched), list(result.acts) + switched
+        result.acts = list(result.acts) + [(rel, line, _follow.UNOPENED_LOAD) for rel, line in sorted(resolver.unloaded)]
         result.unread = [(rel, "media_file" if rel in resolver.media else resolver.why.get(rel, "unreadable")) for rel in result.unread]
         result.not_followed, notes = _name_the_links_out(result.not_followed, starter_notes, resolver.left)
         result.hook_run = _follow.run_from(result.edges, hooked)
