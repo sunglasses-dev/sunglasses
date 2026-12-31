@@ -4,6 +4,18 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.44] — 2026-12-30
+
+This release makes the report card follow a value through a Python script. A script could fetch a file, open a secrets file or take the whole environment, pass it on through a function or a loop, and only then run it or send it out: that read `A`. Such a line is now shown, and so is a Python script that makes a program start by itself at login. A folder that graded A on 0.6.43 can read lower on this one: open the line it shows and check what it runs. On 565 public projects (444 complete, nearly all the others with only their agent files) no letter changed.
+
+### Changed
+
+- **`sunglasses grade` follows a value through a Python script.** In a Python file the secrets check now follows a value through names, helpers, attributes and written paths, from a download, an unpacked text, a secrets file or the whole environment to where it is run, started or sent, in some forms also between files of one folder that import each other. Before, a script that passed the value on through a function or a loop could read `A`. A folder that graded `A` can now read lower: open the line shown and check what it runs. Written forms are read, not every one: one named variable that is passed on this way, and most acts split over two files, can still read `A`.
+
+- **A Python script that makes a program start by itself is a line to look at.** A script that writes a line which starts or fetches a program into a shell start file, Python's own start-up module, a tool server list, an editor task that runs when the folder opens, or a file with a common command's name in the user's own program folder now gives Look first. So does one that registers a scheduled job or a service whose command comes from outside or cannot be read. A script that registers its own file is only noted. An installer can do this for a good reason: read the line. Written forms are read, not every one.
+
+- The README says at the folder scan too that a finding is a place to look and not proof of an attack, and that honest projects have findings.
+
 ## [0.6.43] — 2026-12-30
 
 This release makes the report card read more of what a script does. It reads the commands a program hands to a shell, seven more acts such as clearing the logs or switching a firewall off, settings that a command hands to an agent, and four package config files. A folder that graded A on 0.6.42 can read lower on this one: open the line it shows and check what it runs. On 565 public projects (444 complete, nearly all the others with only their agent files) no letter changed.

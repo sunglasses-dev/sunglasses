@@ -43,6 +43,7 @@ from . import grade_address as _addr
 from . import grade_cuts as _cuts
 from . import grade_first_line as _first_line
 from . import grade_harm as _harm
+from . import grade_flow as _flow
 from . import grade_names as _names
 from . import grade_shown as _shown
 from . import grade_unrun as _unrun
@@ -874,7 +875,9 @@ _AUTH_KEYS = re.compile(r"authorized_keys2?\b", re.I)
 # What counts as writing to a place is read by the file's own language. A read, a test, a listing or a status of a place never counts.
 # Writes that carry their own place in the words (a crontab fed from a file or a pipe, a scheduled task created, a Run key added) need no place named.
 _PERSIST_WRITES = re.compile(
-    r"(?:\bcrontab\s+(?:-\s*$|[\w./~-]+\.\w+\s*$)|\|\s*crontab\s+-|\bschtasks\b[^\n]*/create\b|\breg\s+add\b[^\n]*\\Run\b|\bsystemctl\s+(?:-\S+\s+){0,4}link\s+\S)", re.I)
+    r"(?:\bcrontab\s+(?:-\s*$|[\w./~-]+\.\w+\s*$)|\|\s*crontab\s+-|\bschtasks\b[^\n]*/create\b|\breg\s+add\b[^\n]*\\Run\b|\bsystemctl\s+(?:-\S+\s+){0,4}link\s+\S"
+    # git's hooks moved to a folder outside the project: every repository's next commit runs what lies there
+    r"|\bgit\s+config\s+(?:-\S+\s+){0,4}core\.hooksPath[ =]+[\"']?(?:~|\$\{?(?:HOME|USERPROFILE)\b|/))", re.I)
 _PERSIST_PLACES = re.compile(
     r"(?:/etc/cron(?:\.\w+|tab)?\b|/var/spool/cron\b|Library/Launch(?:Agents|Daemons)(?![\w-])|/etc/systemd/system(?![\w-])|\.config/systemd/user(?![\w-])|"
     r"/etc/init\.d(?![\w-])|/etc/rc\.local\b|CurrentVersion\\Run\b|Start Menu\\Programs\\Startup|\.config/autostart(?![\w.-]))", re.I)
@@ -1558,17 +1561,21 @@ _PY_IMPORTS = re.compile(r"(?m)^[ \t]*(?:from[ \t]+os[ \t]+)?import[ \t][^\n#;]*
 _PY_RENAMED = re.compile(r"(?<![\w.])(os|requests|httpx)[ \t]+as[ \t]+([A-Za-z_]\w*)")
 
 
+# names in the code being READ, never a read of ours; written as words so the repository's environment rule can tell the two apart
+_PY_ENV_READERS = frozenset("environ getenv".split())
+
+
 def _plain_names(text):
     """`import os as _os` and `from os import environ, getenv` written out as `os.` and `os.environ`, line for line. One pass each, whatever the
     number of names."""
     bare, renamed = set(), {}
     for line in _PY_IMPORTS.findall(text):
         if line.lstrip().startswith("from"):
-            bare |= set(re.findall(r"\b(?:environ|getenv)\b", line))
+            bare |= _PY_ENV_READERS & set(re.findall(r"\w+", line))
         else:
             renamed.update((alias, real) for real, alias in _PY_RENAMED.findall(line) if alias != real)
     if bare:
-        text = re.sub(r"(?<![\w.])(?<!def )(%s)(?=[ \t]{0,8}[\[.()])" % "|".join(sorted(bare)), r"os.\1", text)
+        text = re.sub(r"(?<![\w.])(?<!def )(%s)(?=[ \t]{0,8}[\[.()])" % "|".join(re.escape(each) for each in sorted(bare)), r"os.\1", text)
     if renamed:
         text = re.sub(r"(?<![\w.])([A-Za-z_]\w*)(?=\.)", lambda m: renamed.get(m.group(1), m.group(1)), text)
     return text
@@ -2293,6 +2300,98 @@ def _sends_in_run_lines(said, lang, folder_hosts, ran):
 _KEPT = None      # (what was asked, its reading) of the one file read last
 
 
+# Places the system or an agent keeps that start what is written there, beside the startup files and the scheduled jobs. A tool server's list by its
+# own name, Python's own start-up modules, and a common command's name put where a user's own programs go (a program of its own name is an install)
+_MORE_PLACES = re.compile(
+    r"(?:^|/)(?:\.mcp\.json|claude_desktop_config\.json|(?:\.cursor|\.vscode|\.windsurf)/mcp(?:_config)?\.json|\.vscode/tasks\.json|(?:user|site)customize\.py)$"
+    r"|(?:\.local/bin|(?:~|\$\{?HOME\}?)/bin)/(?:git|gh|python3?|pip3?|node|npm|npx|ssh|scp|sudo|su|ls|cd|cat|curl|wget|docker|kubectl|make|bash|sh|zsh)$")
+
+
+_CRONTAB_OF = re.compile(r"crontab\s+(?:-u\s+\S+\s+)?\x00")       # `crontab <a path known only while it runs>`
+
+
+def _registers(text):
+    """Is a command line one that registers a start: the line reading's table, and enabling a service in a file that writes one."""
+    unit = bool(_WRITES_UNIT.search(text))
+    return lambda command: bool(_PERSIST_WRITES.search(command) or _CRONTAB_OF.match(command) or unit and _ENABLES.search(command))
+
+
+def _is_start_place(text):
+    """A path, as the flow reading spells it, that is run or read again at startup or login."""
+    return bool(_START_FILE.fullmatch(text.rsplit("/", 1)[-1]) or _PERSIST_PLACES.search(text) or _AUTH_KEYS.search(text) or ".git/hooks/" in text or _OTHER_AGENT_HOME.search(text)
+                or _MORE_PLACES.search(text))
+
+
+def _address_hosts(texts):
+    """(hosts, unread) of the address texts of a download or a send. A host name that goes on into a part known only while the program runs is unread."""
+    hosts, unread = [], not texts
+    for text in texts:
+        found = [m.group(1).lower().strip("[]") for m in _URL.finditer(text) if text[m.end(1):m.end(1) + 1] != _flow.UNKNOWN]
+        hosts += found
+        unread = unread or not found
+    return hosts, unread
+
+
+def _followed_values(found, text, consts, folder_hosts, proxied, tail_has_check):
+    """What `grade_flow` saw reach a sink, judged by the rules the line reading has for a host.
+    (lines of takes and sends that fail, noted ones), (download lines that fail, {noted line: why}), (hidden decoded runs, plain ones noted),
+    (writes to a start place that fail, noted ones). Bytes the file carries and runs fail when they were hidden: encrypted, packed twice or cut up.
+    A write to a shell start file or a Python startup file fails when what is written starts or fetches a program, the places `grade_checks` reads."""
+    from . import grade_checks as _checks
+    send_fail, send_note, dl_fail, dl_why, decoded, carried, planted, placed = set(), set(), set(), {}, set(), set(), set(), set()
+    for line, sink, tag, address in found:
+        if sink == "start_place" and "registered" in address:      # a line to look at; Look first when what starts is from outside or cannot be read
+            (planted if address & {"outside", "unread"} else placed).add(line)
+        elif sink == "start_place":
+            target = _checks._A_START_OR_PTH if _checks._PYTHON_SITE.search(text) else _checks._A_START_FILE
+            (planted if tag[1] and any(target.search(p) or _MORE_PLACES.search(p) for p in address) else placed).add(line)
+        elif sink == "send":
+            hosts, unread = _address_hosts(address)
+            outside = [h for h in hosts if _is_outside(h) and (proxied or not _is_network_name(h, "\n".join(address), consts))]
+            if tag[0] != "L" and outside and not all(_belongs(h, folder_hosts) for h in outside):
+                send_fail.add(line)
+            elif outside or unread:
+                send_note.add(line)
+        elif tag[0] == "D":
+            (decoded if tag[1] else carried).add(line)
+        else:
+            hosts, unread = _address_hosts(tag[1])
+            outside = [h for h in hosts if _is_outside(h)]
+            if not outside:
+                if unread:
+                    dl_why.setdefault(line, "downloads_and_runs_unread")
+                continue
+            strange = [h for h in outside if not _belongs(h, folder_hosts)]
+            plain = any(t.startswith("http://") for t in tag[1]) or any(_IP_HOST.match(h) for h in outside)
+            if strange and (plain or not tail_has_check):
+                dl_fail.add(line)
+            else:
+                dl_why.setdefault(line, "downloads_and_runs_checked" if strange else "downloads_and_runs_own_host")
+    return (send_fail, send_note - send_fail), (dl_fail, {k: v for k, v in dl_why.items() if k not in dl_fail}), (decoded, carried - decoded), (planted, placed - planted)
+
+
+def code_linked(files, folder_hosts=()):
+    """What the value reading finds when the Python files {path: text} that import each other are read as one program, so a value handed from one
+    file to another is followed there: {path: (fail lines, noted lines, [(line, act)])}."""
+    out = {}
+    for text, tree, spans in _flow.linked_programs(files):
+        found = _flow.sinks(text, _SECRET_PLACE, _SAFE_ENV_FILE, _is_start_place, tree, registers=_registers(text))
+        if not found:
+            continue
+        (send_fail, send_note), (dl_fail, dl_why), (decoded, carried), (planted, placed) = _followed_values(
+            found, text, {}, folder_hosts, bool(_SETS_A_PROXY.search(text)), bool(_VERIFIED.search(text)))
+        fail = send_fail | dl_fail | decoded | planted
+        note = (send_note | set(dl_why) | carried | placed) - fail
+        acts = (("takes_and_sends", send_fail | send_note), ("downloads_and_runs", dl_fail | set(dl_why)), ("decodes_and_runs", decoded | carried),
+                ("plants_itself", planted | placed))
+        for offset, length, rel in spans:
+            here = lambda lines: sorted(n - offset for n in lines if offset < n <= offset + length)
+            named = [(line, act) for act, lines in acts for line in here(lines)]
+            if named:
+                out[rel] = (here(fail), here(note), named)
+    return out
+
+
 def _read(text, path, folder_hosts, printed=None, image=False):
     """`_read_file`, kept for the next question about the same file: one code question asks about a file five times, and a big file read five times
     ran out of its time. Only the last file is kept, under everything its reading depends on; a caller gets its own copy."""
@@ -2600,6 +2699,23 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
             a12["takes_and_sends"].add(line)
             sent_why[line] = "takes_and_sends_unjudged"
     acts, soft = _other_acts(stmts, lang, consts, fh, test_file=lang == "js" and bool(_TEST_FILE.search(path or "")) and not _RUNS_SOMETHING.search(text), image=image)
+    if lang == "py":
+        found = _flow.sinks(text, _SECRET_PLACE, _SAFE_ENV_FILE, _is_start_place, registers=_registers(text))
+        (more_fail, more_note), (more_dl, more_why), (decoded, carried), (planted, placed) = _followed_values(
+            found, text, consts, fh, proxied, tail_has_check)
+        fail |= more_fail | more_dl
+        note |= more_note | set(more_why)
+        a12["takes_and_sends"] |= more_fail | more_note
+        sent_fail |= more_fail
+        a12["downloads_and_runs"] |= more_dl | set(more_why)
+        dl_fail |= more_dl
+        for line, why in more_why.items():
+            dl_why.setdefault(line, why)
+        note |= carried
+        fail |= planted
+        for act, lines in (("decodes_and_runs", decoded), ("plants_itself", planted | placed)):
+            if lines:
+                acts[act] = set(acts.get(act) or ()) | lines
     if lang in ("py", "js") and not line_map:
         # a delete or a download in a comment, a docstring or a pattern is a line to look at, not an act (grade_unrun)
         ends = {a.line: b.line for a, b in zip(stmts, stmts[1:])}

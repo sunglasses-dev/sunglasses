@@ -542,6 +542,9 @@ untracked ones). It does not change anything in the tree. One progress line per 
 (`[3/120]`, the time spent, the file) goes to stderr, so `-o json` and `-o sarif` still
 leave stdout as one document.
 
+A finding is a place to look, not proof of an attack: expect findings to read, also on honest
+projects.
+
 The JSON summary of `scan --dir` and `--repo` carries two counts, with different jobs.
 `total_threats` is the number of findings the scan reports for the files it read, counted the
 way `--file` counts them (its `findings_count`); a file the scan skips is not in it. `raw_findings` is the number of pattern fires before that, the sum of the
@@ -904,7 +907,7 @@ Both runs print which engine they measured. `--installed` refuses to run when th
 
 Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
-| Metric (v0.6.43) | Value |
+| Metric (v0.6.44) | Value |
 |--------|-------|
 | Precision | 86.1% |
 | Recall | 97.4% (37/38) |
