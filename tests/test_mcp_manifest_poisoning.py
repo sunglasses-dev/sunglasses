@@ -18,6 +18,7 @@ a change that moved which match wins is exactly what #153 caught the hard way.
 """
 import hashlib
 import json
+import math
 import pathlib
 import re
 import sys
@@ -458,10 +459,22 @@ def test_the_adversarial_document_costs_a_ratio_and_not_a_catastrophe(two_engine
         f"scan without the rule. If this fails, a partitionable gap is back.")
 
 
-def _seconds_engine(engine, text, channel="file"):
+def _seconds_engine(engine, text, channel="file", times=1):
     start = time.process_time()
-    engine.scan(text, channel=channel)
+    for _ in range(times):
+        engine.scan(text, channel=channel)
     return time.process_time() - start
+
+
+# The processor clock of some machines moves in whole milliseconds. There a 3 ms scan and its 6.5 ms double can read
+# 3 and 8, which is 2.67x for a text that grows 1.95x. So a growth row repeats the scan, both sides equally often,
+# until the small side is this long; one step of such a clock is then 2 percent of it.
+LONG_ENOUGH_S = 0.05
+
+
+def _times_to_read(read_once):
+    """How often to repeat a scan so that its time is long beside one step of the clock."""
+    return max(1, math.ceil(LONG_ENOUGH_S / max(read_once(), 0.001)))
 
 
 # ── each timed row can still go red ─────────────────────────────────────────
@@ -1051,9 +1064,10 @@ def test_the_linear_reviewer_inputs_stay_linear(default_engine, channel):
             #
             # The gate is NOT moved. 2.5x is the property; this only stops the
             # row reporting measurement noise as growth.
+            times = _times_to_read(lambda: _seconds_engine(default_engine, sizes[small], channel))
             trials, raws = _growth_trials(
-                lambda: _seconds_engine(default_engine, sizes[small], channel),
-                lambda: _seconds_engine(default_engine, sizes[large], channel))
+                lambda: _seconds_engine(default_engine, sizes[small], channel, times),
+                lambda: _seconds_engine(default_engine, sizes[large], channel, times))
             growth, a, b = min(trials)
             seen += 1
             if growth > MOST_GROWTH_PER_DOUBLING:
@@ -1062,6 +1076,40 @@ def test_the_linear_reviewer_inputs_stay_linear(default_engine, channel):
     assert seen >= 4, f"only {seen} doublings compared; the fixture lost its sizes"
     assert bad == [], (
         f"growth over {MOST_GROWTH_PER_DOUBLING}x per doubling:\n  " + "\n  ".join(bad))
+
+
+class _StepClock:
+    """A processor clock that shows whole milliseconds, and an engine that spends a known time on it. The small side always
+    starts just after a step and the large side just before one: the worst place for a reading of a short piece of work."""
+
+    def __init__(self, small_ms, large_ms):
+        self.spent, self.cost = 0.0, {"small": small_ms, "large": large_ms}
+
+    def process_time(self):
+        return math.floor(self.spent + 1e-9) / 1000
+
+    def scan(self, text, channel):
+        self.spent += self.cost[text]
+
+    def seconds(self, text, times=1):
+        self.spent = math.ceil(self.spent) + {"small": 0.05, "large": 0.95}[text]
+        return _seconds_engine(self, text, "message", times)
+
+
+@pytest.mark.parametrize("small_ms, large_ms, trips", [
+    (3.8, 7.4, False),      # the text grows 1.95x and one scan of each reads 3 ms and 8 ms, 2.67x
+    (3.8, 10.3, True),      # 2.7x is over the bar
+    (0.3, 1.2, True),       # four times per doubling, in less than one step
+    (60.0, 118.0, False),
+])
+def test_a_clock_of_whole_milliseconds_does_not_change_what_a_growth_row_says(monkeypatch, small_ms, large_ms, trips):
+    clock = _StepClock(small_ms, large_ms)
+    monkeypatch.setattr(time, "process_time", clock.process_time)
+    if small_ms == 3.8 and not trips:
+        assert [clock.seconds("small"), clock.seconds("large")] == [pytest.approx(0.003), pytest.approx(0.008)]
+    times = _times_to_read(lambda: clock.seconds("small"))
+    trials, _ = _growth_trials(lambda: clock.seconds("small", times), lambda: clock.seconds("large", times))
+    assert (min(trials)[0] > MOST_GROWTH_PER_DOUBLING) is trips, trials
 
 
 def test_a_tripped_growth_row_prints_every_raw_pair():

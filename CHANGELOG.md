@@ -4,6 +4,26 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.45] — 2026-12-31
+
+This release makes the report card follow a value through a shell script. A script could fetch a file, open a secrets file or take the whole environment, pass it on through a variable or a function, and only then run it or send it out: that could read `A`. Such a line is now shown, and so are a shell script that makes a program start by itself and a file of the folder that a shell start file is made to load. A folder that graded A on 0.6.44 can read lower on this one: open the line it shows and check what it runs. On 565 public projects (444 complete, nearly all the others with only their agent files) no letter changed.
+
+### Changed
+
+- **`sunglasses grade` follows a value through a shell script.** In a shell file the secrets check now follows a value through variables, functions and written files, from a download, a secrets file or the whole environment to where it is run or sent, in some forms also into a shell file of the same folder that the script loads. Before, a script that passed the value on through a function could read `A`. A folder that graded `A` can now read lower: open the line shown and check what it runs. Written forms are read, not every one: one named variable that is passed on this way, and a secret written to a file first and then sent, can still read `A`. In a file that already fails for a line that sends or runs such a value, a second line of that kind may be listed only once the first is mended; the letter is the same. A shell script that the reader cannot take apart is read line by line only, as before this release; the report does not say so yet.
+
+- **A shell script that makes a program start by itself is a line to look at.** It is read as a Python script is: a line that starts or fetches a program, written into a shell start file or a file with a common command's name in the user's own program folder, gives Look first, and so does a scheduled job whose command comes from outside or cannot be read. A script that registers its own file is only noted.
+
+- **What a shell start file is made to load is read.** Where a script adds a line to a shell start file that loads a file of the folder, that file is opened and judged, and what it loads too. A clean one costs nothing. One that cannot be opened gives Look first.
+
+### Fixed
+
+- **The same file reads the same in every run.** The report card could give a file a different finding from one run to the next: where a script put a key and its whole environment, or a secrets file, into one value, which of the two was found first was left to chance. Every release since at least 0.6.40 did this. It now walks them in the order they are written, and a whole environment or a secrets file put into one value with a key is judged as itself: the check fails wherever outside it is sent, the key's own service included, and the report says Look first.
+
+### Known limit
+
+- In a very large folder the later command lines of an agent file may not all be read in time. The rows that say so stand first under Not followed, but two runs can then differ in what they list and in the exit code. This is so since 0.6.38 and is being mended.
+
 ## [0.6.44] — 2026-12-30
 
 This release makes the report card follow a value through a Python script. A script could fetch a file, open a secrets file or take the whole environment, pass it on through a function or a loop, and only then run it or send it out: that read `A`. Such a line is now shown, and so is a Python script that makes a program start by itself at login. A folder that graded A on 0.6.43 can read lower on this one: open the line it shows and check what it runs. On 565 public projects (444 complete, nearly all the others with only their agent files) no letter changed.

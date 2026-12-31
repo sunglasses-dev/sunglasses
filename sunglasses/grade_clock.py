@@ -248,17 +248,19 @@ def _code(args, emit):
     text, path, hosts = args["text"], args["path"], tuple(args["hosts"])
     printed, image = args.get("printed"), args.get("image", False)
     fails, notes = gc.code_takes_secrets_result(text, path, hosts, printed, image)
+    broke = gc.code_value_reading_broke(text, path, hosts, printed, image)
     named = gc.code_act_names(text, path, hosts, printed, image)
     self_run, login = gc.code_hosts_to_look_at(text, path, hosts, printed)
-    return {"fails": list(fails), "notes": list(notes), "named": [[line, list(acts)] for line, acts in named.items()],
+    return {"fails": list(fails), "broke": broke, "notes": list(notes), "named": [[line, list(acts)] for line, acts in named.items()],
             "self_run": list(self_run), "login": [list(x) for x in login],
             "below_home": [list(x) for x in gc.code_deletes_below_home(text, path)]}
 
 
 def _linked(args, emit):
     from . import grade_code as gc
-    found = gc.code_linked(args["files"], tuple(args["hosts"]))
-    return {"files": [[rel, list(fails), list(notes), [list(x) for x in named]] for rel, (fails, notes, named) in found.items()]}
+    broke = []
+    found = gc.code_linked(args["files"], tuple(args["hosts"]), broke)
+    return {"files": [[rel, list(fails), list(notes), [list(x) for x in named]] for rel, (fails, notes, named) in found.items()], "broke": broke}
 
 
 def _follow(args, emit):

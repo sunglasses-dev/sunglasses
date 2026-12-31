@@ -37,6 +37,7 @@ from . import grade_clock as _clock
 from . import grade_cuts as _cuts
 from . import grade_fields as _fields
 from . import grade_first_line as _first_line
+from . import grade_flow as _flow
 from . import grade_say as _say
 
 MAX_STEPS = 3
@@ -6197,6 +6198,41 @@ def _hold(result, resolver, text):
         result.sought.update(resolver.spelled.held(text))
 
 
+_MAY_LOAD = re.compile(r"\bsource\b|(?<![\w.])\.[ \t]")          # a script with neither writes no line that loads a file
+_FOLDER_WORD = re.compile(r"\A(?:\$\{?\w+\}?|\$\((?:[^()\n]|\([^()\n]*\))*\))/")          # `$DIR/`, `$(dirname "$0")/`: what stands for the script's folder
+MAX_LOADED = 20                   # files one script may have a start file load, with what those load in turn
+UNOPENED_LOAD = "unopened_load"
+
+
+def _open_loads(rel, text, step, resolver, known, result, found):
+    """A file of the folder that a script makes a shell start file load is read and judged like a file that is run, and so is what it loads in turn:
+    the line stays unfailed only when each of them is opened. A line with one that cannot be is kept in `resolver.unloaded`. A file that a loaded file
+    loads behind a test may be absent. Gives the paths, as `rel` writes them, that were opened."""
+    from . import grade_code as gc
+    queue = [(line, rel, under, True) for line, under in gc.profile_loads(text, rel)]
+    seen, opened = set(), set()
+    while queue:
+        line, holder, under, needed = queue.pop(0)
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(holder), under))
+        if (line, target) in seen:
+            continue
+        seen.add((line, target))
+        body = None if target.startswith("../") or len(seen) > MAX_LOADED else resolver.read(target)
+        if body is None and not needed and not target.startswith("../") and len(seen) <= MAX_LOADED and resolver.there(target) is None:
+            continue
+        if body is not None:
+            _note_run(result.run_by, target, "sh")
+            if target != rel:
+                _add(result, known, target, "run_under", step, found, body)
+        if body is None or target in result.past:
+            resolver.unloaded.add((rel, line))
+            continue
+        if holder == rel:
+            opened.add(posixpath.normpath(under))
+        queue += [(line, target, more, must) for must, more in gc.profile_loads(body, target, loaded=True)]
+    return opened
+
+
 def _follow_run_under(rel, text, step, resolver, known, result, found, commands_only=False, starter=False):
     name_of = rel.split("#", 1)[0]
     if resolver.spelled:
@@ -6228,6 +6264,11 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
     else:
         named = run_under_names(rel + ".sh" if rel in resolver.media else rel, _sources_beside_itself(text))  # a picture a shell is handed is read as shell lines
         result.start_names.update(_names_it_may_start(rel.split("#", 1)[0], text))
+        if _MAY_LOAD.search(text) and _flow._WORTH.search(text):
+            loaded = _open_loads(rel, text, step, resolver, known, result, found)
+            named.not_followed = [what for what in named.not_followed          # the file is read: no line says its load was left alone
+                                  if not (str(what).startswith(("source ", ". "))
+                                          and posixpath.normpath(_FOLDER_WORD.sub("", str(what).split(" ", 1)[1].strip("\"'"))) in loaded)]
     if named.untold:                                    # said, and it limits the letter: what those files hold is not read
         _not_vouched(resolver, result, rel, _UNTOLD_FIND)
     for find in [*named.finds, *_two_star_finds(named.runs, named.starred)]:          # walked last, after everything else that is followed

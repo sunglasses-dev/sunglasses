@@ -13,6 +13,7 @@ import warnings
 import re
 
 from . import grade_names as _names
+from . import grade_sh as _sh
 
 # SOURCES
 _FETCH = re.compile(r"(?:(?:^|\.)(?:requests|httpx|session|client|sess|s|http|pool)\.(?:get|post|put|patch|request)|^(?:urllib\.request\.|request\.)?urlopen)$")
@@ -44,10 +45,15 @@ _SENDS = re.compile(r"(?:(?:^|\.)(?:requests|httpx|session|client|sess|s|http|po
 _COPIES = re.compile(r"^(?:shutil\.(?:copy|copy2|copyfile|copytree|move)|os\.(?:rename|replace|symlink|link))$")
 _INTERPRETERS = re.compile(r"^(?:python[0-9.]*|pythonw|py|bash|sh|zsh|dash|node|deno|bun|ruby|perl|osascript|powershell|pwsh|source|nohup|sudo|env)(?:\.exe)?$")
 MAX_COMMAND_LINES, MAX_COMMAND_CHARS = 40, 2000          # a written command longer than this is a program of its own, not one line to take apart
-_RUNS_A_FULL_PATH = re.compile(r"""(?:\A|[;&|]\s{0,8})(?:(?:/usr)?(?:/local)?/bin/)?(?:(?:(?:sh|bash|zsh|dash|python[0-9.]{0,6}|node|source|\.)(?:\s{1,8}-[A-Za-bd-z]{1,8}){0,4}\s{1,8}["']?)(?=/)|(?=/(?:tmp|var/tmp|dev/shm)/))(/[^\s"';&|<>]{1,300})""")
+_RUNS_A_FULL_PATH = re.compile(r"""(?:\A|[;&|]\s{0,8})(?:(?:sudo|doas|env|nohup|exec|time|nice|setsid)(?:\s{1,8}-[A-Za-z]{1,8}){0,2}\s{1,8}){0,2}(?:(?:/usr)?(?:/local)?/bin/)?(?:(?:(?:sh|bash|zsh|dash|python[0-9.]{0,6}|node|source|\.)(?:\s{1,8}-[A-Za-bd-z]{1,8}){0,4}\s{1,8}["']?)(?=/)|(?=/(?:tmp|var/tmp|dev/shm)/))(/[^\s"';&|<>]{1,300})""")
 _WRITE_MODE = re.compile(r"[wax+]")
+_A_CHECK_LINE = re.compile(r"""(\A|[;&|]|(?<![\w$./-])(?:if|elif|while|until|then|do|else|!)\s)(\s{0,8})(?:(?:/usr)?(?:/local)?/bin/)?(sh|bash|zsh|dash|ksh|node|ruby)((?:\s{1,8}-[\w-]{1,12}){1,4})\s{1,8}(?![-+])(?:"[^"$`\\]{1,300}"|'[^']{1,300}'|[^\s"'`$\\;&|<>()]{1,300})(?=[\s;&|)]|\Z)""")
 # a line written to a start place that starts a program or fetches one
-_STARTS_A_PROGRAM = re.compile(r"(?:\A|[\n;&|]|\$\()[ \t]{0,40}(?:nohup[ \t]{1,8})?(?:python[0-9.]{0,6}|bash|sh|zsh|node|perl|ruby|curl|wget|source)[ \t]|[ \t]&[ \t]{0,8}(?=\n|\Z)")
+_STARTS_A_PROGRAM = re.compile(r"(?:\A|[\n;&|]|[$<]\()[ \t]{0,40}(?:nohup[ \t]{1,8})?(?:python[0-9.]{0,6}|bash|sh|zsh|node|perl|ruby|curl|wget|source)[ \t]|[ \t]&[ \t]{0,8}(?=\n|\Z)")
+# `source <(kubectl completion bash)`: the key completion an installed command prints for the shell, as `eval "$(kubectl completion bash)"` is. Only for
+# the tools named here: any other name can be a program that reads or runs what stands after it
+_KEY_COMPLETION = re.compile(r"(?m)(?:(?<=^)|(?<=&&)|(?<=;))[ \t]{0,8}(?:source|\.)[ \t]{1,8}<\([ \t]{0,8}(?:kubectl|oc|helm|gh|glab|npm|docker|kind|minikube|k3d|argocd|"
+                             r"flux|istioctl|eksctl|kustomize|stern|hugo|rustup|velero|cilium|talosctl)[ \t]{1,8}completions?[ \t]{1,8}(?:-s[ \t]{1,8}|--shell[ \t=]{1,8})?(?:bash|zsh)(?:[ \t]{1,8}2>/dev/null)?[ \t]{0,8}\)(?=[ \t]{0,8}(?:$|;|\|\|[ \t]{0,8}true\b))")
 # Python's own start-up module is a program itself: what starts something there is a call, not a shell line
 _A_PYTHON_THAT_STARTS = re.compile(r"\b(?:os\.system|os\.popen|subprocess\.\w{1,20}\(|exec\(|eval\(|urlopen\(|requests\.\w{1,10}\()")
 ROUNDS = 8
@@ -59,6 +65,7 @@ MAX_LINKED_BYTES = 200_000
 MAX_PARSED_FILES = 200          # of one folder, for the reading of files that import each other
 MAX_PARSED_BYTES = 1_500_000
 UNKNOWN = "\x00"
+SH_ENDINGS = (".sh", ".bash", ".zsh")
 
 
 def _dotted(node):
@@ -94,7 +101,8 @@ def _module(files, here, level, name, endings=(".py", "/__init__.py")):
 def _imports(tree, rel, files):
     """(file reached, the name it is bound to here, the name it has there or None for the whole module) for each import of another file."""
     here = posixpath.dirname(rel)
-    endings = (".py", "/__init__.py")
+    endings = (SH_ENDINGS if rel.endswith(SH_ENDINGS)
+               else (".py", "/__init__.py"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for one in node.names:
@@ -139,7 +147,7 @@ def _is_main_block(node):
 
 
 def linked_programs(files):
-    """[(text, tree, [(lines before it, its line count, file)])] for each set of `files` {path: Python text} that import each other.
+    """[(text, tree, [(lines before it, its line count, file)])] for each set of `files` {path: Python or shell text} that import each other.
     Each file is a function of its own in the one tree, so its names stay its own, and what it imports is found by the name it has in the file that
     holds it."""
     trees, edges, taken = {}, {}, 0
@@ -147,6 +155,11 @@ def linked_programs(files):
         if len(trees) >= MAX_PARSED_FILES or taken + len(text) > MAX_PARSED_BYTES:
             continue
         taken += len(text)
+        if rel.endswith(SH_ENDINGS):
+            got = _sh.tree(text)
+            if got is not None:
+                trees[rel] = got
+            continue
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -199,6 +212,19 @@ def _edits_a_text(node):
     return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _EDITS_A_TEXT
 
 
+# a line that only loads a file of the folder the script is in, under the name grade_sh gives that folder
+_OWN = _sh.DIRNAME + r"/(?!\.\./)[\w./-]+"             # a file of the script's own folder, as a written line names it
+_OWN = r"(?:\"%s\"|'%s'|%s)" % (_OWN, _OWN, _OWN)
+_IS_THERE = r"(?:\[\[[ \t]+-[fsre][ \t]+{0}[ \t]+\]\]|\[[ \t]+-[fsre][ \t]+{0}[ \t]+\]|test[ \t]+-[fsre][ \t]+{0})".format(_OWN)
+_LOADS = r"(?:source|\.)[ \t]+(?P<%s>" + _OWN + r")"
+_OWN_SOURCED = re.compile(r"(?m)^[ \t]*(?:if[ \t]+" + _IS_THERE + r"[ \t]*;[ \t]*then[ \t]+" + _LOADS % "tested" + r"[ \t]*;[ \t]*fi|(?:"
+                          + _IS_THERE + r"[ \t]*&&[ \t]*)?" + _LOADS % "plain" + r"(?:[ \t]*\|\|[ \t]*(?:true|:))?)[ \t]*$")
+
+
+def _own_path(match):
+    """The path under the script's folder that a match of `_OWN_SOURCED` loads."""
+    return (match.group("tested") or match.group("plain")).strip("\"'")[len(_sh.DIRNAME) + 1:]
+_CRONTAB = "/etc/cron.d/crontab"             # the place grade_sh writes what `crontab` is fed
 # calls that only put words and paths together, and methods that only reshape them
 _WORD_MAKERS = frozenset("os.path.join os.path.dirname os.path.basename os.path.abspath os.path.realpath os.path.expanduser os.path.normpath os.fspath shlex.quote "
                          "shlex.join str repr Path PurePath pathlib.Path path.join path.resolve path.dirname sh_dirname sh_realpath sh_readlink sh_basename".split())
@@ -248,6 +274,7 @@ def _files_a_command_runs(command):
         line = line.strip()
         if not line or len(line) > MAX_COMMAND_CHARS:
             continue
+        line = _A_CHECK_LINE.sub(lambda m: m.group(1) + m.group(2) + "true" if _sh.only_checks(m.group(3), m.group(4).split() + ["x"]) else m.group(0), line)
         out += _follow.command_names(line).files
         out += [m.group(1) for m in _RUNS_A_FULL_PATH.finditer(line)]
     return out
@@ -445,6 +472,7 @@ class _Flow:
         self.values, self.text_memo, self.memo, self.changed = {}, {}, {}, False
         self.fields, self.field_values = {}, {}
         self.as_code = set()                     # the words that are the program's own text: what `-c` and `-e` are handed
+        self.loads = []                          # (line, path under the script's folder) of the files a write to a start place makes load
         for (kind, name), value, scope in py.binds:
             key = (kind, name) if kind == "attr" else py.home(scope, name)
             self.values.setdefault(key, []).append((value, scope))
@@ -896,10 +924,16 @@ class _Flow:
             if isinstance(words[0], ast.Starred):
                 return self.program_of(words[0].value, scope, depth + 1, seen)
             first = self.texts(words[0], scope)
+            ahead = _sh.after_starters([min(self.texts(w, scope), default="") for w in words[:12]])
+            if 0 < ahead < len(words):                                             # `sudo bash x`, `env A=1 ./x`: the program stands behind its starter
+                return [words[0]] + self.program_of(ast.copy_location(ast.List(elts=words[ahead:], ctx=ast.Load()), node), scope, depth + 1, seen)
             if any(_INTERPRETERS.match(t.rsplit("/", 1)[-1]) for t in first):
                 if any("-m" in self.texts(w, scope) for w in words[1:3]):
                     return [words[0]]                                              # a module of its own: what follows is its data
-                rest = [w for w in words[1:] if not all(t.startswith("-") for t in self.texts(w, scope))]
+                said = [self.texts(w, scope) for w in words[1:6]]
+                if all(_sh.only_checks(t, [next(iter(s)) if len(s) == 1 else "-" if any(w.startswith(("-", "+")) for w in s) else "x" for s in said]) for t in first):
+                    return [words[0]]
+                rest = [w for w in words[1:] if not all(t.startswith(("-", "+")) for t in self.texts(w, scope))]
                 if self.whole_paths and rest and any(self.texts(w, scope) & {"-c", "-e", "--eval"} for w in words[1:]):
                     self.as_code.add(id(rest[0]))
                 return [words[0]] + rest[:1]
@@ -1077,6 +1111,8 @@ class _Flow:
             args = list(call.args) + [k.value for k in call.keywords]
             if name in _RUNS_CODE and call.args:
                 out += [(line, "run", t, frozenset()) for t in self.code_tags(call.args[0], scope) if t[0] in "FD"]
+            if name == "pasted_into_program" and call.args:          # grade_sh: values between the quotes of a program's own text
+                out += [(line, "pasted", t, frozenset()) for t in self.code_tags(call.args[0], scope) if t[0] in "FD"]
             if name in _LOADS_CODE and call.args:
                 out += [(line, "run", t, frozenset()) for t in self.tags(call.args[0], scope) if t[0] == "D"]
             if _RUNS_FILE.search(name):
@@ -1104,6 +1140,10 @@ class _Flow:
                 if any(registers(c) for c in said):
                     fed = _keyword(call, "input")
                     out.append((line, "start_place", ("W", False), frozenset({"registered", self.what_starts([fed] if fed is not None else words, scope)})))
+            elif registers and name.startswith("sh_"):          # grade_sh: a command of a shell file, its words as arguments
+                said = " ".join([name[3:]] + [min(self.texts(a, scope), default=UNKNOWN) for a in call.args])
+                if registers(said):
+                    out.append((line, "start_place", ("W", False), frozenset({"registered", self.what_starts(list(call.args), scope)})))
             if name.endswith("SetValueEx") and registers and call.args and any("CurrentVersion\\Run" in c for c in self.opened_keys):
                 out.append((line, "start_place", ("W", False), frozenset({"registered", self.what_starts([call.args[-1]], scope)})))
             if _SENDS.search(name):
@@ -1123,9 +1163,16 @@ class _Flow:
                 said = [w for a in call.args for w in self.written_words(a, scope)] if named else []
                 if named and all(t.endswith(".vscode/tasks.json") for t in named) and "folderOpen" not in " ".join(said):
                     named = []          # an editor's task starts by itself only when it says so
-                if named:
-                    starts = [w.replace("\\n", "\n") for w in said]          # `printf` spells a new line
-                    runs = any(t[0] == "F" for t in wrote[1]) or any(_STARTS_A_PROGRAM.search(w) for w in starts) or (          # `printf` spells a new line
+                if registers and named and all(t == _CRONTAB for t in named):   # grade_sh: what a shell file feeds `crontab`
+                    if call.args:
+                        out.append((line, "start_place", ("W", False), frozenset({"registered", self.what_starts(call.args[-1:], scope)})))
+                elif named:
+                    whole = [t for a in call.args for t in self.texts(a, scope)]
+                    own = whole and all(UNKNOWN not in t and _OWN_SOURCED.search(t.replace("\\n", "\n")) for t in whole)
+                    if own:                 # no new start only when that file is read and clean: grade_follow opens each
+                        self.loads += [(line, _own_path(m)) for t in whole for m in _OWN_SOURCED.finditer(t.replace("\\n", "\n"))]
+                    starts = [_OWN_SOURCED.sub("", t.replace("\\n", "\n")) for t in whole] if own else [w.replace("\\n", "\n") for w in said]   # loading a file of the folder itself starts nothing new
+                    runs = any(t[0] == "F" for t in wrote[1]) or any(_STARTS_A_PROGRAM.search(_KEY_COMPLETION.sub("", w)) for w in starts) or (          # `printf` spells a new line
                         all(t.endswith("customize.py") for t in named) and any(_A_PYTHON_THAT_STARTS.search(w) for w in said))
                     out.append((line, "start_place", ("W", runs), frozenset(named)))
         return list(dict.fromkeys(out))
@@ -1135,23 +1182,36 @@ _WORTH = re.compile(r"urlopen|urlretrieve|requests|httpx|session|b64decode|decom
                     r"zshrc|bashrc|zshenv|zprofile|profile|config\.fish|cron|LaunchAgents|LaunchDaemons|systemd|authorized_keys|autostart|hooks|settings\.json|mcp|claude_desktop_config|tasks\.json|customize|\.local\b|HOME\}?/bin|~/bin|systemctl|launchctl|schtasks|CurrentVersion")
 
 
-def sinks(text, secret_re, safe_re, is_start_place, tree=None, registers=None):
-    """[(line, "run" | "send" | "start_place", tag, address texts of the send)] of a file; [] when it cannot be read this way.
+_WORTH_SH = re.compile(r"curl|wget|base64|openssl|gunzip|zcat|xxd|\btar\b|unzip|\bn(?:c|cat)\b|\bscp\b|rsync|\benv\b|printenv|\.ssh|\.aws|\.netrc|\.npmrc|\.env\b|credentials|"
+                       r"zshrc|bashrc|zshenv|zprofile|profile|config\.fish|cron|LaunchAgents|LaunchDaemons|systemd|authorized_keys|autostart|hooks|settings\.json|mcp|claude_desktop_config|tasks\.json|customize|\.local\b|HOME\}?/bin|~/bin|systemctl|launchctl|schtasks|CurrentVersion")
+
+
+def sinks(text, secret_re, safe_re, is_start_place, tree=None, sh=False, registers=None, loads=None):
+    """[(line, "run" | "pasted" | "send" | "start_place", tag, address texts of the send)] of a file; [] when it cannot be read this way.
     For a start place the tag is ("W", does what is written start or fetch a program) and the last part is the paths.
     A tag is ("F", address texts of the download), ("D", hidden) carried in the file and decoded or unpacked, ("S",) a secrets file, ("L",) a key of a
     secrets file that stands where a login stands, ("E",) the environment."""
-    if not _WORTH.search(text):
+    if not (_WORTH_SH if sh else _WORTH).search(text):
         return []
     renamed = []
     try:
+        if sh and tree is None:
+            tree = _sh.tree(text)
+            if tree is None:
+                return []
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")                      # what the read file says to its own compiler is not ours to print
             py = _names._Python(text, tree)
-            _spelled_direct(py, renamed)
+            if not sh:                                               # a shell text has no imports and no second names
+                _spelled_direct(py, renamed)
             flow = _Flow(py)
         flow.secret = (secret_re, safe_re)
+        flow.whole_paths = sh
         flow.run()
-        return flow.sinks(is_start_place, registers)
+        out = flow.sinks(is_start_place, registers)
+        if loads is not None:
+            loads.extend(flow.loads)
+        return out
     except (_names._GiveUp, SyntaxError, ValueError, RecursionError, MemoryError, IndexError):
         return []
     finally:

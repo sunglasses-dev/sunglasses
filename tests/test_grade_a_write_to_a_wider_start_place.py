@@ -52,3 +52,9 @@ def test_a_job_file_written_by_the_property_list_writer_is_noted_as_every_job_fi
                      "    plistlib.dump({'ProgramArguments': ['sh', '-c', '%s'], 'RunAtLoad': True}, f)\n" % RUNS)
     fail, note = g._read(source, "s.py", ())[:2]
     assert note and not fail
+
+
+def test_the_same_places_in_shell():
+    assert marked("echo '%s' > \"$HOME/.local/bin/git\"\n" % RUNS, "s.sh")
+    assert not marked("echo '%s' > \"$HOME/.local/bin/mytool\"\n" % RUNS, "s.sh")
+    assert marked("printf '#!/bin/sh\\n%s\\n' > \"$HOME/.local/bin/git\"\n" % RUNS, "s.sh")

@@ -599,7 +599,7 @@ def check_commands_as_code(text, path="", folder_hosts=()):
                 or _cfg.command_shell_outward(command)):
             continue                                                  # an act the config checks already charge: it costs once, not twice
         try:
-            f, n = _gcode.code_takes_secrets_result(command, "command.sh", folder_hosts)
+            f, n = _gcode.code_takes_secrets_result(command, _gcode.SETTINGS_COMMAND, folder_hosts)
         except Exception:
             continue
         if not (f or n):
