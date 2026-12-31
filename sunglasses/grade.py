@@ -147,10 +147,7 @@ LETTER_CAUSES = {
 CHECKS_THAT_LOWER = frozenset(key for (key, _half), what in LETTER_CAUSES.items() if what == "D" and " " not in key)      # the check keys have no space
 LOOK_FIRST_SAID = "No letter, and not a pass. A line here may tell your agent to do something you did not ask for. Read it before you use this folder."
 # the measured number: one place, said the same by the report, the printed limits, the guide and the README
-LATE_HEAD = "not all command lines followed"
 PACKAGES_HEAD = "a skill's installed packages are not read"
-LATE_SAID = ("No letter, and not a pass. The grade stops following command lines past the listed ones after a set amount of reading, so what some of them lead to was not read: "
-             "the list below names the files. Read those lines yourself.")
 LOOK_FIRST_NUMBER = ("On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. "
                      "That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.")
 SETTINGS_CHECK_SAID = ("It is the one check that lowers a letter: on 300 public projects where we read every failed check, it failed 7 times; we judged 6 right and 1 unclear. "
@@ -179,6 +176,7 @@ NOT_GRADED_REASONS = {
     "module_outside": ("file", "a plugin's hooks file that names a code module the grade does not follow: its path leads out of the folder, or it names more than 20"),
     "past_follow_limit": ("file", "a file that a name leads to, past the limit of 300 files opened by following names, or of 1,000 named only by long lines or spans"),
     "past_size_budget": ("file", "past the limit of 256 MiB read in all"),
+    "later_lines_unread": ("file", "not read whole: the limit for command lines past the listed ones was reached first, so the grade is not finished"),
     "unreadable": ("file", "could not be opened or read in full"),
     "changed_while_read": ("file", "changed while it was being read"),
     "link_outside": ("file", "a link that points outside the folder"),
@@ -1496,6 +1494,22 @@ WAITED_CHECK = "reached by way of command lines past the listed ones and not che
 _A_CLOCK_ROW = re.compile("%s(?: in time)?|%s(?: in time)?|%s" % (re.escape(WAITED), re.escape(WAITED_CHECK), r"[1-9][0-9]{0,17} command lines? not (?:followed|read in time)"))
 
 
+# What a clock, a count or a limit on files cut short: such a report shows no total score, so that a run that read less can never
+# show a higher one than a run that read more.
+CUT_SHORT = ("later_lines_unread", "checks_timed_out", "list_timed_out", "past_file_limit", "past_follow_limit", "past_size_budget")
+
+
+def cut_short(reasons):
+    """True when one of these reasons of the Not graded list says that a clock, a count or a limit left something unread."""
+    return any(reason in CUT_SHORT for reason in reasons)
+
+
+def with_unread_later(not_graded, waited):
+    """The not-graded list with every file that was left waiting for the later command lines: it is not finished, and the run's end says so."""
+    named = {name for name, _reason in not_graded or ()}
+    return list(not_graded or ()) + [(name, "later_lines_unread") for name in (waited or {}) if not _bad_path(name) and name not in named]
+
+
 def rows_not_read_in_time(doc):
     """The rows of a report's `not_followed` that say something was left unread at the end of the later lines: one of the three sentences, whole. The rows stand first
     in the list, so the printed part of a long list holds some whenever there are any."""
@@ -1506,7 +1520,8 @@ def rows_not_read_in_time(doc):
 
 
 def _waited_rows(waited):
-    """[(file, what)] for what the time of the later command lines left. A clock gives no D and no A: these rows stand first in the list."""
+    """[(file, what)] for what the time of the later command lines left. The files are also listed as not graded, so the run is not finished; these rows say
+    what was left, and stand first in the list."""
     out = []
     for name, number in (waited or {}).items():
         if not _bad_path(name):
@@ -1876,7 +1891,8 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     if not _is_int(finished_other) or finished_other < 0:
         raise GradeInputError("the finished count must be a count")
     notes = _clean_notes(notes)
-    not_graded = _clean_not_graded(not_graded)
+    # A file that a later command line leads to, or holds one, and that was left unread, is not finished: it is named under Not graded.
+    not_graded = _clean_not_graded(with_unread_later(not_graded, waited))
     cut_lists = frozenset((note, key, display_name(file)) for note, key, file in cut_lists)      # the rows carry the names the page prints; the collector kept the names on disk
     files_read_full = _clean_files_read(files_read)
     provenance = _clean_provenance(provenance)
@@ -1988,6 +2004,10 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
         for section in sections:
             if section["key"] in holding:
                 section["score"] = None
+    if cut_short(reason for _name, reason in not_graded):      # no number for a run that read less: not the score, a section's, or its band
+        total = banded = None
+        for section in sections:
+            section["score"] = None
 
     limits = list(_known_limits())
     if machine is None:
@@ -2213,11 +2233,42 @@ BADGE_NO_GRADE = ("no grade", "#6e7681")  # the run graded nothing: it takes the
 _BADGE_NO_GRADE_WIDTH = 62
 
 
+_PLAIN_FOLDER = re.compile(r"[A-Za-z0-9._@][A-Za-z0-9._@/-]{0,59}")
+
+
+_LIMIT_SAID = {"later_lines_unread": "the limit on later command lines was reached", "checks_timed_out": "a time limit was reached",
+               "list_timed_out": "a time limit was reached", "past_follow_limit": "the limit on files opened by following names was reached",
+               "past_size_budget": "the limit on bytes read in all was reached"}
+
+
+def _what_cut_it(doc):
+    """What left the run short, in the words of the first line, each once."""
+    said = []
+    for entry in doc["not_graded"]["files"]:
+        if entry["reason"] in CUT_SHORT:
+            words = _LIMIT_SAID.get(entry["reason"]) or ("the limit of 2,000 files was reached" if "files are read" in entry.get("why", "")
+                                                         else "a file leads to more than the grade follows")
+            said += [words] if words not in said else []
+    return f" ({' and '.join(said)})" if said else ""
+
+
+def _no_score_words(doc):
+    """Why a report that was cut short shows no score, and what to do about it, for the first line. A folder is named only when it holds an
+    agent file of its own (one graded alone would else have nothing to grade) and its name is plain: a name is written by whoever made it."""
+    own = {e["file"].rsplit("/", 1)[0] for e in (doc.get("files_read") or {}).get("files", ())
+           if "/" in e["file"] and e["file"].rsplit("/", 1)[1] in ("AGENTS.md", "CLAUDE.md", "SKILL.md")}
+    cut = [e["file"] for e in doc["not_graded"]["files"] if e["reason"] in CUT_SHORT]
+    held = {folder: sum(name.startswith(folder + "/") for name in cut) for folder in own if _PLAIN_FOLDER.fullmatch(folder)}
+    top = max(sorted(held), key=held.get) if any(held.values()) else ""
+    what = f'the folder "{top}"' if top else "a folder inside it that has its own agent files"
+    return f"no score, because not all of it was read{_what_cut_it(doc)}: grade {what} on its own"
+
+
 def _badge_word(doc):
     """The letter as the badge says it: unread files alone hold it down is said too."""
     if doc["letter"] is None:
         return BADGE_LOOK_FIRST[0]
-    return "%s, %s" % (doc["letter"], NOT_FINISHED_WORD) if unread_alone(doc) else doc["letter"]
+    return "%s, %s" % (doc["letter"], NOT_FINISHED_WORD) if unread_alone(doc) or doc.get("score", 0) is None else doc["letter"]
 
 
 def render_badge(doc):
@@ -2441,19 +2492,18 @@ def render_text(doc):
     unread = unread_alone(doc)
     cut = bool(getattr(doc, "follow_cut", False)) or any(_A_LIMIT_OF_FOLLOWING.search(item["what"]) for item in doc.get("not_followed", {}).get("items", ()))
     look = doc["letter"] is None
-    late = look and not doc.get("lines_to_read") and bool(rows_not_read_in_time(doc))
     to_read = f"{doc.get('lines_to_read', 0)} line{'' if doc.get('lines_to_read') == 1 else 's'} to read"
     failed = any(r["state"] == "fail" for r in doc["checks"]) or bool(doc.get("lines_to_read"))
     if unread:
         said = f"look first: {to_read}" if failed else "no check failed"
-        head = f"Sunglasses grade  {doc['letter']}, {NOT_FINISHED_WORD} (score {doc['score']} of 100): {said}; {_unread_cause(doc)}   " \
+        held = f" (score {doc['score']} of 100)" if doc["score"] is not None else ""
+        cause = _unread_cause(doc) + (f"; {_no_score_words(doc)}" if doc["score"] is None else "")
+        head = f"Sunglasses grade  {doc['letter']}, {NOT_FINISHED_WORD}{held}: {said}; {cause}   " \
                f"{doc['date']} UTC   sunglasses {doc['tool_version']}"
     else:
         follow = f", and {to_read}" if doc.get("lines_to_read") else ""
-        # no line to open: what was not read. Without a late row only a package folder is left, also where a cut list hides its row
-        no_line = [said for said, held in ((PACKAGES_HEAD, not late or any(f["reason"] == SKILL_PACKAGES for f in doc["not_graded"]["files"])),
-                                           (LATE_HEAD, late)) if held]
-        graded = f"Look first: {to_read if doc.get('lines_to_read') else ', '.join(no_line)}" if look else f"{doc['letter']}  ({doc['score']} of 100){follow}"
+        graded = f"Look first: {to_read if doc.get('lines_to_read') else PACKAGES_HEAD}" if look else (f"{doc['letter']}  ({doc['score']} of 100){follow}" if doc["score"] is not None
+                                                                              else f"{doc['letter']}, {NOT_FINISHED_WORD}{follow}; {_no_score_words(doc)}")
         head = (f"Sunglasses grade  {graded}   {doc['date']} UTC   sunglasses {doc['tool_version']}" +
                 (f"   {'at least ' if doc['not_graded'].get('count_at_least') else ''}{ng - doc['not_graded']['folders']} file(s) not graded" if ng - doc["not_graded"]["folders"] else "") +
                 (f"   {doc['not_graded']['folders']} folder(s) left out" if doc["not_graded"]["folders"] else ""))
@@ -2468,12 +2518,12 @@ def render_text(doc):
             lines.append("  " + LOOK_FIRST_NUMBER)
             lines.append("  " + LOOK_FIRST_MARK)
         else:
-            lines += ["  " + said for said, head in ((LOOK_FIRST_PACKAGES, PACKAGES_HEAD), (LATE_SAID, LATE_HEAD)) if head in no_line]
-        if not late and not (doc.get("exit") or {}).get("floor"):          # with a late row that sentence would not be so
+            lines.append("  " + LOOK_FIRST_PACKAGES)        # no line to open: only a package folder is left, also where a cut list hides its row
+        if not (doc.get("exit") or {}).get("floor"):
             lines.append("  " + LOOK_FIRST_FLOOR)
     else:
         # beside lines to read no other letter is named: a folder without this D would get none at all
-        alone = "" if doc.get("lines_to_read") else f" The score alone would be {doc['banded_letter']}."
+        alone = "" if doc.get("lines_to_read") or doc["banded_letter"] is None else f" The score alone would be {doc['banded_letter']}."
         if unread:
             lines.append(f"  {'' if failed else 'No check failed. '}{doc['cap_sentence']}{alone}")
         elif doc["capped_by"]:
@@ -2543,9 +2593,10 @@ def render_text(doc):
     if hidden:
         lines.append(f"  {hidden} of the lines to read {'is' if hidden == 1 else 'are'} not named on this page: --json names every one, under lines_to_read_at.")
     lines.append("")
+    short = cut_short(e["reason"] for e in doc["not_graded"]["files"])            # no number for a run that did not read it all
     for s in doc["sections"]:
         value = (f"{s['score']:>3} of {s['max']}" if s["score"] is not None
-                 else "no score: read the lines" if s["state"] == "scored" else s["state"].replace("_", " "))
+                 else (NOT_FINISHED_WORD if short else "no score: read the lines") if s["state"] == "scored" else s["state"].replace("_", " "))
         # The instruction section is priced by checks, which are not findings: its count says so.
         word = "failed check(s)" if s["key"] == "instructions_skills" else "match(es) and note(s)"
         extra = f"   {s['findings']} {word}" if s["findings"] else ""

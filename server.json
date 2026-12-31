@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://sunglasses.dev",
-  "version": "0.6.47",
+  "version": "0.6.48",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "sunglasses",
-      "version": "0.6.47",
+      "version": "0.6.48",
       "transport": {
         "type": "stdio"
       },

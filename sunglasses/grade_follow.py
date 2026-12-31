@@ -2916,6 +2916,7 @@ def _interpreter(named, base, args):
                 _star(named.starred, name, runs)
             named.files += inner_named.files
             named.held |= inner_named.held          # what the string's own program is handed stays run
+            named.cut += [x for x in inner_named.cut if x not in named.cut]
             for name, language in inner_named.runs.items():
                 _note_run(named.runs, name, language)
             named.scripts += inner_named.scripts
@@ -3386,6 +3387,7 @@ def run_under_names(path, text):
         gathered.targets += got.targets
         gathered.py_modules += got.py_modules
         gathered.not_followed += got.not_followed
+        gathered.cut += [x for x in got.cut if x not in gathered.cut]
         gathered.launched.update(got.runs)
         gathered.launched.update(_launched_words(line, got.words))
         for name, language in _runs_of(line, got):
@@ -3942,6 +3944,8 @@ class Resolver:
                     folders.append(rel)
         return found
 
+    gave_up = 0          # how often a lookup in the folder was answered with names left out
+
     def below(self, folder):
         """([(path from `folder`, name, whether a link there leaves the project)] of every file under it, True when the bound on names left some
         out). Asked once for a folder, so many finds cost one walk. A link to a folder is not followed, as find does not follow it."""
@@ -3972,6 +3976,7 @@ class Resolver:
             out.sort(key=lambda entry: entry[:2])
             self._passed[folder] = sorted(passed)
             self._below[folder] = (out, looked > MAX_WALK_NAMES)
+        self.gave_up += self._below[folder][1]
         return self._below[folder]
 
     def not_entered(self, folder):
@@ -3985,6 +3990,7 @@ class Resolver:
         if (pattern, deep, dot) not in self._matched:
             self._matched[pattern, deep, dot] = self._match(pattern, deep=deep, dot=dot)
         files, cut = self._matched[pattern, deep, dot]
+        self.gave_up += cut
         return list(files), cut
 
     def links_out_matching(self, pattern, folders):
@@ -4241,7 +4247,7 @@ class Followed:
         self.read_before, self.pages_read = None, 0          # for the count of the later lines (_short)
         self.began, self.by_time = 0.0, False                # when the step began, for the seconds beside that count; and whether they end those lines alone
         self.noted = set()         # the rows of `not_followed`, so a new one is found at once however long the list is
-        self.waited = {}           # {file: command lines the time of the later lines left unread, 0 when not counted}: listed, never a cap
+        self.waited = {}           # {file: command lines the time of the later lines left unread, 0 when not counted}: each is listed as not finished
         self.waiting = []          # (file, entry, command, step) of a name or pattern alone on a followed page: it is looked up after what is run or ordered
         self.media_run = set()     # pictures and fonts a spread hands to a program: their lines are followed and judged, outside the count of followed files
         self.imports = set()       # (the file that imports, the name it led to)
@@ -4388,6 +4394,7 @@ def follow(roots, resolver, already=None, cut=(), over=(), hand_over=None, aside
                             keep(sorted(result.waited))         # a step stopped in the lists keeps everything that is read without them
                         _follow_lists(lists, resolver, known, result, walk)
                         continue
+                    _say_the_lists_left(lists, resolver, known, result)
                     break
                 # What only an extension's reading brings, after everything that is read without it, and on a count of its own.
                 if hand_over is not None:
@@ -4434,13 +4441,26 @@ def _follow_lists(lists, resolver, known, result, walk):
     batch, before = lists[:], set(result.edges)
     del lists[:]
     result.listing = True
-    for item in batch:
+    for number, item in enumerate(batch):
         if _short(result):
+            lists.extend(batch[number:])                  # kept: what they name and nothing else reads is said at the end
             break
         found = []
         walk(found, _follow_late(item, resolver, known, result, found) + 1)
     result.listing = False
     result.listed_edges |= result.edges - before
+
+
+def _say_the_lists_left(lists, resolver, known, result):
+    """The further names of lists that the end of the later reading leaves unfollowed. Each file only they would have followed is listed as not
+    read: a list left in silence reads as a folder that was read whole. A page that is read already, as one that is only linked or named is,
+    counts too: what it orders is followed only once it is followed as ordered."""
+    for item in lists:
+        seen = dict(known)                                # a look at the one list: nothing it finds is followed or graded
+        _follow_late(item, resolver, seen, Followed(), [])
+        for target in sorted(seen):
+            if seen[target] != known.get(target):
+                result.waited.setdefault(target, 0)
 
 
 def _finish(resolver, known, result, over, roots):
@@ -5645,6 +5665,7 @@ def command_targets(commands, rel, resolver):
 
     for line in commands:
         got = command_names(line)
+        resolver.gave_up += bool(got.cut)          # a line not looked through to its end is followed, so that what was left is said
         for name in got.files:
             for target in _first_word_files(resolver, name, rel)[0] if isinstance(name, First) else _places(resolver, name, rel, False):
                 add(target)
@@ -6001,9 +6022,11 @@ _TEXT_READ_NOTES = re.compile(r"^(?:eval|source|\.|(?:\S*/)?(?:bash|sh|zsh|dash|
 
 
 def _text_names_a_file(resolver, rel, name):
-    """True when a piece of the name (the text cut at the characters the shell gives a meaning) is a file of the folder, or a pattern in it matches one."""
+    """True when a piece of the name (the text cut at the characters the shell gives a meaning) is a file of the folder, or a pattern in it matches one, and also when the folder
+    was not looked through to its end: then nothing may say there is none."""
     pieces, _cut = _text_pieces(name)
-    return any(_word_places(resolver, piece, rel) for piece in pieces)
+    before = resolver.gave_up
+    return any(_word_places(resolver, piece, rel) for piece in pieces) or resolver.gave_up != before
 
 
 def _glued_to_a_file(resolver, rel, name, folders):
@@ -6259,6 +6282,7 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
             named.targets += got.targets
             named.py_modules += got.py_modules
             named.not_followed += got.not_followed
+            named.cut += [x for x in got.cut if x not in named.cut]
         rel = rel.split("#", 1)[0]
         commands_only = commands_only and not starter
     else:

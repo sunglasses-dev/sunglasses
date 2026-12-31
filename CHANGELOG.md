@@ -4,6 +4,23 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.48] — 2026-12-31
+
+This release fixes a way in which the report card (`sunglasses grade`) could leave something unread without saying so. When a limit cuts a run short, the report now says "not finished", names what was left and shows no score. A very large folder that graded `A` can now read `D, not finished`: the first line says what to grade on its own. The text scan is the same as in 0.6.47.
+
+### Changed
+
+- **A run of `grade` that could not read everything says "not finished".** When the limit on later command lines, a time limit or a limit on files leaves a file unread or a check unfinished, the report names the files, the letter is `D` at best, the exit code is 3, or 1 where `--fail-below` stops the run (always under A, B or C), and `--json` says the run is incomplete. No score is shown: `score` is `null` in `--json`. The first line says why, and what to grade on its own. On 565 public projects (444 complete, nearly all the others with only their agent files) no letter, exit code or state changed from 0.6.44; 15 of them, `D` and not finished before too, now show no score.
+
+### Fixed
+
+- **A file could be left unread with nothing said, and the report could grade `A`.** On a very large folder, a file that only the further names of an order led to (`b.md` in `Read a.md and b.md`) could be left when the time ran short, and the report said nothing about it. An earlier entry of ours said such names "may be left when the time is up". It did not say that the report would be silent about it, and it was. Releases from 0.6.42 up to this one could do this (measured on 0.6.42 to 0.6.46; the report card of 0.6.47 is the same). Two rarer cases ended the same way, measured on 0.6.39 to 0.6.46: a wildcard in a folder with more files than are looked at, when the file it would have matched stood after the last one looked at, and a very long command in a settings file or a package script. Each of these is now said, and the run ends not finished. Of those 565 projects, one left such names of an order on 0.6.44, and it was already a `D` there.
+
+### Known limit
+
+- A run that was cut short can say `D` where a full run would say `F`: what would fail may be in the part that was not read.
+- An order with a wildcard over more files than are looked at (20,000) now ends not finished also when nothing that matters is past them: a made folder of 25,000 data files, with an order that only counts them, read `A` on 0.6.46 and reads `D, not finished` now.
+
 ## [0.6.47] — 2026-12-31
 
 This release fixes `sunglasses install` and `sunglasses uninstall`. In earlier versions either command could wait without end when something other than a regular file stood at the config's name or at one of the files the install keeps; now it refuses at once and says so. The scan and the report card are the same as in 0.6.46.

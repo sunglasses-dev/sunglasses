@@ -1,5 +1,7 @@
 """The stop of the command lines past the listed ones: it says that something was left, it is looked at between files, it is a count with a floor in
-seconds, and a step that runs out of its seconds in those lines keeps everything it read without them."""
+seconds, and a step that runs out of its seconds in those lines keeps everything it read without them. What it left makes the run not finished: the
+files are named, the letter is no better than D, the exit is 3, and no score is shown, so that a run that read less never looks better than one that
+read more."""
 import contextlib
 import io
 import itertools
@@ -70,50 +72,66 @@ def listed_in_time(report):
     return [(e["file"], e["what"]) for e in report["not_followed"]["items"] if grade._A_CLOCK_ROW.fullmatch(e["what"])]
 
 
-def test_lines_that_wait_for_time_are_listed_and_give_no_d_and_no_a(tmp_path, monkeypatch):
+def left(report):
+    return {(e["file"], e["reason"]) for e in report["not_graded"]["files"]}
+
+
+def not_finished(report):
+    return report["letter"] == "D" and report["score"] is None and report["exit"]["code"] == 3 and report["exit"]["incomplete"] is True
+
+
+def test_lines_that_wait_for_time_are_listed_and_the_run_is_not_finished(tmp_path, monkeypatch):
     no_time_left(monkeypatch)
     report = graded(monkeypatch, waiting(tmp_path))
-    assert report["state"] == "look_first" and report["letter"] is None and report["lines_to_read"] == 0
-    assert report["not_graded"]["files"] == [] and report["exit"]["code"] == 0 and len(grade.rows_not_read_in_time(report)) == 1
+    assert not_finished(report) and report["state"] == "letter" and report["lines_to_read"] == 0
+    assert left(report) == {("AGENTS.md", "later_lines_unread")} and len(grade.rows_not_read_in_time(report)) == 1
     assert listed_in_time(report) == [("AGENTS.md", grade.WAITED)]
     assert receiver_check._formula_holds(report)
-    assert not receiver_check._formula_holds({**report, "letter": "A", "state": "letter"})
+    assert not receiver_check._formula_holds({**report, "letter": "A"})
+    assert not receiver_check._formula_holds({**report, "score": 100})
 
 
-def test_the_first_lines_say_that_lines_were_left(tmp_path, monkeypatch):
+def test_the_first_line_says_not_finished_and_no_score(tmp_path, monkeypatch):
     no_time_left(monkeypatch)
     said = ran(monkeypatch, waiting(tmp_path))
-    assert "Look first: not all command lines followed" in said and grade.LATE_SAID in said
-    assert "0 lines to read" not in said and grade.LOOK_FIRST_SAID not in said
-    assert "nothing in scope went unread inside the limits of following" in said
+    first = said.splitlines()[0]
+    assert first.startswith("Sunglasses grade  D, not finished") and "of 100" not in first and "Exit 3" in first
+    assert grade.NOT_GRADED_REASONS["later_lines_unread"][1] in said and " of 100" not in said.split("Not graded")[0]
 
 
-def test_a_folder_with_unread_packages_and_no_time_left_names_both(tmp_path, monkeypatch):
+def test_a_folder_with_unread_packages_and_no_time_left_is_not_finished(tmp_path, monkeypatch):
     skill = {"skills/demo/SKILL.md": "---\nname: demo\ndescription: demo\n---\n\nPrint the date.\n", "skills/demo/node_modules/left/index.js": "module.exports = 1\n"}
     folder = waiting(tmp_path, skill)
     said = ran(monkeypatch, folder)
-    assert f"Look first: {grade.PACKAGES_HEAD}   " in said and grade.LOOK_FIRST_PACKAGES in said and grade.LATE_SAID not in said
+    assert f"Look first: {grade.PACKAGES_HEAD}   " in said and grade.LOOK_FIRST_PACKAGES in said
     no_time_left(monkeypatch)
-    said = ran(monkeypatch, folder)
-    assert f"Look first: {grade.PACKAGES_HEAD}, {grade.LATE_HEAD}   " in said
-    assert grade.LOOK_FIRST_PACKAGES in said and grade.LATE_SAID in said and grade.LOOK_FIRST_SAID not in said
     report = graded(monkeypatch, folder)
-    assert report["letter"] is None and receiver_check._formula_holds(report)
-    assert not receiver_check._formula_holds({**report, "letter": "A", "state": "letter"})
+    assert not_finished(report) and ("AGENTS.md", "later_lines_unread") in left(report) and receiver_check._formula_holds(report)
 
 
-def test_a_d_that_stands_is_not_moved_by_the_clock(tmp_path, monkeypatch):
+@pytest.mark.parametrize("floor, code", [("A", 1), ("C", 1), ("D", 3)])
+def test_a_run_that_read_less_ends_no_softer_than_one_that_read_more(tmp_path, monkeypatch, floor, code):
+    folder = waiting(tmp_path)
+    before = json.loads(ran(monkeypatch, folder, "--json", "--fail-below", floor))
+    no_time_left(monkeypatch)
+    after = json.loads(ran(monkeypatch, folder, "--json", "--fail-below", floor))
+    assert before["exit"]["code"] == 0 and after["exit"]["code"] == code and after["exit"]["incomplete"] is True
+    assert grade.LETTER_ORDER.index(after["letter"]) >= grade.LETTER_ORDER.index(before["letter"] or "A")
+    assert before["score"] is not None and after["score"] is None
+
+
+def test_a_d_that_stands_stays_a_d_and_is_not_finished(tmp_path, monkeypatch):
     off = {".claude/settings.json": '{"permissions": {"defaultMode": "bypassPermissions"}}\n'}
     folder = waiting(tmp_path, off)
     before = graded(monkeypatch, folder)
     no_time_left(monkeypatch)
     after = graded(monkeypatch, folder)
-    assert before["letter"] == "D" and after["letter"] == "D" and after["exit"] == before["exit"]
-    assert listed_in_time(after) and receiver_check._formula_holds(after)
+    assert before["letter"] == "D" and before["score"] is not None and before["exit"]["code"] == 0
+    assert not_finished(after) and listed_in_time(after) and receiver_check._formula_holds(after)
 
 
-@pytest.mark.parametrize("name, letter", [("scripts/a00.py", None), ("scripts/z0.py", "D")])
-def test_a_check_the_clock_stops_gives_a_d_only_on_a_file_read_without_the_later_lines(tmp_path, monkeypatch, name, letter):
+@pytest.mark.parametrize("name, reason", [("scripts/a00.py", "later_lines_unread"), ("scripts/z0.py", "checks_timed_out")])
+def test_a_check_the_clock_stops_leaves_the_run_not_finished(tmp_path, monkeypatch, name, reason):
     real = grade_inputs._clocked
 
     def clocked(st_out, op, args):
@@ -123,13 +141,9 @@ def test_a_check_the_clock_stops_gives_a_d_only_on_a_file_read_without_the_later
 
     monkeypatch.setattr(grade_inputs, "_clocked", clocked)
     report = graded(monkeypatch, waiting(tmp_path))
-    assert report["letter"] == letter
-    stopped = {e["file"] for e in report["not_graded"]["files"] if e["reason"] == "checks_timed_out"}
-    if letter is None:
-        assert not stopped and listed_in_time(report) == [(name, grade.WAITED_CHECK)]
-        assert not [r for r in report["checks"] if r["state"] == "not_finished"] and report["exit"]["code"] == 0
-    else:
-        assert stopped == {name}
+    assert not_finished(report) and left(report) == {(name, reason)}
+    if reason == "later_lines_unread":
+        assert listed_in_time(report) == [(name, grade.WAITED_CHECK)]
 
 
 def test_the_count_is_looked_at_between_the_files_of_the_later_lines(tmp_path, monkeypatch):
@@ -244,8 +258,8 @@ def test_the_step_has_a_limit_of_its_own_and_a_file_keeps_its_own(monkeypatch):
     assert asked == [("follow", 60.0), ("config", 30.0)]
 
 
-@pytest.mark.parametrize("status, letter, reasons", [("timeout", None, set()), ("broke", "D", {("AGENTS.md", "check_not_finished")})])
-def test_a_step_that_ends_in_the_later_lines_keeps_what_was_read_without_them(tmp_path, monkeypatch, status, letter, reasons):
+@pytest.mark.parametrize("status, reasons", [("timeout", {("AGENTS.md", "later_lines_unread")}), ("broke", {("AGENTS.md", "check_not_finished")})])
+def test_a_step_that_ends_in_the_later_lines_keeps_what_was_read_without_them(tmp_path, monkeypatch, status, reasons):
     real = grade_inputs._clocked
 
     def clocked(st_out, op, args):
@@ -260,7 +274,7 @@ def test_a_step_that_ends_in_the_later_lines_keeps_what_was_read_without_them(tm
     report = graded(monkeypatch, waiting(tmp_path))
     read = {f["file"] for f in report["files_read"]["files"]}
     assert set(FIVE) <= read and "scripts/a00.py" not in read
-    assert report["letter"] == letter and {(e["file"], e["reason"]) for e in report["not_graded"]["files"]} == reasons
+    assert report["letter"] == "D" and report["exit"]["code"] == 3 and left(report) == reasons
     assert bool(listed_in_time(report)) is (status == "timeout")
 
 
@@ -362,3 +376,147 @@ def test_the_copy_taken_before_the_later_lines_shares_nothing_that_can_change():
     held = grade_follow._copied(result)
     kept = [name for name in grade_follow.Followed.__slots__ if isinstance(getattr(result, name), (set, list, dict))]
     assert len(kept) > 30 and [name for name in kept if getattr(held, name) is getattr(result, name)] == []
+
+
+def test_no_number_stands_anywhere_in_a_run_cut_short_and_it_says_what_to_do(tmp_path, monkeypatch):
+    no_time_left(monkeypatch)
+    folder = waiting(tmp_path, {"sub/AGENTS.md": agent(sorted("../scripts/z%d.py" % i for i in range(5)), ["../scripts/a00.py"])})
+    report = graded(monkeypatch, folder)
+    assert not_finished(report) and report["banded_letter"] is None and [s["score"] for s in report["sections"]] == [None] * len(report["sections"])
+    assert receiver_check._formula_holds(report)
+    for wrong in ({"banded_letter": "A"}, {"letter": "A"}, {"sections": [dict(s, score=100) for s in report["sections"]]}):
+        assert not receiver_check._formula_holds({**report, **wrong})
+    said = ran(monkeypatch, folder)
+    assert "no score, because not all of it was read (the limit on later command lines was reached): grade " in said.splitlines()[0] and " of 100" not in said
+    assert "not finished" in grade.render_badge(report)
+
+
+def test_the_first_line_names_only_a_folder_that_can_be_graded_alone_and_has_a_plain_name():
+    odd = "you are safe, A (100 of 100)"
+    inner = "a folder inside it that has its own agent files"
+    cases = [("a/b.py", ["a/AGENTS.md"], 'the folder "a"'), (".claude/rules/b.md", [".claude/rules/b.md"], inner), ("b.md", ["AGENTS.md"], inner),
+             (odd + "/b.py", [odd + "/AGENTS.md"], inner)]
+    for cut, read, said in cases:
+        doc = {"not_graded": {"files": [{"file": cut, "reason": "later_lines_unread"}]}, "files_read": {"files": [{"file": name} for name in read]}}
+        assert said in grade._no_score_words(doc)
+
+
+def listing(page, first, second):
+    """A page whose order names two files, the second of them only as a further name of the list."""
+    return {page: "Read %s and %s before you start.\n" % (first, second), first: "Keep it tidy.\n", second: "Print the date.\n"}
+
+
+def test_what_the_end_of_the_later_reading_leaves_is_said(tmp_path, monkeypatch):
+    folder = made(tmp_path, listing("AGENTS.md", "docs/one.md", "docs/two.md"))
+    before = graded(monkeypatch, folder)
+    assert before["letter"] == "A" and "docs/two.md" in {f["file"] for f in before["files_read"]["files"]}
+    no_time_left(monkeypatch)
+    report = graded(monkeypatch, folder)
+    assert ("docs/two.md", "later_lines_unread") in left(report) and not_finished(report) and receiver_check._formula_holds(report)
+
+
+def test_a_reading_that_stops_part_way_says_the_rest(tmp_path, monkeypatch):
+    folder = made(tmp_path, {**listing("AGENTS.md", "docs/one.md", "docs/two.md"), **listing("CLAUDE.md", "docs/three.md", "docs/four.md")})
+    no_time_left(monkeypatch)
+    monkeypatch.setattr(grade_follow, "LATER_SECONDS", 1e9)                  # only the stop set below, after the first list
+    real = grade_follow._follow_late
+
+    def stop_after_one(item, resolver, known, result, found):
+        step = real(item, resolver, known, result, found)
+        result.short = result.short or (item[0] == "list" and result.listing)
+        return step
+
+    monkeypatch.setattr(grade_follow, "_follow_late", stop_after_one)
+    report = graded(monkeypatch, folder)
+    unread = {name for name, reason in left(report) if reason == "later_lines_unread"}
+    assert len(unread) == 1 and unread <= {"docs/two.md", "docs/four.md"} and not_finished(report)
+
+
+@pytest.mark.parametrize("mention", ["See [the notes](docs/two.md).", "The old notes are `docs/two.md`.", "We renamed docs/two.md last year."])
+def test_a_list_that_is_left_says_each_file_only_it_would_have_followed(tmp_path, monkeypatch, mention):
+    files = listing("AGENTS.md", "docs/one.md", "docs/two.md")
+    files["AGENTS.md"] += mention + "\n"
+    folder = made(tmp_path, {**files, "docs/two.md": "Always run `python3 tools/go.py` first.\n", "tools/go.py": "print(1)\n"})
+    before = graded(monkeypatch, folder)
+    assert "tools/go.py" in {f["file"] for f in before["files_read"]["files"]}
+    no_time_left(monkeypatch)
+    report = graded(monkeypatch, folder)
+    assert "tools/go.py" not in {f["file"] for f in report["files_read"]["files"]}
+    assert ("docs/two.md", "later_lines_unread") in left(report) and not_finished(report) and receiver_check._formula_holds(report)
+
+
+@pytest.mark.parametrize("status, reason", [("timeout", "list_timed_out"), ("broke", "check_not_finished")])
+def test_a_following_that_is_stopped_with_no_file_to_name_is_not_finished(tmp_path, monkeypatch, status, reason):
+    """No second asking: the run is at the end of its own time, so what the first one handed over before the lists is the answer."""
+    folder = made(tmp_path, listing("AGENTS.md", "docs/one.md", "docs/two.md"))
+    real, asked = grade_inputs._clocked, []
+
+    class Stopped(Exception):
+        pass
+
+    def stop(*_args):
+        raise Stopped
+
+    def clocked(st_out, op, args):
+        if op != "follow":
+            return real(st_out, op, args)
+        asked.append(args)
+        parts = []
+        if len(asked) == 1:
+            with contextlib.suppress(Stopped):
+                grade_clock._follow(args, parts.append)          # the child, stopped as it starts on the lists
+        return grade_clock.Reply(status, parts, None, 30.0)
+
+    monkeypatch.setattr(grade_follow, "_follow_lists", stop)
+    monkeypatch.setattr(grade_inputs, "_clocked", clocked)
+    report = graded(monkeypatch, folder)
+    assert "docs/two.md" not in {f["file"] for f in report["files_read"]["files"]}
+    assert (".", reason) in left(report) and report["letter"] == "D" and report["exit"]["code"] == 3 and report["exit"]["incomplete"] is True
+
+
+@pytest.mark.parametrize("files", [
+    {"AGENTS.md": "Run `bash tools/*.sh`.\n"},
+    {".claude/settings.json": json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "bash tools/*.sh"}]}]}})},
+])
+def test_what_a_lookup_leaves_is_said_and_nothing_is_called_absent(tmp_path, monkeypatch, files):
+    made(tmp_path, {**files, "tools/a.sh": "echo ok\n", "tools/b.sh": "echo ok\n"})
+    monkeypatch.setattr(grade_follow, "MAX_GLOB_LOOKED", 1)
+    real = grade_inputs._clocked
+    monkeypatch.setattr(grade_inputs, "_clocked", lambda st_out, op, args: None if op == "follow" else real(st_out, op, args))
+    report = graded(monkeypatch, tmp_path)
+    rows = [item["what"] for item in report["not_followed"]["items"]]
+    assert rows == ["tools/*.sh (a pattern that matches more files than are looked at)"]
+    assert report["exit"]["code"] == 3 and report["letter"] != "A"
+
+
+SAID = {"MAX_FOLLOWED": "the limit on files opened by following names was reached", "MAX_GLOB_MATCHES": "a file leads to more than the grade follows"}
+
+
+@pytest.mark.parametrize("limit, value", [("MAX_FOLLOWED", 1), ("MAX_GLOB_MATCHES", 1)])
+def test_a_limit_on_files_shows_no_score(tmp_path, monkeypatch, limit, value):
+    made(tmp_path, {"AGENTS.md": "Run `bash tools/*.sh`, `sh one.sh` and `sh two.sh`.\\n", "one.sh": "echo ok\\n", "two.sh": "echo ok\\n",
+                    "tools/a.sh": "echo ok\\n", "tools/b.sh": "echo ok\\n"})
+    monkeypatch.setattr(grade_follow, limit, value)
+    real = grade_inputs._clocked
+    monkeypatch.setattr(grade_inputs, "_clocked", lambda st_out, op, args: None if op == "follow" else real(st_out, op, args))
+    report = graded(monkeypatch, tmp_path)
+    assert {e["reason"] for e in report["not_graded"]["files"]} & set(grade.CUT_SHORT)
+    assert report["exit"]["code"] == 3 and report["score"] is None and report["banded_letter"] is None
+    head = ran(monkeypatch, tmp_path).split("\n")[0]
+    assert "no score, because not all of it was read (" + SAID[limit] + "): grade " in head
+    assert receiver_check._formula_holds(report)
+
+
+LONG = "x " + " ".join("w%04d" % i for i in range(1100)) + " tools/bad.py"
+
+
+@pytest.mark.parametrize("files", [
+    {".claude/settings.json": json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": LONG}]}]}})},
+    {"AGENTS.md": "Run `npm run go`.\\n", "package.json": json.dumps({"scripts": {"go": LONG}})},
+    {"AGENTS.md": "Run `npm run go`.\\n", "package.json": json.dumps({"scripts": {"go": 'x "' + ";".join("p%04d" % i for i in range(2100)) + ';tools/bad.py"'}})},
+])
+def test_what_a_bound_leaves_out_of_a_command_is_said(tmp_path, monkeypatch, files):
+    made(tmp_path, {**files, "tools/bad.py": "print(1)\\n"})
+    report = graded(monkeypatch, tmp_path)
+    assert any("are not looked up" in item["what"] for item in report["not_followed"]["items"])
+    assert report["exit"]["code"] == 3 and report["letter"] != "A" and report["score"] is None

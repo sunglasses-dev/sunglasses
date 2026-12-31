@@ -761,8 +761,11 @@ def page_orders(rel, text, resolver, budget, long_orders=None, past=None):
 
 
 def _runs_a_file(rel, command, resolver):
+    """The files of the folder the command line runs. A line whose lookup was answered with names left out counts as running one: it is then
+    followed, and the follower says what was not looked at."""
+    before = resolver.gave_up
     got = [t for t in _follow.command_targets([command], rel, resolver) if t != rel and resolver.exists(t)]
-    return got
+    return got or ([command] if resolver.gave_up != before else [])
 
 
 # --- the table ---------------------------------------------------------------------------------------------------------------------------------
