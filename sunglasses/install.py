@@ -165,7 +165,15 @@ def _digest_bytes(b):
 
 
 def _digest_file(p):
-    return _digest_bytes(pathlib.Path(p).read_bytes())
+    """The digest of a regular file. A link is followed, because a package may
+    be installed as links; a pipe, a device or a folder is an OSError and is
+    never read."""
+    try:
+        fd, _ = _open_regular(p, follow=True)
+    except ValueError as e:
+        raise OSError(str(e)) from None
+    with os.fdopen(fd, "rb") as fh:
+        return _digest_bytes(fh.read())
 
 
 def _reject_constant(name):
@@ -225,14 +233,14 @@ def _optional_open_flags():
     return no_follow, non_block
 
 
-def _read_regular_bytes(path):
-    """The bytes of a regular file, read through ONE descriptor whose type was
-    checked on the descriptor itself.
+def _open_regular(path, *, follow=False):
+    """A read descriptor on a regular file, and what it is (its `fstat`).
 
-    A symbolic link (dangling or not), a FIFO or a device is PRESENT and
-    unusable, which is not the same as absent: a missing entry is the one case
-    that raises FileNotFoundError, so a caller can tell the two apart; anything
-    else unusable is ValueError.
+    Anything else is never opened. A symbolic link (dangling or not), a FIFO
+    or a device is PRESENT and unusable, which is not the same as absent: a
+    missing entry is the one case that raises FileNotFoundError, so a caller
+    can tell the two apart; anything else unusable is ValueError. With
+    `follow` a link to a regular file is that file.
 
     The name is looked at first and refused unless it is a regular file, which
     holds on every platform. The open then asks not to follow a link and not to
@@ -247,23 +255,31 @@ def _read_regular_bytes(path):
     later use of the same NAME safe: see the recovery concurrency contract in
     docs/proxy-install-transaction.md."""
     path = pathlib.Path(path)
-    seen = os.lstat(path)                       # FileNotFoundError = absent
+    seen = os.stat(path) if follow else os.lstat(path)   # FileNotFoundError = absent
     if not stat.S_ISREG(seen.st_mode):
         raise ValueError(f"{path} is not a regular file")
     no_follow, non_block = _optional_open_flags()
+    if follow:
+        no_follow = 0
     fd = os.open(path, os.O_RDONLY | no_follow | non_block)
     try:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
             raise ValueError(f"{path} is not a regular file")
-        if not no_follow and not os.path.samestat(seen, opened):
+        if not follow and not no_follow and not os.path.samestat(seen, opened):
             raise ValueError(f"{path} changed while it was being opened")
-        with os.fdopen(fd, "rb") as fh:
-            fd = None
-            return fh.read()
-    finally:
-        if fd is not None:
-            os.close(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, opened
+
+
+def _read_regular_bytes(path):
+    """The bytes of a regular file, read through ONE descriptor whose type was
+    checked on the descriptor itself (see `_open_regular`)."""
+    fd, _ = _open_regular(path)
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read()
 
 
 def _is_plain_file(path):
@@ -300,9 +316,10 @@ def _reject_duplicate_keys(pairs):
 
 
 def _read_bytes(path):
+    """A config's bytes. Only a regular file is opened, never through a link."""
     try:
-        return pathlib.Path(path).read_bytes()
-    except OSError as e:
+        return _read_regular_bytes(path)
+    except (OSError, ValueError) as e:
         raise ConfigIOError(f"cannot read {path}: {e}") from e
 
 
@@ -333,11 +350,10 @@ def _read_bytes_and_identity(path):
     publication here is a rename, so the inode moves even when the bytes do not.
     """
     try:
-        fd = os.open(str(path), os.O_RDONLY)
-    except OSError as e:
+        fd, st = _open_regular(path)
+    except (OSError, ValueError) as e:
         raise ConfigIOError(f"cannot open {path}: {e}") from e
     try:
-        st = os.fstat(fd)
         chunks = []
         while True:
             chunk = os.read(fd, 1 << 20)
@@ -700,14 +716,21 @@ def _open_nofollow(path, *, what):
     symlink arrives after that check. Only the no-follow open survives that
     race, so both are kept.
 
-    O_NOFOLLOW fails with ELOOP rather than following.
+    O_NOFOLLOW fails with ELOOP rather than following. The open does not block,
+    so a FIFO at the name is an error at once, and what was opened has to be a
+    regular file.
     """
     try:
-        return os.open(str(path),
-                       os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-                       0o600)
+        fd = os.open(str(path),
+                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+                     | _optional_open_flags()[1],
+                     0o600)
     except OSError as e:
         raise ConfigIOError(f"cannot write {what} at {path}: {e}") from e
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise ConfigIOError(f"cannot write {what} at {path}: not a regular file")
+    return fd
 
 
 def _write_private(path, data: bytes, *, what):
@@ -1279,7 +1302,7 @@ def _lock_is_enforced(owner):
     drawn from a free lock here means anything.
     """
     try:
-        fd = os.open(str(owner), os.O_RDONLY)
+        fd = os.open(str(owner), os.O_RDONLY | _optional_open_flags()[1])
     except OSError:
         return False
     try:
@@ -1352,7 +1375,7 @@ def _alias_owner_is_gone(private, *, retained=None):
         return False
     owner = _owner_file(private)
     try:
-        fd = os.open(str(owner), os.O_RDONLY)
+        fd = os.open(str(owner), os.O_RDONLY | _optional_open_flags()[1])
     except OSError:
         _note_retained(retained, private, "no owner file to prove anything with")
         return False
@@ -1822,7 +1845,7 @@ def _authorise_from_one_fd(record, name, *, home):
     try:
         if os.path.realpath(str(failed.parent)) != os.path.realpath(str(d)):
             return None
-        fd = os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW)
+        fd = os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW | _optional_open_flags()[1])
     except OSError:
         return None
     try:
@@ -1879,7 +1902,7 @@ def _open_set_aside(record, name, *, home):
     try:
         if os.path.realpath(str(failed.parent)) != os.path.realpath(str(d)):
             return None
-        fd = os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW)
+        fd = os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW | _optional_open_flags()[1])
     except OSError:
         return None
     try:
@@ -2635,14 +2658,17 @@ def _refuse_symlinked_config(target):
     link replaces the LINK. The real file behind it is left as it was and
     quietly diverges, and the record, which holds the resolved path, then
     matches neither the link nor the file. Refusing is the choice that leaves
-    both exactly as they are; the user names the file the link points at."""
+    both exactly as they are; the user names the file the link points at.
+
+    A folder, a pipe or a device at the name is refused here too, before any
+    lock or write: nothing but a regular file is ever opened as a config."""
     try:
-        is_link = stat.S_ISLNK(os.lstat(target).st_mode)
+        mode = os.lstat(target).st_mode
     except FileNotFoundError:
         return False               # absent: the caller decides what that means
     except OSError as e:
         raise ConfigIOError(f"cannot inspect {target}: {e}") from e
-    if is_link:
+    if stat.S_ISLNK(mode):
         try:
             behind = pathlib.Path(target).resolve()
         except (OSError, RuntimeError):
@@ -2651,6 +2677,8 @@ def _refuse_symlinked_config(target):
             f"{target} is a symbolic link; writing it would replace the link "
             f"and leave {behind} unchanged. Name that "
             f"file instead")
+    if not stat.S_ISREG(mode):
+        raise ConfigConflict(f"{target} is not a regular file; it was not opened")
     return True
 
 
@@ -3094,10 +3122,13 @@ def _retained_of(record, name, *, home):
             f"symlink; refusing to restore from a name that points somewhere "
             f"else")
     try:
-        retained = retained_path.read_bytes()
+        retained = _read_regular_bytes(retained_path)
     except OSError as e:
         raise _RetainedUnusable(ConfigConflict(
             f"the retained original for {name!r} is missing: {e}")) from e
+    except ValueError as e:
+        raise _RetainedUnusable(ConfigConflict(
+            f"the retained original for {name!r} cannot be used: {e}")) from e
     if _digest_bytes(retained) != record.get("file_sha_before"):
         raise _RetainedUnusable(ConfigConflict(
             f"the retained original for {name!r} does not match the digest "

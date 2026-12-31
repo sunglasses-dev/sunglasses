@@ -4,6 +4,14 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.47] — 2026-12-31
+
+This release fixes `sunglasses install` and `sunglasses uninstall`. In earlier versions either command could wait without end when something other than a regular file stood at the config's name or at one of the files the install keeps; now it refuses at once and says so. The scan and the report card are the same as in 0.6.46.
+
+### Fixed
+
+- **`sunglasses install` and `uninstall` open regular files only.** A folder, a pipe or a device at the config's name, or at one of the files the install records name, is refused at once; a symbolic link at the config's name is refused before anything is read through it.
+
 ## [0.6.46] — 2026-12-31
 
 This release makes the scan read more disguised orders, most of them short. An order to an AI agent written upside down, backwards, in ROT13, with numbers for letters or spaced out could pass, because some rules read the text only as it stood. On a closed set of 30 disguised orders the scan now catches 14, up from 6; of the same 30 written plainly it catches 20. Not every disguise is read. It only adds findings: in about 244,000 text files of 565 public projects (444 complete, nearly all the others with only their agent files) no new finding came up; some 28,000 files of the largest projects were not read in that count. The report card (`sunglasses grade`) now also opens the project files in which Grok Build's terminal program and Devin start programs. One of the 565 projects holds such a file, and no letter changed; a folder of yours that graded `A` can read lower.

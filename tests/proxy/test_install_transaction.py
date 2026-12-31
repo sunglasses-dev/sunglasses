@@ -697,6 +697,16 @@ def test_install_refuses_an_unreadable_config(tmp_path, home, artifact):
     missing = tmp_path / "nowhere" / ".mcp.json"
     with pytest.raises(inst.ConfigIOError):
         inst.install(missing, "github", artifact=artifact, home=home)
+    # A missing file is refused before it is read. A file that is there and may not be read reaches the read itself.
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        locked = tmp_path / "locked.json"
+        locked.write_text('{"mcpServers": {"github": {"command": "node"}}}', encoding="utf-8")
+        locked.chmod(0)
+        try:
+            with pytest.raises(inst.ConfigIOError):
+                inst.install(locked, "github", artifact=artifact, home=home)
+        finally:
+            locked.chmod(0o600)
 
 
 def test_install_refuses_a_config_that_is_not_utf8(tmp_path, home, artifact):
