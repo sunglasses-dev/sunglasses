@@ -24,7 +24,7 @@ def test_every_row_is_complete_and_cites_a_page():
         assert row.kind in loc.KINDS, row
         assert row.source in loc.SOURCES, row
         assert loc.SOURCES[row.source].startswith("https://"), row
-        assert row.read == loc.READ_ON, row
+        assert row.read in (loc.READ_ON, loc.READ_AGAIN), row
 
 
 def test_a_quote_is_short_and_holds_the_name_it_cites():

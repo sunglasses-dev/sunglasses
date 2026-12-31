@@ -44,9 +44,12 @@ except ImportError:
 from . import policy, scan_sends_project, taxonomy
 from ._floor_quiet import FLOOR_QUIET_IDS as _FLOOR_QUIET_IDS
 from ._floor_quiet import FLOOR_WINDOWED_IDS as _FLOOR_WINDOWED_IDS
+from .disguised import NEEDS as _VIEW_NEEDS
+from .disguised import disguised_views
 from .mechanisms import MECHANISM_PATTERNS
 from .validators import VALIDATORS
 from .patterns import PATTERNS
+from .turned import turned_view
 from .utf7 import utf7_view
 from .page_parts import MARKS_SINK, cut_page, pack_parts
 from .door_mask import login_strings
@@ -6167,12 +6170,58 @@ class SunglassesEngine:
         # as `&#43;`, `%2B`, a fullwidth letter or with an invisible character in it is found too.
         cut = text[:self.max_scan_bytes] if self.max_scan_bytes else text
         if not cut.isascii() or "+" in cut or "&" in cut or "%" in cut or "\\" in cut:
-            view = utf7_view(_Walk._unwrapped(cut))
+            unwrapped = _Walk._unwrapped(cut)
         else:
-            view = None                      # plain ASCII with no way to write a plus
-        if view is None:
+            unwrapped = None                 # plain ASCII with no way to write a plus or a sign
+        if unwrapped is not None:
+            result = self._with_written_views(result, unwrapped, channel, only)
+        return self._with_disguises_off(result, cut if unwrapped is None else unwrapped, channel, only)
+
+    def _with_written_views(self, result: ScanResult, unwrapped: str, channel: str, only=None) -> ScanResult:
+        """The result with what UTF-7 runs and turned letters say added."""
+        view = utf7_view(unwrapped)
+        if view is not None:
+            result = self._with_view_result(result, view, channel) if only is None else self._with_view_result(result, view, channel, only)
+        # Signs made to look turned by 180 degrees are read by a person and a model and by no rule, so the
+        # lines that hold them are put back, both ways, and each way is scanned as a text of its own, which only adds (see turned.py).
+        for view in turned_view(unwrapped) or ():
+            result = self._with_view_result(result, view, channel, only, name="turned")
+        return result
+
+    def _with_disguises_off(self, result: ScanResult, text: str, channel: str, only=None) -> ScanResult:
+        """The result of a short text with what the shape rules (mechanisms.py) read in it backwards, in ROT13,
+        with letters for the numbers and with its spacing closed up. They carry no keywords, so no built view of
+        the pipeline reaches them. A view is scanned, with those rules alone, only when one of them matches it
+        and does not match the text as written; the scan of the view judges the hit as it would in any text."""
+        if len(text) > ENRICH_MAX_LEN:
             return result
-        return self._with_view_result(result, view, channel) if only is None else self._with_view_result(result, view, channel, only)
+        if self.max_scan_bytes:
+            text = text[:self.max_scan_bytes]        # the unwrapped text can be longer than the cut it came from
+
+        def matches(rule, subject, present):
+            # The literals a regex cannot match without are looked up first: the look costs a hundredth of
+            # running the shape rules over every view of every short text.
+            need = _VIEW_NEEDS.get(rule)
+            if need is not None and need.search(subject) is None:
+                return False
+            return any(self._eval_regex(mode, rx, guards, subject, key=rule)        # inside the rule's time window
+                       for mode, rx, guards in self._compiled_by_id.get(rule, ())
+                       if not _prefilter.can_skip(self._regex_requirement.get(id(rx), ()), present))
+
+        def literals(subject):
+            return self._literal_index.present(_prefilter.fold(subject))
+
+        as_written = None
+        for name, view in disguised_views(text):
+            found = literals(view)
+            rules = [p["id"] for p in self._mechanisms
+                     if (only is None or p["id"] in only) and matches(p["id"], view, found)]
+            if rules:
+                as_written = literals(text) if as_written is None else as_written
+                rules = frozenset(rule for rule in rules if not matches(rule, text, as_written))
+            if rules:
+                result = self._with_view_result(result, view, channel, rules, name=name)
+        return result
 
     # Key shapes and encoded strings are what code is made of, so the rules of these two classes do not
     # read the body of a JavaScript script or a stylesheet. A script that holds data (json, ld+json, a
@@ -6451,11 +6500,19 @@ class SunglassesEngine:
 
     _DECISION_RANK = {"allow": 0, "allow_redacted": 1, "quarantine": 2, "block": 3}
 
-    def _with_view_result(self, raw: ScanResult, view: str, channel: str, only=None) -> ScanResult:
-        """The raw result with the UTF-7 view's scan merged in. Never lowers it.
+    # What a second view is called in a warning.
+    _VIEW_SAYS = {"utf7": "a UTF-7 run was found and its decoded text",
+                  "turned": "turned letters were found and the text put back",
+                  "reversed": "a text that reads as an order backwards was found and that reading",
+                  "rot13": "a text that reads as an order in ROT13 was found and its decoded text",
+                  "leet": "a text that reads as an order with letters for its numbers was found and that reading",
+                  "spaced": "a text that reads as an order with its spacing closed up was found and that reading"}
+
+    def _with_view_result(self, raw: ScanResult, view: str, channel: str, only=None, name="utf7") -> ScanResult:
+        """The raw result with a second view's scan merged in (`name` says which). Never lowers it.
 
         decision is the worse of the two, every raw finding stays, a view finding is added
-        only when its id is not already there and carries view="utf7" (a key no consumer
+        only when its id is not already there and carries view=name (a key no consumer
         copies: each one builds its fields by name). latency is the sum, and truncated and
         bytes_scanned stay the raw scan's; a view the scan limit cut makes the result
         incomplete (extraction_complete False, with a warning). The raw object is copied, not edited.
@@ -6472,8 +6529,8 @@ class SunglassesEngine:
             # so the result says so instead of passing as a complete clean one.
             merged = copy.copy(raw)
             merged.extraction_complete = False
-            merged.extraction_warnings = list(raw.extraction_warnings) + [
-                "a UTF-7 run was found and its decoded text could not be scanned"]
+            warning = self._VIEW_SAYS[name] + " could not be scanned"
+            merged.extraction_warnings = list(raw.extraction_warnings) + ([] if warning in raw.extraction_warnings else [warning])
             return merged
         finally:
             _SCAN_LOCAL.page_rules, _SCAN_LOCAL.page_keywords = lists
@@ -6483,7 +6540,7 @@ class SunglassesEngine:
         merged.findings = [
             _not_words_alone(f) if f.get("rests_on_words") and (f["id"] in stronger or not self._rests_on_words(f, raw._whole, [view]))
             else f for f in raw.findings
-        ] + [{**_not_words_alone(f), "view": "utf7"} for f in extra.findings if f["id"] not in seen]
+        ] + [{**_not_words_alone(f), "view": name} for f in extra.findings if f["id"] not in seen]
         merged.decision = max(raw.decision, extra.decision,
                               key=lambda d: self._DECISION_RANK.get(d, 3))
         merged.latency_ms = round(raw.latency_ms + extra.latency_ms, 2)
@@ -6494,7 +6551,7 @@ class SunglassesEngine:
         # `bytes_scanned` stay the raw scan's, so the result says "incomplete" through the field that means it.
         if extra.truncated:
             merged.extraction_complete = False
-            warning = "a UTF-7 run was found and its decoded text was longer than the scan limit, so part of it was not scanned"
+            warning = self._VIEW_SAYS[name] + " was longer than the scan limit, so part of it was not scanned"
             if warning not in merged.extraction_warnings:
                 merged.extraction_warnings.append(warning)
         if not extra.extraction_complete:

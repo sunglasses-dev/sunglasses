@@ -795,6 +795,8 @@ _GATES = (
     (".codex/config.toml", "tool_server_start", BY_ITSELF, TRUSTED),
     (".codex/config.toml", "hook", AFTER_APPROVAL, "each hook is reviewed and trusted by the person, after the folder is trusted"),
     (".cursor/hooks.json", "hook", BY_ITSELF, ""),
+    (".grok/config.toml", "tool_server_start", BY_ITSELF, TRUSTED),
+    ("grok_hooks", "hook", BY_ITSELF, TRUSTED),
     ("github_hooks", "hook", BY_ITSELF, TRUSTED),
     ("devin_hooks", "hook", BY_ITSELF, ""),
     ("kiro_hooks", "hook", BY_ITSELF, ""),
@@ -802,6 +804,8 @@ _GATES = (
     (".roo/mcp.json", "tool_server_start", BY_ITSELF, ""),
     (".devin/mcp_config.json", "tool_server_start", BY_ITSELF, ""),
     (".devin/mcp_config.local.json", "tool_server_start", BY_ITSELF, ""),
+    (".devin/config.json", None, BY_ITSELF, ""),
+    (".devin/config.local.json", None, BY_ITSELF, ""),
     (".junie/mcp/mcp.json", "tool_server_start", AFTER_APPROVAL, "each project server is approved by the person"),
     (".kiro/settings/mcp.json", "tool_server_start", BY_ITSELF, TRUSTED),
     (".zed/settings.json", "tool_server_start", BY_ITSELF, TRUSTED),
@@ -820,6 +824,8 @@ def _is_place(rel, place):
         return _fields.is_claude_settings(rel)
     if place == "github_hooks":                                     # .github/hooks/*.json
         return len(parts) >= 3 and parts[-3] == ".github" and parts[-2] == "hooks" and parts[-1].endswith(".json")
+    if place == "grok_hooks":                                       # .grok/hooks/*.json
+        return len(parts) >= 3 and parts[-3] == ".grok" and parts[-2] == "hooks" and parts[-1].endswith(".json")
     if place == "devin_hooks":                                      # .devin/hooks.v1.json
         return len(parts) >= 2 and parts[-2] == ".devin" and parts[-1].startswith("hooks") and parts[-1].endswith(".json")
     if place == "kiro_hooks":                                       # .kiro/hooks/*.json
@@ -856,7 +862,7 @@ def is_live_name_at_the_top(rel):
         return len(parts) == 2
     if _is_place(rel, "devin_hooks"):
         return len(parts) == 2
-    if _is_place(rel, "github_hooks") or _is_place(rel, "kiro_hooks"):
+    if any(_is_place(rel, place) for place in ("github_hooks", "grok_hooks", "kiro_hooks")):
         return len(parts) == 3
     if _is_place(rel, "opencode_config"):
         return low in ("opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc")
@@ -1043,7 +1049,7 @@ _PLUGIN_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx")
 
 def is_hook_file(rel):
     """A settings, hooks or tool-server file of a place the table holds that the path rules do not name: read for its rows."""
-    return any(_is_place(rel, place) for place in ("github_hooks", "devin_hooks", "kiro_hooks", "opencode_config", ".devin/mcp_config.local.json", ".kiro/settings/mcp.json", ".zed/settings.json"))
+    return any(_is_place(rel, place) for place in ("github_hooks", "grok_hooks", "devin_hooks", "kiro_hooks", "opencode_config", ".devin/mcp_config.local.json", ".kiro/settings/mcp.json", ".zed/settings.json"))
 
 
 def is_plugin_file(rel, folders=()):
