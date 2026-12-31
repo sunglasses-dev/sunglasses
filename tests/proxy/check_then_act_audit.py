@@ -36,12 +36,10 @@ INVENTORY = {
     # cannot follow. Each is O_RDONLY and creates nothing; saying so here is
     # cheaper than teaching the walker to resolve constants, and it leaves the
     # claim where a reader can check it.
-    "_read_bytes_and_identity: os.open(str(path), os.O_RDONLY)":
-        "Read-only. Opens the target to take bytes and identity from one fd.",
-    "_authorise_from_one_fd: os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW)":
+    "_authorise_from_one_fd: os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW | _optional_open_flags()[1])":
         "Read-only, no-follow. THE authority fd, held across the write it "
         "licenses.",
-    "_open_set_aside: os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW)":
+    "_open_set_aside: os.open(str(failed), os.O_RDONLY | _O_NOFOLLOW | _optional_open_flags()[1])":
         "Read-only, no-follow. The predicate's own open.",
     # Repeats. Each occurrence is its own site and answers for itself; a single
     # entry covering both would let a duplicate site walk past.
@@ -184,10 +182,10 @@ INVENTORY = {
         "process that can know it -- fstat of the descriptor it just locked.",
     "_finish_owner_file: os.fsync(fd)":
         "Our own descriptor.",
-    "_lock_is_enforced: os.open(str(owner), os.O_RDONLY)":
+    "_lock_is_enforced: os.open(str(owner), os.O_RDONLY | _optional_open_flags()[1])":
         "Read-only. A second descriptor used to prove this filesystem enforces "
         "the lock we are already holding; it opens and never writes.",
-    "_alias_owner_is_gone: os.open(str(owner), os.O_RDONLY)":
+    "_alias_owner_is_gone: os.open(str(owner), os.O_RDONLY | _optional_open_flags()[1])":
         "Read-only. The collector's own look at the owner file.",
     "_collect_orphaned_owner_files: owner.name[:-len(\".owner\")].replace(\".forgetlock.\", \".taking.\", 1)":
         "A string method deriving the alias name. It touches no filesystem.",
@@ -200,12 +198,13 @@ INVENTORY = {
     "_owner_file: private.name.replace(\".taking.\", \".forgetlock.\", 1)":
         "A string method building a name. It touches no filesystem; the walker "
         "cannot type the receiver, so this is listed rather than exempted.",
-    "_open_nofollow: os.open(str(path),\n                       os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,\n                       0o600)":
+    "_open_nofollow: os.open(str(path),\n                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW\n                     | _optional_open_flags()[1],\n                     0o600)":
         "O_NOFOLLOW is the whole point: a symlink arriving at one of our names "
         "after the early check fails with ELOOP rather than being followed.",
-    "_read_regular_bytes: os.open(path, os.O_RDONLY | no_follow | non_block)":
-        "Read-only, no-follow, nonblocking: it creates nothing and cannot "
-        "hang on a FIFO. The type is checked on the descriptor, not the name.",
+    "_open_regular: os.open(path, os.O_RDONLY | no_follow | non_block)":
+        "Read-only and nonblocking: it creates nothing and cannot hang on a "
+        "FIFO. No-follow except for a digest of the package's own file. The "
+        "type is checked on the descriptor, not the name.",
     "_write_private: os.write(fd, data[written:])":
         "Our own descriptor, opened above. Looped because a short write is "
         "legal, and a record missing its tail is the unparseable shape this "

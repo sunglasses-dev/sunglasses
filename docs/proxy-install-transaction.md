@@ -196,6 +196,8 @@ a review found the absence of them:
   that read and a later rename, so a substituted recovery copy is not detected.
   Binding the move to the validated entry needs directory-descriptor relative
   operations, which is the same separate change as the one below.
+- A config and a retained original are read the same way, and a folder, a pipe
+  or a device at the config's name is refused before any lock or write.
 - A config that is a symbolic link is refused when the command starts. That is
   a check made once, at entry, and it is not protection against a local process
   that can write to the config directory while a command runs. Such a process
