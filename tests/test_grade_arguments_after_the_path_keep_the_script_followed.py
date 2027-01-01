@@ -259,3 +259,22 @@ def _grade_with(tmp_path, command, files):
     out = subprocess.run([sys.executable, "-B", "-m", "sunglasses", "grade", str(root), "--json", "--no-machine"], capture_output=True, text=True,
                          cwd=str(home), env=dict(os.environ, HOME=str(home), PYTHONPATH=ROOT, PYTHONDONTWRITEBYTECODE="1"), timeout=240)
     return json.loads(out.stdout)
+
+
+# behind an option that is in no table the next word may be the script, however it is spelled
+@pytest.mark.parametrize("program", ["python", "python3", "node", "bun", "ruby", "perl", "bash", "sh", "uv run", "uv run python", "deno run", "tsx", "pwsh"])
+@pytest.mark.parametrize("script", ["tools/a.sh", "./tools/a", "tools/a", "a"])
+def test_behind_an_option_nobody_knows_the_next_word_is_followed(program, script):
+    for line in ("%s --zz-new v %s" % (program, script), "%s --zz-new %s" % (program, script)):
+        named = follow.run_under_names("run.sh", line + "\n")
+        assert any(str(name).lstrip("./") == script.lstrip("./") for name in named.files), line
+
+
+@pytest.mark.parametrize("line", ["ruby -w tools/gen.rb notes.txt", "perl -w tools/gen.pl out/data.csv", "python3 --zz-new tools/gen.py rows.json"])
+def test_a_data_file_behind_a_script_is_not_run(line):
+    assert not any(str(name).endswith((".txt", ".csv", ".json")) for name in follow.run_under_names("run.sh", line + "\n").files)
+
+
+@pytest.mark.parametrize("line", ["node --run build", "node --run=build", "node --no-warnings --run build -- --watch", "cd web && node --run build"])
+def test_node_run_names_the_package_script(line):
+    assert [str(script) for _runner, script in follow.run_under_names("run.sh", line + "\n").scripts] == ["build"]

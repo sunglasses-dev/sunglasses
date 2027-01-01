@@ -23,6 +23,7 @@ What is followed, and what is printed instead:
 """
 from __future__ import annotations
 
+import bisect
 import collections
 import copy
 import fnmatch
@@ -531,6 +532,9 @@ def _chain(parts, sign):
     return out
 
 
+_OPENS_A_CONDITION = re.compile(r"(?:(?:if|elif|while|until|do|then|else|!|\{|time|coproc)[ \t]+){0,3}(?:if|elif|while|until|!|\{|time|coproc)[ \t]*\Z")
+
+
 @functools.lru_cache(maxsize=4096)             # one line is asked for by several readers
 def _split_line(line):
     """The commands of one line, split at && || ; | & and newlines OUTSIDE quotes and `$( )` (an `&` of a redirect, `2>&1` or `&>`, ends none): [(text, round brackets opened before it, round brackets
@@ -540,12 +544,14 @@ def _split_line(line):
     quote = None
     sub = 0
     opens = 0
+    opened = -1          # how long `buf` was when a `(` last opened a group behind it: blanks added since change nothing
+    shut = False         # a `(` stands in `buf`: no later one opens a group in this command
     i = 0
     n = len(line)
     doubt = _doubt_from(line)
 
     def end(closes=0, by=""):
-        nonlocal opens
+        nonlocal opens, opened, shut
         text = "".join(buf).strip()
         if text or opens:
             out.append([text, opens, closes, by])
@@ -553,6 +559,13 @@ def _split_line(line):
         elif out and not out[-1][3]:
             out[-1][3] = by                                # `(cd x) && make`: the operator stands after the bracket
         buf.clear()
+        opened, shut = -1, False
+
+    def before_a_group():
+        if opened >= 0 and all(x in (" ", "\t") for x in buf[opened:]):
+            return True
+        text = "".join(buf)
+        return text.strip() in ("", "do", "then", "else", "!") or bool(_OPENS_A_CONDITION.match(text.lstrip(" \t")))
 
     while i < n:
         ch = line[i]
@@ -582,8 +595,14 @@ def _split_line(line):
         elif sub:
             sub += (1 if ch == "(" else -1 if ch == ")" else 0)
             buf.append(ch)
-        elif ch == "(" and not "".join(buf).strip():
+        elif ch == "(" and not shut and before_a_group():          # a group of its own, also behind a shell word: `do (cmd)`, `if (cmd); then`
+            if buf and buf[-1] not in (" ", "\t"):
+                buf.append(" ")                                    # `do(cmd)`: the bracket parts the two words
             opens += 1
+            opened = len(buf)
+        elif ch == "(":
+            shut = True
+            buf.append(ch)
         elif ch == ")":
             if "".join(buf).strip():
                 end(1)
@@ -605,7 +624,7 @@ def _split_line(line):
 _SELF_DIR = re.compile(r"^\$\(\s*(?:cd\s+\$\(\s*dirname\s+\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?\s*\)\s*&&\s*pwd|dirname\s+\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?)\s*\)(?:/(.*))?$")
 # the names for the project folder itself ($CLAUDE_PROJECT_DIR, the top of the git folder) and for the folder the command is in now ($PWD, pwd)
 _PROJECT_DIR = re.compile(r"^(?:(\$\{?CLAUDE_PROJECT_DIR\}?|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\))|\$\{?PWD\}?|\$\(\s*pwd\s*\))(?:/(.*))?$")
-_LEAD_WORDS = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+|function\s+\S+\s+|(?:sudo|env|time|exec|nohup|command|builtin|then|do|else|if|!|\{)\s+)")
+_LEAD_WORDS = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+|function\s+\S+\s+|(?:sudo|env|time|exec|nohup|command|builtin|then|do|else|if|elif|while|until|!|\{)\s+)")
 _CD = re.compile(r"^(?:cd|pushd)(?:\s+(.*))?$", re.S)
 
 
@@ -640,7 +659,8 @@ def _next_folder(cwd, raw):
     if base == "project" and (sub == ".." or sub.startswith("../")):
         return _UNPLACED
     return (base, sub)
-_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\s]{0,60}\])?\+?=")
+_SUDO_VARIABLE = re.compile(r"\$\{?(?:SUDO|sudo)\}?\Z")          # `$SUDO cmd`: empty when the user is root, `sudo` when not
 
 
 def _toml_commands(text):
@@ -745,7 +765,7 @@ def command_strings(path, text):
         whole = text
         if "." not in posixpath.basename(low) and _first_line.program(text).language == "js":
             text = _without_js_comments(text)
-        lines = _raw_lines(_loops_written_out(text))           # a loop written over several lines is read before the lines are parted
+        lines = _raw_lines(_loops_with_the_released(text))     # a loop written over several lines is read before the lines are parted
         return lines + _call_commands(whole) if "." not in posixpath.basename(low) and _hands_commands_on(whole) else lines
     out = _call_commands(text)                               # code: only the commands it hands to the system
     if low.endswith(_JS_EXT):
@@ -968,7 +988,7 @@ def _has_variable(token):
 
 MAX_WORDS_PER_LINE = 1000
 MAX_WORD_CHARS = MAX_NAME_CHARS         # a word longer than the longest name the follower takes cannot be a file of the folder
-_LAUNCHERS = ("sudo", "env", "busybox", "time", "exec", "nohup", "command", "builtin", "then", "do", "else", "if", "!", "{")
+_LAUNCHERS = ("sudo", "env", "busybox", "time", "exec", "nohup", "command", "builtin", "then", "do", "else", "if", "elif", "while", "until", "!", "{")
 
 
 def _command_words(tokens):
@@ -1086,7 +1106,13 @@ _WRAPPERS = {"timeout": (("-s", "-k", "--signal", "--kill-after"), True), "gtime
              # one word stands before the command: a lock file, a priority, a processor mask
              "flock": (("-w", "--wait", "--timeout", "-E", "--conflict-exit-code"), True), "chrt": ((), True), "taskset": ((), True),
              "caffeinate": (("-t", "-w"), False), "strace": (("-o", "-e", "-p", "-s", "-u"), False), "xvfb-run": (("-n", "-s", "--server-args"), False),
-             "proxychains": (("-f",), False), "proxychains4": (("-f",), False), "torsocks": ((), False), "ssh-agent": ((), False), "dbus-run-session": ((), False)}
+             "proxychains": (("-f",), False), "proxychains4": (("-f",), False), "torsocks": ((), False), "ssh-agent": ((), False), "dbus-run-session": ((), False),
+             "watch": (("-n", "--interval"), False), "chronic": ((), False), "unbuffer": ((), False), "entr": ((), False), "dotenv": (("-e", "-f", "-v"), False),
+             "watchexec": (("-w", "--watch", "-e", "--exts", "-f", "--filter", "-i", "--ignore", "-d", "--debounce"), False),
+             "parallel": (("-j", "-n", "-N", "-P", "-S", "--jobs", "--sshlogin"), False)}
+# these are passed only when written by name and followed by a command in words of its own: a path with a variable may be a file of the folder, and a
+# quoted text is read as it stands, by the readers that open what a text names
+_PASSED_WHEN_PLAIN = {"watch", "chronic", "unbuffer", "entr", "dotenv", "watchexec", "parallel"}
 
 
 def _after_wrapper(tokens, at, name):
@@ -1164,8 +1190,11 @@ def _past_runners(words, fed=False):
             k += 1
             continue
         if base in _WRAPPERS:
+            at = _after_wrapper(words, k, base)
+            if base in _PASSED_WHEN_PLAIN and ("$" in words[k] or at >= len(words) or _WHITE.search(words[at].strip())):
+                break
             passed.append(words[k])
-            k = _after_wrapper(words, k, base)
+            k = at
             continue
         if base == "env":                                      # `env -S 'a b'`: the words of the string stand where it stood
             for j in range(k + 1, min(len(words), k + 12)):
@@ -1182,7 +1211,7 @@ def _past_runners(words, fed=False):
             if unknown and base not in odd:
                 odd.append(base)
             k = at
-        elif base in _LAUNCHERS:
+        elif base in _LAUNCHERS or _SUDO_VARIABLE.match(words[k]):
             passed.append(words[k])
             k += 1
         else:
@@ -1398,9 +1427,14 @@ def _stars_name_nothing(tokens):
 _RUNNER_WORD = r"""(?:bash|sh|zsh|dash|ksh|python3?(?:\.\d{1,2})?|node|ruby|perl|bun|tsx|ts-node)(?:[ \t]+(?:--(?![\w-])|--[a-z][\w-]{1,30}(?:=[\w.:,/\-]{1,80})?|-[WX][ \t]+[\w.:\-]{1,40}|-[a-z]{0,8}o[ \t]+[a-z]{3,20}|-(?!n\b)\w{1,12}|-n(?=(?:[ \t]+-\w{1,12}){0,3}[ \t]+[$"']{0,2}\+)|[$"']{0,2}\+\w{1,12}["']?(?:[ \t]+noexec)?)){0,4}"""
 # `-n` only checks, unless a `+` option after it switches the check off again
 _LOOP_OR_DONE = re.compile(r"(?<![\w.\-$])for[ \t]+(\w{1,60})[ \t]+in[ \t]+([^;\n]{1,500}?)[ \t]*(?=[;\n])|(?<![\w.\-$])done(?![\w.\-])")
+# what may stand between the start of a command and its program
+_BEFORE_A_COMMAND = r"""(?:(?:if|elif|while|until)[ \t]+)?(?:![ \t]+)?(?:(?:sudo|exec|nohup|time|env)[ \t]+)?"""
 # the loop's variable where a command starts: run as a program, or handed to a shell, an interpreter or `source`
-_RUNS_THE_VARIABLE = re.compile(r"""((?:\A|[;&|\n(]|\bdo\b|\bthen\b)[ \t]*(?:(?:sudo|exec|nohup|time|env)[ \t]+)?((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?)"""
-                                r"""("?)\$\$?(?:\{(\w{1,60})(?:\[[\w@*\-]{1,8}\])?\}|(\w{1,60}))\3(?![\w/.\-])""")
+_RUNS_THE_VARIABLE = re.compile(r"""((?:\A|[;&|\n(]|\bdo\b|\bthen\b)[ \t]*""" + _BEFORE_A_COMMAND + r"""((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?)"""
+                                r"""(?:\./)?("?)(?:\./)?\$\$?(?:\{(\w{1,60})(?:\[[\w@*\-]{1,8}\])?\}|(\w{1,60}))\3(?![\w/.\-])""")
+# the same place, taken by a path that holds the variable (`python3 "tools/$n.py"`): what stands before it and what stands after it
+_RUNS_A_PATH_WITH_IT = re.compile(r"""((?:\A|[;&|\n(]|\bdo\b|\bthen\b)[ \t]*""" + _BEFORE_A_COMMAND + r"""((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?)"""
+                                  r"""("?)([\w./\-]{0,100})\$(?:\{(\w{1,60})\}|(\w{1,60}))([\w./\-]{0,100})\3(?![\w/.\-])""")
 _FILE_WORD = re.compile(r"[*?\[/]|\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)\Z")
 _BRACE_LIST = re.compile(r"""(?<![\w"'$\\{.\-/])([\w.\-/]{0,100})\{([\w.\-]{1,60}(?:,[\w.\-]{1,60}){1,11})\}([\w.\-/]{0,100})""")
 _FIND_RUNS = re.compile(r"""(?<![\w.\-])find[ \t]+([\w.\-/]{1,200})[^;\n|&]{0,200}?[ \t]-i?name[ \t]+(["']?)([\w.\-*?]{1,100})\2[^;\n|&]{0,200}?"""
@@ -1415,12 +1449,129 @@ def _braces_written_out(text):
     return _BRACE_LIST.sub(lambda m: " ".join(m.group(1) + item + m.group(3) for item in m.group(2).split(",")) if "/" in m.group(1) + m.group(3) or "." in m.group(3) else m.group(0), text)
 
 
-def _loops_written_out(text):
-    """A loop over files that runs its variable runs each of those files: the variable is written out there as the words the loop goes over. A file
-    name kept in a variable is written out the same way."""
-    text = _kept_words_written_out(text)
-    if "$" not in text or "for" not in text:
+MAX_LOOP_WORDS = 250          # a list written on one line is read up to 500 characters (_LOOP_OR_DONE), so it holds no more names than this
+_ITS_FOLDER = re.compile(r"\$(?:\{(\w{1,60})\}|(\w{1,60}))(?=/|\Z)")
+
+
+# a quote that no second one closes runs to the end of its line, so a search never starts again inside it
+_SINGLE_QUOTED_OR_COMMENT = re.compile(r"""("(?:\\.|[^"\\\n])*"?)|'[^'\n]*'|(?<![^\s;&|(])#[^\n]*""")
+_DOUBLE_QUOTED = re.compile(r'"(?:\\.|[^"\\\n])*"?')
+_DEEPER = re.compile(r"(?<![\w$.\-])(?:(if|case|while|until|for|select)|(fi|esac|done))(?![\w.\-])|([{(])|([})])")
+_MOST_READ_TEXT = 40_000       # a longer text is not read for its blocks: every value of a loop's folder counts
+
+
+class _Kept:
+    """The plain values a text gives its variables, as far as they can stand where a loop starts."""
+
+    def __init__(self, text):
+        self.text, self.values, self.deeper, self.depths = text, {}, None, None
+        for m in itertools.islice(_KEPT_WORD.finditer(text), _MOST_KEPT):
+            self.values.setdefault(m.group(1), []).append((m.end(), m.group(3)))
+
+    def _depth(self, at):
+        """How deep in blocks the place `at` stands. The text is read once; a comment and a quoted piece open no block."""
+        if self.deeper is None:
+            bare = _SINGLE_QUOTED_OR_COMMENT.sub(lambda m: m.group(1) or " " * len(m.group()), self.text)
+            words = _DOUBLE_QUOTED.sub(lambda m: " " * len(m.group()), bare)
+            blocks = brackets = 0
+            self.deeper, self.depths = [0], [0]
+            for m in _DEEPER.finditer(words):
+                if m.group(1) or m.group(2):
+                    blocks = max(0, blocks + (1 if m.group(1) else -1))
+                else:
+                    brackets = max(0, brackets + (1 if m.group(3) else -1))
+                self.deeper.append(m.end())
+                self.depths.append(blocks + brackets)
+        return self.depths[bisect.bisect_right(self.deeper, at) - 1]
+
+    def at_loop(self, name, before):
+        """The plain values `name` may hold where a loop starts at `before`, latest last; none where no value stands before it. A loop that stands
+        in a block or a function may run again later: then every value in the whole text counts."""
+        values = self.values.get(name, ())
+        if not any(end <= before for end, _value in values):
+            return []
+        upto = len(self.text) if len(self.text) > _MOST_READ_TEXT or self._depth(before) else before
+        plain = [value for value in dict.fromkeys(value for end, value in values if end <= upto) if "$" not in value]
+        return plain[-(_MOST_VALUES + 1):]
+
+
+def _loop_word(word, kept, before):
+    """(one word of the list a loop goes over, as the loop is read; whether a variable was written into it). A folder in front of it that a variable
+    holds as a plain word, given before the loop (`D=tools; for f in "$D"/*.py`), is written out, with every such value. The values written for a
+    name do not tell what it holds at the run, so such a loop is also left as written and its row stays. A word under a name of the project folder
+    keeps it, and the command reader takes it off."""
+    if "$" not in word:
+        return [word], False
+    word = word.replace('"', "").replace("'", "")
+    got = _ITS_FOLDER.match(word)
+    if not got or word.startswith(_ENV_ROOTS):
+        return [word], False
+    plain = kept.at_loop(got.group(1) or got.group(2), before)
+    if not plain:
+        return [word], False
+    return [value + word[got.end():] for value in plain], True                   # always also as written: no list of the ways to set a name is complete
+
+
+# `$(echo a b)` prints the words it is handed and `$(ls tools/*.py)` the files it is handed; `ls` of a folder prints what is in it (_finds_of_loops reads
+# that), and what another command prints is not told by its words
+_PRINTS_ITS_NAMES = re.compile(r"""\A["']?(?:\$\(|`)[ \t]*(ls|echo)(?![\w.\-])([^()`|;&<>$]*)(?:\)|`)["']?[ \t]*\Z""")
+_A_SUBSTITUTION = re.compile(r"\$\((?:[^()]|\([^()]{0,100}\)){0,200}\)|`[^`]{0,200}`")
+
+
+_A_FILE_OF_LS = re.compile(r"[*?\[]|\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)\Z")
+
+
+def _listed_words(listed):
+    """The words of a loop's list that are names: those written out, and those a plain `ls` or `echo` is handed."""
+    got = _PRINTS_ITS_NAMES.match(listed)
+    if got:
+        return [word for word in got.group(2).split() if not word.startswith("-") and (got.group(1) == "echo" or _A_FILE_OF_LS.search(word))]
+    return _A_SUBSTITUTION.sub(" ", listed).split()
+
+
+_BEGINS_A_LIST = re.compile(r"(?<![\w.\-$])for[ \t]+\w{1,60}[ \t]+in(?![\w.\-])")
+_STARTS_A_COMMENT = re.compile(r"(?<![^ \t])#")
+
+
+def _continues(line):
+    """Whether the next line is part of this one: it ends in one backslash (a pair of them is a backslash of its own and ends nothing)."""
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
+def _lists_on_one_line(text):
+    """A loop's list that goes on over further lines is put on the loop's own line, as the shell joins it, and is read like any list written on one line. A
+    comment ends it. The lines it stood on stay, empty, so every other line keeps its number."""
+    if "\\\n" not in text:
         return text
+    lines, at = text.split("\n"), 0
+    while at < len(lines):
+        begins = _BEGINS_A_LIST.search(lines[at]) if _continues(lines[at]) else None
+        last, piece, parts = at, lines[at][begins.end():] if begins else "", [lines[at]]
+        comment = _STARTS_A_COMMENT.search(piece)
+        while not comment and _continues(piece) and ";" not in piece and last + 1 < len(lines):
+            last += 1
+            piece, before = lines[last], parts[-1][:-1]
+            if before.endswith((" ", "\t")):          # the blanks between two words are one blank, so the list is as long as it is written on one line
+                before, piece = before.rstrip(" \t") + " ", piece.lstrip(" \t")
+            parts[-1] = before
+            comment = _STARTS_A_COMMENT.search(before[-1:] + piece, len(before[-1:]))
+            parts.append(piece[:comment.start() - len(before[-1:])] if comment else piece)
+        if last > at:
+            lines[at:last + 1] = ["".join(parts)] + [""] * (last - at)
+        at = last + 1
+    return "\n".join(lines)
+
+
+# 0.6.49's own write-out of a loop. The write-out of today ADDS to it: where it is not sure to say the same commands (a list over further lines, a word
+# that holds a sign the shell reads, a loop it does not take, a line it does not close), what the released one writes is read too
+_RUNS_THE_VARIABLE_AS_RELEASED = re.compile(r"""((?:\A|[;&|\n(]|\bdo\b|\bthen\b)[ \t]*(?:(?:sudo|exec|nohup|time|env)[ \t]+)?((?:""" + _RUNNER_WORD + r"""|source|\.)[ \t]+)?)"""
+                                r"""("?)\$\$?(?:\{(\w{1,60})(?:\[[\w@*\-]{1,8}\])?\}|(\w{1,60}))\3(?![\w/.\-])""")
+_A_PLAIN_WORD = re.compile(r"""(?:[\w./@+\-]|"[\w./@+\-]*"|'[\w./@+\-]*')+""")          # a name as it is, or one in quotes that hold nothing else
+_MOVES_THE_FOLDER = re.compile(r"(?<![\w.\-])(?:cd|pushd)(?![\w.\-])")
+
+
+def _written_out_as_released(text):
+    """The write-out of a loop as 0.6.49 does it, line for line, on a text whose kept words are already written out."""
     out, loops, at = [], [], 0
     written = set()                        # each file is written out once for a runner, so the text grows with its words and not with their product
 
@@ -1438,7 +1589,7 @@ def _loops_written_out(text):
         return " ; ".join(m.group(1) + word for word in new)
 
     for m in _LOOP_OR_DONE.finditer(text):
-        out.append(_RUNS_THE_VARIABLE.sub(ran, text[at:m.start()]) if loops else text[at:m.start()])
+        out.append(_RUNS_THE_VARIABLE_AS_RELEASED.sub(ran, text[at:m.start()]) if loops else text[at:m.start()])
         out.append(m.group(0))
         at = m.end()
         if m.group(1) is None:
@@ -1449,7 +1600,116 @@ def _loops_written_out(text):
         words = [] if given else _braces_written_out(m.group(2)).split()[:20]          # the words of a find are its tests, not files (_finds_of_loops)
         words = [w.strip("\"'") for w in words]
         loops.append((m.group(1), [w for w in words if "$" not in w and "`" not in w]))
-    out.append(_RUNS_THE_VARIABLE.sub(ran, text[at:]) if loops else text[at:])
+    out.append(_RUNS_THE_VARIABLE_AS_RELEASED.sub(ran, text[at:]) if loops else text[at:])
+    return "".join(out)
+
+
+def _surely_the_same_commands(text, written):
+    if _lists_on_one_line(text) != text:
+        return False
+    loops = [m for m in _LOOP_OR_DONE.finditer(text) if m.group(1) is not None]
+    if len(loops) != sum(1 for _ in _BEGINS_A_LIST.finditer(text)) or not all(_A_PLAIN_WORD.fullmatch(word) for m in loops for word in m.group(2).split()):
+        return False
+    return all(line.count("(") == line.count(")") and line.count('"') % 2 == 0 and line.count("'") % 2 == 0
+               for before, line in zip(text.split("\n"), written.split("\n")) if before != line)
+
+
+def _also_as_released(text, written):
+    """((line number, command), ...): what 0.6.49 writes out where `written`, the write-out of `text` as it is done now, is not sure to hold all of it. Of a
+    line that begins a loop only the loop is taken, so a folder change in front of it is not made a second time."""
+    text = _kept_words_written_out(text)
+    if "$" not in text or "for" not in text or _surely_the_same_commands(text, written):
+        return []
+    now, out = written.split("\n"), []
+    for at, line in enumerate(_written_out_as_released(text).split("\n")):
+        if not line.strip() or at < len(now) and line == now[at]:
+            continue
+        begins = _BEGINS_A_LIST.search(line)
+        if begins:
+            ends = [m.end() for m in _LOOP_END.finditer(line, begins.end())]
+            line = line[begins.start():ends[-1] if ends else len(line)]
+        out.append((at, line))
+    return out
+
+
+def _loops_with_the_released(text):
+    """The write-out, each line with what the released write-out adds to it standing after it; an added line that changes the folder stands at the end of
+    the text, where no other line is read in the folder it leads to."""
+    written = _loops_written_out(text)
+    added = _also_as_released(text, written)
+    if not added:
+        return written
+    after, last = {}, []
+    for at, line in added:
+        if _MOVES_THE_FOLDER.search(line):
+            last.append(line)
+        else:
+            after[at] = line
+    lines = []
+    for at, line in enumerate(written.split("\n")):
+        lines.append(line)
+        if at in after:
+            lines.append(after.pop(at))
+    return "\n".join(lines + [after[at] for at in sorted(after)] + last)
+
+
+def _loops_written_out(text):
+    """A loop over files that runs its variable runs each of those files: the variable is written out there as the words the loop goes over. A file
+    name kept in a variable is written out the same way."""
+    text = _kept_words_written_out(text)
+    if "$" not in text or "for" not in text:
+        return text
+    text = _lists_on_one_line(text)
+    out, loops, at = [], [], 0
+    kept = _Kept(text)                     # the values the text gives its variables (read once for all the loops)
+    written = set()                        # each file is written out once for a runner, so the text grows with its words and not with their product
+
+    def ran(m):
+        name = m.group(4) or m.group(5)
+        words, unsure = next(((words, unsure) for var, words, unsure in reversed(loops) if var == name), (None, False))
+        if not words:
+            return m.group(0)
+        if not m.group(2):                                                     # the file itself is the program; behind a runner any word is a file
+            words = [word if "/" in word and not _PATTERN.search(word) or word.startswith(("./", "/", "$")) else "./" + word
+                     for word in words if _FILE_WORD.search(word)]
+            if not words:
+                return m.group(0)
+        return each(m, words, unsure)
+
+    def each(m, words, unsure):
+        new = [word for word in words if (m.group(2), word) not in written] or words[:1]
+        written.update((m.group(2), word) for word in new)
+        again = m.group(1)[1:] if m.group(1).startswith("(") else m.group(1)          # a bracket that opens there is closed once, so it is opened once
+        out = " ; ".join((again if n else m.group(1)) + word for n, word in enumerate(new))
+        return out + " ; " + m.group(0).lstrip(";&|( \t\n") if unsure else out          # and as written: the row for a name the run gives stays
+
+    def built(m):
+        name, head, tail = m.group(5) or m.group(6), m.group(4), m.group(7)
+        words, unsure = next(((words, unsure) for var, words, unsure in reversed(loops) if var == name), (None, False))
+        if not words or not (head or tail) or any(sign in word for word in words for sign in "()`"):          # a list a command prints is not names written out
+            return m.group(0)
+        kind = _FILE_WORD if m.group(2) else _SCRIPT_ENDING                             # with no runner before it, only a script is run by its own name
+        paths = [path for path in (head + word + tail for word in words) if kind.search(path)]
+        return each(m, paths, unsure) if paths else m.group(0)
+
+    def written_in(piece):
+        piece = _RUNS_THE_VARIABLE.sub(ran, piece)
+        return _RUNS_A_PATH_WITH_IT.sub(built, piece) if "$" in piece else piece
+
+    for m in _LOOP_OR_DONE.finditer(text):
+        out.append(written_in(text[at:m.start()]) if loops else text[at:m.start()])
+        out.append(m.group(0))
+        at = m.end()
+        if m.group(1) is None:
+            if loops:
+                loops.pop()
+            continue
+        given = m.group(2).lstrip("\"'").startswith(("$(", "`")) and re.match(r"""["']?(?:\$\(|`)[ \t]*find[ \t]""", m.group(2))
+        words = [] if given else _listed_words(_braces_written_out(m.group(2)))[:MAX_LOOP_WORDS]          # the words of a find are its tests, not files (_finds_of_loops)
+        read = [_loop_word(w.replace('"', "").replace("'", ""), kept, m.start()) for w in words]        # `"tools"/*.py` is `tools/*.py`
+        words = [w for some, _unsure in read for w in some if ("$" not in w or w.startswith(_ENV_ROOTS)) and "`" not in w][:MAX_LOOP_WORDS]
+        loops.append((m.group(1), words, any(unsure for _some, unsure in read)))
+    out.append(written_in(text[at:]) if loops else text[at:])
     return "".join(out)
 
 
@@ -1602,14 +1862,16 @@ def _runs_written_out(line):
     if "|" in line or "$(" in line or "<(" in line or "`" in line:
         more += _fed_written_out(line)
     held_commands, more = more, []
-    line = _braces_written_out(_loops_written_out(line))
+    written = _loops_written_out(line)
+    released = [_braces_written_out(old) for _at, old in _also_as_released(line, written)]
+    line = _braces_written_out(written)
     if "-exec" in line:
         for m in _FIND_RUNS.finditer(line):
             folder, pattern, runner = m.group(1).rstrip("/") or ".", m.group(3), m.group(4) or ""
             more.append(runner + folder + "/" + pattern)
     if "run-parts" in line:
         more += ["sh " + m.group(1).rstrip("/") + "/*" for m in _RUN_PARTS.finditer(line) if not m.group(1).startswith("/")]
-    more = more[:10] + held_commands
+    more = more[:10] + held_commands + released
     return _chain([line] + more, " ; ") if more else line
 
 
@@ -2378,7 +2640,7 @@ def _tokens_that_run(part, tokens):
             if base in _READS_STDIN and _FROM_STDIN.match(word):
                 return [run[0], inputs[-1]]                # `bash -s -- a b <x.sh`: the words are the script's own
             if word.startswith(("-", "+")) and word != "-":
-                if base in _TAKES_SIGNS and _SIGNED_OPTION.match(word) and "o" in word.lower() and k + 1 < len(run) and _OPTION_NAME.match(run[k + 1]):
+                if base in _TAKES_SIGNS and _SIGNED_OPTION.match(word) and _names_an_o(base, word) and k + 1 < len(run) and _OPTION_NAME.match(run[k + 1]):
                     k += 1
                 elif _takes_code(base, word) or word == "-m" and _family(base) == "python":
                     return run                             # the program is given in the command: the input is its data
@@ -2715,12 +2977,42 @@ def _tool_row(resolver, rel, row):
     return None
 
 
+def _handed_commands(named, base, tokens):
+    """A command handed to a program that runs it: what stands after `find ... -exec` up to its end, unless the files found are the program or the
+    script, which is read with the other finds; and the one word `su -c` or `script -c` takes, when it is a path."""
+    if base != "find":
+        for word in tokens[tokens.index("-c") + 1:][:1]:
+            if "/" in word and not _WHITE.search(word.strip()):
+                _name_run(named, word, word, "direct")
+        return
+    k = 1
+    for _ in range(8):                     # one `find` seldom has more
+        k = next((j for j in range(k, len(tokens)) if tokens[j] in _FIND_HANDS_ON), None)
+        if k is None:
+            return
+        end = next((j for j in range(k + 1, len(tokens)) if tokens[j] in (";", "\\;", "+")), len(tokens))
+        run, k = _past_runners(tokens[k + 1:end])[0], end + 1
+        if not run or run[0] == "{}" or posixpath.basename(run[0]) == "find":
+            continue
+        if "/" not in run[0] and next((word for word in run[1:] if not word.startswith("-")), None) == "{}":          # `bash {}`: the finds read it
+            continue
+        _command_names_one(named, [word for word in run if word != "{}"])
+
+
 def _command_names_one(named, tokens):
     head = tokens[0]
     base = posixpath.basename(head)
     _note_tool(named, base, tokens[1:])
     if head in ("source", "."):
         _name_run(named, tokens[1] if len(tokens) > 1 else "", head, "sh")
+    elif base == "trap" or head == "-c" and (len(tokens) == 2 or tokens[2:3] == [":::"]):          # a command kept in one word: what `trap` runs later, and what `flock ... -c` runs
+        given = [word for word in tokens[1:] if word != "--" and not word.startswith("-")]
+        held = tokens[1:] if head == "-c" else given[:1] if len(given) > 1 else []
+        for word in held:
+            if "/" in word and not _WHITE.search(word.strip()):
+                _name_run(named, word, word, "direct")
+    elif base == "find" or base in ("su", "script") and "-c" in tokens:
+        _handed_commands(named, base, tokens)
     elif head == "eval":
         strings = [t for t in tokens[1:] if _WHITE.search(t.strip())]
         if not strings or any(_has_variable(t) for t in tokens[1:]):          # a string with no variable in it is read again as a command; any other eval is named
@@ -2925,26 +3217,45 @@ _FROM_STDIN = re.compile(r"-[abefhiklmnprtuvxBCEHPT]{0,12}s[abefhiklmnprtuvxBCEH
 
 
 # The options of a program that take the next word with them: the script stands after that word and is not it
-_SHELL_OPTION_TAKES = frozenset(("-O", "+O", "--rcfile", "--init-file"))
+_SHELL_OPTION_TAKES = frozenset(("-O", "+O", "--rcfile", "--init-file", "--emulate"))
 _OPTION_TAKES = {
     "python": frozenset(("-W", "-X", "--check-hash-based-pycs")),
-    "node": frozenset(("-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "-C", "--conditions", "--title",
-                       "--inspect-port", "--openssl-config", "--input-type", "--stack-size", "--max-old-space-size", "--max-semi-space-size",
-                       "--trace-event-categories", "--trace-event-file-pattern", "--trace-require-module")),
-    "bun": frozenset(("-r", "--require", "--preload", "--env-file", "--cwd")),
+    "node": frozenset((
+                       "--allow-fs-read --allow-fs-write --build-snapshot-config -C --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --debug-port "
+                       "--diagnostic-dir --disable-proto --disable-warning --dns-result-order --env-file --env-file-if-exists --experimental-loader "
+                       "--experimental-package-map --experimental-sea-config --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir "
+                       "--heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir --import --input-type "
+                       "--inspect-port --inspect-publish-uid --loader --localstorage-file --max-http-header-size --max-old-space-size "
+                       "--max-old-space-size-percentage --max-semi-space-size --network-family-autoselection-attempt-timeout --openssl-config -r --redirect-warnings "
+                       "--report-dir --report-directory --report-filename --report-signal --require --run --secure-heap --secure-heap-min --snapshot-blob "
+                       "--stack-size --test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions --test-coverage-include "
+                       "--test-coverage-lines --test-global-setup --test-isolation --test-name-pattern --test-random-seed --test-reporter "
+                       "--test-reporter-destination --test-rerun-failures --test-shard --test-skip-pattern --test-timeout --title --tls-cipher-list --tls-keylog "
+                       "--trace-event-categories --trace-event-file-pattern --trace-require-module --unhandled-rejections --use-largepages --v8-pool-size "
+                       "--watch-kill-signal --watch-path").split()),
+    "bun": frozenset((
+                       "--conditions --console-depth --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cron-period --cron-title --cwd -d --define "
+                       "--dns-result-order --drop --elide-lines --env-file --extension-order -F --feature --fetch-preconnect --filter --heap-prof-dir "
+                       "--heap-prof-name --import --install --jsx-factory --jsx-fragment --jsx-import-source --jsx-runtime -l --loader --main-fields "
+                       "--max-http-header-size --port --preload -r --require --shell --title --tsconfig-override --unhandled-rejections --user-agent").split()),
     "ruby": frozenset(("-I", "-r", "-E", "-C", "--encoding")),
     "perl": frozenset(("-I", "-M", "-m")),
     "sh": _SHELL_OPTION_TAKES,
-    "uv": frozenset(("-p", "--python", "--with", "--with-editable", "--with-requirements", "--project", "--directory", "--env-file", "--extra", "--group", "--only-group",
-                     "--index", "--index-url", "--color", "--no-group", "--no-extra", "--no-build-package", "--no-binary-package", "--no-sources-package", "--no-build-isolation-package")),
+    "uv": frozenset((
+                       "--allow-insecure-host -C --cache-dir --color --config-file --config-setting --config-settings-package --default-index --directory --env-file "
+                       "--exclude-newer --exclude-newer-package --extra --extra-index-url -f --find-links --fork-strategy --group -i --index --index-strategy "
+                       "--index-url --keyring-provider --link-mode --no-binary-package --no-build-isolation-package --no-build-package --no-extra --no-group "
+                       "--no-sources-package --only-group -P -p --package --prerelease --project --python --python-platform --refresh-package --reinstall-package "
+                       "--resolution --upgrade-package -w --with --with-editable --with-requirements").split()),
 }
 # of those, the ones whose word is itself run when it is written as a file (and not as the name of an installed package)
-_OPTION_RUNS = frozenset(("-r", "--require", "--preload", "--import", "--loader", "--experimental-loader", "--rcfile", "--init-file"))
+_OPTION_RUNS = frozenset(("-r", "--require", "--preload", "--import", "--loader", "--experimental-loader", "--rcfile", "--init-file",
+                          "--test-global-setup", "--test-reporter"))
 # the ones whose value is the program that reads the script: written as a path (it holds a slash), that file is run before anything else
 _OPTION_INTERPRETS = {"uv": ("-p", "--python")}
-# Options that take no value: the word after one is the script, or the program that is handed the files, and nothing is guessed about what follows it.
-# An option that is not here keeps the guess, the safe side. They are listed by name; a pattern stands only where the program's own grammar makes it sure:
-# one-letter flags of python and the shells, and node's `--no-`, which only turns a switch off
+# Options that take no value, to the releases the tables were made from. Kept as what the runs showed; the walk does not stop on it, since that would take away names
+# the reader gave before (another release of a program can take the word, and a file given after the script can be run too). They are listed by name; a pattern stands
+# only where the program's own grammar makes it sure: one-letter flags of python and the shells, and node's `--no-`, which only turns a switch off
 def _no_value(*patterns):
     return re.compile("(?:" + "|".join(patterns) + r")\Z")
 
@@ -2954,6 +3265,42 @@ def _long(names):
 
 
 _NO_VALUE = {
+    "python": _no_value(r"-[bBdEhiIOPqRsSuvVx]{1,8}"),
+    "sh": _no_value(r"-[abefhiklmnprstuvxBCEHPT]{1,12}", _long("norc noprofile login posix verbose restricted debugger")),
+    "uv": _no_value(r"-[qvn]{1,4}", r"-[hmsU]", _long(
+                              "active all-extras all-groups all-packages compile-bytecode exact frozen gui-script help isolated locked managed-python module "
+                              "native-tls no-binary no-build no-build-isolation no-cache no-config no-default-groups no-dev no-editable no-env-file no-index "
+                              "no-managed-python no-progress no-project no-python-downloads no-sources no-sync offline only-dev preview quiet refresh reinstall "
+                              "script upgrade verbose")),
+    "node": _no_value(r"-[ci]", r"-[hv]", r"--no-[a-z0-9-]+", _long(
+                              "abort-on-uncaught-exception allow-addons allow-child-process allow-inspector allow-openssl-store allow-wasi allow-worker "
+                              "build-snapshot check completion-bash config-file cpu-prof disable-sigusr1 disable-wasm-trap-handler "
+                              "disallow-code-generation-from-strings enable-etw-stack-walking enable-fips enable-fips-indicator-events "
+                              "enable-network-family-autoselection enable-source-maps entry-url experimental-addon-modules experimental-config-file "
+                              "experimental-default-config-file experimental-eventsource experimental-import-meta-resolve experimental-import-text "
+                              "experimental-inspector-network-resource experimental-network-inspection experimental-print-required-tla "
+                              "experimental-storage-inspection experimental-stream-iter experimental-strip-types experimental-test-coverage "
+                              "experimental-test-module-mocks experimental-transform-types experimental-vm-modules experimental-webstorage "
+                              "experimental-worker-inspection expose-gc expose_gc force-context-aware force-fips force-node-api-uncaught-exceptions-policy "
+                              "frozen-intrinsics heap-prof help insecure-http-parser inspect inspect-brk inspect-wait interactive interpreted-frames-native-stack "
+                              "jitless node-memory-debug openssl-legacy-provider openssl-shared-config pending-deprecation permission permission-audit "
+                              "preserve-symlinks preserve-symlinks-main prof prof-process report-compact report-exclude-env report-exclude-network "
+                              "report-on-fatalerror report-on-signal report-uncaught-exception test test-coverage-include-all test-force-exit test-only "
+                              "test-randomize test-update-snapshots throw-deprecation tls-max-v1.2 tls-max-v1.3 tls-min-v1.0 tls-min-v1.1 tls-min-v1.2 "
+                              "tls-min-v1.3 trace-deprecation trace-env trace-env-js-stack trace-env-native-stack trace-exit trace-promises trace-sigint "
+                              "trace-sync-io trace-tls trace-uncaught trace-warnings track-heap-objects use-bundled-ca use-env-proxy use-openssl-ca use-system-ca "
+                              "v8-options version watch watch-preserve-output zero-fill-buffers")),
+    "bun": _no_value(r"-[bc]", r"-[hiv]", _long(
+                              "bun config cpu-prof cpu-prof-md expose-gc heap-prof heap-prof-md help hot if-present ignore-dce-annotations inspect inspect-brk "
+                              "inspect-wait jsx-side-effects no-addons no-clear-screen no-deprecation no-env-file no-exit-on-error no-install no-macros parallel "
+                              "prefer-latest prefer-offline preserve-symlinks preserve-symlinks-main redis-preconnect revision sequential silent smol "
+                              "sql-preconnect throw-deprecation use-bundled-ca use-openssl-ca use-system-ca version watch workspaces zero-fill-buffers")),
+    "ruby": _no_value(r"-(?:[wvdalnps]{1,4}|W[0-2]?)", _long("yjit jit verbose debug")),
+    "perl": _no_value(r"-[wWtTX]{1,4}"),
+}
+# Behind one of these the walk stops: the word after it is the script, or the program that is handed the files, and the files behind that are not judged as run.
+# This is the released reader's own list, and no table made later adds to it (that would take names away) or takes from it (that would judge a file that is only checked).
+_STOPS = {
     "python": _no_value(r"-[bBdEhiIOPqRsSuvVx]{1,8}"),
     "sh": _no_value(r"-[abefhiklmnprstuvxBCEHPT]{1,12}", _long("norc noprofile login posix verbose restricted debugger")),
     "uv": _no_value(r"-[qvn]{1,4}", _long("frozen isolated locked offline quiet verbose exact active all-extras all-groups all-packages managed-python only-dev"
@@ -2967,6 +3314,29 @@ _NO_VALUE = {
     "ruby": _no_value(r"-(?:[wvdalnps]{1,4}|W[0-2]?)", _long("yjit jit verbose debug")),
     "perl": _no_value(r"-[wWtTX]{1,4}"),
 }
+# options whose value stands only with `=`: the word after one is not taken, so they are in the table above too
+_VALUE_ONLY_ATTACHED = {
+    "node": frozenset("--config-file --experimental-config-file --experimental-default-config-file --force-fips --inspect --inspect-brk --inspect-wait".split()),
+    "bun": frozenset("--config --inspect --inspect-brk --inspect-wait -c".split()),
+}
+# The tables above say how the release of a program they were made from reads an option. Releases still in use can read one otherwise (the word after it is its value
+# to one and the script to another), so a table adds names and takes none away: an option is also read as it was read before the tables, and where the two differ
+# both readings are followed. Below: the options that took the next word then.
+_TAKES_EARLIER = {
+    "python": frozenset(("-W", "-X", "--check-hash-based-pycs")),
+    "node": frozenset(("-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "-C", "--conditions", "--title",
+                       "--inspect-port", "--openssl-config", "--input-type", "--stack-size", "--max-old-space-size", "--max-semi-space-size",
+                       "--trace-event-categories", "--trace-event-file-pattern", "--trace-require-module")),
+    "bun": frozenset(("-r", "--require", "--preload", "--env-file", "--cwd")),
+    "ruby": frozenset(("-I", "-r", "-E", "-C", "--encoding")),
+    "perl": frozenset(("-I", "-M", "-m")),
+    "sh": frozenset(("-O", "+O", "--rcfile", "--init-file")),
+    "uv": frozenset(("-p", "--python", "--with", "--with-editable", "--with-requirements", "--project", "--directory", "--env-file", "--extra", "--group",
+                     "--only-group", "--index", "--index-url", "--color", "--no-group", "--no-extra", "--no-build-package", "--no-binary-package",
+                     "--no-sources-package", "--no-build-isolation-package")),
+}
+# after one of these every file on the line is run, not the first of them alone
+_RUNS_EVERY_FILE = {"node": frozenset(("--test",)), "bun": frozenset(("--parallel", "--sequential"))}
 _WRITTEN_AS_A_FILE = re.compile(r"\A[\"']?(?:\.{1,2}/|/|\$)|\.(?:[cm]?[jt]sx?|py|rb|pl|php|lua|ps1|fish|sh|bash|rc)[\"']?\Z")
 # `-m mod`, `-mmod`, `-Im mod`: python's own words for "run this module"
 _PY_MODULE = re.compile(r"-[bBdEhiIOPqRsSuvVx]{0,8}m(.{0,300})\Z")
@@ -2987,15 +3357,21 @@ def _family(base):
     return base if base in ("bun", "ruby", "perl", "uv") else None
 
 
+def _names_an_o(base, word):
+    """A word of signed letters that takes the next word as an option's name. To zsh only the small letter does; the capital one is a switch of its own."""
+    return "o" in (word if base == "zsh" else word.lower())
+
+
 def _no_script_among(base, words):
     """True when each of `words` is an option of the shell or the word an option takes: a script that stands before them would end the shell's own options."""
+    takes = _SHELL_OPTION_TAKES - {"-O", "+O"} if base == "zsh" else _SHELL_OPTION_TAKES | {"+R"} if base == "ksh" else _SHELL_OPTION_TAKES
     taken = -1
     for k, word in enumerate(words):
         if k == taken:
             continue
         if not word.startswith(("-", "+")):
             return False
-        if word in _SHELL_OPTION_TAKES or _SIGNED_OPTION.match(word) and "o" in word.lower() and k + 1 < len(words) and _OPTION_NAME.match(words[k + 1]):
+        if word in takes or _SIGNED_OPTION.match(word) and _names_an_o(base, word) and k + 1 < len(words) and _OPTION_NAME.match(words[k + 1]):
             taken = k + 1
     return True
 
@@ -3064,7 +3440,11 @@ def _interpreter(named, base, args):
     takes = _OPTION_TAKES[family] if family else frozenset()
     if base == "zsh":
         takes = takes - {"-O", "+O"}          # bash's own two, which zsh does not read this way
-    of_an_option, walked_on = -1, False
+    elif base == "ksh":
+        takes = takes | {"+R"}                # its own: the name behind it is taken and the script after that runs
+    if base in ("bash", "dash", "ksh"):
+        takes = takes - {"--emulate"}          # zsh's own, which these refuse: no word is taken for it
+    of_an_option, walked_on, every_file = -1, False, False
     for k, token in enumerate(args):          # the program's own words, up to the script: what stands after it is the script's
         if k == of_an_option:
             continue
@@ -3073,16 +3453,24 @@ def _interpreter(named, base, args):
             if module:
                 attached = module.group(1)
                 rest = args[k + 1:] if attached else args[k + 2:]
-                _python_module(named, attached or (args[k + 1] if k + 1 < len(args) else ""), rest)
+                module = attached or (args[k + 1] if k + 1 < len(args) else "")
+                if _has_variable(module) and base.startswith(("python", "pypy")):          # which module runs is known only to the run
+                    named.not_followed.append(f"{base} -m {module}"[:MAX_NAME_CHARS])
+                _python_module(named, module, rest)
                 return
         option, equals, value = token.partition("=")
         if option in takes:
             if not equals and k + 1 < len(args):
                 of_an_option, value = k + 1, args[k + 1]
-            if option in _OPTION_RUNS and (family == "sh" or _WRITTEN_AS_A_FILE.search(value)):          # a shell reads its startup file however it is written
+            if family == "node" and option == "--run" and value:          # `node --run NAME` runs the package script of that name
+                named.scripts.append(("npm", Asked(value)))             # the words behind it are read on as before: none is lost
+            unread = family == "bun" and option == "--loader" and equals          # bun's takes `.ext:loader` and loads no file
+            if option in _OPTION_RUNS and not unread and (family == "sh" or _WRITTEN_AS_A_FILE.search(value)):          # a shell reads its startup file however it is written
                 _name_run(named, value, base, _run_language(base))
             elif option in _OPTION_INTERPRETS.get(base, ()) and "/" in value:
                 _name_interpreter(named, value)
+            elif of_an_option == k + 1 and option not in _TAKES_EARLIER[family] and not value.startswith("-") and (not walked_on or _WRITTEN_AS_A_FILE.search(value)):
+                _name_run(named, value, base, _run_language(base))          # the earlier reading: this word is the script, or a file that says what is run
             continue
         if base in _OPTION_INTERPRETS and token.startswith("-p") and "/" in token[2:]:          # the short option with its value written on
             _name_interpreter(named, token[2:])
@@ -3090,6 +3478,8 @@ def _interpreter(named, base, args):
         if base in _TAKES_SIGNS and _SIGNED_OPTION.match(token):          # `-euo pipefail x.sh`, `+n x.sh`: the script stands after them
             if "o" in token.lower() and k + 1 < len(args) and _OPTION_NAME.match(args[k + 1]):
                 of_an_option = k + 1
+                if not _names_an_o(base, token):          # to this shell the word is the script; it was read as an option's name before, so what follows it is read on
+                    _name_run(named, args[k + 1], base, _run_language(base))
             if token.startswith("+"):
                 continue
         if base in _READS_STDIN and _FROM_STDIN.match(token):
@@ -3101,22 +3491,28 @@ def _interpreter(named, base, args):
                         _name_run(named, source, base, "sh")
             return
         if token == "--":
-            if k + 1 < len(args):
-                _name_run(named, args[k + 1], base, _run_language(base), literal=True)          # after a bare `--` the next word is the script, whatever it starts with
+            for n, word in enumerate(args[k + 1:] if every_file else args[k + 1:k + 2]):
+                if every_file and (n or walked_on) and family == "bun" and "/" not in word and "." not in word:
+                    named.scripts.append((base + _MAYBE, word))          # as below
+                else:
+                    _name_run(named, word, base, _run_language(base), literal=True)          # after a bare `--` the next word is the script, whatever it starts with
             return
         if token.startswith("-"):
+            every_file = every_file or option in _RUNS_EVERY_FILE.get(family, ())
             if _takes_code(base, token):
                 return                                             # the word after it is code: the words of the line are still read as text, and it is no file name
             continue
         if family == "uv" and (posixpath.basename(token) in _INTERPRETERS or re.match(r"python3?\.\d+$", posixpath.basename(token))):
             _interpreter(named, posixpath.basename(token), args[k + 1:])          # `uv run -p 3.12 python x.py`: the program stands after uv's own options
             return
-        if not walked_on or _WRITTEN_AS_A_FILE.search(token):
+        if every_file and walked_on and family == "bun" and "/" not in token and "." not in token:
+            named.scripts.append((base + _MAYBE, token))          # a further bare word is a package script's name to bun, never a file of the folder
+        elif not walked_on or _WRITTEN_AS_A_FILE.search(token) or "." not in posixpath.basename(token):          # a script needs no ending; a data file has one
             _name_run(named, token, base, _run_language(base))
         before = args[k - 1] if k else ""
-        if not before.startswith("-") or "=" in before or before.lower() == "-file" or family and _NO_VALUE[family].match(before):
+        if not every_file and (not before.startswith("-") or "=" in before or before.lower() == "-file" or family and _STOPS[family].match(before)):
             return
-        # an option this reader does not know may have taken the word: the walk goes on as if it had, and takes what is written as a file
+        # an option this reader does not know may have taken the word: the walk goes on as if it had
         walked_on = True
 
 
@@ -3514,14 +3910,341 @@ def _handed_on(line, words, fed):
             and (word != "*" or star)]
 
 
-def run_under_names(path, text):
-    """Everything a run-under file names: a Named gathered over its command lines, and its code names (imports and requires)."""
+# A pattern handed to a program is looked up in the folder only when its own letters say it names script files. The same signs stand in an arm of a `case`,
+# at the end of a comment and in code of another language, and `*/*` looked up as a pattern of files would open the whole folder.
+_PLAIN_PATTERN = re.compile(r"[\w./@+\-*?\[\]]{1,300}\Z")
+_ROOT_NAME = re.compile(r"\A(?:\$\{?(?:CLAUDE_PROJECT_DIR|PWD)\}?|\$\((?:pwd|git rev-parse --show-toplevel)\))/")
+_SCRIPT_ENDING = re.compile(r"\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)\Z")
+_HANDED_EVERY_FILE = re.compile(r"""(?<![\w.$-])(?:bash|sh|zsh|source|python3?|node|ruby|perl)[ \t]{1,20}(?:-\w{1,12}[ \t]{1,20}){0,3}["']?\*""")
+
+
+def _a_pattern_of_files(name, line):
+    """True when `name`, found as a file `line` runs, is a pattern of script files: it ends in a script's ending, or it is every file of a folder."""
+    if not _PATTERN.search(name):
+        return False
+    plain = _ROOT_NAME.sub("", name.replace('"', "").replace("'", ""))
+    if not _PLAIN_PATTERN.match(plain):
+        return False
+    head, _, last = plain.rpartition("/")
+    bare = line.replace('"', "").replace("'", "")
+    at = bare.find(plain)
+    if at >= 0 and bare[at + len(plain):].lstrip().startswith((")", "|")) and "(" not in bare[:at] and ")" in bare[at:]:
+        return False                                                                  # an arm of a `case`
+    if bare.lstrip().startswith(plain) and not name.lstrip("\"'").startswith(("./", "$")):
+        return False                                             # a line that begins with the pattern is a line of a text block, such as a list of what git ignores
+    if _SCRIPT_ENDING.search(last):
+        return True
+    if last != "*":
+        return False
+    return bool(head) and head not in (".", "..") and not _PATTERN.search(head) or not head and bool(_HANDED_EVERY_FILE.search(line))
+
+
+# A line that only counts, keeps or prints names does not run them, and a command that stands in a quoted text or in a here-document that is only
+# written out is text. What the folder is looked up for by a pattern, and a path a loop builds around its name, are not taken from such a place.
+_TEXT_MARK = re.compile(r"""\\[\s\S]|(?<![^\s;&|()])\#[^\n]*|<<(?![<=])-?[ \t]*\\?(["']?)([A-Za-z_]\w{0,40})\1|>&[0-9\-]?|&>|\$\(|`|["'();&|\n]""")
+_SUBSTITUTED = re.compile(r"""\$\(([^()]{0,400})\)|`([^`]{0,400})`""")
+# the programs that run nothing they are handed
+_RUNS_NOTHING = frozenset("ls cat wc head tail sort uniq grep egrep fgrep echo printf tr cut basename dirname stat du md5 md5sum sha1sum sha256sum shasum "
+                          "date realpath readlink find git read tee column nl rev paste comm diff jq".split())
+def _past_blanks(text, at):
+    """The first place from `at` on that holds no blank. Said in code: a pattern that begins with blanks is slow on a long run of them."""
+    while at < len(text) and text[at] in " \t":
+        at += 1
+    return at
+
+
+def _closing_line(text, at, word, dashed):
+    """(start, end) of the first line from `at` on that closes a here-document: the word alone, behind tabs where the `<<-` form allows them."""
+    while at < len(text):
+        stop = text.find("\n", at)
+        stop = len(text) if stop < 0 else stop
+        if text.endswith(word, at, stop):
+            lead = text[at:stop - len(word)]
+            if not lead or dashed and len(lead) <= 40 and not lead.strip("\t"):
+                return at, stop
+        at = stop + 1
+    return None
+
+
+_PRINTER = re.compile(r"""(?:(?:then|do|else)[ \t]+)?[@\-+]{0,3}(?:echo|printf|log|log_\w{1,20}|info|warn|warning|error|say|die|print|note|debug|success)(?![\w.\-/])""")
+_GIVEN_A_TEXT = re.compile(r"""(?:(?:export|local|readonly|declare|typeset)[ \t]+(?:-\w{1,8}[ \t]+)?)?([A-Za-z_]\w{0,60})=[ \t]*""")
+_A_VARIABLE_RUN = re.compile(r"""(?:(?:\A|[;&|\n(]|\bdo\b|\bthen\b|\beval\b|[ \t]-c\b|<<<|(?<![\w.\-])(?:source|bash|sh|zsh|dash|ksh|python3?|node|ruby|perl)(?:[ \t]+-\w{1,12}){0,4})"""
+                             r"""[ \t]*["']?\$\{?(\w{1,60}))"""
+                             r"""|(?<![\w.\-$])for[ \t]+\w{1,60}[ \t]+in[ \t]+[^;\n]{0,200}?\$\{?(\w{1,60})"""
+                             r"""|(?:\$\{?(\w{1,60})[^;\n|]{0,40}\|[ \t]*(?:sudo[ \t]+)?(?:bash|sh|zsh|dash|ksh|xargs|parallel)\b)""")
+_PIPED_TO_A_SHELL = re.compile(r"""\|[ \t]*(?:sudo[ \t]+|env[ \t]+)?(?:[\w./\-]{0,60}/)?(?:bash|sh|zsh|dash|ksh|xargs|parallel|python3?|node|ruby|perl|source)(?![\w.\-])""")
+_HEAD_OF_A_STAGE = re.compile(r"""[ \t]*(?:(?:then|do|else|sudo)[ \t]+|\{[ \t]*|[\w\-]{1,60}[ \t]*\(\)[ \t]*\{?[ \t]*|[A-Za-z_]\w{0,60}=["']?(?![\w$(`"'])|>&?[ \t]*[\w./\-]{1,200}[ \t]*)*[@]?([^\s;&|<>"'`()]{0,60})""")
+
+
+def _only_read(inside):
+    """True when every program in `inside`, the text of a substitution or of the line that opens a here-document, is one that runs nothing."""
+    if len(inside) > 2000:
+        return False
+    plain = re.sub(r""""[^"$`]{0,400}"|'[^']{0,400}'""", '""', inside)
+    plain = re.sub(r"<<-?[ \t]*\\?[\"']?\w{1,40}[\"']?|[0-9]?>&[0-9\-]|&>", " ", plain)
+    for stage in re.split(r"[;&|\n]+|\$\(|`", plain):
+        stage = stage.strip(' \t)"\'')
+        if not stage:
+            continue
+        head = _HEAD_OF_A_STAGE.match(stage).group(1)
+        if head == "xargs":
+            rest = [w for w in stage.split("xargs", 1)[1].split() if not w.startswith("-")]
+            head = rest[0] if rest else "echo"
+        if head and head not in _RUNS_NOTHING or "-exec" in stage.split():
+            return False
+    return True
+
+
+def _text_spans(text, every=False, printed=False):
+    """The places of a shell text, as (start, end), that hold names which are not run there. With `every`: all that stands in quotes, in a here-document
+    or in a group, whatever takes it. With `printed`: also the quoted text of any program that runs nothing."""
+    spans, bodies, groups = [], [], []          # groups: (where its inside starts, is it a value that is kept) for each `(` or `$(` that is open
+    run = piped = None                          # the variables that are run somewhere and the places a pipe hands on to a shell, read once when first needed
+    at, seg, quote, opened, seg_before, tick = 0, 0, "", 0, 0, -1
+
+    def kept_is_run(name):
+        nonlocal run
+        if run is None:
+            run = {a or b or c for a, b, c in _A_VARIABLE_RUN.findall(text)}
+        return name in run
+
+    for _ in range(40000):
+        m = _TEXT_MARK.search(text, at)
+        if not m:
+            break
+        at, got = m.end(), m.group(0)
+        if quote == "'":                                   # nothing is special in here but the quote that ends it; `$'...'` also has `\'`
+            if got[0] == "\\" and text[opened - 2:opened - 1] == "$":
+                continue
+            if got != "'":
+                at = m.start() + 1
+                continue
+        if got[0] in "\\>&" and len(got) > 1 or got[0] == "#" and not quote:
+            continue
+        if quote == '"' and got not in ('"', "$(", "`"):
+            at = m.start() + 1
+            continue
+        if got in "\"'":
+            if not quote:
+                quote, opened, seg_before = got, m.end(), seg
+                continue
+            if got != quote:
+                continue
+            quote = ""
+            if every:
+                spans.append((opened, m.start()))
+                continue
+            if got == '"' and (text.find("$(", opened, m.start()) >= 0 or text.find("`", opened, m.start()) >= 0):
+                ran = [a or b for a, b in _SUBSTITUTED.findall(text, opened, m.start())]
+                if not ran or not all(map(_only_read, ran)):
+                    continue
+            first = _past_blanks(text, seg_before)
+            kept = _GIVEN_A_TEXT.fullmatch(text, first, opened - 1)
+            if (kept and not kept_is_run(kept.group(1)) or _PRINTER.match(text, first)
+                    or printed and not kept and text[seg_before:opened - 1].strip() and _only_read(text[seg_before:opened - 1])):
+                stop = text.find("\n", at)
+                if piped is None:                      # read once: a search per quoted text would read one long line again for each
+                    piped = [p.start() for p in _PIPED_TO_A_SHELL.finditer(text)]
+                i = bisect.bisect_left(piped, at)
+                if i == len(piped) or 0 <= stop < piped[i]:
+                    spans.append((opened, m.start()))
+            continue
+        if got == "$(" or got == "`" and tick < 0:
+            value = re.search(r"""(?:\A|[;&|\n({ \t])([A-Za-z_]\w{0,60})\+?=\(?["']?\Z""", text[max(0, m.start() - 80):m.start()])
+            groups.append((m.end(), value, quote, seg))
+            if got == "`":
+                tick = len(groups)
+            quote, seg = "", m.end()
+            continue
+        if got == "`" or got == ")":
+            if got == "`":
+                del groups[tick:]
+                tick = -1
+            if not groups:
+                seg = at
+                continue
+            start, value, quote, seg = groups.pop()
+            if every or value and _only_read(text[start:m.start()]) and not kept_is_run(value.group(1)):
+                spans.append((start, m.start()))
+            continue
+        if got.startswith("<<"):
+            if text[max(0, m.start() - 40):m.start()].count("((") == 0:
+                bodies.append((m.group(2), bool(m.group(1)) or "\\" in got, got.startswith("<<-"), seg, at))
+            continue
+        if got == "(":
+            groups.append((at, False, quote, seg))
+        if got == "\n" and bodies:
+            line_end = m.start()
+            for word, quoted, dashed, start, _after in bodies:
+                end = _closing_line(text, at, word, dashed)
+                stop = end[0] if end else len(text)
+                body = text[at:stop]
+                runs = not quoted and any(not _only_read(a or b) for a, b in _SUBSTITUTED.findall(body))
+                if every or not runs and _only_read(text[start:line_end]):
+                    spans.append((at, stop))
+                at = end[1] if end else len(text)
+            bodies = []
+        seg = at
+    return spans
+
+
+def _without_text(text, spans):
+    """`text` with what stands in `spans` blanked, its lines kept."""
+    out, at = [], 0
+    for start, end in sorted(spans):
+        if end <= at:
+            continue
+        start = max(start, at)
+        out.append(text[at:start])
+        out.append(re.sub(r"[^\n]", " ", text[start:end]))
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
+def _is_shell_like(path):
+    low = path.lower()
+    return low.endswith(_SHELL_EXT) or "." not in posixpath.basename(low) or low.endswith(".mk")
+
+
+# A command line that begins with a pattern runs the first file the pattern finds. Which file that is, is not told here: a row says so. A pattern that
+# begins with `./` or a variable is followed, and one in a quoted text, a here-document, a group or an arm of a `case` is not a command.
+_BEGINS_WITH_A_PATTERN = re.compile(r"""^[ \t]*((?![\#\-.$~/])[\w./@+\-]{0,200}[*?][\w./@+\-*?]{0,200})(?=[ \t;&|<>]|$)""", re.M)
+
+
+def _lines_that_begin_with_a_pattern(text):
+    """The patterns of script files that begin a command line of a shell text."""
+    found, spans = [], None
+    for m in itertools.islice(_BEGINS_WITH_A_PATTERN.finditer(text), 200):
+        word = m.group(1)
+        head, _, last = word.rpartition("/")
+        if not (_SCRIPT_ENDING.search(last) or last == "*" and head and not _PATTERN.search(head)):
+            continue
+        stop = text.find("\n", m.end())
+        rest = text[m.end():len(text) if stop < 0 else stop]
+        if ")" in rest and "(" not in rest.split(")", 1)[0] or text[max(0, m.start() - 2):m.start()] == "\\\n":          # a `case` arm, a line that goes on
+            continue
+        if spans is None:
+            spans = _text_spans(text, every=True)
+        if not any(start <= m.start(1) < end for start, end in spans) and word not in found:
+            found.append(word)
+    return found
+
+
+# `while`, `until` or `elif` at the head of a line, or right behind the quote that opens a text
+_LINE_OPENS_WITH_A_CONDITION = re.compile(r"""(?m)(?:^|(?<=["']))[ \t]*(?=(?:while|until|elif)[ \t])""")
+# the word that closes a condition: `; do`, `; then`, or one of them at the head of a line a little further down
+_CONDITION_IS_CLOSED = re.compile(r"(?:[^\n]{0,300}\n){0,3}?[^\n]{0,300}?(?:;|\n)[ \t]*(?:do|then)(?![\w\-])")
+# a here-document that `cat` only prints: the line holds nothing else
+_PRINTED_BLOCK = re.compile(r"""(?m)^[ \t]*cat[ \t]*(?:>&2[ \t]*)?<<-?[ \t]*(\\?["']?)([A-Za-z_]\w{0,40})["']?[ \t]*(?:>&2[ \t]*)?$""")
+
+
+def _printed_blocks(text):
+    """The bodies, as (start, end), of the here-documents that `cat` only prints and that stand in no group, substitution or quoted text."""
+    found, spans = [], None
+    for m in itertools.islice(_PRINTED_BLOCK.finditer(text), 200):
+        end = re.compile(r"^\t{0,40}" + re.escape(m.group(2)) + r"$", re.M).search(text, m.end())
+        start, stop = m.end(), end.start() if end else len(text)
+        if not m.group(1) and ("$(" in text[start:stop] or "`" in text[start:stop]):
+            continue                                          # what a substitution in it runs is a command
+        if spans is None:
+            spans = _text_spans(text, every=True)
+        if not any(a <= m.start() < b for a, b in spans):
+            found.append((start, stop))
+    return found
+
+
+def _no_condition_in_a_text(text):
+    """`text` with a `:` before each `while`, `until` or `elif` that is a word of a sentence, so that what follows it is not read as a command. A
+    sentence is surely not run: it is printed by `cat` as a here-document, or it stands in a text that is printed or kept and no `do` or `then`
+    closes it. In a group, a substitution, a function or a text handed to a shell the word stays what it is."""
+    places = [m.end() for m in _LINE_OPENS_WITH_A_CONDITION.finditer(text)]
+    if not places:
+        return text
+    blocks = _printed_blocks(text)
+    starts = [p for p in places if any(a <= p < b for a, b in blocks)]
+    open_ones = [p for p in places if p not in set(starts) and not _CONDITION_IS_CLOSED.match(text, p)]
+    if open_ones:
+        spans, at = sorted(_text_spans(text, printed=True)), 0
+        end = 0                                           # the furthest end of the spans that begin before the place
+        for place in open_ones:
+            while at < len(spans) and spans[at][0] <= place:
+                end, at = max(end, spans[at][1]), at + 1
+            if place < end:
+                starts.append(place)
+    if not starts:
+        return text
+    starts.sort()
+    return ": ".join(text[a:b] for a, b in zip([0] + starts, starts + [len(text)]))
+
+
+# what opens a command that goes on below its line: `$(`, and the quote handed to `sh -c` or `trap`
+_OPENER = re.compile(r"""\$\((?!\()|<\(|(?<![\w-])(?:-c|trap(?:[ \t]+--)?)[ \t]+(["'])""")
+_CASE_IN_A_SUBSTITUTION = re.compile(r"\$\([ \t]*case\b[\s\S]{0,600}?\besac\b")
+_ARM = re.compile(r"((?:\bin|;;&?|;&)\s+)(?=[^()\s;][^()\n;]{0,60}\))")
+
+
+def _as_commands_stand(text):
+    """`text` written so that each command starts where the readers look for one: what follows an opener that its line does not close goes on a line
+    of its own, and the patterns of a `case` inside `$( )` take the `(` that the shell also allows, so their `)` does not close the substitution."""
+    if "$(" in text and "case" in text:
+        text = _CASE_IN_A_SUBSTITUTION.sub(lambda m: _ARM.sub(r"\1(", m.group(0)), text)
+    if "$(" not in text and "<(" not in text and "-c" not in text and "trap" not in text:
+        return text
+    lines = text.split("\n")
+    for n, line in enumerate(lines):
+        last = None
+        for last in _OPENER.finditer(line):
+            pass
+        if last is None:
+            continue
+        rest = line[last.end():]
+        stays_open = last.group(1) not in rest if last.group(1) else rest.count("(") >= rest.count(")")
+        if stays_open and rest.strip():
+            lines[n] = line[:last.end()] + "\n" + rest
+    return "\n".join(lines)
+
+
+def _where(name):
+    """A name and the place it is looked up in: two readings name one thing only when both are the same."""
+    return str(name), getattr(name, "cwd", None), getattr(name, "also", None)
+
+
+def _add_the_released(gathered, released):
+    """Put what the reading of the lines as they are written names beside what the reading of the parted lines names. Nothing is taken away: a word
+    only one reading takes for data stays as the parted lines have it, and what either hands to a program is held."""
+    interpreted = released.interprets - {str(name) for name in gathered.files}
+    for have, more in ((gathered.files, released.files), (gathered.targets, released.targets), (gathered.py_modules, released.py_modules),
+                       (gathered.words, released.words), (gathered.finds, released.finds)):
+        seen = {_where(item) if isinstance(item, str) else item for item in have}
+        have += [item for item in more if (_where(item) if isinstance(item, str) else item) not in seen]
+    seen = {(tool, _where(script)) for tool, script in gathered.scripts}
+    gathered.scripts += [(tool, script) for tool, script in released.scripts if (tool, _where(script)) not in seen]
+    for have, more in ((gathered.not_followed, released.not_followed), (gathered.cut, released.cut)):
+        seen = set(have)
+        have += [item for item in more if item not in seen]
+    for name, language in released.runs.items():
+        _note_run(gathered.runs, name, language)
+    for name, runs in released.starred.items():
+        _star(gathered.starred, name, runs)
+    gathered.held |= released.held
+    gathered.launched |= released.launched
+    gathered.interprets |= interpreted
+    gathered.untold = gathered.untold or released.untold
+
+
+def run_under_names(path, text, again=False, as_written=False):
+    """Everything a run-under file names: a Named gathered over its command lines, and its code names (imports and requires). Where a script is read
+    with some of its lines parted (`_as_commands_stand`), it is also read as it is written, and that reading only adds."""
     gathered = Named()
     carry = not path.lower().endswith((".json", ".jsonc", ".toml"))          # the lines of a script run one after the other; the hooks of a settings file do not
     cwd = None
     moved = False
-    lines = command_strings(path, text)
+    shell = carry and _is_shell_like(path)
+    stood = _as_commands_stand(text) if shell and not as_written else text
+    lines = command_strings(path, _no_condition_in_a_text(stood) if shell else text)          # a printed sentence is no command in either reading
     lines = [_without_patterns(line) for line in lines]
+    meant = []                                             # the patterns a line hands to a program
     names = _HeldNames()                                   # a list one line keeps is run by a line below it
     fed = _words_fed_to_a_program(lines) if carry else ()          # also what a loop reads and runs, on the lines below it
     for line, own in [(line, True) for line in lines] + [(line, False) for line in (_joined(lines) if carry else ())]:
@@ -3542,7 +4265,11 @@ def run_under_names(path, text):
         # a command over several lines starts with no place of its own: its find is taken only where no line of the file changed folder
         gathered.untold = gathered.untold or got.untold
         gathered.finds += [find for find in got.finds if (own or not moved or find.cwd is not None) and find not in gathered.finds]
-        gathered.files += _files_of(line, got)
+        run_here = _files_of(line, got)
+        gathered.files += run_here
+        stars = [name for name in run_here if name in got.runs and _a_pattern_of_files(name, line)]          # the files it means are looked up with the words
+        meant += [name for name in stars if name not in meant]
+        gathered.held |= got.held & set(stars)
         gathered.scripts += got.scripts
         gathered.targets += got.targets
         gathered.py_modules += got.py_modules
@@ -3569,6 +4296,23 @@ def run_under_names(path, text):
                     gathered.words.append(word)
                 if posixpath.splitext(word)[1].lower() not in CODE_EXT:
                     _note_run(gathered.runs, word, "sh")
+    if carry and not again and _is_shell_like(path):
+        gathered.not_followed += [f"{word} (a line that begins with a pattern)"[:MAX_NAME_CHARS] for word in _lines_that_begin_with_a_pattern(text)]
+    made = not all(name in text for name in gathered.files)          # a name no line spells: a loop may have put it together
+    if (meant or made) and not again and _is_shell_like(path):
+        spans = _text_spans(text)
+        made = made and any("$" in text[start:end] and "for" in text[start:end] for start, end in spans)
+        if spans and (meant or made):        # a pattern, and a path a loop in a text puts together, count only if they stand once the text is taken away
+            read = run_under_names(path, _without_text(text, spans), True)
+            meant = [name for name in meant if name in read.words]
+            if made:
+                gathered.files = [name for name in gathered.files if name in text or name in read.files]
+    meant += [name.replace("**/", "") for name in meant if "**/" in name]             # `**/` also means no folder at all (globstar, zsh)
+    gathered.words += [name for name in meant if name not in gathered.words]
+    if stood != text:
+        read_once = _LINES_READ[0]                        # the second reading takes none of the room of the later lines
+        _add_the_released(gathered, run_under_names(path, text, again, as_written=True))
+        _LINES_READ[0] = read_once
     low = path.lower()
     if not low.endswith((".json", ".jsonc", ".toml")):
         gathered.code_files += code_names(path, text)

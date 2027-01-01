@@ -155,11 +155,17 @@ def test_a_check_a_value_may_switch_off_is_said(command):
     assert grade_follow.command_names(command).untold
 
 
-@pytest.mark.parametrize("command", ["find hooks -name '*.sh' -exec bash -n {} \\;", "find hooks -name '*.sh' | xargs bash -n", "find hooks -name '*.sh' -exec bash $TOOL {} \\;",
+@pytest.mark.parametrize("command", ["find hooks -name '*.sh' -exec bash -n {} \\;", "find hooks -name '*.sh' | xargs bash -n",
                                      "find hooks -name '*.js' -exec node --check {} \\;"])
 def test_a_plain_check_is_no_run(command):
     named = grade_follow.command_names(command)
     assert not named.finds and not named.untold and not named.not_followed
+
+
+def test_a_script_only_the_run_can_name_has_its_row_also_behind_a_find():
+    # the found files are its arguments, so none of them is run by name; the script itself is named by a value, and `bash $TOOL x` outside a find has had this row
+    named = grade_follow.command_names("find hooks -name '*.sh' -exec bash $TOOL {} \\;")
+    assert not named.finds and not named.untold and named.not_followed == ["bash $TOOL"]
 
 
 @pytest.mark.parametrize("left_out,runs", [
