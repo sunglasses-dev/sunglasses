@@ -4,6 +4,14 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.49] — 2027-01-01
+
+This release fixes a way in which the report card (`sunglasses grade`) could leave a script unread without saying so. A script that another script starts by its path is now also opened when words follow the path and when options of the program that runs it stand before it (Python, Node, Bun, Ruby, Perl, uv and the shells); some such scripts stayed unopened, and the folder could read `A`. A folder that graded `A` can read lower: open the line shown and check what it runs. The text scan is the same as in 0.6.48.
+
+### Fixed
+
+- **`sunglasses grade` keeps a script followed when words stand after its path, or options of the program before it.** Releases 0.6.38 to 0.6.48 left some scripts that a shell script starts by their path unopened, with no row saying so, and could read A. The words after a path belong to the script. For Python, Node, Bun, Ruby, Perl, uv and the shells, the grade now tells the options that take a value from those that take none, and where it does not know an option it follows the word after that option, and the one after it too when that is written as a file. A folder that read A can read differently now.
+
 ## [0.6.48] — 2026-12-31
 
 This release fixes a way in which the report card (`sunglasses grade`) could leave something unread without saying so. When a limit cuts a run short, the report now says "not finished", names what was left and shows no score. A very large folder that graded `A` can now read `D, not finished`: the first line says what to grade on its own. The text scan is the same as in 0.6.47.

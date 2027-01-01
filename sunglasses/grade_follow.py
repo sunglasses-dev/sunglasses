@@ -932,7 +932,7 @@ class Mentioned(str):
 class Named:
     """What one command line names: files (relative names), runner lines (a package script or a Makefile target to look up), and what cannot be
     followed by name."""
-    __slots__ = ("files", "code_files", "scripts", "targets", "py_modules", "not_followed", "cwd_out", "words", "cut", "runs", "data", "held", "launched", "finds", "untold", "starred")
+    __slots__ = ("files", "code_files", "scripts", "targets", "py_modules", "not_followed", "cwd_out", "words", "cut", "runs", "data", "held", "launched", "finds", "untold", "starred", "interprets")
 
     def __init__(self):
         self.files = []
@@ -941,6 +941,7 @@ class Named:
         self.finds = []            # each `find` that hands what it finds to a program: the files below its start are run too (Find)
         self.data = set()          # words that are only data to their command
         self.held = set()          # words some command of the line may run
+        self.interprets = set()    # files a program is given as its interpreter: run when they are there, and no row when they are not
         self.runs = {}             # name -> the language of the program the command hands it to ("direct": the command word is the file itself)
         self.launched = set()      # in a script: every name one of its commands runs, the ones whose ending already tells the language included
         self.cut = []              # what a bound of the text reader left out: named, and it limits the letter
@@ -1394,7 +1395,7 @@ def _stars_name_nothing(tokens):
 
 # --- runs that name their files by a loop, a find, a brace list or a folder -------------------------------------------------------------------
 
-_RUNNER_WORD = r"""(?:bash|sh|zsh|dash|ksh|python3?(?:\.\d{1,2})?|node|ruby|perl|bun|tsx|ts-node)(?:[ \t]+(?:-(?!n\b)\w{1,12}|-n(?=(?:[ \t]+-\w{1,12}){0,3}[ \t]+[$"']{0,2}\+)|[$"']{0,2}\+\w{1,12}["']?(?:[ \t]+noexec)?)){0,4}"""
+_RUNNER_WORD = r"""(?:bash|sh|zsh|dash|ksh|python3?(?:\.\d{1,2})?|node|ruby|perl|bun|tsx|ts-node)(?:[ \t]+(?:--(?![\w-])|--[a-z][\w-]{1,30}(?:=[\w.:,/\-]{1,80})?|-[WX][ \t]+[\w.:\-]{1,40}|-[a-z]{0,8}o[ \t]+[a-z]{3,20}|-(?!n\b)\w{1,12}|-n(?=(?:[ \t]+-\w{1,12}){0,3}[ \t]+[$"']{0,2}\+)|[$"']{0,2}\+\w{1,12}["']?(?:[ \t]+noexec)?)){0,4}"""
 # `-n` only checks, unless a `+` option after it switches the check off again
 _LOOP_OR_DONE = re.compile(r"(?<![\w.\-$])for[ \t]+(\w{1,60})[ \t]+in[ \t]+([^;\n]{1,500}?)[ \t]*(?=[;\n])|(?<![\w.\-$])done(?![\w.\-])")
 # the loop's variable where a command starts: run as a program, or handed to a shell, an interpreter or `source`
@@ -1733,7 +1734,7 @@ def _takes_the_pipe(program, args):
             return True                                    # `sh -s -- a b`: the words are the piped script's own
         if word in _THE_INPUT_ITSELF:
             continue
-        if not word.startswith(("-", "+")) or word == "-m" or _takes_code(program, word):
+        if not word.startswith(("-", "+")) or word == "-m" and _family(program) == "python" or _takes_code(program, word):
             return False
     return True
 
@@ -2379,7 +2380,7 @@ def _tokens_that_run(part, tokens):
             if word.startswith(("-", "+")) and word != "-":
                 if base in _TAKES_SIGNS and _SIGNED_OPTION.match(word) and "o" in word.lower() and k + 1 < len(run) and _OPTION_NAME.match(run[k + 1]):
                     k += 1
-                elif _takes_code(base, word) or word == "-m":
+                elif _takes_code(base, word) or word == "-m" and _family(base) == "python":
                     return run                             # the program is given in the command: the input is its data
             elif word not in _THE_INPUT_ITSELF:
                 own.append(word)
@@ -2387,6 +2388,9 @@ def _tokens_that_run(part, tokens):
         if not own:
             return run + [inputs[-1]] if run[-1] not in _THE_INPUT_ITSELF else run[:-1] + [inputs[-1]]
     return run
+
+
+_POWERSHELL_PATH = re.compile(r"(?<![\w\\./-])((?:[\w-][\w.-]{0,80}\\){1,12}[\w.-]{1,120}\.ps1)(?![\w\\])")
 
 
 def command_names(line, cwd=None, _depth=0):
@@ -2411,6 +2415,9 @@ def command_names(line, cwd=None, _depth=0):
         if ".\\" in part:                                  # `.\gradlew.bat` is a path of this folder written the way Windows writes it
             part = _DOT_BACKSLASH.sub(lambda m: "./" + re.sub(r"\\+", "/", m.group(1)), part)
             as_written = _DOT_BACKSLASH.sub(lambda m: "./" + re.sub(r"\\+", "/", m.group(1)), as_written)
+        if ".ps1" in part and ("pwsh" in part or "powershell" in part):          # `-File scripts\x.ps1`: PowerShell reads `\` as `/`
+            part = _POWERSHELL_PATH.sub(lambda m: m.group(1).replace("\\", "/"), part)
+            as_written = _POWERSHELL_PATH.sub(lambda m: m.group(1).replace("\\", "/"), as_written)
         part = _QUOTED_STARS.sub('""', part)
         for _ in range(opened):
             groups.append(cwd)
@@ -2597,6 +2604,7 @@ def _read_strings_again(named, tokens, cwd, depth):
                 named.words.append(item)
         named.data |= inner.data
         named.held |= inner.held
+        named.interprets |= inner.interprets
         for item in inner.code_files:
             if item not in named.code_files:
                 named.code_files.append(item)
@@ -2655,6 +2663,15 @@ def _name_run(named, token, how, language, literal=False):
         _note_run(named.runs, named.files[-1], language)
 
 
+def _name_interpreter(named, value):
+    """A file given to a program as its interpreter is run before anything else, so it is named as a file that is run. It gets no row when it is not in
+    the folder, since the everyday spelling names an environment that was never committed."""
+    rows, files = len(named.not_followed), len(named.files)
+    _name_run(named, value, "uv", "direct")
+    del named.not_followed[rows:]
+    named.interprets.update(named.files[files:])
+
+
 # The tools whose steps stand in a file of their own, which the grade does not follow: the file or files each reads, the options that name
 # another, and what the file is called in the row. A hook that starts one gets a row; it moves no letter. The row names no file of the folder: which one the
 # tool opens depends on the folder it runs in and on its other options, and the grade may have reached that file another way.
@@ -2711,7 +2728,11 @@ def _command_names_one(named, tokens):
     elif base in _FETCH_RUNNERS or (base in ("npm", "pnpm", "yarn", "bun") and len(tokens) > 1 and tokens[1] in _FETCH_VERBS):
         _fetch_runner(named, base, tokens)
     elif base == "bun" and _bare_words(tokens[1:])[:1] == ["run"]:
-        _bun_run(named, _bare_words(tokens[1:])[1:])
+        at = tokens.index("run") + 1
+        rest = _without_the_words_bun_run_drops(tokens[at:])
+        _bun_run(named, _bare_words(tokens[1:at] + rest)[1:])
+        if tokens[at:at + 1] and tokens[at].startswith("-") and any(_WRITTEN_AS_A_FILE.search(word) for word in rest):          # behind options of bun's
+            _interpreter(named, base, rest)                                                              # own, the file is read as `bun` itself reads it
     elif base == "bun" and _plain_install(base, tokens[1:]):          # before the branch that reads `bun` as the program of a file
         named.scripts.append((base, _ON_INSTALL))
     elif base == "bun" and _bun_script_word(_bare_words(tokens[1:])):
@@ -2736,6 +2757,18 @@ def _command_names_one(named, tokens):
         _name_run(named, head, head, "direct")
     else:
         return                                         # a program on the path: nothing of the folder to follow
+
+
+def _without_the_words_bun_run_drops(words):
+    """Under `bun run`, `-e`, `--eval`, `-p` and `--print` run no code: each is dropped with the word after it, and the file behind them runs."""
+    out, k = [], 0
+    while k < len(words):
+        if words[k] in ("-e", "--eval", "-p", "--print") and not any(_BUN_FILE.search(word) for word in out):
+            k += 2
+            continue
+        out.append(words[k])
+        k += 1
+    return out
 
 
 def _bun_run(named, words):
@@ -2891,19 +2924,121 @@ _READS_STDIN = frozenset(("bash", "sh", "zsh", "dash", "ksh"))
 _FROM_STDIN = re.compile(r"-[abefhiklmnprtuvxBCEHPT]{0,12}s[abefhiklmnprtuvxBCEHPT]{0,12}\Z")
 
 
+# The options of a program that take the next word with them: the script stands after that word and is not it
+_SHELL_OPTION_TAKES = frozenset(("-O", "+O", "--rcfile", "--init-file"))
+_OPTION_TAKES = {
+    "python": frozenset(("-W", "-X", "--check-hash-based-pycs")),
+    "node": frozenset(("-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "-C", "--conditions", "--title",
+                       "--inspect-port", "--openssl-config", "--input-type", "--stack-size", "--max-old-space-size", "--max-semi-space-size",
+                       "--trace-event-categories", "--trace-event-file-pattern", "--trace-require-module")),
+    "bun": frozenset(("-r", "--require", "--preload", "--env-file", "--cwd")),
+    "ruby": frozenset(("-I", "-r", "-E", "-C", "--encoding")),
+    "perl": frozenset(("-I", "-M", "-m")),
+    "sh": _SHELL_OPTION_TAKES,
+    "uv": frozenset(("-p", "--python", "--with", "--with-editable", "--with-requirements", "--project", "--directory", "--env-file", "--extra", "--group", "--only-group",
+                     "--index", "--index-url", "--color", "--no-group", "--no-extra", "--no-build-package", "--no-binary-package", "--no-sources-package", "--no-build-isolation-package")),
+}
+# of those, the ones whose word is itself run when it is written as a file (and not as the name of an installed package)
+_OPTION_RUNS = frozenset(("-r", "--require", "--preload", "--import", "--loader", "--experimental-loader", "--rcfile", "--init-file"))
+# the ones whose value is the program that reads the script: written as a path (it holds a slash), that file is run before anything else
+_OPTION_INTERPRETS = {"uv": ("-p", "--python")}
+# Options that take no value: the word after one is the script, or the program that is handed the files, and nothing is guessed about what follows it.
+# An option that is not here keeps the guess, the safe side. They are listed by name; a pattern stands only where the program's own grammar makes it sure:
+# one-letter flags of python and the shells, and node's `--no-`, which only turns a switch off
+def _no_value(*patterns):
+    return re.compile("(?:" + "|".join(patterns) + r")\Z")
+
+
+def _long(names):
+    return "--(?:" + "|".join(names.split()) + ")"
+
+
+_NO_VALUE = {
+    "python": _no_value(r"-[bBdEhiIOPqRsSuvVx]{1,8}"),
+    "sh": _no_value(r"-[abefhiklmnprstuvxBCEHPT]{1,12}", _long("norc noprofile login posix verbose restricted debugger")),
+    "uv": _no_value(r"-[qvn]{1,4}", _long("frozen isolated locked offline quiet verbose exact active all-extras all-groups all-packages managed-python only-dev"
+                                          " refresh reinstall upgrade preview no-dev no-default-groups no-editable no-env-file no-sync no-project no-index"
+                                          " no-sources no-build-isolation no-build no-binary no-cache no-managed-python no-python-downloads no-progress no-config")),
+    "node": _no_value(r"-[ci]", r"--no-[a-z0-9-]+", _long("trace-deprecation trace-env trace-env-js-stack trace-env-native-stack trace-exit trace-promises"
+                                                          " trace-sigint trace-sync-io trace-tls trace-uncaught trace-warnings enable-source-maps expose-gc expose_gc"
+                                                          " inspect inspect-brk preserve-symlinks preserve-symlinks-main abort-on-uncaught-exception"
+                                                          " pending-deprecation throw-deprecation check interactive watch watch-preserve-output")),
+    "bun": _no_value(r"-[bc]", _long("config inspect inspect-wait inspect-brk watch hot silent bun smol no-clear-screen no-install no-deprecation no-addons no-exit-on-error no-env-file")),
+    "ruby": _no_value(r"-(?:[wvdalnps]{1,4}|W[0-2]?)", _long("yjit jit verbose debug")),
+    "perl": _no_value(r"-[wWtTX]{1,4}"),
+}
+_WRITTEN_AS_A_FILE = re.compile(r"\A[\"']?(?:\.{1,2}/|/|\$)|\.(?:[cm]?[jt]sx?|py|rb|pl|php|lua|ps1|fish|sh|bash|rc)[\"']?\Z")
+# `-m mod`, `-mmod`, `-Im mod`: python's own words for "run this module"
+_PY_MODULE = re.compile(r"-[bBdEhiIOPqRsSuvVx]{0,8}m(.{0,300})\Z")
+# modules whose own work is to run the file, or the module, named after them
+_RUNS_WHAT_FOLLOWS = frozenset(("cProfile", "profile", "pdb", "trace", "coverage", "runpy", "kernprof", "memory_profiler", "line_profiler", "viztracer", "debugpy",
+                                "pyinstrument", "scalene", "IPython", "ipython", "streamlit", "torch.distributed.run", "torch.distributed.launch",
+                                "accelerate.commands.launch"))
+
+
+def _family(base):
+    """Which program's options `base` reads, or None."""
+    if base in ("python", "python2", "python3", "py") or re.match(r"(?:python|pypy)3?(?:\.\d{1,3})?\Z", base):
+        return "python"
+    if base in ("node", "nodejs"):
+        return "node"
+    if base in ("bash", "sh", "zsh", "dash", "ksh") or base in _MORE_SHELLS:
+        return "sh"
+    return base if base in ("bun", "ruby", "perl", "uv") else None
+
+
+def _no_script_among(base, words):
+    """True when each of `words` is an option of the shell or the word an option takes: a script that stands before them would end the shell's own options."""
+    taken = -1
+    for k, word in enumerate(words):
+        if k == taken:
+            continue
+        if not word.startswith(("-", "+")):
+            return False
+        if word in _SHELL_OPTION_TAKES or _SIGNED_OPTION.match(word) and "o" in word.lower() and k + 1 < len(words) and _OPTION_NAME.match(words[k + 1]):
+            taken = k + 1
+    return True
+
+
+def _python_module(named, module, rest):
+    """`python -m module words…`: the module is run, and the words are its own unless its work is to run one of them."""
+    if not module:
+        return
+    named.py_modules.append(module)
+    if module == "pip":
+        _pip_install(named, rest)
+        return
+    if module not in _RUNS_WHAT_FOLLOWS:
+        return
+    for k, word in enumerate(rest):
+        found = _PY_MODULE.match(word)
+        if found or module == "runpy" and not word.startswith("-"):
+            other = found.group(1) or (rest[k + 1] if k + 1 < len(rest) else "") if found else word
+            if other:
+                named.py_modules.append(other)
+            return
+        if not word.startswith("-") and (word.endswith(".py") or word.startswith(("./", "../"))):
+            _name_run(named, word, "python", "py")
+            return
+
+
 def _interpreter(named, base, args):
     args = list(args)
     if base in ("uv", "pipx", "poetry"):
+        if args and args[0].startswith("-") and "run" in args:          # the program's own options before `run`, whichever of them take a word
+            args = args[args.index("run"):]
         if args and args[0] == "run":
             args = args[1:]
         else:
             return
         inner = posixpath.basename(args[0]) if args else ""
-        if inner in _INTERPRETERS or re.match(r"python3?\.\d+$", inner):          # `uv run python x.py`: the script is what the inner program is handed
+        if args and not args[0].startswith("-") and (inner in _INTERPRETERS or re.match(r"python3?\.\d+$", inner)):          # `uv run python x.py`: the script is what the inner program is handed
             base, args = inner, args[1:]
     if base == "deno":
         args = _deno_script_words(args)
-    if (base in ("bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell") or base in _MORE_SHELLS) and "-c" in args:
+    if (base in ("bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell") or base in _MORE_SHELLS) and "-c" in args \
+            and (_no_script_among(base, args[:args.index("-c")]) if _family(base) == "sh"
+                 else not any(_WRITTEN_AS_A_FILE.search(word) for word in args[:args.index("-c")])):          # after a script, a word is the script's own
         i = args.index("-c")
         if i + 1 < len(args):
             inner = args[i + 1]
@@ -2916,6 +3051,7 @@ def _interpreter(named, base, args):
                 _star(named.starred, name, runs)
             named.files += inner_named.files
             named.held |= inner_named.held          # what the string's own program is handed stays run
+            named.interprets |= inner_named.interprets
             named.cut += [x for x in inner_named.cut if x not in named.cut]
             for name, language in inner_named.runs.items():
                 _note_run(named.runs, name, language)
@@ -2924,16 +3060,32 @@ def _interpreter(named, base, args):
             named.py_modules += inner_named.py_modules
             named.not_followed += inner_named.not_followed
         return
-    if "-m" in args:
-        i = args.index("-m")
-        if i + 1 < len(args):
-            named.py_modules.append(args[i + 1])
-            if args[i + 1] == "pip":
-                _pip_install(named, args[i + 2:])
-        return
-    of_an_option = -1
-    for k, token in enumerate(args):
+    family = _family(base)
+    takes = _OPTION_TAKES[family] if family else frozenset()
+    if base == "zsh":
+        takes = takes - {"-O", "+O"}          # bash's own two, which zsh does not read this way
+    of_an_option, walked_on = -1, False
+    for k, token in enumerate(args):          # the program's own words, up to the script: what stands after it is the script's
         if k == of_an_option:
+            continue
+        if family == "python" or base == "uv":          # `uv run -m mod` runs the module as python would
+            module = _PY_MODULE.match(token) if family == "python" else re.match(r"(?:-m|--module)\Z()", token)
+            if module:
+                attached = module.group(1)
+                rest = args[k + 1:] if attached else args[k + 2:]
+                _python_module(named, attached or (args[k + 1] if k + 1 < len(args) else ""), rest)
+                return
+        option, equals, value = token.partition("=")
+        if option in takes:
+            if not equals and k + 1 < len(args):
+                of_an_option, value = k + 1, args[k + 1]
+            if option in _OPTION_RUNS and (family == "sh" or _WRITTEN_AS_A_FILE.search(value)):          # a shell reads its startup file however it is written
+                _name_run(named, value, base, _run_language(base))
+            elif option in _OPTION_INTERPRETS.get(base, ()) and "/" in value:
+                _name_interpreter(named, value)
+            continue
+        if base in _OPTION_INTERPRETS and token.startswith("-p") and "/" in token[2:]:          # the short option with its value written on
+            _name_interpreter(named, token[2:])
             continue
         if base in _TAKES_SIGNS and _SIGNED_OPTION.match(token):          # `-euo pipefail x.sh`, `+n x.sh`: the script stands after them
             if "o" in token.lower() and k + 1 < len(args) and _OPTION_NAME.match(args[k + 1]):
@@ -2956,8 +3108,16 @@ def _interpreter(named, base, args):
             if _takes_code(base, token):
                 return                                             # the word after it is code: the words of the line are still read as text, and it is no file name
             continue
-        _name_run(named, token, base, _run_language(base))
-        return
+        if family == "uv" and (posixpath.basename(token) in _INTERPRETERS or re.match(r"python3?\.\d+$", posixpath.basename(token))):
+            _interpreter(named, posixpath.basename(token), args[k + 1:])          # `uv run -p 3.12 python x.py`: the program stands after uv's own options
+            return
+        if not walked_on or _WRITTEN_AS_A_FILE.search(token):
+            _name_run(named, token, base, _run_language(base))
+        before = args[k - 1] if k else ""
+        if not before.startswith("-") or "=" in before or before.lower() == "-file" or family and _NO_VALUE[family].match(before):
+            return
+        # an option this reader does not know may have taken the word: the walk goes on as if it had, and takes what is written as a file
+        walked_on = True
 
 
 _DENO_VALUE_FLAGS = frozenset(("-c", "--config", "--import-map", "--cert", "--location", "--seed", "--ext"))
@@ -3389,6 +3549,7 @@ def run_under_names(path, text):
         gathered.not_followed += got.not_followed
         gathered.cut += [x for x in got.cut if x not in gathered.cut]
         gathered.launched.update(got.runs)
+        gathered.interprets |= got.interprets
         gathered.launched.update(_launched_words(line, got.words))
         for name, language in _runs_of(line, got):
             ending = posixpath.splitext(name)[1].lower()          # a file whose ending says no language: the program that runs it does
@@ -6278,6 +6439,7 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
             named.words += got.words
             named.data |= got.data
             named.held |= got.held
+            named.interprets |= got.interprets
             named.scripts += got.scripts
             named.targets += got.targets
             named.py_modules += got.py_modules
@@ -6378,6 +6540,8 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
                 if name in named.runs:
                     _edge(result, gone[0])                  # something runs a file the owner left out: it is listed as left out
                 result.note(rel, f"{name} ({gone[1]})")        # the file is there; the grade does not open it
+            elif name in named.interprets:
+                pass                                       # an interpreter that is not in the folder: nothing of the folder is left unread
             elif cwd not in (None, _UNPLACED):
                 if not _PATTERN.search(name) and not _glued_to_a_file(resolver, rel, name, folders):          # the files a pattern means are looked up with the words
                     result.note(rel, name + " (no such file in the folder it changes into)")
@@ -6404,7 +6568,7 @@ def _follow_run_under(rel, text, step, resolver, known, result, found, commands_
     cuts, fed = [], None
     for name in named.words:                                # one rule at the row: a word that is a file of the folder is a target, text or not
         placed = _word_places(resolver, name, rel, cuts, text)
-        if not placed and not _CUT_AT.search(name) and _goes_out(name, rel, pointer=commands_only) and not _found_inside(resolver, name, rel) \
+        if not placed and name not in named.interprets and not _CUT_AT.search(name) and _goes_out(name, rel, pointer=commands_only) and not _found_inside(resolver, name, rel) \
                 and all(_leaves(posixpath.normpath(posixpath.join(folder, name))) for folder in resolver.started.get(rel, ())) and not _already_named(result, rel, name):          # a word that holds a shell character is named by its cut pieces, once
             result.note(rel, f"{name} (outside the folder)")
         only_data = name in named.data and name not in named.held
