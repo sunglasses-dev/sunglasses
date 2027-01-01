@@ -322,7 +322,7 @@ def _run_linked_check(st_out, code_files, root):
         if reply is None:
             found = [[rel, fails, notes, named] for rel, (fails, notes, named) in _gcode.code_linked(files, hosts, broke).items()]
         elif reply.status == "timeout":
-            if first in st_out.later:          # only what the later command lines lead to: listed as waiting, and a clock gives no D
+            if first in st_out.later:          # only what the later command lines lead to: listed as waiting, and so as not finished
                 st_out.waited[first] = -1
             else:
                 st_out.not_finished[CODE_CHECK].add(first)
@@ -3015,7 +3015,7 @@ def list_and_follow_here(roots, tasks, walked, root, root_real, exclude, hand_ov
 
 
 def _late_files_wait(st_out, listed, not_finished):
-    """A file only command lines past the limit lead to, that the time of the run stopped a check on, is listed and limits no letter: a clock gives no D."""
+    """A file only command lines past the limit lead to, that the time of the run stopped a check on, is listed with the other files the later lines left unread."""
     late = {rel for rel, reason in st_out.not_graded[listed:] if reason == "checks_timed_out"}
     st_out.not_graded[listed:] = [pair for pair in st_out.not_graded[listed:] if pair[1] != "checks_timed_out"]
     for key, held in st_out.not_finished.items():
@@ -3048,12 +3048,14 @@ def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, obs
     early = dict(reply.parts).get("before_later_lines") if reply.status != "ok" else None
     if early is not None:                            # the step ended in the later command lines: everything read without them is kept
         answer = dict(early["answer"], cut_seconds=early["answer"]["cut_seconds"] + max(0.0, reply.seconds - early["seconds"]))
-        if reply.status == "timeout":                # a clock gives no D: the files whose later lines wait are listed
+        if reply.status == "timeout":                # the files whose later lines wait are listed, as not finished
             answer["waited"] = {**dict.fromkeys(early["waiting"], 0), **answer["waited"]}
         else:
             held = {u[0] for u in answer["unread"]}
             held |= set(answer["waited"])
             answer["unread"] = list(answer["unread"]) + [[rel, "check_not_finished"] for rel in early["waiting"] if rel not in held]
+        if not early["waiting"] and not answer["waited"]:          # stopped with no file to name, as in the further names of lists: said of the list
+            st_out.not_graded.append((".", "list_timed_out" if reply.status == "timeout" else "check_not_finished"))
     if isinstance(answer, dict) and "rows" in answer:
         rows = [tuple(r) for r in answer["rows"]]
         notes = [tuple(n) for n in answer["notes"]]

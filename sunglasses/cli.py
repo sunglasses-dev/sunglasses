@@ -5927,6 +5927,8 @@ def _result_words(doc):
     """The result in a few words: the letter and the score, or "look first", which has neither."""
     if doc["letter"] is None:
         return "look first"
+    if doc["score"] is None:
+        return f"{str(doc['letter'])[:2]}, not finished"
     return f"{str(doc['letter'])[:2]} ({str(doc['score'])[:8]})"
 
 
@@ -5957,7 +5959,7 @@ def _pages(args, doc, facts, report, badge):
             facts_code, state = int(facts["code"]), str(doc["state"])[:12]
             if doc["letter"] is not None:
                 letter, score = str(doc["letter"])[:2], doc["score"]
-                score = score if isinstance(score, (int, float)) else str(score)[:8]
+                score = score if score is None or isinstance(score, (int, float)) else str(score)[:8]
         except Exception:
             pass
         return {"short": _short_line(doc, facts), "code": facts_code, "letter": letter, "score": score, "state": state}
@@ -6255,7 +6257,7 @@ def cmd_grade(args):
                 scan = _inputs.run_scan(stage, renamed=staged.renamed) if sum(staged.counts.values()) else {
                     "files_scanned": 0, "file_results": []}
                 _inputs.add_scanner_skips(staged, scan)
-                ng_pairs = list(staged.not_graded)
+                ng_pairs = _grade.with_unread_later(staged.not_graded, staged.waited)
         except OSError as exc:
             return refuse_ungraded(f"the working folder for the scan could not be made or read ({exc.__class__.__name__})")
         machine = None if asked is None else asked.answer()

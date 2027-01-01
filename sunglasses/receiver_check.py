@@ -331,7 +331,7 @@ def walk(root, exclude=()):
 
 # Reasons only a run can make: the checks (or the scan) ran on the file and stopped, ran out of time, broke, or cut a line. The receiver's
 # walk runs none of them, so it never writes these; they are compared only when the grade is repeated (--regrade).
-_RUN_MADE = frozenset(("scanner_skip", "checks_stopped", "checks_timed_out", "check_not_finished", "list_timed_out"))
+_RUN_MADE = frozenset(("scanner_skip", "checks_stopped", "checks_timed_out", "check_not_finished", "list_timed_out", "later_lines_unread"))
 NOT_COMPARED = "not compared without --regrade"
 AT_LEAST = re.compile(r"\(at least [0-9]+ more agent files, not named\)")      # the grade writes this into a name whose count stopped at its ceiling
 
@@ -601,7 +601,7 @@ def _grade_here(doc, root, patterns):
             staged.not_graded = list(walked)
             _inputs.add_scanner_skips(staged, scan_doc)
             doc_here = _grade.grade(scan_doc, machine, date=date, tool_version=__version__, **_inputs.grade_arguments(staged), provenance=prov)
-            doc_here["exit"] = _grade.exit_facts(doc_here, list(staged.not_graded), floor)
+            doc_here["exit"] = _grade.exit_facts(doc_here, _grade.with_unread_later(staged.not_graded, staged.waited), floor)
             return doc_here
         mine = made(scan)
         # A file the report itself lists as one the scan did not finish is not taken out: it stays as the report has it.
@@ -773,8 +773,9 @@ def _formula_holds(doc):
         total, with_findings, top = scanned["findings_total"], scanned["files_with_findings"], doc["top_findings"]
         look = doc["state"] == _grade.LOOK_FIRST
         held = sum(x.get("state") == "scored" and not _is_count(x.get("score")) for x in sections)
-        if held and not doc["lines_to_read"]:
-            return False                  # only a line to read leaves a scored section without its score
+        no_number = doc["letter"] is not None and doc["score"] is None          # a run cut short: no score, no section's, no band
+        if held and not doc["lines_to_read"] and not no_number:
+            return False                  # only a line to read, or a run cut short, leaves a scored section without its score
         if not (scored or held) or not all(_is_count(x) for x in (total, with_findings)) or len(top) != min(_TOP_FINDINGS, total) \
                 or (total == 0) != (with_findings == 0) or with_findings > total:
             return False                  # the counts say more findings than the report lists, or a count with no file behind it
@@ -803,12 +804,21 @@ def _formula_holds(doc):
         # A section held for a line to read took no points for it: its score is full, or one failed check that does lower the letter less.
         could = (100, 100 - _grade.CHECK_PENALTY) if failed else (100,)
         packages = any(r == _grade.SKILL_PACKAGES for _n, r in shown)
+        # A run cut short whose cut reason is past the shown rows: one of the hidden names holds it.
+        unshown_cut = ("later_lines_unread",) if cut and no_number and not _grade.cut_short(r for _n, r in shown) else ()
         for hidden, fill, extra in ((h, f, x) for h in (_hidden_sets() if cut else [()]) for f in itertools.product(could, repeat=held)
                                     for x in ((False, True) if cut else (False,))):        # a cut list can hide the one row of a package folder
-            rows = shown + [(f"\0hidden{n}", kind) for n, kind in enumerate(hidden)]
+            rows = shown + [(f"\0hidden{n}", kind) for n, kind in enumerate(hidden + unshown_cut)]
             files, left = _grade.not_graded_by_kind(rows)
             want_total, banded, letter, capped_by = _grade.letter_and_cap(scored + list(fill), False, failed, bool(files or left), counted + len(left), check_open, downloads, unproven or packages or extra)
-            if doc["score"] != want_total or (doc["banded_letter"], doc["letter"], doc["capped_by"], doc["cap_sentence"]) != (
+            if _grade.cut_short(kind for _n, kind in rows):
+                # A run cut short shows no number, so the band and a low section cannot be worked out again: the letter is D or F, and the
+                # cap sentence and the exit are held as for any report.
+                if (not no_number or scored or doc["banded_letter"] is not None or doc["letter"] not in ("D", "F") or doc["state"] != "letter"
+                        or doc["cap_sentence"] != _grade.CAP_SENTENCES.get(doc["capped_by"])):
+                    continue
+                letter = doc["letter"]
+            elif doc["score"] != want_total or (doc["banded_letter"], doc["letter"], doc["capped_by"], doc["cap_sentence"]) != (
                     banded, letter, capped_by, _grade.CAP_SENTENCES.get(capped_by)):
                 continue
             if doc["state"] != (_grade.LOOK_FIRST if letter is None else "letter"):
