@@ -4,6 +4,25 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.51] — 2027-01-02
+
+This release closes more ways in which the report card (`sunglasses grade`) could read a folder as clean. A script's lines are parted the way its own language does it: what stands behind a sign that the language takes for a line end is now read. A setting is judged by its name in more cases where a Python or Node file holds that name in another place or puts it together itself. Line numbers now count newlines, as git does, and the card says what a settings file asks for when it asks to switch approvals off. A folder that graded `A` can read lower: open the line shown and check what it runs. The rules of the text scan are the same as in 0.6.50.
+
+### Fixed
+
+- **The report card says what a settings file asks for, not that approvals are off.** Claude Code 2.1.257 and later does not take a bypass permission mode from a project or local settings file (older versions did), and does not take `skipDangerousModePermissionPrompt` from a project's shared settings file. The report fails such a line as before and now says this beside it. The other approval sentences now say what the file asks for. No letter, score or exit code changes; in `--json`, `cap_sentence` is reworded and no member is added.
+
+- **`sunglasses grade` judges a setting by its name in more cases where the name is not written at the place the setting is taken.** The name is now worked out in these ways, each within a fixed limit. In Python: a name held in a variable, or in a class field that only one class has; a choice of two such names (`a if c else b`); texts joined with `+`, in an f-string, with `%s`, or with `.format()` and empty or numbered places; `.upper()` and `.lower()`; each name of a written list, tuple, set or dictionary that a loop goes through. In Node: a quoted name held in a variable; quoted texts joined with `+`; a template filled from such variables; each name of a written list that a `for` loop goes through, or `.map()`, `.flatMap()` or `.forEach()` with an arrow function straight on the list; a name taken apart, as in `const { NAME } = process.env`. A setting taken in one of these ways is read as the plain form is, and so are a setting that the script wrote itself and a loop over all the names of the environment. A name put together in any other way, or in one of these ways where the report card is not sure of it, is not worked out: like a setting whose name comes from outside the file, it can get a note when it is sent to an outside host; the letter does not move, so such a folder can still read `A`. Before this, the report said nothing about it.
+
+- **`sunglasses grade` parts a script's lines the way its language does.** A line ends where the file's own language ends it, and a comment ends there too. Releases 0.6.38 to 0.6.50 could read such a script as clean: its lines were parted by other rules than the language's own. Such a file is now also read with its own line ends, and nothing the usual reading says is taken back.
+
+- **A line the report card names is counted by newlines, as git counts it.** Some files part lines with other signs than the newline; the report counted those too, so the number could point somewhere else. The number now counts newlines, and the report says when a file holds such signs and how many. An editor that also starts a line at one of those signs can show another number there. `sunglasses scan` says the same in its own row. Where several places now fall on one line, the report says how many places beside the count of lines. A line that moves the letter also keeps its place in its own row when another check only asks to read the same line; before, such a row could print with no file and no line. The new count moves no letter: what is read is read as before.
+
+### Known limit
+
+- A setting name that the report card works out in a Python or Node file is judged by the same rules as a name written at the place, and those rules do not stop every send of a setting to another host.
+- A setting's name that a script puts together in a way the report card does not work out gets a note at most; the folder can still read `A`.
+
 ## [0.6.50] — 2027-01-01
 
 This release fixes more ways in which the report card (`sunglasses grade`) could leave a script unread without saying so. When a shell script runs files by a pattern or by a loop over a list, those files are now opened, as far as the grade can read the list and the line that runs them. A command is read in more places of a shell script, such as the condition of a loop. The options of `uv run`, Node and Bun are read from their own lists. In each case some scripts stayed unopened, and the folder could read `A`. A folder that graded `A` can read lower: open the line shown and check what it runs. More is now read in each file, so in a very large folder the limit on how much one run reads can be reached sooner; the report then lists the files it found but did not open and the files it read only in part, and what the unread parts lead to is not followed. The text scan's rules are the same as in 0.6.49, and so is its limit on followed files (100,000 bytes, first those a command runs); the files that fall inside that limit can differ.
@@ -24,7 +43,7 @@ This release fixes a way in which the report card (`sunglasses grade`) could lea
 
 - **`sunglasses grade` keeps a script followed when words stand after its path, or options of the program before it.** Releases 0.6.38 to 0.6.48 left some scripts that a shell script starts by their path unopened, with no row saying so, and could read A. The words after a path belong to the script. For Python, Node, Bun, Ruby, Perl, uv and the shells, the grade now tells the options that take a value from those that take none, and where it does not know an option it follows the word after that option, and the one after it too when that is written as a file. A folder that read A can read differently now.
 
-## [0.6.48] — 2026-12-31
+## [0.6.48] — 2027-01-01
 
 This release fixes a way in which the report card (`sunglasses grade`) could leave something unread without saying so. When a limit cuts a run short, the report now says "not finished", names what was left and shows no score. A very large folder that graded `A` can now read `D, not finished`: the first line says what to grade on its own. The text scan is the same as in 0.6.47.
 

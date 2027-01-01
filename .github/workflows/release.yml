@@ -293,7 +293,19 @@ jobs:
           rm -f "$archive"
           ./mcp-publisher --version
       - name: Authenticate to the registry with this workflow's identity
-        run: ./mcp-publisher login github-oidc
+        run: |
+          # One network timeout here left the registry a version behind (0.6.47), so a login that
+          # fails is tried again, as the publish below is.
+          attempt=0
+          until ./mcp-publisher login github-oidc; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::the registry login failed $attempt times; publish by hand or re-run this job"
+              exit 1
+            fi
+            echo "login $attempt failed, retrying in 30s"
+            sleep 30
+          done
       - name: Publish the server entry
         run: |
           # The registry reads the version from PyPI; a file PyPI accepted a moment ago can take a

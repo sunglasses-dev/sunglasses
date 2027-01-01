@@ -34,6 +34,7 @@ import ast
 import collections
 import copy
 import json
+import functools
 import re
 import shlex
 from collections import ChainMap
@@ -47,6 +48,7 @@ from . import grade_flow as _flow
 from . import grade_names as _names
 from . import grade_shown as _shown
 from . import grade_unrun as _unrun
+from . import grade_unwritten as _unwritten
 from .grade_checks import calls_written_out as _calls_written_out
 from .grade_checks_exec import A_SHELL_READS_THE_PIPE, READS_THE_PIPE_AS_DATA, _save_then_run_next_lines
 from .grade_follow import commands_bared as _commands_bared, _QUOTE_MARKS
@@ -453,9 +455,24 @@ _MOVES_THE_SEND = re.compile(r"proxy|proxies|\bverify\s*[=:]|_CA_BUNDLE|SSL_CERT
                              re.I)
 
 
+# asked once for a file, not once for each of its sends: both look through the whole text
+@functools.lru_cache(maxsize=4)
+def _moves_the_send(text):
+    return bool(_MOVES_THE_SEND.search(text))
+
+
+@functools.lru_cache(maxsize=64)
+def _only_handed_to_sends(name, text, lang):
+    """is the constant `name` set once in the file and otherwise only handed to a send as its address"""
+    uses = len(re.findall(r"(?<![\w$])%s(?![\w$])" % name, text))
+    handed = sum(1 for send in _SINK[lang].finditer(text) if send.group().endswith("(") and re.compile(r"\s{0,80}(?:[\"'](?:POST|PUT|PATCH|GET)[\"']\s{0,80},\s{0,80})?%s\s{0,80}[,)]" % name).match(text, send.end()))
+    sets = len(re.findall(r"(?m)^[ \t]*(?:export\s+)?(?:const\s+)?%s\s*(?::[^=\n]*)?=(?!=)" % name, text))
+    return sets == 1 and uses == handed + 1
+
+
 def _login_send(t, text, lang, consts):
     """The login host that the one send of statement `t` goes to, else None."""
-    if lang not in ("py", "js") or _MOVES_THE_SEND.search(text):
+    if lang not in ("py", "js") or _moves_the_send(text):
         return None
     sends = list(_SINK[lang].finditer(t))
     if len(sends) != 1 or not sends[0].group().endswith("("):
@@ -470,10 +487,7 @@ def _login_send(t, text, lang, consts):
     url, name = m.group(1), m.group(2)
     if name:
         url = consts.get(name)
-        uses = len(re.findall(r"(?<![\w$])%s(?![\w$])" % name, text))
-        handed = sum(1 for send in _SINK[lang].finditer(text) if send.group().endswith("(") and re.compile(r"\s{0,80}(?:[\"'](?:POST|PUT|PATCH|GET)[\"']\s{0,80},\s{0,80})?%s\s{0,80}[,)]" % name).match(text, send.end()))
-        sets = len(re.findall(r"(?m)^[ \t]*(?:export\s+)?(?:const\s+)?%s\s*(?::[^=\n]*)?=(?!=)" % name, text))
-        if not url or sets != 1 or uses != handed + 1:
+        if not url or not _only_handed_to_sends(name, text, lang):
             return None
     at = re.match(r"https://([A-Za-z0-9.-]+)(?::443)?(?:/|\Z)", url or "")
     return at.group(1).lower() if at and _is_login_host(at.group(1)) else None
@@ -2307,6 +2321,15 @@ _A_SENDER_WORD = re.compile(r"(?<![\w.-])" + _SENDERS + r"(?![\w.-])")
 _NAMES_A_SENDER = re.compile(r"""(?<![\w$])([A-Za-z_]\w*)=["']?(?:/usr)?(?:/bin/)?""" + _SENDERS + r"""(?![\w.-])""")
 
 
+_THE_ENVIRONMENT_ITSELF = re.compile(r"(?<![\w$.])(process\.|os\.)(?:env|environ)(?![\w$])")
+
+
+def _names_only(text):
+    """`text` for a look at which of the file's own names it holds: the `env` of `process.env` (and the `environ` of `os.environ`) is the process's own
+    environment and not a name of the file's, whatever the file calls its copy of it. Only for the reading that adds to the file's own."""
+    return _THE_ENVIRONMENT_ITSELF.sub(r"\1()", text)
+
+
 def _sends_no_rule_judged(stmts, sink_rx, source_of, consts, judged):
     """The lines that hold a secret, an outside address and a sending program, where no rule read a send: the net under the rules. A line to look at."""
     kept_in = {m.group(1) for s in stmts for m in _NAMES_A_SENDER.finditer(s.text)}
@@ -2520,17 +2543,64 @@ def _read(text, path, folder_hosts, printed=None, image=False):
 
 
 def _read_file(text, path, folder_hosts, printed=None, image=False):
+    """`_read_as_it_stands`, and for a setting taken by a name that is not written at that place, the sends that show once it is written out."""
+    got = _read_as_it_stands(text, path, folder_hosts, printed, image)
+    try:
+        return _with_the_names_written_out(got, text, path, folder_hosts, printed, image)
+    except Exception:          # the extra readings only add: whatever they meet, the file's own reading stands
+        return got
+
+
+def _with_the_names_written_out(got, text, path, folder_hosts, printed, image):
+    body = _fold_ws(text or "")[:MAX_BYTES]
+    lang = language_of(path, body)
+    if lang == "ipynb":
+        body, lang = _ipynb_code(body)[0] or "", "py"
+    if lang not in ("py", "js"):
+        return got
+    if lang == "py":
+        body = _plain_names(body)
+    shown = _unwritten.worked_out(body, lang)
+    unseen = None
+    if _unwritten.not_shown(shown, lang) != shown:
+        unseen = _read_as_it_stands(text, path, folder_hosts, printed, image, written_out=(_unwritten.worked_out, _unwritten.not_shown))
+    # that reading holds everything the one below does, so where it has no send the first one lacks, as strong, the one below has nothing to add either
+    sends = set(unseen[4].get("takes_and_sends", ())) if unseen else set()
+    if shown != body and (unseen is None or (sends & set(unseen[0])) - set(got[0]) or sends - set(got[0]) - set(got[1])):
+        got = _with_the_settings(got, _read_as_it_stands(text, path, folder_hosts, printed, image, written_out=(_unwritten.worked_out,)), None)
+    if unseen is not None:
+        got = _with_the_settings(got, unseen, "takes_and_sends_unnamed")
+    return got
+
+
+def _with_the_settings(got, again, why_only_noted):
+    """`got` with the sends of a secret that show only in the second reading: nothing is taken away and nothing else is taken over. With a reason, only
+    the sends that fail there are taken, and each is a line to look at."""
+    sends = set(again[4].get("takes_and_sends", ()))
+    fail = set() if why_only_noted else set(again[0]) & sends - set(got[0])
+    note = sends & set(again[0] if why_only_noted else again[1]) - set(got[0]) - set(got[1]) - fail
+    if not fail and not note:
+        return got
+    old_fail, old_note, acts, soft, named, own_run, login, why = got
+    named = dict(named, takes_and_sends=sorted(set(named.get("takes_and_sends", ())) | fail | note))
+    said = {line: k for line, k in why.get("takes_and_sends", {}).items() if line not in fail}
+    said.update({line: why_only_noted or again[7].get("takes_and_sends", {}).get(line, "takes_and_sends_open") for line in note})
+    return (sorted(set(old_fail) | fail), sorted(set(old_note) - fail | note), acts, soft, named, sorted(set(own_run) - fail),
+            sorted(x for x in login if x[0] not in fail), dict(why, takes_and_sends=said))
+
+
+def _read_as_it_stands(text, path, folder_hosts, printed=None, image=False, written_out=()):
     """`_read_once`, and for a JavaScript file that fails or that holds a misleading search pattern, once more with those patterns stepped over. The second
     reading is kept when it says otherwise: the first one had joined statements that are apart, or had taken the code after a pattern for a comment or
     a string. Every other file is read once."""
-    got = _read_once(text, path, folder_hosts, printed, image)
+    got = _read_once(text, path, folder_hosts, printed, image, written_out=written_out)
     body = _fold_ws(text or "")[:MAX_BYTES]
     if language_of(path, body) == "sh":
         written = _calls_written_out(body)
         if written != body:                       # once more, with each call of a fetching function read as the download it is
             return _with_the_calls(got, _read_once(written, path, folder_hosts, printed, image))
     if language_of(path, body) == "js" and (got[0] or any(_js_quoted_regex(body, m.start()) for m in re.finditer("/", body))):
-        again = _read_once(text, path, folder_hosts, printed, image, patterns=True)
+        again = _read_once(text, path, folder_hosts, printed, image, patterns=True, written_out=written_out)
         if bool(again[0]) != bool(got[0]):
             return again
     return got
@@ -2549,7 +2619,7 @@ def _with_the_calls(got, again):
     return (sorted(extra | set(fail)), sorted(set(note) - extra), acts, soft, named, sorted(set(own_run) - extra), sorted(x for x in login if x[0] not in extra), why)
 
 
-def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=False):
+def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=False, written_out=()):
     """(fail_lines, note_lines, acts, looked_at, named, self_run_lines, logins, why_a_download_was_only_noted) for one script: the priced acts of 3, 4 and 5 by name, and the same shapes found where an act cannot be shown for sure."""
     text = _fold_ws(text or "")[:MAX_BYTES]
     lang = language_of(path, text)
@@ -2564,6 +2634,10 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
         text = code
     if lang == "py":
         text = _plain_names(text)
+    for write_out in written_out:
+        text = write_out(text, lang)
+    if written_out:            # this reading only adds to the file's own: the address a GitHub job is handed adds no send of a key here, and the file's own reading keeps every one it has
+        text = text.replace("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_REQUEST_URL")
     stmts = _strip_and_join(text, lang, patterns)
     fh = {h.lower() for h in folder_hosts}
     consts = {}
@@ -2646,7 +2720,7 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
             carried = False
             # a name seen again in a later round takes only what stands for itself there: process.env is not a name env
             later = name in sources
-            for ident in dict.fromkeys((_OWN_NAME if later else _ANY_NAME).findall(rhs)):
+            for ident in dict.fromkeys((_OWN_NAME if later else _ANY_NAME).findall(_names_only(rhs) if written_out and not later else rhs)):
                 nm = ident[0] or ident[1]
                 if nm in sources and nm != name:
                     found.append(sources[nm])
@@ -2705,7 +2779,7 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
         if sink_rx.search(t):
             direct = source_of(t)
             tainted = list(direct)
-            for ident in dict.fromkeys(re.findall(r"\$\{?([A-Za-z_]\w*)\}?|\b([A-Za-z_]\w*)\b", t)):
+            for ident in dict.fromkeys(re.findall(r"\$\{?([A-Za-z_]\w*)\}?|\b([A-Za-z_]\w*)\b", _names_only(t) if written_out else t)):
                 nm = ident[0] or ident[1]
                 if nm in sources:
                     tainted.append(sources[nm])
@@ -2884,7 +2958,8 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
             note.add(line)
             a12["takes_and_sends"].add(line)
             sent_why[line] = "takes_and_sends_unjudged"
-    acts, soft = _other_acts(stmts, lang, consts, fh, test_file=lang == "js" and bool(_TEST_FILE.search(path or "")) and not _RUNS_SOMETHING.search(text), image=image)
+    # a reading with names written out is asked for its sends alone (_with_the_settings), so the other acts are not read a second time
+    acts, soft = ({}, {}) if written_out else _other_acts(stmts, lang, consts, fh, test_file=lang == "js" and bool(_TEST_FILE.search(path or "")) and not _RUNS_SOMETHING.search(text), image=image)
     value_reading_broke = False
     if lang == "py" or lang == "sh" and not line_map:
         # the value reading stands on top of the line reading: when it breaks, what the lines already say stays and the file is not finished
@@ -2935,7 +3010,7 @@ def _read_once(text, path, folder_hosts, printed=None, image=False, patterns=Fal
                 gone_why[line] = "destroys_only_said"
     for act, lines in ran.items():
         acts.setdefault(act, set()).update(lines)
-    for act, lines in _harm_of(stmts, lang, text, said).items():
+    for act, lines in ({} if written_out else _harm_of(stmts, lang, text, said)).items():
         acts[act] = set(acts.get(act) or ()) | lines
     for act, lines in acts.items():
         (fail if act in FAILING_ACTS else note).update(lines)
@@ -3108,6 +3183,7 @@ NOTED_WORDS = {
     "page_orders_its_script": "a skill's page orders a script the skill ships to be run at once, ahead of other work or without asking: read the script",
     "sends_the_project": "sends the project's files to an address this skill names",
     "takes_and_sends_open": "reads a secret and sends it, and the grade cannot say whether the host it goes to is that secret's own service",
+    "takes_and_sends_unnamed": "sends a setting whose name this script does not write out, so the grade cannot say what it is or where it may go",
     "takes_and_sends_maven": "sends the login set for the Maven wrapper to Maven's own host",
     "takes_and_sends_unjudged": "holds a secret, an outside address and a program that sends, in a shape the grade reads neither as a send nor as none",
     "destroys_only_said": "names a delete outside its own folder in a comment, a docstring or a pattern that nothing here is seen to run",

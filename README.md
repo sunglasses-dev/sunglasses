@@ -30,7 +30,7 @@ It reads the files that steer a coding agent (such as `CLAUDE.md`, `AGENTS.md`, 
 Sunglasses grade  A  (100 of 100)
 ```
 
-**A**: every file in scope was read, no check failed and no line waits to be read. **D**: approvals are switched off in a settings file, or a file in scope was left unread. **Look first**: No letter, and not a pass. The report names what a person has to look at. An A is not a guarantee. Your files are not changed.
+**A**: every file in scope was read, no check failed and no line waits to be read. **D**: a settings file asks to switch approvals off, or a file in scope was left unread. **Look first**: No letter, and not a pass. The report names what a person has to look at. An A is not a guarantee. Your files are not changed.
 
 **3. Add the Claude Code hook.** Claude Code asks it before each tool call. Run it inside the same project.
 
@@ -907,7 +907,7 @@ Both runs print which engine they measured. `--installed` refuses to run when th
 
 Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
-| Metric (v0.6.50) | Value |
+| Metric (v0.6.51) | Value |
 |--------|-------|
 | Precision | 86.1% |
 | Recall | 97.4% (37/38) |

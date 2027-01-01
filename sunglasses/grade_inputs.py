@@ -30,12 +30,14 @@ import posixpath
 import re
 import shutil
 import stat
+import tempfile
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
+from . import reader_lines as _reader
 from . import grade_marks as _marks
 from . import grade_package_files as _package
 from . import grade_address as _addr
@@ -96,7 +98,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("top_packages", "has_page", "later", "waited", "deferred", "aside_jobs", "vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read", "read_as_module", "hook_run")
+    __slots__ = ("line_breaks", "places", "top_packages", "has_page", "later", "waited", "deferred", "aside_jobs", "vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read", "read_as_module", "hook_run", "asked_only")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -156,8 +158,11 @@ class Staged:
         self.not_followed = []      # [(file that holds the name, what could not be followed)]
         self.later = set()          # the files that only command lines past the limit lead to, as they were read
         self.waited = {}            # {file: what the time of the later command lines left: n lines, 0 not counted, -1 a file not checked}
+        self.line_breaks = {}       # {file: (how many line-break signs other than the newline it holds, whether only a part was read)}
+        self.places = {}            # {(file, line as a newline reader shows it): {how the check parts lines: the numbers it gave}}
         self.act_words = {}         # {file: {line: words}}: the act the code check names beside each line it puts in its list or its notes
         self.unopened = []          # [(name, reason)]: found and never opened, on a file or a place the letter does not depend on: listed, never a cap
+        self.asked_only = set()     # the keys of grade_checks_config that mark a setting a project's own file asks for and an agent may not take
         self.look_at = []           # [{id, name, severity, file, line, first}]: lines to look at that a reading of a settings or MCP file found, not the scan
         self.vouched = {}           # {file: {(line, "model" or "key", host)}}: what is the person's own goes to a host only the folder's own file vouches for
         self.links_inside = []      # [names of folder links that point inside the folder at files already graded under their own names]
@@ -194,7 +199,7 @@ def _optional_flags(follow=False, block=False, close=False):
     return flags
 
 
-def _read_bounded(source, limit, partial=False):
+def _read_bounded(source, limit, partial=False, as_written=False):
     """Open `source` once without following a final link, check the opened file, read at most limit+1 bytes.
 
     Returns (data, (device, inode), truncated), or None when it is not a plain file or is over the limit. With
@@ -218,8 +223,10 @@ def _read_bounded(source, limit, partial=False):
         if total > limit:
             if not partial:
                 return None
-            return b"".join(chunks)[:limit], (st.st_dev, st.st_ino), True
-        return b"".join(chunks), (st.st_dev, st.st_ino), False
+            data, cut = b"".join(chunks)[:limit], True
+        else:
+            data, cut = b"".join(chunks), False
+        return data if as_written else _reader.as_the_language_reads(source, data), (st.st_dev, st.st_ino), cut
     finally:
         os.close(fd)
 
@@ -312,6 +319,8 @@ def _run_linked_check(st_out, code_files, root):
         text = data.decode("utf-8", errors="replace")
         lang = _gcode.language_of(_code_name(st_out, rel, text), text)
         if lang == "py" or lang == "sh" and rel.endswith(_gcode._flow.SH_ENDINGS):
+            if lang == "py" and _reader.READING["language"]:          # a carriage return ends a line in Python
+                text = _reader.python_lines(text)
             files[rel] = _without_fed(st_out, text, rel)
     if len(files) < 2:
         return
@@ -339,14 +348,17 @@ def _run_linked_check(st_out, code_files, root):
     for rel in broke:
         st_out.not_finished[CODE_CHECK].add(rel)
         st_out.not_graded.append((rel, "check_not_finished"))
+    whole = {rel: data.decode("utf-8", errors="replace") for rel, data in code_files if rel in files}
     for rel, fails, notes, named in found:
+        text = whole.get(rel, "")
+        said_as = _turner(st_out, rel, text, _reader.NEWLINE_OR_RETURN)
         for line, act in named:
             if act in _gcode.ALL_WORDS:
-                _say_also(st_out, rel, line, _gcode.ALL_WORDS[act])
+                _say_also(st_out, rel, said_as(line), _gcode.ALL_WORDS[act])
         if fails:
-            _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)))
+            _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)), text=text, ends=_reader.NEWLINE_OR_RETURN)
         if notes and CODE_CHECK in st_out.notes:
-            _record_lines(st_out, CODE_CHECK, rel, sorted(set(notes)), notes=True)
+            _record_lines(st_out, CODE_CHECK, rel, sorted(set(notes)), notes=True, text=text, ends=_reader.NEWLINE_OR_RETURN)
 
 
 def _say_also(st_out, rel, line, words):
@@ -360,7 +372,30 @@ def _say_also(st_out, rel, line, words):
         table[line] = there + "; " + words
 
 
-def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
+def _count_signs(st_out, rel, data, text=None, part=False):
+    """Keep how many line-break signs other than the newline a file that was read holds, for the sentence beside its lines. The count is of the
+    text as it is decoded: the bytes of a wide encoding hold other bytes than its signs. `part`: only a part of the file was read."""
+    text = _decode_wide(data) if text is None else text
+    count = _reader.signs_in_bytes(data) if text is None else _reader.other_signs(text)
+    if count:
+        st_out.line_breaks[rel] = (count, part)
+
+
+def _turner(st_out, rel, text, ends=_reader.EVERY_SIGN):
+    """A function from a line number as a check counted the lines of `text` to the number a newline reader shows. Where several numbers of the
+    check fall on one line, the report says how many places the line holds, so the numbers kept are remembered."""
+    if not _reader.other_signs(text):
+        return lambda n: n
+    said_as = _reader.reader_number(text, ends)
+
+    def turn(n):
+        said = said_as(n)
+        st_out.places.setdefault((rel, said), {}).setdefault(ends.pattern, set()).add(n)
+        return said
+    return turn
+
+
+def _record_lines(st_out, key, rel, lines, notes=False, cap=None, text=None, ends=_reader.EVERY_SIGN):
     """Keep a check's failing lines for one file. A list that reached its own limit, or that the run's budget cannot hold, is cut, and the file is
     named as read in part, so a count printed beside the list is never one taken after a silent cut."""
     from . import grade_checks as _gc
@@ -371,6 +406,9 @@ def _record_lines(st_out, key, rel, lines, notes=False, cap=None):
     # The most this adds past the budget is one line per non-empty list of each kind (failure lines and note lines separately), that is one per check per file for each kind: three checks that failed on one file keep three lines.
     lines = list(lines)[:max(room, 1)]
     st_out.recorded += len(lines)
+    if text is not None:                                    # the numbers counted every line-break sign: say them as a newline reader counts
+        turn = _turner(st_out, rel, text, ends)
+        lines = sorted({turn(n) for n in lines})
     if cut:
         st_out.cut_lists.add((bool(notes), key, rel))
         st_out.cut_files.add(rel)                           # the file was read to the end; only the list of its failing lines is cut, and the row says "at least"
@@ -490,7 +528,7 @@ def _run_hidden_only(st_out, rel, data):
         st_out.not_graded.append((rel, "check_not_finished"))
     else:
         if lines:
-            _record_lines(st_out, key, rel, lines)
+            _record_lines(st_out, key, rel, lines, text=data.decode("utf-8", errors="replace"))
         text = data.decode("utf-8", errors="replace")
         noted, reason = _notes_results(st_out, text, rel, {key: lines} if lines else {})
         if noted is None:
@@ -498,7 +536,7 @@ def _run_hidden_only(st_out, rel, data):
             return
         for k, found in noted.items():
             if k == key and st_out.checks.get(k) is not None and found:
-                _record_lines(st_out, k, rel, found, notes=True)
+                _record_lines(st_out, k, rel, found, notes=True, text=text)
         st_out.finished_other += 1
 
 
@@ -527,7 +565,7 @@ def _run_checks(st_out, rel, data):
         else:
             finished = True
             if lines:
-                _record_lines(st_out, key, rel, lines)
+                _record_lines(st_out, key, rel, lines, text=data.decode("utf-8", errors="replace"))
     if finished:
         st_out.inspected += 1
     if timed_out:
@@ -552,7 +590,7 @@ def _run_checks(st_out, rel, data):
         return
     for key, lines in noted.items():
         if st_out.checks.get(key) is not None:
-            _record_lines(st_out, key, rel, lines, notes=True)
+            _record_lines(st_out, key, rel, lines, notes=True, text=text)
     if rel.rsplit("/", 1)[-1].lower() == _skill.PAGE:
         _note_ordered_scripts(st_out, rel, text)
     _record_sent_project(st_out, rel, text)
@@ -1101,8 +1139,9 @@ def _run_switch_check(st_out, root_real):
             continue
         st_out.checks_read.add("approvals_off")
         if sure:
-            _record_lines(st_out, "approvals_off", rel, sure)
-        for line in look:
+            _record_lines(st_out, "approvals_off", rel, sure, text=text, ends=_reader.NEWLINE_OR_RETURN)
+        said_as = _turner(st_out, rel, text, _reader.NEWLINE_OR_RETURN)          # the reading folds a carriage return to a newline
+        for line in (said_as(n) for n in look):
             row = {"id": "SWITCH-PLACE-UNREAD", "name": SWITCH_PLACE_NOTE, "severity": "review", "file": rel, "line": line, "first": True}
             if row not in st_out.look_at:
                 st_out.look_at.append(row)
@@ -1243,8 +1282,8 @@ def _read_hook_prints(st_out, root_real, scripted):
                 if (rel, why) not in st_out.not_graded:
                     st_out.not_graded.append((rel, why))
             elif lines and not _grade.lowers_the_letter(key, rel, st_out.followed):
-                _record_lines(st_out, key, rel, lines)
-                for n in lines:
+                _record_lines(st_out, key, rel, lines, text=said)
+                for n in _reader.as_a_reader_counts(said, lines):
                     _say_also(st_out, rel, n, _gcode.SETTING_WORDS["hook_prints"])
 
 
@@ -1317,6 +1356,18 @@ def _show_said_download(st_out, rel, lines):
             st_out.look_at.append(row)
 
 
+def _note_what_a_project_file_only_asks(st_out, rel, found):
+    """Claude Code takes some settings only from the person's own files, not from the ones a project carries. The check fails them all the same (an
+    older version takes them); the words say which is which."""
+    from . import grade_checks_config as _cc
+    from .grade_agent_locations import fold_name
+    name = "/" + fold_name(rel)
+    if name.endswith(("/.claude/settings.json", "/.claude/settings.local.json")) and found.get(_cc.ASKS_BYPASS_KEY):
+        st_out.asked_only.add(_cc.ASKS_BYPASS_KEY)
+    if name.endswith("/.claude/settings.json") and found.get(_cc.ASKS_SKIP_KEY):
+        st_out.asked_only.add(_cc.ASKS_SKIP_KEY)
+
+
 def _show_start_place(st_out, rel, lines):
     """A command of a settings or tool server file that writes where something is read again: a line to look at, never priced."""
     for line in sorted(set(lines)):
@@ -1375,6 +1426,7 @@ def _run_config_check(st_out, rel, data):
         st_out.not_graded.append((rel, "check_not_finished"))
         return
     _show_start_place(st_out, rel, found.get(_cc.START_PLACE_KEY, []))
+    _note_what_a_project_file_only_asks(st_out, rel, found)
     for key, lines in found.items():
         if st_out.checks.get(key) is None:
             continue                                      # a check this build does not have, or one that did not run
@@ -1421,7 +1473,9 @@ def grade_arguments(staged):
             "inspected": staged.inspected, "finished_other": staged.finished_other, "cut_lists": frozenset(staged.cut_lists),
             "named": frozenset(staged.named_only), "told": dict(staged.told), "followed": dict(staged.followed) or None, "not_followed": list(staged.not_followed), "waited": dict(staged.waited),
             "links_inside": list(staged.links_inside), "starters": list(staged.starters), "look_at": list(staged.look_at), "vouched": {f: [list(row) for row in sorted(rows)] for f, rows in staged.vouched.items()}, "unopened": list(staged.unopened), "installed_run": sorted(staged.installed_run),
-            "front_read": sorted(staged.front_read),
+            "front_read": sorted(staged.front_read), "asked_only": sorted(staged.asked_only),
+            "line_breaks": dict(staged.line_breaks),
+            "places": {at: n for at, ways in staged.places.items() if (n := max(map(len, ways.values()))) > 1},
             "act_words": {f: dict(w) for f, w in staged.act_words.items()}, "counted_twice": int(staged.twice), "by_field": sorted(staged.by_field), "code_unread": list(staged.code_unread), "unread_scripts": sorted(staged.unread_scripts), "followed_read": dict(staged.followed_read)}
 
 
@@ -1429,12 +1483,73 @@ def stage_files(root, dest, exclude=(), observe_only=False):
     """Copy the files the path rules name from `root` into `dest` and read them; returns a Staged. Every file is read by one child process of this
     run with a deadline for each file (grade_clock), so a file that takes too long is named and does not hold the run."""
     _cuts.taken()
+    _reader.READING.update(language=False, differs=False)
     with _clock.Worker() as worker:
         _CLOCK[0] = worker if CLOCK_EVERY_FILE else None
         try:
-            return _stage_files(root, dest, exclude, observe_only)
+            st_out = _stage_files(root, dest, exclude, observe_only)
+            if _reader.READING["differs"] and not observe_only:
+                _reader.READING["language"] = True
+                with tempfile.TemporaryDirectory() as second:          # read again for the rows alone: the scan is handed the first copy
+                    _unite(st_out, _stage_files(root, second, exclude, observe_only))
+            return st_out
         finally:
+            _reader.READING.update(language=False, differs=False)
             _CLOCK[0] = None
+
+
+_UNITED_LISTS = ("look_at", "orders", "not_graded", "not_followed", "starters", "unopened", "code_unread")
+_UNITED_SETS = ("cut_lists", "cut_files", "checks_read", "reached", "hook_run", "unread_scripts")
+_UNITED_TABLES = ("followed", "causes", "run_by", "line_breaks")
+
+
+def _unite(st_out, other):
+    """What the reading in each language's own line ends found and the first reading did not, added to the first. Only added: a row, a line or a
+    limit the first reading says stays as it is, and nothing of the second passes or softens a line the first one fails."""
+    failed = {(rel, n) for found in st_out.checks.values() for rel, lines in (found or {}).items() for n in lines}
+    for mine, theirs, passes in ((st_out.notes, other.notes, True), (st_out.checks, other.checks, False)):
+        for key, found in theirs.items():
+            for rel, lines in (found or {}).items():
+                if passes:
+                    lines = [n for n in lines if n not in ((st_out.checks.get(key) or {}).get(rel) or ())]
+                if lines:
+                    if mine.get(key) is None:
+                        mine[key] = {}
+                    mine[key][rel] = sorted(set(mine[key].get(rel, ())) | set(lines))
+    for rel, rows in other.vouched.items():
+        kept = {row for row in rows if (rel, row[0]) not in failed}
+        if kept:
+            st_out.vouched.setdefault(rel, set()).update(kept)
+    for rel, word in other.told.items():
+        if rel not in st_out.followed:
+            st_out.told.setdefault(rel, word)
+    for held_list in _UNITED_LISTS:
+        mine, theirs = getattr(st_out, held_list), getattr(other, held_list)
+        if isinstance(mine, dict):
+            for rel, rows in theirs.items():
+                kept = mine.setdefault(rel, [])
+                kept += [row for row in rows if row not in kept]
+        else:
+            mine += [row for row in theirs if row not in mine]
+    for held_set in _UNITED_SETS:
+        getattr(st_out, held_set).update(getattr(other, held_set))
+    for key, found in other.not_finished.items():
+        st_out.not_finished.setdefault(key, set()).update(found)
+    for rel, table in other.act_words.items():
+        for line, words in table.items():
+            st_out.act_words.setdefault(rel, {}).setdefault(line, words)
+    for at, ways in other.places.items():
+        for ends, numbers in ways.items():
+            st_out.places.setdefault(at, {}).setdefault(ends, set()).update(numbers)
+    read = {row[0] for row in st_out.read_files}
+    st_out.read_files += [row for row in other.read_files if row[0] not in read]
+    for held_table in _UNITED_TABLES:
+        for at, value in getattr(other, held_table).items():
+            getattr(st_out, held_table).setdefault(at, value)
+    st_out.inspected = max(st_out.inspected, other.inspected)
+    st_out.finished_other = max(st_out.finished_other, other.finished_other)
+    for section, count in other.followed_read.items():
+        st_out.followed_read[section] = max(st_out.followed_read.get(section, 0), count)
 
 
 def _stage_files(root, dest, exclude=(), observe_only=False):
@@ -1545,7 +1660,7 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
         use_scan = section != "instructions_skills" and scanned
         limit = SCAN_FILE_BYTES if section != "instructions_skills" and not (use_checks and also) else MAX_FILE_BYTES          # an ordered file is read as far as any instruction file
         try:
-            got = _read_bounded(source, limit, partial=use_checks or rel in st_out.import_only)
+            got = _read_bounded(source, limit, partial=use_checks or rel in st_out.import_only, as_written=True)
         except OSError:
             left("unreadable", "skipped")
             return
@@ -1567,6 +1682,8 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
             return
         st_out.total_bytes += len(data)
         st_out.read_files.append((rel, section, hashlib.sha256(data).hexdigest()))
+        _count_signs(st_out, rel, data, part=truncated)
+        data = _reader.as_the_language_reads(rel, data)          # the hash and the count above are of the file as written
         if kind is not None and what in (_grade.RUN_UNDER, _grade.CARRIED):
             wide = _decode_wide(data)
             if wide is not None:
@@ -2080,20 +2197,28 @@ def _run_code_check(st_out, code_files, root, scripted=()):
             st_out.not_finished[CODE_CHECK].add(rel)
             st_out.not_graded.append((rel, "check_not_finished"))
         switched = _gcode.approvals_switch_lines(text, as_name) if st_out.checks.get("approvals_off") is not None else []
+        said_as = _turner(st_out, rel, text, _reader.NEWLINE_OR_RETURN)          # the code check parts lines at a carriage return too
         if switched:
-            _record_lines(st_out, "approvals_off", rel, switched)
+            _record_lines(st_out, "approvals_off", rel, switched, text=text, ends=_reader.NEWLINE_OR_RETURN)
+        self_run = [said_as(n) for n in self_run]
+        below_home = [(said_as(n), folder) for n, folder in below_home]
+        login = [(said_as(n), name, host) for n, name, host in login]
+        merged = {}
+        for line, acts in named.items():
+            merged.setdefault(said_as(line), {}).update(dict.fromkeys(acts))
+        named = merged
         shown = {line: "; ".join(_gcode.ALL_WORDS[a] for a in acts if a in _gcode.ALL_WORDS) for line, acts in named.items()}
         if any(shown.values()):
             st_out.act_words.setdefault(rel, {}).update((line, words) for line, words in shown.items() if words)
         if fails:
-            _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)))
+            _record_lines(st_out, CODE_CHECK, rel, sorted(set(fails)), text=text, ends=_reader.NEWLINE_OR_RETURN)
         _record_sent_project(st_out, rel, text)
         _record_marks(st_out, rel, text, script=True)
         _show_self_run(st_out, rel, self_run)
         _show_below_home(st_out, rel, below_home)
         _show_login(st_out, rel, login)
         if notes and CODE_CHECK in st_out.notes:
-            _record_lines(st_out, CODE_CHECK, rel, sorted(set(notes)), notes=True)
+            _record_lines(st_out, CODE_CHECK, rel, sorted(set(notes)), notes=True, text=text, ends=_reader.NEWLINE_OR_RETURN)
         if len(data) > _gcode.MAX_BYTES:
             _cause(st_out, rel, "read_in_part", 1, len(data), _gcode.MAX_BYTES)
             if _grade.is_in_a_skill(rel) and not _follow.is_code_name(rel):
@@ -2166,7 +2291,7 @@ def _run_package_files(st_out, package_files, walked, root, settings_files, code
     hosts = runs = None
     for rel, full in sorted(package_files):
         try:
-            got = _read_bounded(full, MAX_FILE_BYTES, partial=False)
+            got = _read_bounded(full, MAX_FILE_BYTES, partial=False, as_written=True)
         except OSError:
             got, reason = None, "unreadable"
         else:
@@ -2180,7 +2305,7 @@ def _run_package_files(st_out, package_files, walked, root, settings_files, code
             continue
         name = posixpath.basename(rel).lower()
         try:
-            hits = _package.read(name, _package.text_of(name, got[0]))
+            hits = _package.read(name, _package.text_of(name, _reader.as_the_language_reads(name, got[0])))
         except Exception:
             st_out.not_finished[CODE_CHECK].add(rel)
             st_out.not_graded.append((rel, "check_not_finished"))
@@ -2214,6 +2339,7 @@ def _run_package_files(st_out, package_files, walked, root, settings_files, code
                 st_out.look_at.append({"id": "PACKAGE-FILE-KEY", "name": (OWN_FILE_NOTE if hit.own and note is PACKAGE_FILE_NOTE else note) % hit.host, "severity": "review", "file": rel, "line": hit.line, "first": False})
         if rel not in walked and not any(row[0] == rel for row in st_out.read_files):
             st_out.read_files.append((rel, "agent_configs", hashlib.sha256(got[0]).hexdigest()))
+            _count_signs(st_out, rel, got[0], text=_package.text_of(rel.rsplit("/", 1)[-1], got[0]))
             st_out.followed_read["agent_configs"] += 1           # read by this check alone: the scan is not handed it
         st_out.checks_read.add(CODE_CHECK)
         if fails:

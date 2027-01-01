@@ -85,7 +85,7 @@ def test_the_same_check_holding_both_prints_the_setting_and_the_sentence_apart(t
     block = _checks_block(out)
     [(failed, why)], [(read, may_why)] = _row(block, "FAIL"), _row(block, "may be")
     assert ".claude/settings.json line 1" in failed and "CLAUDE.md" not in failed and why.strip() == grade.SETTING_SAID
-    assert "CLAUDE.md line 1" in read and "settings.json" not in read and may_why.strip().startswith("This line may be an order or a setting that stops asking")
+    assert "CLAUDE.md line 1" in read and "settings.json" not in read and may_why.strip().startswith("This line may be an order or a setting to stop asking")
     assert FACT not in out
 
 

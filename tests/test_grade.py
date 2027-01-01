@@ -197,7 +197,7 @@ def test_the_coverage_line_names_what_was_read_and_what_has_no_file():
 def test_a_capped_letter_says_why_in_a_sentence_without_a_raw_key():
     doc = _grade(CLEAN, checks={**ALL_PASS, "approvals_off": {".claude/settings.json": [3]}})
     text = grade.render_text(doc)
-    assert doc["letter"] == "D" and doc["cap_sentence"].startswith("Approvals switched off in a settings file limits the letter to D.")
+    assert doc["letter"] == "D" and doc["cap_sentence"].startswith("A settings file that asks to switch approvals off limits the letter to D.")
     assert doc["cap_sentence"] in text
     assert "failed_check" not in text and "too_few_sections" not in text
 
@@ -1123,8 +1123,8 @@ def test_a_file_that_changes_between_the_check_and_the_read_is_left_out(tmp_path
     dst.mkdir()
     (src / "CLAUDE.md").write_text("first")
     real = grade_inputs._read_bounded
-    def swap(source, limit, partial=False):
-        got = real(source, limit, partial)
+    def swap(source, limit, partial=False, **how):
+        got = real(source, limit, partial, **how)
         os.replace(src / "CLAUDE.md", src / "old.md")       # another process replaces the file after we read it
         (src / "CLAUDE.md").write_text("second")
         return got

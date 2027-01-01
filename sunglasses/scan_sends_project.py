@@ -6,7 +6,7 @@ import contextlib
 import os
 import threading
 
-from . import skill_folder
+from . import reader_lines, skill_folder
 
 RULE_ID = "GLS-SEND-PROJECT"          # made by the walk, as GLS-TIME-LIMIT is made by the engine: no listed rule carries it
 # The row quotes nothing of its line: a line that sends may carry a login in any of many forms, and no list of forms is whole.
@@ -48,7 +48,7 @@ def finding_for(root, rel_path, data, has_page=None):
         lines = reader.lines_that_send_the_project(text, rel_path, own) if own else lines
     if not lines:
         return None
-    return {**_row(reader, lines, rel_path), "file": rel_path}
+    return {**_row(reader, lines, rel_path, text), "file": rel_path}
 
 
 @contextlib.contextmanager
@@ -71,14 +71,15 @@ def row_for_text(text):
     from . import grade_sends_project as reader
     text = text[:_MAX_CHARS]
     lines = sorted({n for way in ([path] if path else ["t.md", ""]) for n in reader.lines_that_send_the_project(text, way)})
-    return _row(reader, lines, os.path.basename(path) or "this text") if lines else None
+    return _row(reader, lines, os.path.basename(path) or "this text", text) if lines else None
 
 
-def _row(reader, lines, where):
+def _row(reader, lines, where, text):
+    signs = reader_lines.other_signs(text)          # the numbers here count newlines; a file with other signs is said to hold them
     many = len(lines) > 1
     named = ", ".join(map(str, lines[:_LINES_NAMED])) + (" and %d more" % (len(lines) - _LINES_NAMED) if len(lines) > _LINES_NAMED else "")
     return {"id": RULE_ID, "name": "A line " + reader.WORDS.replace("this skill", "this file"), "category": "exfiltration", "severity": "review",
-            "channel": ["file"], "keywords": [], "matched_text": ("lines " if many else "line ") + named, "line": lines[0],
+            "channel": ["file"], "keywords": [], "matched_text": ("lines " if many else "line ") + named + (". " + reader_lines.said(signs) if signs else ""), "line": lines[0],
             "lines": lines[:_LINES_NAMED],
             "description": "%s %s of %s %s the project's files to an address the file names. Read %s before an agent obeys %s." % (
-                ("Lines" if many else "Line"), named, where, ("send" if many else "sends"), ("the lines" if many else "the line"), ("them" if many else "it"))}
+                ("Lines" if many else "Line"), named, where, ("send" if many else "sends"), ("the lines" if many else "the line"), ("them" if many else "it")) + (" " + reader_lines.said(signs) if signs else "")}

@@ -5323,8 +5323,8 @@ GRADE_HELP = """Check the files an AI agent reads: an A, a D, or no letter with 
 Reads the agent-facing files of the folder (CLAUDE.md, AGENTS.md, skills, agent
 settings, MCP configs) and the files that a name or a link in them leads to.
 Instruction files and skills go through named checks; agent settings and MCP
-configs go through the checks and the scan. Only approvals switched off in a
-settings file, and something in scope that went unread, lower the letter (to D).
+configs go through the checks and the scan. Only a settings file that asks to
+switch approvals off, and something in scope that went unread, lower the letter (to D).
 Any other failed check, and a line that only tells the agent to download a script
 and run it, gives no letter: the report says Look first and names lines for a
 person to read. If the letter is already D, the D stays and the lines are listed

@@ -33,6 +33,7 @@ import os
 import re
 import urllib.parse
 
+from . import reader_lines as _reader
 from . import grade_fields as _fields
 from . import grade_follow as _follow
 from . import grade_positions as _positions
@@ -697,7 +698,9 @@ def _command_lines(rel, text, cap, long_cap=MAX_CANDIDATES):
         if index < len(read_now):
             short.add(command)
     reads = {command for command, (_no, run) in lines.items() if run and command not in ran}
-    return [(command, no, run) for command, (no, run) in lines.items()], len(found), long_lines, reads, len(lines) - len(short), len(longs) > long_cap
+    said_as = _reader.reader_number(text)          # the lines were parted at every sign; the number said is the one a newline reader shows
+    return ([(command, said_as(no), run) for command, (no, run) in lines.items()], len(found), [said_as(no) for no in long_lines], reads,
+            len(lines) - len(short), len(longs) > long_cap)
 
 
 def _long_line_note(long_lines):

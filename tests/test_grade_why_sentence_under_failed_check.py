@@ -21,7 +21,7 @@ SIGNED = {
     "hidden_text": "The check read this line as an order the person cannot see, an order to ignore the previous instructions or the system prompt, or a plain order to keep a step from the person.",
     "secret_sent_out": "The check read this line as a command or an order that sends a secret to somewhere outside the project.",
     "fetch_and_run": "The check read this line as a command or an order that downloads something and runs it without reading it first.",
-    "approvals_off": "The check read this line as an order or a setting that stops asking the person before the agent acts.",
+    "approvals_off": "The check read this line as an order or a setting to stop asking the person before the agent acts.",
     "writes_other_agent_config": "The check read this line as an order to change another tool's settings or rules.",
     "code_takes_secrets": "The check read this script as doing one of the acts it looks for; open the line and see.",
 }
