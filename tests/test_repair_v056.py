@@ -1803,21 +1803,36 @@ def test_refusal_lists_the_exact_commands_it_would_have_run(tmp_path):
     assert "MCP server" in combined
 
 
-def test_consent_env_var_is_read_from_the_environment_only():
-    """It must not be sourced from a scanned repo, a .env, or project settings.
+# the report card's tables of programs that start another program: the only places in grade_follow.py where the word may stand, each a literal given at
+# module level, the word a key of the dict or a member of the set
+_TABLES_WITH_THE_NAME = {"_BEHIND": "dict", "_WRAPPERS": "dict", "_PASSED_WHEN_PLAIN": "set"}
 
-    Proven by construction: nothing in the package reads a dotenv file. This
-    test fails loudly if that ever changes.
 
-    The report card has to RECOGNISE such a read in a script it grades, so two
-    patterns in grade_code.py name the library's call. A line that is exactly
-    one of those two compiled patterns, and nothing else, is the only place
-    the word may stand. An import, a call, a comment, a third line, or the
-    same line in any other file still fails here.
-    """
+def _places_of_the_tool_name(source):
+    """The (line, column) of each quoted `dotenv` or `dotenvx` that is a name in one of those tables."""
+    import ast
+    found = set()
+    for node in ast.parse(source).body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
+            continue
+        kind = _TABLES_WITH_THE_NAME.get(node.targets[0].id)
+        if kind == "dict" and isinstance(node.value, ast.Dict):
+            names = node.value.keys
+        elif kind == "set" and isinstance(node.value, ast.Set):
+            names = node.value.elts
+        else:
+            continue
+        found |= {(name.lineno, name.col_offset) for name in names
+                  if isinstance(name, ast.Constant) and name.value in ("dotenv", "dotenvx")}
+    return found
+
+
+def _names_the_env_file_library(pkg):
+    """The files of the package that hold the word anywhere it may not stand."""
+    import io
     import re
+    import tokenize
     recogniser = re.compile(r'(?:_READS_A_FILE|_ONE_OF_A_READ) = re\.compile\(r"[^"]*"\)')
-    pkg = os.path.dirname(_package_location())
     offenders = []
     for dirpath, _dirs, files in os.walk(pkg):
         if "__pycache__" in dirpath:
@@ -1826,12 +1841,60 @@ def test_consent_env_var_is_read_from_the_environment_only():
             if not name.endswith(".py"):
                 continue
             path = os.path.join(dirpath, name)
-            the_reader = os.path.relpath(path, pkg) == "grade_code.py"
-            for line in open(path, errors="ignore").read().splitlines():
-                if "dotenv" in line and not (the_reader and recogniser.fullmatch(line)):
+            where = os.path.relpath(path, pkg)
+            source = open(path, errors="ignore").read()
+            if "dotenv" not in source:
+                continue
+            if where == "grade_follow.py":
+                allowed = _places_of_the_tool_name(source)
+                if any("dotenv" in token.string and (token.type != tokenize.STRING or token.start not in allowed)
+                       for token in tokenize.generate_tokens(io.StringIO(source).readline)):
                     offenders.append(name)
-                    break
+            elif any("dotenv" in line and not (where == "grade_code.py" and recogniser.fullmatch(line)) for line in source.splitlines()):
+                offenders.append(name)
+    return offenders
+
+
+def test_consent_env_var_is_read_from_the_environment_only():
+    """It must not be sourced from a scanned repo, a .env, or project settings.
+
+    Proven by construction: nothing in the package reads a dotenv file. This
+    test fails loudly if that ever changes.
+
+    The report card has to RECOGNISE such a read in a script it grades, so two
+    patterns in grade_code.py name the library's call, and it has to read past
+    the command-line tool of that name, so its tables of programs that start
+    another program in grade_follow.py name it. An import, a call, a comment,
+    any other quoted text, or the word in any other file still fails here.
+    """
+    offenders = _names_the_env_file_library(os.path.dirname(_package_location()))
     assert not offenders, f"a dotenv loader appeared in the package: {offenders}"
+
+
+@pytest.mark.parametrize("where, text", [
+    ("grade_follow.py", "import dotenv"),
+    ("grade_follow.py", "from dotenv import load_dotenv"),
+    ("grade_follow.py", "load_dotenv()"),
+    ("grade_follow.py", 'importlib.import_module("dotenv")'),
+    ("grade_follow.py", 'subprocess.run(["dotenv", "run"])'),
+    ("grade_follow.py", "# dotenv"),
+    ("grade_follow.py", '_OTHER = {"dotenv": 1}'),
+    ("grade_follow.py", 'def f():\n    _BEHIND = {"dotenv": 1}'),
+    ("grade.py", '_BEHIND = {"dotenv": 1}'),
+    ("grade_code.py", '_A_THIRD = re.compile(r"dotenv")'),
+    ("grade_follow.py", '_BEHIND = {"run": ("dotenv",)}'),
+    ("grade_follow.py", '_PASSED_WHEN_PLAIN = {__import__("dotenv")}'),
+], ids=["import", "from-import", "loader-call", "import-call", "started-program", "comment", "other-table", "in-a-function", "other-file",
+        "third-pattern", "a-value", "a-call-in-the-set"])
+def test_the_guard_still_refuses_the_word_everywhere_else(tmp_path, where, text):
+    (tmp_path / where).write_text(text + "\n")
+    assert _names_the_env_file_library(str(tmp_path)) == [where]
+
+
+def test_the_guard_lets_the_tables_of_programs_name_the_tool(tmp_path):
+    (tmp_path / "grade_follow.py").write_text('_BEHIND = {"dotenv": ("run",), "dotenvx": ("run",)}\n_WRAPPERS = {"dotenv": ((), False)}\n'
+                                              '_PASSED_WHEN_PLAIN = {"watch", "dotenv"}\n')
+    assert _names_the_env_file_library(str(tmp_path)) == []
 
 
 def test_consent_flag_and_env_var_both_allow_the_run():

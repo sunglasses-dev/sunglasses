@@ -4,6 +4,18 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.50] — 2027-01-01
+
+This release fixes more ways in which the report card (`sunglasses grade`) could leave a script unread without saying so. When a shell script runs files by a pattern or by a loop over a list, those files are now opened, as far as the grade can read the list and the line that runs them. A command is read in more places of a shell script, such as the condition of a loop. The options of `uv run`, Node and Bun are read from their own lists. In each case some scripts stayed unopened, and the folder could read `A`. A folder that graded `A` can read lower: open the line shown and check what it runs. More is now read in each file, so in a very large folder the limit on how much one run reads can be reached sooner; the report then lists the files it found but did not open and the files it read only in part, and what the unread parts lead to is not followed. The text scan's rules are the same as in 0.6.49, and so is its limit on followed files (100,000 bytes, first those a command runs); the files that fall inside that limit can differ.
+
+### Fixed
+
+- **`sunglasses grade` opens the files behind more lines of a shell script.** A script that an agent is told to run could run the files of a folder by a pattern, by a loop over a list written in the script or by a loop over a plain listing, and the report card did not open those files and did not say so: it could read A. Every release with the report card, 0.6.38 to 0.6.49, did this. Those files are now opened and judged like a file run by its path. Where only the run knows a name, a row says a name is not shown. A loop is still not followed when the grade cannot read its list or the line that runs the files in full: it gets the same row, and the folder can read A.
+
+- **`sunglasses grade` reads a command in more places of a shell script.** A script named as the condition of a loop or an `elif`, in some groups in round brackets, inside some `$( )` and quoted texts that run over several lines, or handed to a program that runs it (`find -exec`, `watch`, `su -c` and others) was not opened and nothing said so: the report card could read A. Every release with the report card, 0.6.38 to 0.6.49, left such places unread. Those scripts are now opened and judged. A folder that read A can read differently now.
+
+- **`sunglasses grade` reads the options of `uv run`, `node` and `bun` from their own lists.** Behind an option that is in no list, the two next words are now both followed, also a name with no ending: releases 0.6.38 to 0.6.48 followed only the first, and 0.6.49 the second only when it was written as a file. `node --run` now names the package script it runs, which 0.6.38 to 0.6.49 did not.
+
 ## [0.6.49] — 2027-01-01
 
 This release fixes a way in which the report card (`sunglasses grade`) could leave a script unread without saying so. A script that another script starts by its path is now also opened when words follow the path and when options of the program that runs it stand before it (Python, Node, Bun, Ruby, Perl, uv and the shells); some such scripts stayed unopened, and the folder could read `A`. A folder that graded `A` can read lower: open the line shown and check what it runs. The text scan is the same as in 0.6.48.

@@ -57,7 +57,7 @@ _REASONS = (r"no such file in the folder(?: it changes into)?", r"a picture on a
             r"a pattern that matches more files than are looked at", r"left out by --exclude", r"the file holds only this name, and it is not in the folder",
             r"the files it finds are handed to a shell or an interpreter in a form this grade does not follow",
             r"this file is a link, and what it names beside the real file is not followed", r"it is, or goes through, a link to a place outside the folder; nothing there is read",
-            r"an order speaks of what it holds; not followed")
+            r"an order speaks of what it holds; not followed", r"a line that begins with a pattern")
 _OF_THE_PROGRAM = (r"the (?:words|pieces) past the \d+th of a command are not looked up", r"a command string nested past \d+ levels is not looked up",
                    r"an option in front of the command is not one the grade knows; what it runs is not read")
 _REASON = re.compile(r"[ ](\((?:(?P<package>" + "|".join(_PACKAGE_REASONS) + r")|(?P<program>" + "|".join(_OF_THE_PROGRAM) + r")|" + "|".join(_REASONS) + r")\))\Z")
