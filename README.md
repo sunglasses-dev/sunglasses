@@ -825,6 +825,21 @@ print(result.latency_ms)   # milliseconds; grows with input length
 
 A `decision` of `allow_redacted` means the text is allowed with a finding at low or review level and nothing is removed from it (`sunglasses scan` prints it on the screen as `LOOK FIRST (allow_redacted)`), and `block` and `quarantine` are answers to your code, because the library stops nothing by itself. The daily report counts block and quarantine decisions on scans with pattern findings, lists scans that only hit a time limit under Not fully inspected, and records no downstream outcome.
 
+### Scan what the agent says back
+
+`OutputScanner` runs the secret detection rules (`GLS-SD-*`) over a response before you pass it on.
+
+```python
+from sunglasses.output import OutputScanner
+
+scanner = OutputScanner()
+reply = scanner.scan(agent_response)
+if reply.has_leaks:
+    agent_response = scanner.redact(agent_response, reply.findings)
+```
+
+`redact` puts `[REDACTED]` in place of each secret: the whole key block, the name and the value of an `API_KEY=` line. Where that does not leave a text that scans clean, as with a secret written in disguise, it returns `[REDACTED]` alone. `has_leaks` being `False` says nothing about a part that was not read, so check `reply.is_clean`, which needs `inspection_complete` too. The rules are the ones a file is scanned with. A secret of another shape is not found: a password in a connection string (`postgres://user:password@host/db`) that stands in no `DATABASE_URL=` line, a key in base64, and personal data.
+
 ### Connect the MCP server
 
 The simplest start is `sunglasses-mcp`, the script `pip install sunglasses` puts next to your Python. A desktop client may not use the same PATH as your terminal, so set `command` to the absolute path of that script. In a virtual environment that is `/absolute/path/to/.venv/bin/sunglasses-mcp`, with `args` set to `[]`. The root `mcp.json` is the fallback: it sets `command` to `python3` and `args` to a short start-up line that runs the same server without putting the current folder on Python's import path. Set `command` to the absolute path of the Python that has Sunglasses installed and keep `args` as it is. Starting the server with `python -m sunglasses.mcp` in a folder you do not trust puts that folder first on the import path, so use the script or the start-up line there. CI runs on Linux. Windows is not supported. Proxy, doctor, receipts, install, uninstall and init refuse to run there, and scan is untested.
@@ -974,7 +989,7 @@ language contributions welcome; see [`KNOWN_VERSION_GAPS.md`](https://github.com
 
 ### Later, on the horizon
 - 🔭 Bridge filter (scan agent to agent and file handoff messages before the receiving agent ingests them)
-- 🔭 Output scanning (scan what the agent SAYS back, not just what comes in)
+- 🔭 More output scanning (personal data and repeated prompts in what the agent SAYS back; `OutputScanner` finds secrets today)
 - 🔭 PII detection (automatically detect sensitive data in content)
 - 🔭 Public Threat Registry (accountability board for AI agent attacks)
 - 🔭 Community pattern submissions (submit attack patterns, grow the defense)
