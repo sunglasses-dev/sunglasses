@@ -98,7 +98,7 @@ class Staged:
     unreadable  folders the walk could not list
     excluded    --exclude patterns that actually left something out
     """
-    __slots__ = ("line_breaks", "places", "top_packages", "has_page", "later", "waited", "deferred", "aside_jobs", "vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read", "read_as_module", "hook_run", "asked_only")
+    __slots__ = ("line_breaks", "places", "top_packages", "has_page", "later", "waited", "deferred", "aside_jobs", "vouched", "by_field", "twice", "cut_scripts", "loaded_links", "causes", "same_file", "counts", "skipped", "links", "unreadable", "excluded", "checks", "notes", "not_graded", "total_bytes", "check_seconds", "read_files", "checks_read", "orders", "orders_seconds", "not_finished", "inspected", "finished_other", "cut_lists", "renamed", "aliases", "recorded", "cut_files", "followed", "not_followed", "links_inside", "look_at", "unopened", "act_words", "starters", "run_by", "late_code", "media", "code_unread", "unread_scripts", "followed_read", "listed_acts", "reached", "named_only", "fed", "root_real", "installed_run", "import_only", "as_script", "told", "sought", "handed", "long_pages", "front_read", "read_as_module", "hook_run", "asked_only", "want_chain", "chain")
 
     def __init__(self):
         from . import grade_checks as _gc
@@ -108,6 +108,8 @@ class Staged:
         self.aside_jobs = []        # the reads of what only an extension's own reading leads to: done after those, in places of their own
         self.cut_scripts = set()    # scripts of a skill known only by their first line and read in part: they cost like the ones known by name
         self.root_real = None
+        self.want_chain = False     # `owners` asks for who led to whom; the grade never does
+        self.chain = None           # (edges, files whose package scripts or make targets were entered), or False when the list broke
         self.has_page = None          # `skill_folder.page_reader` of the root: each folder is listed once
         self.installed_run = set()  # names of installed files that are run or imported and that are named without limiting the letter
         self.long_pages = frozenset()       # pages a next sentence orders that are longer than is read
@@ -1479,7 +1481,7 @@ def grade_arguments(staged):
             "act_words": {f: dict(w) for f, w in staged.act_words.items()}, "counted_twice": int(staged.twice), "by_field": sorted(staged.by_field), "code_unread": list(staged.code_unread), "unread_scripts": sorted(staged.unread_scripts), "followed_read": dict(staged.followed_read)}
 
 
-def stage_files(root, dest, exclude=(), observe_only=False):
+def stage_files(root, dest, exclude=(), observe_only=False, want_chain=False):
     """Copy the files the path rules name from `root` into `dest` and read them; returns a Staged. Every file is read by one child process of this
     run with a deadline for each file (grade_clock), so a file that takes too long is named and does not hold the run."""
     _cuts.taken()
@@ -1487,7 +1489,7 @@ def stage_files(root, dest, exclude=(), observe_only=False):
     with _clock.Worker() as worker:
         _CLOCK[0] = worker if CLOCK_EVERY_FILE else None
         try:
-            st_out = _stage_files(root, dest, exclude, observe_only)
+            st_out = _stage_files(root, dest, exclude, observe_only, want_chain)
             if _reader.READING["differs"] and not observe_only:
                 _reader.READING["language"] = True
                 with tempfile.TemporaryDirectory() as second:          # read again for the rows alone: the scan is handed the first copy
@@ -1552,7 +1554,7 @@ def _unite(st_out, other):
         st_out.followed_read[section] = max(st_out.followed_read.get(section, 0), count)
 
 
-def _stage_files(root, dest, exclude=(), observe_only=False):
+def _stage_files(root, dest, exclude=(), observe_only=False, want_chain=False):
     """Copy the files the path rules name from `root` into `dest`; returns a Staged.
 
     Each file is opened once without following a final link, checked on the opened file
@@ -1568,6 +1570,7 @@ def _stage_files(root, dest, exclude=(), observe_only=False):
     written to `dest` (which may then be None). A reader that only compares what was read uses this.
     """
     st_out = Staged()
+    st_out.want_chain = want_chain
     root = os.fspath(root)
     st_out.fed = Fed(root)
     root_real = _real_root(root)
@@ -2535,8 +2538,11 @@ def _follow_names(st_out, take, roots, tasks, walked, root, root_real, exclude, 
 
     listed = _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, observe_only, aside)
     if listed is None:
+        st_out.chain = False
         return                                           # out of time (the list is named once) or broken (its files are named): the letter is limited
     rows, starter_notes, result = listed
+    if st_out.want_chain:
+        st_out.chain = (set(result.edges), set(result.entered) if isinstance(result, _Listed) else {command[0] for command in result.commands})
     _judge_top_packages(st_out, result)
     st_out.starters = _fold_links(st_out, rows)
     st_out.not_followed = _fold_links(st_out, list(result.not_followed) + [n for n in starter_notes if n not in result.not_followed])
@@ -2962,7 +2968,7 @@ _STARTER_NUMBER = re.compile(r"#starter(\d+)")
 
 class _Listed:
     """What the list and the follow gave, in the shape `_follow.Followed` has."""
-    __slots__ = ("aside", "waited", "kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages", "extra", "base_run_by", "base_media", "base_obeyed", "cut_seconds", "hook_run")
+    __slots__ = ("aside", "waited", "kinds", "not_followed", "steps", "unread", "obeyed", "carried", "run_by", "judged", "acts", "reached", "named_only", "media_run", "imports", "ran", "sought", "told", "handed", "long_pages", "extra", "base_run_by", "base_media", "base_obeyed", "cut_seconds", "hook_run", "edges", "entered")
 
     def __init__(self, kinds, not_followed, steps, unread, obeyed, carried, run_by, judged, acts, reached=(), named_only=(), media_run=(), imports=(), ran=(), sought=(), told=(), handed=(), long_pages=()):
         self.reached, self.named_only = set(reached), set(named_only)
@@ -2979,6 +2985,7 @@ class _Listed:
         self.aside = set()
         self.waited = {}
         self.hook_run = set()
+        self.edges, self.entered = set(), set()
 
 
 def _spelled_folders(root):
@@ -3158,6 +3165,8 @@ def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, obs
         return list_and_follow_here(roots, tasks, walked, root, root_real, exclude, aside=aside)
     args = {"aside": [[rel, kind, text] for rel, kind, text in aside], "roots": [[rel, kind, text] for rel, kind, text in roots], "tasks": [[rel, text] for rel, text in tasks], "walked": dict(walked),
             "root": os.path.abspath(root), "root_real": os.path.abspath(root_real), "exclude": list(exclude) if exclude else []}   # the child runs in an empty folder of its own
+    if getattr(st_out, "want_chain", False):          # a caller may hand a plain stand-in for the run's state
+        args["chain"] = True
     reply = _clocked(st_out, "follow", args)
     if reply is None:
         return list_and_follow_here(roots, tasks, walked, root, root_real, exclude, aside=aside)
@@ -3191,6 +3200,8 @@ def _list_and_follow(st_out, roots, tasks, walked, root, root_real, exclude, obs
         listed.aside = set(answer["aside"])
         listed.waited = dict(answer["waited"])
         listed.hook_run = set(answer.get("hook_run", ()))
+        listed.edges = {tuple(edge) for edge in answer.get("edges", ())}
+        listed.entered = set(answer.get("entered", ()))
         st_out.check_seconds -= min(reply.seconds, answer["cut_seconds"])          # the time of the lines past the limit is not taken from the files read without them
         return rows, notes, listed
     if reply.status == "timeout":

@@ -5030,6 +5030,20 @@ def main():
                                    "--exclude already limits the letter to D, so with this flag it does not force exit 3; without it a left-out file still does")
     grade_parser.set_defaults(func=_guarded(cmd_grade, "grade"))
 
+    owners_parser = subparsers.add_parser(
+        "owners",
+        help="List the files an agent obeys or runs in a repository, and which of them CODEOWNERS gives an owner",
+        description=OWNERS_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    owners_parser.add_argument("path", nargs="?", default=".", help="Top folder of the repository (default: the current folder)")
+    owners_parser.add_argument("--all", action="store_true",
+                               help="Show every row, and the lines for the places of every agent, not only of those this repository uses")
+    owners_parser.add_argument("--check", action="store_true", help="Exit 1 when a file an agent obeys or runs, or CODEOWNERS itself, has no owner")
+    owners_parser.add_argument("--places", action="store_true",
+                               help="Exit 1 when a place where a new agent file can appear has no owner")
+    owners_parser.add_argument("--strict", action="store_true",
+                               help="As --check, and also exit 1 when a command or name was not followed, a file was not read whole, or git's index could not be read")
+    owners_parser.set_defaults(func=_guarded(cmd_owners, "owners"))
+
     config_parser = subparsers.add_parser("config", help="Configure SUNGLASSES")
     config_parser.add_argument("--email", "-e", help="Set email for daily reports")
     config_parser.set_defaults(func=cmd_config)
@@ -6176,6 +6190,32 @@ def _guarded(command, word):
 
 
 SAVED_SCAN_REFUSED = "a saved scan is not graded: the six checks need the files, so grade the folder"
+
+
+OWNERS_HELP = """Lists the files an agent obeys or runs in this repository (instruction files, skills, agent settings and hooks, tool-server
+lists, and the scripts and pages they lead to, as `sunglasses grade` follows them), and for each one whether CODEOWNERS gives it an owner.
+
+It also prints CODEOWNERS lines for the places where a new agent file can appear, for the agents this repository already uses; --all shows
+the places of every agent (with --check or --strict only their count). What is committed is read from git's index; git is not run.
+
+Not looked for, among other things, in an agent file, a hook or a tool server list: a script named only in words or by bare name, a folder, a name with a space
+in plain words, a variable path given to a program other than bash, sh, zsh, node, python, npm or make, what a program takes in from inside
+its own code, what a build or test tool that only a page names would run, and a tool this does not know by name.
+A line only asks for a review, on a pull request; a push straight to the branch asks nobody.
+
+Runs nothing from the folder, writes nothing in it and asks nothing over the network. It starts one child process, our own Python, which does
+part of the reading it shares with `sunglasses grade`. It reads CODEOWNERS by GitHub's published rules; it does not ask GitHub, so it cannot tell
+whether an owner exists, may write to the repository, or whether your branch rules require their review. A CODEOWNERS that takes too long to
+match against the files ends the run with no verdict.
+
+Exit 0: printed. Exit 1: --check, --strict or --places found what that option fails on. Exit 2: no verdict."""
+
+
+def cmd_owners(args):
+    """`sunglasses owners`: see sunglasses/owners.py."""
+    _escape_what_cannot_print()
+    from . import owners as _owners
+    return _owners.run(args)
 
 
 def cmd_grade(args):

@@ -144,6 +144,10 @@ When a check finds a line that may be dangerous, the report names it for you to 
 On 200 public projects, checks like these failed 58 times, and by our own reading 14 to 17 of those were a real problem. That says nothing about this folder: open the line. The number does not say how many attacks the checks miss.
 [This page](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/report-card.md) lists what the grade reads and what it does not read. For a build job, see [the grade in CI](https://github.com/sunglasses-dev/sunglasses/blob/main/docs/grade-in-ci.md).
 
+## Who has to look when an agent file changes
+
+`sunglasses owners .` lists the files an agent obeys or runs in this folder and prints lines for your `.github/CODEOWNERS`, so that a change to one of them asks someone you chose. It reads only, and changes no file. `--check` exits 1 when a listed file has no owner; `--places` does the same for a place where a new agent file could appear. It asks nothing over the network. By GitHub's documentation a line only asks, and only on a pull request; the setting it names for holding a merge is "Require review from Code Owners", in the rules of the branch.
+
 ## What the proxy enforces
 
 `python -m sunglasses.proxy -- <your server command>` runs a real MCP server as
@@ -907,7 +911,7 @@ Both runs print which engine they measured. `--installed` refuses to run when th
 
 Labeled dataset shipped in this repo. It holds 38 agent input attacks written or picked by our own team (positives) + 77 famous open source READMEs (react, kubernetes, numpy, ollama…) that must stay clean (negatives). No randomness, no network, no LLM judge (same clone + same command → byte identical results, sealed by a SHA-256 of the metrics block).
 
-| Metric (v0.6.51) | Value |
+| Metric (v0.6.52) | Value |
 |--------|-------|
 | Precision | 86.1% |
 | Recall | 97.4% (37/38) |

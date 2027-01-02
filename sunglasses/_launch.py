@@ -40,7 +40,7 @@ HOOK_FLAGS_MIN_VERSION = (3, 11)
 # variable when it is set, so a child started "as this Python" would be the program the variable names. We refuse to start a child then.
 EXECUTABLE_VARIABLE = "PYTHONEXECUTABLE"
 EXIT_REFUSED = 2                                    # the CLI's usage-error code: the invocation cannot be run as it stands
-LAUNCHER_COMMANDS = ("grade", "scan", "verify")      # the commands that start a child through the launcher from their own start (verify: only with --regrade)
+LAUNCHER_COMMANDS = ("grade", "scan", "verify", "owners")      # the commands that start a child through the launcher from their own start (verify: only with --regrade)
 
 
 class LaunchRefused(OSError):
