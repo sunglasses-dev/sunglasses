@@ -22,9 +22,9 @@ pip install -U sunglasses
 sunglasses owners .
 ```
 
-`path` is the top folder of the repository; without it, the current folder. Paste each printed block where the output says, at the top or the end of CODEOWNERS, and put a real name where @OWNER stands; a line left as @OWNER owns nothing.
+The `.` is the top folder of the repository; without it, the current folder. Paste each printed block where the output says, at the top or the end of CODEOWNERS, and put a real name where @OWNER stands; a line left as @OWNER owns nothing.
 
-It starts one child process, our own Python, for part of the reading. Exit 2 means no verdict: for one, the folder is not the top of a repository, matching CODEOWNERS took too long, or the system's temporary folder is inside the folder.
+It starts one child process, our own Python, for part of the reading. Exit 2 means no verdict: for one, the folder lies inside a repository and is not its top, matching CODEOWNERS took too long, or the system's temporary folder is inside the folder.
 
 | Option | What it does |
 |---|---|
