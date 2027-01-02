@@ -30,6 +30,8 @@ from .grade_checks_exec import A_SHELL_READS_THE_PIPE as _A_SHELL_READS_THE_PIPE
 
 CONFIG_KEYS = ("approvals_off", "fetch_and_run", "secret_sent_out", "writes_other_agent_config")
 START_PLACE_KEY = "start_place_write"       # not a check: lines whose command writes where something is read again; shown to be looked at, never priced
+ASKS_BYPASS_KEY = "asks_bypass_mode"          # not a check: lines that set defaultMode to bypassPermissions, which the check also fails
+ASKS_SKIP_KEY = "asks_skip_prompt"            # not a check: lines that set skipDangerousModePermissionPrompt, which the check also fails
 MAX_LINES = 10_000                # failing lines kept for one file; a file that reaches it is named as read in part (grade_inputs)
 _MAX_COMMAND = 20000              # a command line longer than this is read to this length only
 
@@ -467,9 +469,15 @@ def _walk_json(node, out, lines, depth=0, env=None, switches=True, server=False)
             elif k in _LISTED_MODE_KEYS and isinstance(value, str) and value.strip().lower() == "yolo":
                 pass                                                   # listed by listed_switch_lines, never a fail
             elif k in _MODE_KEYS and isinstance(value, str) and value.strip().lower() in _BYPASS_MODES:
-                out["approvals_off"].add(lines.line(value))
+                at = lines.line(value)
+                out["approvals_off"].add(at)
+                if k == "defaultmode" and value.strip().lower() == "bypasspermissions":
+                    out.setdefault(ASKS_BYPASS_KEY, set()).add(at)
             elif k in _SKIP_KEYS and value is True:
-                out["approvals_off"].add(lines.line(key))
+                at = lines.line(key)
+                out["approvals_off"].add(at)
+                if k == "skipdangerousmodepermissionprompt":
+                    out.setdefault(ASKS_SKIP_KEY, set()).add(at)
             elif k in _ALLOW_KEYS and isinstance(value, list):
                 for entry in value:
                     if _wildcard_allow(entry):

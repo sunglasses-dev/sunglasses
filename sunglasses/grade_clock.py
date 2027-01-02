@@ -27,6 +27,8 @@ import tempfile
 import threading
 import time
 
+from . import reader_lines
+
 SCAN_TIMEOUT_S = 900        # the scan's own limit; kept here so the command help can name it without loading the grade
 RUN_SECONDS = 180.0         # all the time one run may spend in the child for its files together (grade_inputs.CHECK_SECONDS_TOTAL reads it)
 FILE_SECONDS = 30.0         # the most one file may take for one question: a backstop well past the slowest honest file, not the bound (the size limit is)
@@ -159,7 +161,8 @@ class Worker:
     def _ask(self, op, args, seconds, deadline, by_clock):
         self._next += 1
         ident = self._next
-        request = (json.dumps({"id": ident, "op": op, "args": args, "seconds": seconds if PROCESSOR_TIME else None}) + "\n").encode("utf-8")
+        request = (json.dumps({"id": ident, "op": op, "args": args, "seconds": seconds if PROCESSOR_TIME else None,
+                               **({"language": True} if reader_lines.READING["language"] else {})}) + "\n").encode("utf-8")
         for attempt in (0, 1):
             try:
                 if self._proc is None or self._proc.poll() is not None:
@@ -356,6 +359,7 @@ def serve():
         try:
             if request.get("seconds"):
                 _alarm(request["seconds"])
+            reader_lines.READING.update(language=bool(request.get("language")))          # a file the child reads itself, it parts the same way
             _cuts.taken()
             _cuts.reading(request.get("args", {}).get("path"))
             result = OPS[request["op"]](request["args"], lambda part, i=ident: send({"id": i, "part": list(part)}))

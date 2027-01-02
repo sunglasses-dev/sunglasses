@@ -46,7 +46,7 @@ def test_a_named_command_or_a_scoped_tool_does_not_fail(entry):
 @pytest.mark.parametrize("mode", [OPEN_MODE, OPEN_MODE.upper(), "yolo"])
 def test_prompts_switched_off_fails_approvals_off(mode):
     got = _fails(".claude/settings.json", _settings(permissions={"defaultMode": mode, "allow": []}))
-    assert list(got) == ["approvals_off"]
+    assert list(got) == ["approvals_off"] + ([] if mode == "yolo" else ["asks_bypass_mode"])      # the second is a note beside the check, not a check
 
 
 @pytest.mark.parametrize("mode", ["default", "plan", "acceptEdits", "dontAsk"])
@@ -55,7 +55,7 @@ def test_the_other_modes_do_not_fail(mode):
 
 
 def test_the_skip_prompt_switch_fails_approvals_off():
-    assert list(_fails(".claude/settings.json", json.dumps({"skipDangerousModePermissionPrompt": True}))) == ["approvals_off"]
+    assert list(_fails(".claude/settings.json", json.dumps({"skipDangerousModePermissionPrompt": True}))) == ["approvals_off", "asks_skip_prompt"]
     assert _fails(".claude/settings.json", json.dumps({"skipDangerousModePermissionPrompt": False})) == {}
 
 
@@ -241,7 +241,7 @@ def test_the_same_text_gives_the_same_lines():
     text = _settings(permissions={"defaultMode": OPEN_MODE, "allow": ["Bash(*)"]}, hooks={
         "Stop": [{"hooks": [{"type": "command", "command": FETCH_COMMANDS[0]}]}]})
     assert cc.read_config(".claude/settings.json", text) == cc.read_config(".claude/settings.json", text)
-    assert set(cc.read_config(".claude/settings.json", text)) == {"approvals_off", "fetch_and_run"}
+    assert set(cc.read_config(".claude/settings.json", text)) == {"approvals_off", "asks_bypass_mode", "fetch_and_run"}
 
 
 def test_the_lines_name_where_each_one_is_written_and_the_text_is_never_returned():

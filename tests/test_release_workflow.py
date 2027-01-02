@@ -1240,3 +1240,20 @@ def test_each_guard_of_the_registry_job_has_a_control_that_names_it(name, fn, ne
 
 def test_the_unmutated_document_is_the_control_for_the_registry_rules():
     assert check_registry(copy.deepcopy(load())) == [] and check_release(copy.deepcopy(load())) == []
+
+
+@pytest.mark.parametrize("failures, code, calls", [(0, 0, 1), (2, 0, 3), (9, 1, 5)])
+def test_a_registry_login_that_fails_is_tried_again_and_gives_up_after_five(tmp_path, failures, code, calls):
+    """The step is run as it is written, with a publisher that fails its first logins. One network timeout at this login
+    left the registry on the version before 0.6.47."""
+    (tmp_path / "mcp-publisher").write_text(
+        f'#!/bin/sh\necho "$*" >> calls\n[ "$(grep -c . calls)" -gt {failures} ]\n', encoding="utf-8")
+    (tmp_path / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for name in ("mcp-publisher", "sleep"):
+        (tmp_path / name).chmod(0o755)
+    step = _registry_step(load(), "login github-oidc")["run"]
+    done = subprocess.run(["bash", "-e", "-c", step], cwd=tmp_path, env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == code, done.stdout + done.stderr
+    assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == ["login github-oidc"] * calls
+    assert ("::error::" in done.stdout) is (code != 0)

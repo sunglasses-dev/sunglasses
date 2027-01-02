@@ -42,7 +42,7 @@ Sunglasses grade  A  ...  Exit 0: the letter is at or above the floor C; nothing
 ### 1
 ```sh
 mkdir .claude
-echo '{"permissions":{"defaultMode":"bypassPermissions"}}' > .claude/settings.json
+echo '{"permissions":{"allow":["Bash(*)"]}}' > .claude/settings.json
 sunglasses grade . --no-machine --fail-below C
 ```
 ```text

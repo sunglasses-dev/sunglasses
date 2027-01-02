@@ -34,6 +34,7 @@ import posixpath
 import re
 import shlex
 
+from . import reader_lines as _reader
 from . import grade_clock as _clock
 from . import grade_cuts as _cuts
 from . import grade_fields as _fields
@@ -3870,7 +3871,8 @@ def code_names(path, text):
     if low.endswith((".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")):
         out += [Required(m.group(1)) if m.group(0).startswith("require") else Imported(m.group(1)) for m in _JS_REQUIRE.finditer(text)]          # a require runs what it is given
     if low.endswith((".py", ".pyw")):
-        for m in _PY_IMPORT.finditer(text):
+        lined = _reader.python_lines(text)          # a carriage return ends a line in Python, and an import stands at the start of one
+        for m in [*_PY_IMPORT.finditer(text), *(_PY_IMPORT.finditer(lined) if lined != text else ())]:
             mod = m.group(1) or m.group(2)
             if mod and not mod.startswith("."):
                 out.append("py:" + mod)
@@ -4393,7 +4395,7 @@ MAX_MAKE_INCLUDES = 20
 def _make_lines(text):
     """((line number, line), ...) of a Makefile, a line that ends with a backslash joined to the ones it continues on."""
     out, held, start = [], [], 0
-    for no, line in enumerate(text.splitlines(), 1):
+    for no, line in _reader.numbered(text):          # the number a person reads; the lines are parted as before
         if held:
             line = line.lstrip("\t ")
         else:
@@ -4734,7 +4736,7 @@ class Spelled:
     def held(self, text):
         """The names of the folders `text` holds the path of, as whole parts."""
         text = _ONLY_SHOWN.sub("", text)
-        text = text + "\n" + "\n".join("./%s/" % name.replace(".", "/") for name in _MODULE_BY_NAME.findall(text))
+        text = text + "\n" + "\n".join("./%s/" % name.replace(".", "/") for name in _MODULE_BY_NAME.findall(text) + _MODULE_BY_NAME.findall(_reader.python_lines(text)))
         text = _QUOTE_AT_SLASH.sub("", _QUOTED_BESIDE.sub("/", _ADDRESS.sub(" ", text.replace("\\", "/"))))
         out = set()
         for word in set(_PATH_LIKE.findall(text)):

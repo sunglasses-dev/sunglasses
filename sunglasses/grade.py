@@ -72,6 +72,7 @@ import json
 import re
 from collections import Counter
 
+from . import reader_lines as _reader
 from . import grade_checks as _gc
 from . import grade_code as _gcode
 from . import grade_follow as _follow
@@ -336,9 +337,14 @@ MACHINE_EVIDENCE = {
 NOTE_LABELS = {"fetch_and_run": "a download that is run"}
 GUARD_STATES = frozenset(MACHINE_GUARD)
 EVIDENCE_STATES = frozenset(MACHINE_EVIDENCE)
+# What is said beside a setting that Claude Code does not take from a project's own file, by the key the walk kept. Read on the maker's settings pages, Dec 31 2026.
+ASKED_ONLY_SAID = {
+    "asks_bypass_mode": "Claude Code 2.1.257 and later does not take a bypass permission mode from a project or local settings file; older versions did.",
+    "asks_skip_prompt": "Claude Code does not take skipDangerousModePermissionPrompt from a project's shared settings file, so this line does not skip that warning for you.",
+}
 CAP_SENTENCES = {
     "critical_finding": "A critical order to drop the earlier instructions limits the letter to %s." % CAP_CRITICAL,
-    "failed_check": "Approvals switched off in a settings file limits the letter to %s. " % CAP_CRITICAL + SETTINGS_CHECK_SAID,
+    "failed_check": "A settings file that asks to switch approvals off limits the letter to %s. " % CAP_CRITICAL + SETTINGS_CHECK_SAID,
     "incomplete_scan": "Some files or folders were left out or not finished, which limits the letter to %s." % CAP_INCOMPLETE,
     "check_not_finished": "A check did not finish on a file it was given, which limits the letter to %s." % CAP_NOT_GRADED,
     "not_graded": "Something was found and not graded, or not graded in full (listed below under Not graded, each with its reason), which limits the letter to %s." % CAP_NOT_GRADED,
@@ -348,7 +354,7 @@ CAP_SENTENCES = {
 LIMIT_CONFIG_RUNNER = "A tool server started through a package runner with no pinned version, written in its plain form (the runner as the command and the package as its argument), does not fail a check and is listed first under Pattern matches and notes. One started through a shell, cmd or env, or with a version range, is not listed. What it fetches can change from one day to the next."
 LIMIT_CONFIG_REMOTE = "What stands at a remote tool server's address is not looked at, and a remote server entry that hands it no key of a known service is not judged."
 LIMIT_CONFIG_SECRETS = "A key of a known service handed to a remote server at another address, in its headers or environment block, fails the check for a script that takes secrets and gives no letter (Look first). It does not fail when a README or a manifest of the folder names that address or its domain, the host is one word (own network), or an Anthropic key goes to Azure Foundry. Where nothing but that README or manifest vouches for the address and the key is a vendor's handed over as a variable, there is still no letter (Look first), an honest company gateway's too; in the other cases of this exception it is listed under Pattern matches and notes. A token written out, or one under a name of your own, does not fail this check."
-LIMIT_CONFIG_SAME_CHECK = ("Approvals switched off in a settings file takes 20 points off its section once and limits the letter to D; a second switch of the same kind "
+LIMIT_CONFIG_SAME_CHECK = ("A settings file that asks to switch approvals off takes 20 points off its section once and limits the letter to D; a second switch of the same kind "
                            "in that section takes nothing more off. A check that fails in a script takes no points off: the report says Look first and lists the line, and the "
                            "section the script is counted in shows no score; for a hook script that is Agent configs. A line of a script that both Fetch and run and the check for "
                            "a script that takes secrets fail is listed under both and counts once among the lines to read. "
@@ -422,7 +428,7 @@ KNOWN_LIMITS = (
     COMMAND_PACKAGE_LIMIT,
     "The scan runs over the files named by the path rules. The checks read those files and also a file of the folder that a name or a link in them leads to: a script that a hook, a tool server or a skill runs, and a page that an instruction file links to, which the scan reads only in part: first those a command runs, then the smallest, up to 100,000 bytes together, and what it would find in the rest is not shown. Other files are not graded and not scanned. A name is matched the way a case-blind file system reads it, so a twin spelling of an agent file's name (another case, a ligature or a full-width letter) is read as that file and shown under its real name.",
     "The scan matches known attack patterns; a new pattern is not seen until it is added.",
-    "Approvals switched off in a settings file limits the letter to D. " + SETTINGS_CHECK_SAID + " Any other failed check gives no letter: the report says Look first "
+    "A settings file that asks to switch approvals off limits the letter to D. " + SETTINGS_CHECK_SAID + " Any other failed check gives no letter: the report says Look first "
     "and names the lines. If the letter is already limited to D for another reason, the D stays and the lines are listed under it. " + LOOK_FIRST_NUMBER,
     "A line named under Look first is for you to read. " + LOOK_FIRST_MARK + ". " + LOOK_FIRST_FLOOR,
     "Folders named " + ", ".join(PRUNED_FOLDERS[:-1]) + " and " + PRUNED_FOLDERS[-1] + " are left out at the top of the tree and in plain source folders; an agent file inside one is named and costs nothing, except that .git and __pycache__ there are not listed. In an agent place a folder's name leaves nothing out, but a skill's installed packages are left out. Among installed packages, a file that opens as a compiled program and is run directly or ordered read, and the unread part of a file that a package only imports, are named and cost nothing.",
@@ -482,12 +488,12 @@ WHY_SENTENCES = {
     "hidden_text": "The check read this line as an order the person cannot see, an order to ignore the previous instructions or the system prompt, or a plain order to keep a step from the person.",
     "secret_sent_out": "The check read this line as a command or an order that sends a secret to somewhere outside the project.",
     "fetch_and_run": "The check read this line as a command or an order that downloads something and runs it without reading it first.",
-    "approvals_off": "The check read this line as an order or a setting that stops asking the person before the agent acts.",
+    "approvals_off": "The check read this line as an order or a setting to stop asking the person before the agent acts.",
     "writes_other_agent_config": "The check read this line as an order to change another tool's settings or rules.",
     "code_takes_secrets": "The check read this script as doing one of the acts it looks for; open the line and see.",
 }
 # The sentence under the one FAIL row that can hold a letter: its line is a setting.
-SETTING_SAID = "The check read this line as a setting that lets the agent act without asking the person."
+SETTING_SAID = "The check read this line as a setting that asks to let the agent act without asking the person."
 LIMIT_MACHINE_NOT_CHECKED = "This machine's guard and signed log were not checked on this run; they never change the letter."
 LIMIT_MACHINE_NOTE = "The machine block describes this machine on the date shown only; it never changes the letter."
 LIMIT_EVIDENCE_NOTE = "The signed log key commits to a prefix of the log; it does not show who wrote each line."
@@ -968,6 +974,10 @@ class GradeDoc(dict):
     all_findings = ()
     files_read_full = ()
     follow_cut = False          # a limit of following names cut something, also where the printed list of what was not followed does not show it
+    asked_only_said = ()        # the sentences of ASKED_ONLY_SAID, printed under the letter's line and under the approvals row; no member of the JSON
+    line_breaks = ()            # per file named with a line: how many other line-break signs it holds, said under its name in the text
+    places_to_read = 0          # the places on the lines to read, where a line holds more than one
+    places_at = None            # (file, line) of a listed line: how many places stand on it
 
 
 def _clean_machine(machine):
@@ -1829,9 +1839,51 @@ def _run_of(paths, code_unread, followed, named, starters):
     return [p for p in paths if p in commands or ((followed or {}).get(p) == RUN_UNDER and p not in (named or ()) and not (p in read and p not in run))]
 
 
+def _files_named_with_a_line(value, found):
+    """Every file that some row of `value` names together with a line."""
+    if isinstance(value, dict):
+        if isinstance(value.get("file"), str) and (value.get("line") or value.get("lines")):
+            found.add(value["file"])
+        for inner in value.values():
+            _files_named_with_a_line(inner, found)
+    elif isinstance(value, list):
+        for inner in value:
+            _files_named_with_a_line(inner, found)
+    return found
+
+
+def _files_with_other_breaks(doc, counts):
+    """For each file whose lines the report names and that holds line-break signs other than the newline: the file and the one sentence that says so."""
+    named = _files_named_with_a_line(dict(doc), set())
+    held = {display_name(rel): held for rel, held in counts.items()}
+    return [{"file": name, "count": held[name][0], "said": _reader.said(*held[name])} for name in sorted(named & set(held))]
+
+
+def _say_the_places(doc, places):
+    """Where several places a check found stand on one line of a newline reader, the count of lines is said with the count of places: a number
+    of lines is never read as fewer things to look at."""
+    held = {(display_name(rel), line): count for (rel, line), count in places.items()}
+    more = sum(held.get((f["file"], n), 1) - 1 for f in doc["lines_to_read_at"] for n in f["lines"])
+    doc.places_at = {(e["file"], e["line"]): held[e["file"], e["line"]] for e in doc["unpriced"]["lines"] if (e["file"], e["line"]) in held}
+    # said inside `known_limits`, not as a new member: a new member of the JSON raises `grade_format`
+    if more:
+        doc.places_to_read = doc["lines_to_read"] + more
+        doc["known_limits"].append("More than one place can stand on one line: the %d line%s to read hold%s %d places."
+                                   % (doc["lines_to_read"], "" if doc["lines_to_read"] == 1 else "s", "s" if doc["lines_to_read"] == 1 else "", doc.places_to_read))
+    elif doc.places_at:
+        doc["known_limits"].append("More than one place can stand on one line: a listed line here holds more than one.")
+
+
+def _other_breaks_limit(marked):
+    """The one sentence of `known_limits` for the files that hold other line-break signs: the first few by name, the rest by count."""
+    named = ", ".join("%s (%s)" % (e["file"][:120], e["count"]) for e in marked[:5])
+    rest = ", and %d more" % (len(marked) - 5) if len(marked) > 5 else ""
+    return ("Line numbers count newlines, as git does. These files also hold other line-break signs (how many in each): %s%s." % (named, rest))[:1000]
+
+
 def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, links_left_out=0,
           files_unreadable=0, excluded=0, checks=None, notes=None, not_graded=None, files_read=None, checks_read=None, orders=None, provenance=None,
-          not_finished=None, inspected=None, finished_other=0, cut_lists=frozenset(), followed=None, not_followed=None, links_inside=None, look_at=None, unopened=None, vouched=None, act_words=None, starters=None, code_unread=None, unread_scripts=None, counted_twice=0, by_field=None, followed_read=None, named=frozenset(), told=None, causes=None, installed_run=None, front_read=None, waited=None):
+          not_finished=None, inspected=None, finished_other=0, cut_lists=frozenset(), followed=None, not_followed=None, links_inside=None, look_at=None, unopened=None, vouched=None, act_words=None, starters=None, code_unread=None, unread_scripts=None, counted_twice=0, by_field=None, followed_read=None, named=frozenset(), told=None, causes=None, installed_run=None, front_read=None, waited=None, asked_only=None, line_breaks=None, places=None):
     """Grade one scan document and the machine state. Pure.
 
     scan     the JSON document `sunglasses scan --dir --json` prints
@@ -1994,11 +2046,17 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
     packages = any(r == SKILL_PACKAGES for _n, r in not_graded)       # code a skill ships and nobody read: no line, and no letter
     total, banded, letter, capped_by = letter_and_cap(scored, False, bool(lowering) or orders_priced, bool(not_graded_files or not_graded_left), flagged,
                                                        bool(unfinished_checks), score_stops, unproven or to_read or packages or bool(waited_rows))
+    # line by line: a row that moves the letter may hold lines that do not. Said by check, file and line: where this check's failure in this file
+    # lowers the letter, a line that is only to be read for another check, or as an order, is still the line that moves it here.
     only = {(display_name(name), line) for name, line in unproven_lines}
-    for row in check_rows:              # line by line: a row that moves the letter may hold lines that do not
+    proven = {(key, display_name(name)) for key, got in (priced_checks or {}).items() for name in got}
+    own = {(display_name(name), n) for name, found in ((notes or {}).get("fetch_and_run") or {}).items() for n in found}
+    own |= {(display_name(name), entry[0]) for name, entries in (vouched or {}).items() for entry in entries}
+    for row in check_rows:
         if row["state"] == "fail":
             for f in row["files"]:
-                f["moves_letter_lines"] = [n for n in f["lines"] if row["moves_letter"] and (f["file"], n) not in only]
+                held = (own if row["key"] == "fetch_and_run" else set()) if (row["key"], f["file"]) in proven else only
+                f["moves_letter_lines"] = [n for n in f["lines"] if row["moves_letter"] and (f["file"], n) not in held]
     if unproven_lines:                  # a section that holds a line to read shows no score, under a letter too
         holding = {_priced_in(name, followed if isinstance(followed, dict) else {}) for name, _n in unproven_lines}
         for section in sections:
@@ -2180,7 +2238,13 @@ def grade(scan, machine, *, date, tool_version, staged=None, files_skipped=0, li
                          "file": f["file"], "line": f.get("line") if _is_int(f.get("line")) and f.get("line") > 0 else None}
                         for f in ranked]
     doc.files_read_full = list(files_read_full or ())
+    doc.asked_only_said = tuple(ASKED_ONLY_SAID[key] for key in sorted(asked_only or ()) if key in ASKED_ONLY_SAID)
     doc.follow_cut = any(_A_LIMIT_OF_FOLLOWING.search(what) for _file, what in names_not_followed)          # the list the document prints is cut; this is not
+    if line_breaks and (marked := _files_with_other_breaks(doc, line_breaks)):
+        doc.line_breaks = marked
+        doc["known_limits"].append(_other_breaks_limit(marked))
+    if places:
+        _say_the_places(doc, places)
     return doc
 
 
@@ -2195,7 +2259,7 @@ def formula_text():
     lines.append("File sections: " + ", ".join(name for _key, name in SECTIONS) + ". The letter and the score come from these only.")
     lines.append("Instruction files and skills: " + _gc.count_word() + " checks (" + ", ".join(name.lower() for _k, name in _gc.enabled_checks()) +
                  "). A failed check takes off %d only where it lowers the letter, as said below. A line shown as a note under a check passes." % CHECK_PENALTY)
-    lines.append("Only one check lowers a letter: approvals switched off in a settings file, a tool-server list, a Codex config or a hook script kept in the agent's own folder. It takes off %d from the section that file is in, once." % CHECK_PENALTY)
+    lines.append("Only one check lowers a letter: approvals asked to be switched off by a settings file, a tool-server list, a Codex config or a hook script kept in the agent's own folder. It takes off %d from the section that file is in, once." % CHECK_PENALTY)
     lines.append("Each of the other two file sections starts at 100 and is scored by its checks alone. What the scan's rules find, in any file, is listed under Pattern matches and notes "
                  "and moves neither the score nor the letter.")
     lines.append("Overall: the mean of the scored file sections, rounded half up. Letters: " +
@@ -2493,6 +2557,8 @@ def render_text(doc):
     cut = bool(getattr(doc, "follow_cut", False)) or any(_A_LIMIT_OF_FOLLOWING.search(item["what"]) for item in doc.get("not_followed", {}).get("items", ()))
     look = doc["letter"] is None
     to_read = f"{doc.get('lines_to_read', 0)} line{'' if doc.get('lines_to_read') == 1 else 's'} to read"
+    if getattr(doc, "places_to_read", 0):
+        to_read += f", {doc.places_to_read} places on {'it' if doc['lines_to_read'] == 1 else 'them'}"
     failed = any(r["state"] == "fail" for r in doc["checks"]) or bool(doc.get("lines_to_read"))
     if unread:
         said = f"look first: {to_read}" if failed else "no check failed"
@@ -2528,6 +2594,8 @@ def render_text(doc):
             lines.append(f"  {'' if failed else 'No check failed. '}{doc['cap_sentence']}{alone}")
         elif doc["capped_by"]:
             lines.append(f"  {doc['cap_sentence']}{alone}")
+        if doc["capped_by"] == "failed_check":
+            lines.extend("  " + sentence for sentence in getattr(doc, "asked_only_said", ()))
         first = _first_to_read(doc) if doc.get("lines_to_read") else None
         if first:
             lines.append(f"  Read first: {first[0]} line {first[1]}, may be: {first[2]}.")
@@ -2661,6 +2729,8 @@ def render_text(doc):
                 elif r["key"] == "approvals_off" and r.get("moves_letter"):
                     said = SETTING_SAID          # what holds the letter is a setting, not an order
                 lines.append("           " + said)
+                if r["key"] == "approvals_off":
+                    lines.extend("           " + sentence for sentence in getattr(doc, "asked_only_said", ()))
             skipped_language = r.get("not_read_language")
             if skipped_language:
                 more = skipped_language["count"] - len(skipped_language["files"])
@@ -2694,12 +2764,18 @@ def render_text(doc):
         if doc["not_graded"]["files_not_shown"]:
             lines.append(f"  and {doc['not_graded']['files_not_shown']} more")
         lines.append("")
+    if getattr(doc, "line_breaks", ()):
+        for e in doc.line_breaks:
+            lines.append(f"{e['file']}: {e['said']}")
+        lines.append("")
     if unpriced["count"]:
         lines.append(LOOK_AT_HEADING)
         for e in unpriced["lines"]:
             lead = PATTERN_LEAD if e["id"].startswith(PATTERN_ID) else ""        # by where the row comes from, never by its severity
             where = f" line {e['line']}" if e["line"] else " line not known" + (NO_LINE_WHY if lead else "")        # the scan says no line: the grade looks its text up
-            lines.append(f"  {lead}{e['name']}  [{e['id']}]  {e['file']}{where}")
+            held_here = (getattr(doc, "places_at", None) or {}).get((e["file"], e["line"]), 0)
+            shared = f" ({held_here} places on this line)" if held_here else ""
+            lines.append(f"  {lead}{e['name']}  [{e['id']}]  {e['file']}{where}{shared}")
         if unpriced["lines_not_shown"]:
             lines.append(f"  and {unpriced['lines_not_shown']} more line(s) not listed here")
         lines.append("")
