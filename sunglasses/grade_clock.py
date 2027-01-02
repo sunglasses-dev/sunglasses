@@ -274,13 +274,17 @@ def _follow(args, emit):
     aside = [tuple(r) for r in args.get("aside", ())]
     def answer(listed):
         rows, notes, result = listed
-        return {"rows": [list(r) for r in rows], "notes": [list(n) for n in notes], "kinds": dict(result.kinds), "steps": dict(result.steps),
+        told = {"rows": [list(r) for r in rows], "notes": [list(n) for n in notes], "kinds": dict(result.kinds), "steps": dict(result.steps),
                 "obeyed": sorted(result.obeyed), "carried": sorted(result.carried), "run_by": dict(result.run_by), "handed": sorted(result.handed),
                 "hook_run": sorted(result.hook_run), "judged": result.judged, "acts": [list(a) for a in result.acts], "reached": sorted(result.reached), "named_only": sorted(result.named_only), "told": dict(result.told),
                 "long_pages": sorted(result.long_pages), "waited": dict(result.waited), "extra": sorted(result.extra), "aside": sorted(result.aside), "base_run_by": result.base_run_by, "base_media": sorted(result.base_media),
                 "base_obeyed": sorted(result.base_obeyed), "cut_seconds": result.cut_seconds,
                 "media_run": sorted(result.media_run), "imports": sorted(result.imports, key=repr), "ran": sorted(result.ran), "sought": sorted(result.sought),
                 "not_followed": [list(n) for n in result.not_followed], "unread": [list(u) for u in result.unread]}
+        if args.get("chain"):          # asked for by `owners`: who led to whom, and the files whose scripts or targets were entered
+            told["edges"] = sorted(([source, target, runs] for source, target, runs in result.edges if source), key=repr)
+            told["entered"] = sorted({command[0] for command in result.commands})
+        return told
 
     def hand_over(listed, waiting, seconds):          # sent before the later command lines, so a step stopped in them keeps the rest
         emit(("before_later_lines", {"answer": answer(listed), "waiting": waiting, "seconds": seconds}))

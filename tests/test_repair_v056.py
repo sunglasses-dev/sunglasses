@@ -713,8 +713,10 @@ def _environment_audit(pkg):
     # on the command line (process list, shell history).
     # PYTHONEXECUTABLE is read in one place, _launch.refusal, only to refuse to start a child while it is set on macOS
     # (it names the program every child would be); its value is never used.
+    # TMPDIR, TEMP and TMP are read in one place, owners.run, only to give no verdict when one of them lies inside the folder
+    # read: Python's tempfile reads the same three, and asking it first would write a probe file in that folder.
     allowed = {"SUNGLASSES_HOME", "SUNGLASSES_DISABLE_EXTRACTORS", "SUNGLASSES_PIN_CONSENT",
-               "NO_COLOR", "SUNGLASSES_REPORT_TOKEN", "PYTHONEXECUTABLE"}
+               "NO_COLOR", "SUNGLASSES_REPORT_TOKEN", "PYTHONEXECUTABLE", "TMPDIR", "TEMP", "TMP"}
 
     # Names that LOOK like env vars and are not. `SUNGLASSES_WITHHELD` is the
     # JSON-RPC error message T4.R7 freezes for the proxy's client envelope, so
@@ -1310,12 +1312,13 @@ _R52_PROBES = {
 }
 
 
-def test_the_allowed_environment_reads_are_exactly_the_six_named(tmp_path):
+def test_the_allowed_environment_reads_are_exactly_the_nine_named(tmp_path):
     """The set is pinned, so widening it again shows up as a failure of its own."""
     (tmp_path / "probe.py").write_text("import os\nHOME = os.environ.get(\"SUNGLASSES_HOME\")\n")
     _found, _read, _refusals, allowed, _wire = _environment_audit(str(tmp_path))
     assert allowed == {"SUNGLASSES_HOME", "SUNGLASSES_DISABLE_EXTRACTORS",
-                       "SUNGLASSES_PIN_CONSENT", "NO_COLOR", "SUNGLASSES_REPORT_TOKEN", "PYTHONEXECUTABLE"}
+                       "SUNGLASSES_PIN_CONSENT", "NO_COLOR", "SUNGLASSES_REPORT_TOKEN", "PYTHONEXECUTABLE",
+                       "TMPDIR", "TEMP", "TMP"}
 
 
 def test_the_environment_copy_is_allowed_only_in_its_two_named_files(tmp_path):

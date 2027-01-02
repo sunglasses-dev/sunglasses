@@ -4,6 +4,18 @@ All notable changes to Sunglasses are documented here.
 
 ## [Unreleased]
 
+## [0.6.52] — 2027-01-02
+
+`sunglasses owners .` is a new command: it lists the files of a repository that an AI agent obeys or runs, says which of them your CODEOWNERS file gives an owner, and prints the lines to paste for the others. Nothing else in this release changes what Sunglasses does: the report card and the rules of the text scan are the same as in 0.6.51.
+
+### Added
+
+- **New command: `sunglasses owners .` shows who is asked when a file that steers an agent changes.** It lists the files of a repository that an AI agent obeys or runs: instruction files, skills, settings, hooks, tool-server lists, and the scripts and pages they lead to, followed as `sunglasses grade` follows them. For each one it says whether your CODEOWNERS file gives it an owner, and it prints the lines to paste, also for the places where a new agent file could appear. `--check` exits 1 when a listed file has no owner, `--places` when such a place has none. The command runs nothing from the folder, changes no file in it and asks nothing over the network. The only program it starts is its own Python, which does the part of the reading it shares with `sunglasses grade`. When it cannot finish, it says why, gives no verdict and exits 2.
+
+### Known limit
+
+- **`sunglasses owners`: a CODEOWNERS line asks for a review, it stops nothing by itself.** By GitHub's documentation, an owner is asked when a pull request is opened, and not while it is a draft; a push straight to the branch asks nobody. The setting that GitHub's documentation names for holding a merge until an owner approves is "Require review from Code Owners", in the rules of the branch. The command reads the CODEOWNERS file of your folder; it does not ask GitHub whether that setting is on, or whether an owner exists and may write. A script that an agent file names only in words is not listed. `sunglasses owners --help` names more that is not looked for; that list is not complete.
+
 ## [0.6.51] — 2027-01-02
 
 This release closes more ways in which the report card (`sunglasses grade`) could read a folder as clean. A script's lines are parted the way its own language does it: what stands behind a sign that the language takes for a line end is now read. A setting is judged by its name in more cases where a Python or Node file holds that name in another place or puts it together itself. Line numbers now count newlines, as git does, and the card says what a settings file asks for when it asks to switch approvals off. A folder that graded `A` can read lower: open the line shown and check what it runs. The rules of the text scan are the same as in 0.6.50.
